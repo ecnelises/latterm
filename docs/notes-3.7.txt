@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Save a scroll position only once per request.
+- Preserve other notes when renaming or removing
+  a bookmark on the same line.
 - Replace the five StatusBar knob XIBs with
   programmatic AppKit views.
 - Persist custom app icons on the app bundle

@@ -146,7 +146,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) BOOL isRunning;
 
-- (id<VT100ScreenMarkReading>)progenitor;
+- (nullable id<VT100ScreenMarkReading>)progenitor;
 - (id<VT100ScreenMarkReading>)doppelganger;
 
 @end

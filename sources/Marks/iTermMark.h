@@ -18,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) long long cachedLocation;
 @property (nonatomic, readonly) BOOL isDoppelganger;
 @property (nonatomic, readonly) NSString *guid;
-- (iTermMark *)progenitor;
+- (nullable iTermMark *)progenitor;
 - (id<iTermMark>)doppelganger;
 @end
 

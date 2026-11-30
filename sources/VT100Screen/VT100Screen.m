@@ -1260,22 +1260,22 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     return [self marksOfAnyClassIn:classes after:location];
 }
 
-- (NSArray *)marksBefore:(Interval *)location {
+- (NSArray<id<VT100ScreenMarkReading>> *)marksBefore:(Interval *)location {
     NSArray<Class> *classes = @[ [VT100ScreenMark class] ];
     return [self marksOfAnyClassIn:classes before:location];
 }
 
-- (NSArray *)marksAfter:(Interval *)location {
+- (NSArray<id<VT100ScreenMarkReading>> *)marksAfter:(Interval *)location {
     NSArray<Class> *classes = @[ [VT100ScreenMark class] ];
     return [self marksOfAnyClassIn:classes after:location];
 }
 
-- (NSArray *)annotationsBefore:(Interval *)location {
+- (NSArray<id<PTYAnnotationReading>> *)annotationsBefore:(Interval *)location {
     NSArray<Class> *classes = @[ [PTYAnnotation class] ];
     return [self marksOfAnyClassIn:classes before:location];
 }
 
-- (NSArray *)annotationsAfter:(Interval *)location {
+- (NSArray<id<PTYAnnotationReading>> *)annotationsAfter:(Interval *)location {
     NSArray<Class> *classes = @[ [PTYAnnotation class] ];
     return [self marksOfAnyClassIn:classes after:location];
 }

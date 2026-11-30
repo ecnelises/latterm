@@ -255,7 +255,7 @@ void VT100ScreenEraseCell(screen_char_t *sct,
                                       modifier:(void (^ NS_NOESCAPE _Nullable)(id<iTermMark>))modifier;
 
 // Returns nil if it was not accepted, otherwise it returns `mark`.
-- (id<iTermMark>)addMark:(iTermMark *)mark
+- (nullable id<iTermMark>)addMark:(iTermMark *)mark
                   onLine:(long long)line
               singleLine:(BOOL)oneLine;
 
@@ -367,7 +367,7 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 #pragma mark - Annotations
 
 - (void)removeAnnotation:(PTYAnnotation *)annotation;
-- (void)removeAnnotationsOnLine:(long long)line;
+- (void)addBookmarkAnnotationForMark:(VT100ScreenMark *)mark;
 
 - (id<PTYAnnotationReading> _Nullable)addNoteWithText:(NSString *)text inAbsoluteRange:(VT100GridAbsCoordRange)absRange;
 

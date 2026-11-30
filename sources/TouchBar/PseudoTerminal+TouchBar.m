@@ -9,6 +9,7 @@
 #import "PseudoTerminal+TouchBar.h"
 #import "PseudoTerminal+Private.h"
 
+#import "iTerm2SharedARC-Swift.h"
 #import "DebugLogging.h"
 #import "NSArray+iTerm.h"
 #import "NSDictionary+iTerm.h"

@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)annotationDidRequestHide:(id<PTYAnnotationReading>)annotation;
 - (void)annotationStringDidChange:(id<PTYAnnotationReading>)annotation;
 - (void)annotationWillBeRemoved:(id<PTYAnnotationReading>)annotation;
-- (BOOL)setNoteHidden:(BOOL)hidden;
+- (void)setNoteHidden:(BOOL)hidden;
 - (void)highlight;
 @end
 
@@ -34,7 +34,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy, readwrite) NSString *stringValue;
 @property(nonatomic, readonly) NSString *stableIdentifier;
 
-+ (NSString *)textForAnnotationForNamedMarkWithName:(NSString *)name;
++ (NSString *)textForAnnotationForNamedMarkWithName:(NSString *)name NS_SWIFT_NAME(bookmarkText(for:));
++ (NSString *)uniqueIDForBookmarkWithGUID:(NSString *)guid;
+- (instancetype)initForBookmarkWithGUID:(NSString *)guid;
 
 - (void)hide;
 - (void)setStringValueWithoutSideEffects:(NSString *)value;

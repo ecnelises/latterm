@@ -572,6 +572,19 @@ extension PTYSession {
 
 @objc
 extension PTYSession {
+    // Expose the original Objective-C selector for existing callers.
+    @objc(regularExpressonForNonLowPrecisionSmartSelectionRulesCombined)
+    var smartSelectionPattern: String {
+        let rules = iTermProfilePreferences.object(forKey: KEY_SMART_SELECTION_RULES, inProfile: profile ?? [:])
+            as? [[String: Any]] ?? SmartSelectionController.defaultRules() ?? []
+        return rules.compactMap { rule in
+            guard SmartSelectionController.precision(inRule: rule) >= SmartSelectionNormalPrecision,
+                  let pattern = SmartSelectionController.regex(inRule: rule),
+                  (try? NSRegularExpression(pattern: pattern)) != nil else { return nil }
+            return "(?:\(pattern))"
+        }.joined(separator: "|")
+    }
+
     func smartSelectAllVisible() {
         DLog("begin");
         guard let textview, let view else { return }
@@ -582,7 +595,7 @@ extension PTYSession {
         textview.findOnPageHelper.setStartPoint(VT100GridAbsCoordMake(0, y))
         let findDriver = view.findDriverCreatingIfNeeded
 
-        let regex = regularExpressonForNonLowPrecisionSmartSelectionRulesCombined
+        let regex = smartSelectionPattern
         DLog("findDriver=\(findDriver.d) regex=\(regex)")
         var done = false
         let visibleAbsLines = NSMakeRange(Int(visibleLines.location) + Int(overflow),

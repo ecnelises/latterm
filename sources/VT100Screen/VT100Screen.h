@@ -167,7 +167,7 @@ extern const NSInteger VT100ScreenBigFileDownloadThreshold;
 
 - (nullable id<VT100ScreenMarkReading>)lastMark;
 - (nullable id<VT100ScreenMarkReading>)lastPromptMark;
-- (nullable id<VT100ScreenMarkReading>)lastScreenMark;
+- (nullable id<VT100ScreenMarkReading>)lastScreenMark NS_SWIFT_NAME(lastScreenMark());
 - (nullable id<VT100ScreenMarkReading>)firstPromptMark;
 - (nullable id<VT100ScreenMarkReading>)firstScreenMark;
 - (nullable id<VT100RemoteHostReading>)lastRemoteHost;
@@ -191,13 +191,13 @@ extern const NSInteger VT100ScreenBigFileDownloadThreshold;
 - (nullable NSArray *)marksOrNotesBefore:(nullable Interval *)location;
 - (nullable NSArray *)marksOrNotesAfter:(nullable Interval *)location;
 
-- (nullable NSArray *)marksBefore:(nullable Interval *)location;
-- (nullable NSArray *)marksAfter:(nullable Interval *)location;
+- (nullable NSArray<id<VT100ScreenMarkReading>> *)marksBefore:(nullable Interval *)location;
+- (nullable NSArray<id<VT100ScreenMarkReading>> *)marksAfter:(nullable Interval *)location;
 
 - (nullable id<VT100ScreenMarkReading>)screenMarkBefore:(nullable Interval *)location;
 
-- (nullable NSArray *)annotationsBefore:(nullable Interval *)location;
-- (nullable NSArray *)annotationsAfter:(nullable Interval *)location;
+- (nullable NSArray<id<PTYAnnotationReading>> *)annotationsBefore:(nullable Interval *)location;
+- (nullable NSArray<id<PTYAnnotationReading>> *)annotationsAfter:(nullable Interval *)location;
 
 - (nullable id<VT100ScreenMarkReading>)commandMarkAtOrBeforeLine:(int)line;
 - (nullable id<VT100ScreenMarkReading>)screenMarkAfterScreenMark:(nullable id<VT100ScreenMarkReading>)predecessor;

@@ -603,11 +603,12 @@ typedef void (^PTYTextViewDrawingHookBlock)(iTermTextDrawingHelper *);
                             to:(VT100GridWindowedRange *)range
               ignoringNewlines:(BOOL)ignoringNewlines
                 actionRequired:(BOOL)actionRequired
-               respectDividers:(BOOL)respectDividers;
+               respectDividers:(BOOL)respectDividers
+    NS_SWIFT_NAME(smartSelect(atX:y:to:ignoringNewlines:actionRequired:respectDividers:));
 
 // Returns range modified by removing nulls (and possibly spaces) from its ends.
 - (VT100GridCoordRange)rangeByTrimmingNullsFromRange:(VT100GridCoordRange)range
-                                          trimSpaces:(BOOL)trimSpaces;
+                                          trimSpaces:(BOOL)trimSpaces NS_SWIFT_NAME(range(byTrimmingNullsFrom:trimSpaces:));
 
 // Returns the currently selected text.
 - (NSString *)selectedText;

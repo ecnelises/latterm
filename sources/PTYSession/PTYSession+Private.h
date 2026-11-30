@@ -34,7 +34,6 @@ iTermTmuxControllerSession> {
     iTermComposerManager *_composerManager;
 }
 
-@property(nonatomic, retain) Interval *currentMarkOrNotePosition;
 @property(nonatomic, retain) TerminalFileDownload *download;
 @property(nonatomic, retain) TerminalFileUpload *upload;
 

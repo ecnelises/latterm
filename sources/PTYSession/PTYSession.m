@@ -34,7 +34,6 @@
 #import "NSView+iTerm.h"
 #import "NSWorkspace+iTerm.h"
 #import "PSMMinimalTabStyle.h"
-#import "PTYNoteViewController.h"
 #import "PTYTask+ProcessInfo.h"
 #import "PTYTask.h"
 #import "PTYTextView+ARC.h"
@@ -481,7 +480,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
     NSFileHandle *_tmuxClientWritePipe;
     NSInteger _requestAttentionId;  // Last request-attention identifier
 
-    VT100GridAbsCoordRange _lastOrCurrentlyRunningCommandAbsRange;
+    PTYSessionCommandSelection *_commandSelection;
 
     // Decides whether a command left the kitty keyboard protocol enabled behind it. See 13032.
     iTermStuckKeyReportingDetector *_stuckKeyReportingDetector;
@@ -727,6 +726,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
         _stableID = [[iTermStableSessionID generate] copy];
 
         _screen = [[VT100Screen alloc] init];
+        _commandSelection = [[PTYSessionCommandSelection alloc] initWithScreen:_screen];
         NSParameterAssert(_shell != nil && _screen != nil);
 
         _overriddenFields = [[NSMutableSet alloc] init];
@@ -780,7 +780,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
         };
 
         assert(_screen.syncDistributor != nil);
-        _lastOrCurrentlyRunningCommandAbsRange = VT100GridAbsCoordRangeMake(-1, -1, -1, -1);
         _activityCounter = @0;
         _commands = [[NSMutableArray alloc] init];
         _directoryTracker = [[iTermSessionDirectoryTracker alloc] initWithVariablesScope:self.variablesScope];
@@ -5548,7 +5547,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)isAtShellPrompt {
-    return _screen.commandRange.start.x >= 0;
+    return _commandSelection.isAtShellPrompt;
 }
 
 // You're processing if data was read off the socket in the last "idleTimeSeconds".
@@ -7373,36 +7372,9 @@ DLog(args); \
     [self sessionProfileDidChange];
 }
 
-// Jump to the saved scroll position
-- (void)jumpToSavedScrollPosition {
-    id<VT100ScreenMarkReading> mark = [_screen lastMark];
-    Interval *interval = mark.entry.interval;
-    if (!interval) {
-        DLog(@"Beep: Can't jump to bad interval");
-        NSBeep();
-        return;
-    }
-    VT100GridRange range = [_screen lineNumberRangeOfInterval:interval];
-    long long offset = range.location;
-    if (offset < 0) {
-        DLog(@"Beep: Can't jump to negative offset");
-        NSBeep();  // This really shouldn't ever happen
-    } else {
-        self.currentMarkOrNotePosition = mark.entry.interval;
-        offset += [_screen totalScrollbackOverflow];
-        [_textview scrollToAbsoluteOffset:offset height:[_screen height]];
-        [_textview highlightMarkOnLine:VT100GridRangeMax(range) hasErrorCode:NO];
-    }
-}
-
 - (void)setCurrentMarkOrNotePosition:(Interval *)currentMarkOrNotePosition {
     _currentMarkOrNotePosition = currentMarkOrNotePosition;
     ITBetaAssert(currentMarkOrNotePosition.limit >= 0, @"Negative limit in current mark or note %@", currentMarkOrNotePosition);
-}
-
-- (BOOL)hasSavedScrollPosition
-{
-    return [_screen lastMark] != nil;
 }
 
 - (void)findWithSelection {
@@ -8535,71 +8507,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     }
 }
 
-- (NSString *)regularExpressonForNonLowPrecisionSmartSelectionRulesCombined {
-    NSArray<NSDictionary *> *rules = [iTermProfilePreferences objectForKey:KEY_SMART_SELECTION_RULES
-                                                                 inProfile:self.profile];
-    if (!rules) {
-        rules = [SmartSelectionController defaultRules];
-    }
-    NSArray<NSString *> *regexes = [rules mapWithBlock:^id _Nullable(NSDictionary * _Nonnull rule) {
-        const double precision = [SmartSelectionController precisionInRule:rule];
-        if (precision < SmartSelectionNormalPrecision) {
-            return  nil;
-        }
-        NSString *bare = [SmartSelectionController regexInRule:rule];
-        if (!bare) {
-            return nil;
-        }
-        NSError *error = nil;
-        NSRegularExpression *expr = [[NSRegularExpression alloc] initWithPattern:bare options:0 error:&error];
-        if (error || !expr) {
-            return nil;
-        }
-        return [NSString stringWithFormat:@"(?:%@)", bare];
-    }];
-    return [regexes componentsJoinedByString:@"|"];
-}
-
-- (VT100GridCoordRange)smartSelectionRangeAt:(VT100GridCoord)coord {
-    if (coord.x < 0 || coord.y < 0 || coord.x >= _screen.width || coord.y >= _screen.height) {
-        return VT100GridCoordRangeMake(0, 0, 0, 0);
-    }
-    VT100GridWindowedRange range;
-    [_textview smartSelectAtX:coord.x
-                            y:coord.y + [_screen numberOfScrollbackLines]
-                           to:&range
-             ignoringNewlines:NO
-               actionRequired:NO
-              respectDividers:NO];
-    return [_textview rangeByTrimmingNullsFromRange:range.coordRange trimSpaces:YES];
-}
-
 - (void)addNoteAtCursor {
-    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        PTYAnnotation *note = [[PTYAnnotation alloc] init];
-        VT100GridCoordRange rangeAtCursor =
-        [self smartSelectionRangeAt:VT100GridCoordMake(_screen.cursorX - 1,
-                                                       _screen.cursorY - 1)];
-        VT100GridCoordRange rangeBeforeCursor =
-        [self smartSelectionRangeAt:VT100GridCoordMake(_screen.cursorX - 2,
-                                                       _screen.cursorY - 1)];
-        VT100GridCoordRange rangeAfterCursor =
-        [self smartSelectionRangeAt:VT100GridCoordMake(_screen.cursorX,
-                                                       _screen.cursorY - 1)];
-        if (VT100GridCoordRangeLength(rangeAtCursor, _screen.width) > 0) {
-            [_screen addNote:note inRange:rangeAtCursor focus:YES visible:YES];
-        } else if (VT100GridCoordRangeLength(rangeAfterCursor, _screen.width) > 0) {
-            [_screen addNote:note inRange:rangeAfterCursor focus:YES visible:YES];
-        } else if (VT100GridCoordRangeLength(rangeBeforeCursor, _screen.width) > 0) {
-            [_screen addNote:note inRange:rangeBeforeCursor focus:YES visible:YES];
-        } else {
-            int y = _screen.cursorY - 1 + [_screen numberOfScrollbackLines];
-            [_screen addNote:note
-                     inRange:VT100GridCoordRangeMake(0, y, _screen.width, y)
-                       focus:YES
-                     visible:YES];
-        }
-    }];
+    [self addAnnotationAtCursor];
 }
 
 - (void)addNoteToSelection {
@@ -8607,31 +8516,11 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)textViewToggleAnnotations {
-    VT100GridCoordRange range =
-    VT100GridCoordRangeMake(0,
-                            0,
-                            _screen.width,
-                            _screen.height + [_screen numberOfScrollbackLines]);
-    NSArray<id<PTYAnnotationReading>> *annotations = [_screen annotationsInRange:range];
-    BOOL anyNoteIsVisible = NO;
-    for (id<PTYAnnotationReading> annotation in annotations) {
-        PTYNoteViewController *note = (PTYNoteViewController *)annotation.delegate;
-        if (!note.view.isHidden) {
-            anyNoteIsVisible = YES;
-            break;
-        }
-    }
-    for (id<PTYAnnotationReading> annotation in annotations) {
-        PTYNoteViewController *note = (PTYNoteViewController *)annotation.delegate;
-        [note setNoteHidden:anyNoteIsVisible];
-    }
-    [self.delegate sessionUpdateMetalAllowed];
-    [self updateWrapperAlphaForMetalEnabled:_view.useMetal];
+    [self toggleAnnotationVisibility];
 }
 
 - (void)textViewDidAddOrRemovePorthole {
-    [self.delegate sessionUpdateMetalAllowed];
-    [self updateWrapperAlphaForMetalEnabled:_view.useMetal];
+    [self updateMetalForOverlays];
 }
 
 - (NSString *)textViewCurrentSSHSessionName {
@@ -8654,168 +8543,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         return;
     }
     [_conductor quit];
-}
-
-- (void)highlightMarkOrNote:(id<IntervalTreeImmutableObject>)obj {
-    if ([obj isKindOfClass:[iTermMark class]]) {
-        BOOL hasErrorCode = NO;
-        if ([obj isKindOfClass:[VT100ScreenMark class]]) {
-            id<VT100ScreenMarkReading> mark = (id<VT100ScreenMarkReading>)obj;
-            hasErrorCode = mark.code != 0;
-        }
-        [_textview highlightMarkOnLine:VT100GridRangeMax([_screen lineNumberRangeOfInterval:obj.entry.interval])
-                          hasErrorCode:hasErrorCode];
-    } else {
-        id<PTYAnnotationReading> annotation = [PTYAnnotation castFrom:obj];
-        if (annotation) {
-            id<PTYAnnotationDelegate> note = annotation.delegate;
-            [note setNoteHidden:NO];
-            [note highlight];
-        }
-    }
-}
-
-- (void)nextMark {
-    if ([_modeHandler nextMark]) {
-        return;
-    }
-    [self nextMarkOrNote:NO];
-}
-
-- (void)nextAnnotation {
-    [self nextMarkOrNote:YES];
-}
-
-- (void)previousMark {
-    if ([_modeHandler previousMark]) {
-        return;
-    }
-    [self previousMarkOrNote:NO];
-}
-
-- (void)previousAnnotation {
-    [self previousMarkOrNote:YES];
-}
-
-- (void)previousMarkOrNote:(BOOL)annotationsOnly {
-    NSArray *objects = nil;
-    if (self.currentMarkOrNotePosition == nil) {
-        if (annotationsOnly) {
-            objects = [_screen lastAnnotations];
-        } else {
-            objects = [_screen lastMarks];
-        }
-    } else {
-        if (annotationsOnly) {
-            objects = [_screen annotationsBefore:self.currentMarkOrNotePosition];
-        } else {
-            objects = [_screen marksBefore:self.currentMarkOrNotePosition];
-        }
-        if (!objects.count) {
-            if (annotationsOnly) {
-                objects = [_screen lastAnnotations];
-            } else {
-                objects = [_screen lastMarks];
-            }
-            if (objects.count) {
-                [_textview beginFlash:kiTermIndicatorWrapToBottom];
-            }
-        }
-    }
-    if (objects.count) {
-        id<IntervalTreeImmutableObject> obj = objects[0];
-        [self setCurrentMarkOrNote:obj];
-    }
-}
-
-- (BOOL)markIsNavigable:(id<iTermMark>)mark {
-    return ([mark isKindOfClass:[VT100ScreenMark class]] ||
-            [mark isKindOfClass:[PTYAnnotation class]]);
-}
-
-- (void)nextMarkOrNote:(BOOL)annotationsOnly {
-    NSArray<id<IntervalTreeImmutableObject>> *objects = nil;
-    if (self.currentMarkOrNotePosition == nil) {
-        if (annotationsOnly) {
-            objects = [_screen firstAnnotations];
-        } else {
-            objects = [_screen firstMarks];
-        }
-    } else {
-        if (annotationsOnly) {
-            objects = [_screen annotationsAfter:self.currentMarkOrNotePosition];
-        } else {
-            objects = [_screen marksAfter:self.currentMarkOrNotePosition];
-        }
-        if (!objects.count) {
-            if (annotationsOnly) {
-                objects = [_screen firstAnnotations];
-            } else {
-                objects = [_screen firstMarks];
-            }
-            if (objects.count) {
-                [_textview beginFlash:kiTermIndicatorWrapToTop];
-            }
-        }
-    }
-    if (objects.count) {
-        id<IntervalTreeImmutableObject> obj = objects[0];
-        [self setCurrentMarkOrNote:obj];
-    }
-}
-
-- (void)setCurrentMarkOrNote:(id<IntervalTreeImmutableObject>)obj {
-    self.currentMarkOrNotePosition = obj.entry.interval;
-    const VT100GridRange range = [_screen lineNumberRangeOfInterval:self.currentMarkOrNotePosition];
-    BOOL isCommandMark = NO;
-    if ([obj isKindOfClass:[VT100ScreenMark class]]) {
-        id<VT100ScreenMarkReading> mark = (id<VT100ScreenMarkReading>)obj;
-        isCommandMark = mark.firstLineOfCommand != nil;
-    }
-    if (isCommandMark) {
-        [_textview scrollLineNumberRangeToTop:range];
-    } else {
-        [_textview scrollLineNumberRangeIntoView:range];
-    }
-    [self highlightMarkOrNote:obj];
-}
-
-- (void)scrollToMark:(id<iTermMark>)mark {
-    if ([_screen containsMark:mark]) {
-        VT100GridRange range = [_screen lineNumberRangeOfInterval:mark.entry.interval];
-        [_textview scrollLineNumberRangeIntoView:range];
-        [self highlightMarkOrNote:mark];
-    }
-}
-
-- (void)scrollToNamedMark:(id<iTermGenericNamedMarkReading>)genericMark {
-    if ([[NSObject castFrom:genericMark] conformsToProtocol:@protocol(VT100ScreenMarkReading)]) {
-        id<VT100ScreenMarkReading> mark = (id)genericMark;
-        if ([_screen containsMark:mark]) {
-            VT100GridRange range = [_screen lineNumberRangeOfInterval:mark.entry.interval];
-            [_textview scrollLineNumberRangeIntoView:range];
-            [self highlightMarkOrNote:mark];
-        }
-    }
-}
-
-- (void)revealPromptMarkWithID:(NSString *)guid {
-    id<VT100ScreenMarkReading> mark = [_screen promptMarkWithGUID:guid];
-    if (mark) {
-        [self scrollToMark:mark];
-        VT100GridRange range = [_screen lineNumberRangeOfInterval:mark.entry.interval];
-        [_textview highlightMarkOnLine:range.location hasErrorCode:mark.code != 0];
-        const NSPoint locationInTextView = [_textview pointForCoord:VT100GridCoordMake(0, range.location)];
-        const NSPoint locationInWindow = [_textview convertPoint:locationInTextView toView:nil];
-        [_textview showCommandInfoForMark:mark at:locationInWindow];
-    }
-}
-
-- (void)scrollToMarkWithGUID:(NSString *)guid {
-    id<VT100ScreenMarkReading> mark = [_screen namedMarkWithGUID:guid];
-    if (mark) {
-        [self scrollToMark:mark];
-    }
 }
 
 - (void)setCurrentHost:(id<VT100RemoteHostReading>)remoteHost {
@@ -10858,39 +10585,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewShouldPlaceCursorAt:(VT100GridCoord)coord verticalOk:(BOOL *)verticalOk {
-    DLog(@"coord=%@, _screen.numberOfLines=%@, _screen.height=%@, _screen.width=%@",
-         VT100GridCoordDescription(coord), @(_screen.numberOfLines), @(_screen.height), @(_screen.width));
-    if (coord.y < _screen.numberOfLines - _screen.height ||
-        coord.x < 0 ||
-        coord.x >= _screen.width ||
-        coord.y >= _screen.numberOfLines) {
-        // Click must be in the live area and not in a margin.
-        DLog(@"Not in live area or in margin");
-        return NO;
-    }
-    DLog(@"commandRange=%@", VT100GridCoordRangeDescription(_screen.commandRange));
-    if (_screen.commandRange.start.x < 0) {
-        if (_screen.terminalSoftAlternateScreenMode) {
-            // In an interactive app. No restrictions.
-            DLog(@"In interactive app");
-            *verticalOk = YES;
-            return YES;
-        } else {
-            DLog(@"Not in interactive app");
-            // Possibly at a command prompt without shell integration or in some other command line
-            // app that may be using readline. No vertical movement.
-            *verticalOk = NO;
-            return YES;
-        }
-    } else {
-        // At the command prompt. Ok to move to any char within current command, but no up or down
-        // arrows please.
-        NSComparisonResult order = VT100GridCoordOrder(VT100GridCoordRangeMin(_screen.commandRange),
-                                                       coord);
-        DLog(@"At command prompt, order=%@", @(order));
-        *verticalOk = NO;
-        return (order != NSOrderedDescending);
-    }
+    return [_commandSelection shouldPlaceCursorAt:coord verticalOk:verticalOk];
 }
 
 - (void)textViewWillNeedUpdateForBlink {
@@ -11510,73 +11205,23 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (VT100GridAbsCoordRange)textViewRangeOfLastCommandOutput {
-    DLog(@"Fetching range of last command output...");
-    iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:_screen];
-    long long absCursorY = _screen.cursorY - 1 + _screen.numberOfScrollbackLines + _screen.totalScrollbackOverflow;
-
-    if (self.isAtShellPrompt ||
-        _screen.startOfRunningCommandOutput.x == -1 ||
-        (absCursorY == _screen.startOfRunningCommandOutput.y && _screen.cursorX == 1)) {
-        DLog(@"Returning cached range.");
-        return [extractor rangeByTrimmingWhitespaceFromRange:_screen.lastCommandOutputRange
-                                                     leading:NO
-                                                    trailing:iTermTextExtractorTrimTrailingWhitespaceOneLine];
-    } else {
-        DLog(@"Returning range of current command.");
-        VT100GridAbsCoordRange range = VT100GridAbsCoordRangeMake(_screen.startOfRunningCommandOutput.x,
-                                                                  _screen.startOfRunningCommandOutput.y,
-                                                                  _screen.cursorX - 1,
-                                                                  absCursorY);
-        return [extractor rangeByTrimmingWhitespaceFromRange:range
-                                                     leading:NO
-                                                    trailing:iTermTextExtractorTrimTrailingWhitespaceOneLine];
-    }
+    return _commandSelection.rangeOfLastCommandOutput;
 }
 
 - (VT100GridAbsCoordRange)textViewRangeOfCurrentCommand {
-    DLog(@"Fetching range of current command");
-    VT100GridAbsCoordRange range;
-    iTermTextExtractorTrimTrailingWhitespace trailing;
-    if (self.isAtShellPrompt) {
-        range = VT100GridAbsCoordRangeFromCoordRange(_screen.extendedCommandRange,
-                                                     _screen.totalScrollbackOverflow);
-        trailing = iTermTextExtractorTrimTrailingWhitespaceAll;
-    } else {
-        range = _lastOrCurrentlyRunningCommandAbsRange;
-        trailing = iTermTextExtractorTrimTrailingWhitespaceOneLine;
-    }
-    iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:_screen];
-    return [extractor rangeByTrimmingWhitespaceFromRange:range leading:YES trailing:trailing];
+    return _commandSelection.rangeOfCurrentCommand;
 }
 
 - (NSArray<iTermSubSelection *> *)textViewSubSelectionsOfCurrentCommand {
-    DLog(@"Fetching subselections of current command");
-    const VT100GridAbsCoordRange outerRange = [self textViewRangeOfCurrentCommand];
-    if (outerRange.start.x < 0) {
-        return @[];
-    }
-    // Pick the mark whose excludedSubranges describe the cells covered by
-    // PS2 prefixes / right-prompts inside `outerRange`. At a live prompt
-    // it's the still-unfinished prompt mark; otherwise it's the most
-    // recent command mark (commandDidEndWithRange: promoted it).
-    id<VT100ScreenMarkReading> mark = self.isAtShellPrompt
-        ? [_screen lastPromptMark]
-        : [_screen lastCommandMark];
-    return [iTermSubSelection subSelectionsInRange:outerRange
-                                excludingSubranges:mark.excludedSubranges
-                                             width:_screen.width];
+    return _commandSelection.subSelectionsOfCurrentCommand;
 }
 
 - (BOOL)textViewCanSelectOutputOfLastCommand {
-    return _screen.lastCommandOutputRange.start.x >= 0;
-
+    return _commandSelection.canSelectOutputOfLastCommand;
 }
 
 - (BOOL)textViewCanSelectCurrentCommand {
-    return (self.isAtShellPrompt ||
-            (_lastOrCurrentlyRunningCommandAbsRange.start.x >= 0 &&
-             // It cannot select when the currently running command is lost due to scrollback overflow.
-             _lastOrCurrentlyRunningCommandAbsRange.start.y >= _screen.totalScrollbackOverflow));
+    return _commandSelection.canSelectCurrentCommand;
 }
 
 - (iTermUnicodeNormalization)textViewUnicodeNormalizationForm {
@@ -13751,10 +13396,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenDidAddMark:(id<iTermMark>)newMark alert:(BOOL)alert completion:(void (^)(void))completion {
-    if ([self markIsNavigable:newMark]) {
-        // currentMarkOrNotePosition is used for navigating next/previous
-        self.currentMarkOrNotePosition = newMark.entry.interval;
-    }
+    [self updateNavigationPositionForMark:newMark];
     if (_commandQueue.count) {
         NSString *command = [_commandQueue firstObject];
         [_commandQueue removeObjectAtIndex:0];
@@ -13874,61 +13516,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 // Save the current scroll position
 - (void)screenSaveScrollPosition {
     [self saveScrollPositionWithName:nil];
-    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        [_textview refresh];  // Handle scrollback overflow so we have the most recent scroll position
-        id<iTermMark> mark = [mutableState addMarkStartingAtAbsoluteLine:[_textview absoluteScrollPosition]
-                                                                 oneLine:NO
-                                                                 ofClass:[VT100ScreenMark class]];
-        self.currentMarkOrNotePosition = mark.doppelganger.entry.interval;
-    }];
-}
-
-- (void)saveScrollPositionWithName:(NSString *)name {
-    DLog(@"saveScrollPositionWithName:%@", name);
-    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        [_textview refresh];  // Handle scrollback overflow so we have the most recent scroll position
-        const long long absLine = [_textview absoluteScrollPosition];
-        id<iTermMark> mark = [mutableState addMarkStartingAtAbsoluteLine:absLine
-                                                                 oneLine:NO
-                                                                 ofClass:[VT100ScreenMark class]
-                                                                modifier:^(id<iTermMark> mark) {
-            VT100ScreenMark *screenMark = [VT100ScreenMark castFrom:mark];
-            screenMark.name = name;
-        }];
-        self.currentMarkOrNotePosition = mark.doppelganger.entry.interval;
-
-        if (name) {
-            const long long actualLine = [mutableState absCoordRangeForInterval:mark.entry.interval].end.y;
-            [mutableState addNoteWithText:[PTYAnnotation textForAnnotationForNamedMarkWithName:name]
-                          inAbsoluteRange:VT100GridAbsCoordRangeMake(0, actualLine, mutableState.width, actualLine)];
-        }
-    }];
-}
-
-- (void)renameMark:(id<iTermGenericNamedMarkReading>)genericMark to:(NSString *)newName {
-    if ([[NSObject castFrom:genericMark] conformsToProtocol:@protocol(VT100ScreenMarkReading)]) {
-        id<VT100ScreenMarkReading> mark = (id)genericMark;
-        [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-            VT100ScreenMark *screenMark = (VT100ScreenMark *)[mark progenitor];
-            if (!screenMark.entry.interval) {
-                // Mark has already been rmeoved
-                return;
-            }
-            if (!newName && !screenMark.firstLineOfCommand && !screenMark.isPrompt) {
-                // Remove a non-command named mark
-                [mutableState removeNamedMark:screenMark];
-                return;
-            }
-            [mutableState setName:newName forMark:screenMark];
-            VT100GridAbsCoordRange range = [mutableState absCoordRangeForInterval:mark.entry.interval];
-            const long long actualLine = range.end.y;
-            [mutableState removeAnnotationsOnLine:range.start.y];
-            if (newName) {
-                [mutableState addNoteWithText:[PTYAnnotation textForAnnotationForNamedMarkWithName:newName]
-                              inAbsoluteRange:VT100GridAbsCoordRangeMake(0, actualLine, mutableState.width, actualLine)];
-            }
-        }];
-    }
 }
 
 - (void)removeNamedMark:(id<iTermGenericNamedMarkReading>)genericMark {
@@ -15316,25 +14903,11 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 #pragma mark - FinalTerm
 
 - (NSString *)currentCommand {
-    if (self.haveAutoComposer) {
-        return _composerManager.contents;
-    }
-    if (_screen.commandRange.start.x < 0) {
-        return nil;
-    } else {
-        return [_screen commandInRange:_screen.commandRange];
-    }
+    return self.haveAutoComposer ? _composerManager.contents : _commandSelection.currentCommand;
 }
 
 - (NSString *)currentCommandUpToCursor {
-    if (_screen.commandRange.start.x < 0) {
-        return nil;
-    } else {
-        VT100GridCoordRange range = _screen.commandRange;
-        range.end.x = _screen.cursorX;
-        range.end.y = _screen.cursorY - 1 + _screen.numberOfScrollbackLines;
-        return [_screen commandInRange:range];
-    }
+    return _commandSelection.currentCommandUpToCursor;
 }
 
 - (iTermStuckKeyReportingDetector *)stuckKeyReportingDetector {
@@ -15374,9 +14947,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         });
     }
 
-    // `_screen.commandRange` is from the beginning of command, to the cursor, not necessarily the end of the command.
-    // `absRange` here includes the entire command and a new line.
-    _lastOrCurrentlyRunningCommandAbsRange = absRange;
+    _commandSelection.executedCommandRange = absRange;
     if ([iTermPreferences boolForKey:kPreferenceAutoComposer]) {
         if (paused) {
             [_composerManager reset];

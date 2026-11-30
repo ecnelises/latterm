@@ -3036,6 +3036,10 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 }
 
 - (void)setName:(NSString *)name forMark:(VT100ScreenMark *)mark {
+    if (![self.mutableIntervalTree containsObject:mark]) {
+        return;
+    }
+    const BOOL hadName = mark.name != nil;
     [self.mutableIntervalTree mutateObject:mark block:^(id<IntervalTreeObject> _Nonnull mutableObj) {
         VT100ScreenMark *mutableMark = [VT100ScreenMark castFrom:mutableObj];
         mutableMark.name = name;
@@ -3048,6 +3052,12 @@ void VT100ScreenEraseCell(screen_char_t *sct,
         [self.namedMarks addObject:mark];
     }
     self.namedMarksDirty = YES;
+    if (hadName) {
+        [self removeBookmarkAnnotationForMark:mark atAbsLine:[self absCoordRangeForInterval:mark.entry.interval].end.y];
+    }
+    if (name) {
+        [self addBookmarkAnnotationForMark:mark];
+    }
 }
 
 - (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
@@ -3506,6 +3516,9 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 }
 
 - (void)removeNamedMark:(VT100ScreenMark *)mark {
+    if (![self.mutableIntervalTree containsObject:mark]) {
+        return;
+    }
     VT100GridAbsCoordRange range = [self absCoordRangeForInterval:mark.entry.interval];
     [self.mutableIntervalTree removeObject:mark];
     [self.namedMarks removeObjectsPassingTest:^BOOL(id  _Nullable obj) {
@@ -3516,13 +3529,39 @@ void VT100ScreenEraseCell(screen_char_t *sct,
     if (self.mutableMarkCache[range.end.y] == mark) {
         [self.mutableMarkCache removeMark:mark onLine:range.end.y];
     }
-    [self removeAnnotationsOnLine:range.end.y];
+    [self removeBookmarkAnnotationForMark:mark atAbsLine:range.end.y];
 }
 
-- (void)removeAnnotationsOnLine:(long long)line {
-    NSArray<id<PTYAnnotationReading>> *annotations = [self annotationsOnAbsLine:line];
-    for (id<PTYAnnotationReading> annotation in annotations) {
-        [self removeAnnotation:(PTYAnnotation *)annotation];
+- (void)addBookmarkAnnotationForMark:(VT100ScreenMark *)mark {
+    if (!mark.name || !mark.entry) {
+        return;
+    }
+    const long long line = [self absCoordRangeForInterval:mark.entry.interval].end.y;
+    const VT100GridAbsCoordRange absRange = VT100GridAbsCoordRangeMake(0, line, self.width, line);
+    PTYAnnotation *annotation = [[PTYAnnotation alloc] initForBookmarkWithGUID:mark.guid];
+    annotation.stringValue = [PTYAnnotation textForAnnotationForNamedMarkWithName:mark.name];
+    [self addAnnotation:annotation
+                inRange:VT100GridCoordRangeFromAbsCoordRange(absRange, self.cumulativeScrollbackOverflow)
+                  focus:NO
+                visible:YES];
+}
+
+- (void)removeBookmarkAnnotationForMark:(VT100ScreenMark *)mark atAbsLine:(long long)line {
+    NSString *identifier = [PTYAnnotation uniqueIDForBookmarkWithGUID:mark.guid];
+    for (id<PTYAnnotationReading> note in [self annotationsOnAbsLine:line]) {
+        if ([note.uniqueID isEqualToString:identifier]) {
+            [self removeAnnotation:(PTYAnnotation *)note];
+            return;
+        }
+    }
+    // The label can move independently during reflow. Older archives have
+    // no ownership link, so a matching title alone cannot identify a label.
+    for (id<IntervalTreeImmutableObject> object in self.intervalTree.allObjects) {
+        if ([object isKindOfClass:[PTYAnnotation class]] &&
+            [((PTYAnnotation *)object).uniqueID isEqualToString:identifier]) {
+            [self removeAnnotation:(PTYAnnotation *)object];
+            return;
+        }
     }
 }
 
@@ -8120,8 +8159,7 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)highlight {
 }
 
-- (BOOL)setNoteHidden:(BOOL)hidden {
-    return NO;
+- (void)setNoteHidden:(BOOL)hidden {
 }
 
 #pragma mark - iTermEventuallyConsistentIntervalTreeSideEffectPerformer

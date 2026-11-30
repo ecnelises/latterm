@@ -567,8 +567,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // sorting (e.g. by the Open Quickly picker).
 @property(nonatomic) NSInteger lastActivityOrdinal;
 
-// Is there a saved scroll position?
-@property(nonatomic, readonly) BOOL hasSavedScrollPosition;
+// Last visited interval for next/previous mark and annotation navigation.
+@property(nonatomic, strong, nullable) Interval *currentMarkOrNotePosition;
 
 // Image for dragging one session.
 @property(nonatomic, readonly, nullable) NSImage *dragImage;
@@ -719,7 +719,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 @property(nonatomic, readonly, nullable) NSArray<iTermSSHReconnectionInfo *> *sshCommandLineSequence;
 @property(nonatomic, readonly, nullable) id<ProcessInfoProvider> processInfoProvider;
 @property(nonatomic, readonly) BOOL shouldShowAutoComposer;
-@property(nonatomic, readonly) NSString *regularExpressonForNonLowPrecisionSmartSelectionRulesCombined;
 @property(nonatomic, strong, nullable) NSCursor *defaultPointer;
 @property(nonatomic, readonly, nullable) iTermConductor *conductor;
 @property(nonatomic, readonly) iTermExpect *expect;
@@ -988,9 +987,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // Open the current selection with semantic history.
 - (void)openSelection;
 
-// Jump to the saved scroll position
-- (void)jumpToSavedScrollPosition;
-
 // Search for the selected text.
 - (void)findWithSelection;
 
@@ -1033,16 +1029,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 
 - (void)addNoteAtCursor;
 - (void)addNoteToSelection;
-- (void)previousMark;
-- (void)nextMark;
-- (void)previousAnnotation;
-- (void)nextAnnotation;
-- (void)scrollToMark:(id<iTermMark>)mark;
-- (void)scrollToNamedMark:(id<iTermGenericNamedMarkReading>)mark;
-- (void)scrollToMarkWithGUID:(NSString *)guid;
-- (void)revealPromptMarkWithID:(NSString *)guid;
-- (void)saveScrollPositionWithName:(nullable NSString *)name;
-- (void)renameMark:(id<iTermGenericNamedMarkReading>)mark to:(nullable NSString *)newName;
 - (NSArray<id<iTermGenericNamedMarkReading>> *)namedMarks;
 - (void)removeNamedMark:(id<iTermGenericNamedMarkReading>)mark;
 // Select this session and tab and bring window to foreground.
@@ -1052,7 +1038,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // changing the selected tab. See the implementation for details.
 - (void)revealAsPeerWithoutActivatingWindow;
 - (void)revealSelection:(iTermSelection *)selection;
-- (void)highlightMarkOrNote:(nullable id<IntervalTreeImmutableObject>)obj;
 
 // Make this session active in its tab but don't reveal the tab or window if not already active.
 - (void)makeActive;

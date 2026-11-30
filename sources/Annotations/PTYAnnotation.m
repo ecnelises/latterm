@@ -25,6 +25,18 @@ static NSString *const PTYAnnotationDictionaryKeyUniqueID = @"UniqueID";
     return [@"Named Mark " stringByAppendingString:name];
 }
 
++ (NSString *)uniqueIDForBookmarkWithGUID:(NSString *)guid {
+    return [@"bookmark:" stringByAppendingString:guid];
+}
+
+- (instancetype)initForBookmarkWithGUID:(NSString *)guid {
+    self = [self init];
+    if (self) {
+        _uniqueID = [[self class] uniqueIDForBookmarkWithGUID:guid];
+    }
+    return self;
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
