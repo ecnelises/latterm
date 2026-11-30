@@ -2,6 +2,26 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionInputModeCoordinatorTests: XCTestCase {
+    func testOnlyUnmodifiedEscapeExitsZoom() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let coordinator = session.swiftState.inputModeCoordinator
+        func key(_ characters: String, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                           timestamp: 0, windowNumber: 0, context: nil, characters: characters,
+                                           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 53))
+        }
+
+        let escape = "\u{1b}"
+        XCTAssertFalse(coordinator.handleZoomEscape(try key(escape)))
+        session.live = try XCTUnwrap(PTYSession(synthetic: false))
+        XCTAssertTrue(coordinator.handleZoomEscape(try key(escape)))
+        XCTAssertTrue(coordinator.handleZoomEscape(try key(escape, .capsLock)))
+        for modifier: NSEvent.ModifierFlags in [.command, .control, .option, .shift] {
+            XCTAssertFalse(coordinator.handleZoomEscape(try key(escape, modifier)))
+        }
+        XCTAssertFalse(coordinator.handleZoomEscape(try key("x")))
+    }
+
     func testMetaFrustrationPolicyPromptSpecAndActionsForSingleProfile() {
         let spec = PTYSessionMetaFrustrationPolicy.promptSpec(left: true, profileCount: 1)
         XCTAssertEqual(spec.leftOrRight, "left")

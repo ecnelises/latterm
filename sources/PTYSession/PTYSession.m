@@ -921,17 +921,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
                    options:NSKeyValueObservingOptionNew
                    context:&iTermEffectiveAppearanceKey];
 
-        [[iTermFindPasteboard sharedInstance] addObserver:self block:^(id sender, NSString * _Nonnull newValue, BOOL internallyGenerated) {
-            if (!weakSelf.view.window.isKeyWindow) {
-                return;
-            }
-            if (![iTermAdvancedSettingsModel synchronizeQueryWithFindPasteboard] && sender != weakSelf) {
-                return;
-            }
-            if (internallyGenerated) {
-                [weakSelf findPasteboardStringDidChangeTo:newValue];
-            }
-        }];
+        [_swiftState.findCoordinator observeFindPasteboard];
 
         if (!synthetic) {
             [[NSNotificationCenter defaultCenter] postNotificationName:PTYSessionCreatedNotification object:self];
@@ -2347,7 +2337,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // For non-live resizes (zoom, programmatic, etc.), refresh search immediately.
     // For live resizes, windowDidEndLiveResize: will handle it.
     if (!self.textview.window.inLiveResize) {
-        [self refreshSearchAfterResize];
+        [_swiftState.findCoordinator refreshSearchAfterResize];
     }
 }
 
@@ -7075,40 +7065,7 @@ NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger = @"detecte
             [_cadenceController liveResizeDidEnd];
         }
         // Refresh search after resize ends - coordinates are now stable
-        [self refreshSearchAfterResize];
-    }
-}
-
-- (void)refreshSearchAfterResize {
-    // Only refresh if a search was actively being displayed.
-    // For permanent status bar, the find component is always visible.
-    // For dropdown/temporary, only refresh if the find driver is currently visible.
-    BOOL searchWasActive = NO;
-    if (_view.findDriverType == iTermSessionViewFindDriverPermanentStatusBar) {
-        // Permanent status bar - search is active if driver has a query
-        searchWasActive = _view.findDriver.findString.length > 0;
-    } else {
-        // Dropdown or temporary status bar - search is active if visible
-        searchWasActive = _view.findDriver.isVisible;
-    }
-
-    if (!searchWasActive) {
-        DLog(@"refreshSearchAfterResize: search was not active, skipping");
-        return;
-    }
-
-    // Use lastQuery/lastMode since query/mode are cleared when cancel() is called during resize
-    NSString *query = _screen.searchEngine.lastQuery;
-    iTermFindMode mode = _screen.searchEngine.lastMode;
-    DLog(@"refreshSearchAfterResize: query=%@ mode=%d", query, (int)mode);
-    if (query.length > 0) {
-        DLog(@"refreshSearchAfterResize: starting search via find driver");
-        // Use the find driver to restart the search - this ensures the timer
-        // is scheduled to consume results and update the UI.
-        // We use refreshSearchResultsForQuery which scrolls to the first result,
-        // selecting it so the count displays properly.
-        [_view createFindDriverIfNeeded];
-        [_view.findDriver refreshSearchResultsForQuery:query mode:mode];
+        [_swiftState.findCoordinator refreshSearchAfterResize];
     }
 }
 
@@ -7448,17 +7405,8 @@ DLog(args); \
     return [_screen lastMark] != nil;
 }
 
-- (void)findPasteboardStringDidChangeTo:(NSString *)string {
-    if (!_view.findDriver.shouldSearchAutomatically) {
-        return;
-    }
-    [_view.findDriver highlightWithoutSelectingSearchResultsForQuery:string];
-}
-
 - (void)findWithSelection {
-    if ([_textview selectedText]) {
-        [_view.findDriver setFindStringUnconditionally:_textview.selectedText];
-    }
+    [_swiftState.findCoordinator findWithSelection];
 }
 
 - (void)showFindPanel {
@@ -10404,7 +10352,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)trySpecialKeyHandlersForEvent:(NSEvent *)event {
-    if ([self maybeHandleZoomedKeyEvent:event]) {
+    if ([_swiftState.inputModeCoordinator handleZoomEscape:event]) {
         return YES;
     }
     if ([self maybeHandleInstantReplayKeyEvent:event]) {
@@ -10437,70 +10385,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     return YES;
 }
 
-- (BOOL)maybeHandleZoomedKeyEvent:(NSEvent *)event {
-    if (![self textViewIsZoomedIn]) {
-        return NO;
-    }
-
-    const unichar character = event.characters.length > 0 ? [event.characters characterAtIndex:0] : 0;
-    const NSEventModifierFlags mask = (NSEventModifierFlagCommand |
-                                       NSEventModifierFlagControl |
-                                       NSEventModifierFlagOption |
-                                       NSEventModifierFlagShift);
-    if ((event.modifierFlags & mask) != 0) {
-        // Let it go to the key binding handler.
-        return NO;
-    }
-
-    if (character != 27) {
-        // Didn't press esc
-        return NO;
-    }
-
-    // Escape exits zoom (pops out one level, since you can zoom repeatedly)
-    // The zoomOut: IBAction doesn't get performed by shortcut, I guess because Esc is not a
-    // valid shortcut. So we do it here.
-    DLog(@"Special handler: ZOOM OUT - unmodified esc");
-    return [self unzoomIfPossible];
-}
-
 - (BOOL)unzoomIfPossible {
-    if (![self textViewIsZoomedIn]) {
-        return NO;
-    }
-
-    if (self.filter.length) {
-        RLog(@"stopFiltering");
-        [self stopFiltering];
-    } else {
-        RLog(@"Unzooming");
-        [[_delegate realParentWindow] replaceSyntheticActiveSessionWithLiveSessionIfNeeded];
-    }
-    return YES;
-}
-
-- (PTYSessionZoomState *)stateToSaveForZoom {
-    if (self.filter) {
-        return nil;
-    }
-    const long long lineNumber = [_textview firstVisibleAbsoluteLineNumber];
-    NSString *query = nil;
-    if (_view.findDriver.findString.length) {
-        query = _view.findDriver.findString;
-    }
-    return [[PTYSessionZoomState alloc] initWithFirstVisibleAbsoluteLineNumber:lineNumber
-                                                                    searchQuery:query];
-}
-
-- (void)restoreStateForZoom:(PTYSessionZoomState *)state {
-    if (!state) {
-        return;
-    }
-    [_textview scrollToAbsoluteOffset:state.firstVisibleAbsoluteLineNumber
-                               height:_screen.height];
-    if (state.searchQuery.length) {
-        [_view.findDriver setFindStringUnconditionally:state.searchQuery];
-    }
+    return [_swiftState.inputModeCoordinator unzoomIfPossible];
 }
 
 - (BOOL)maybeHandleInstantReplayKeyEvent:(NSEvent *)event {
@@ -17115,12 +17001,7 @@ static const NSTimeInterval PTYSessionFocusReportBellSquelchTimeIntervalThreshol
 }
 
 - (void)userInitiatedShowFindPanel {
-    const BOOL findPanelWasOpen = self.view.findDriver.viewController.searchIsVisible;
-    [self showFindPanel];
-    if (!findPanelWasOpen) {
-        [self.view.findDriver setFilterHidden:YES];
-    }
-    [[iTermFindPasteboard sharedInstance] updateObservers:nil internallyGenerated:YES];
+    [_swiftState.findCoordinator userInitiatedShowFindPanel];
 }
 
 - (void)textViewEnterShortcutNavigationMode:(BOOL)clearOnEnd {

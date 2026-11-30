@@ -148,6 +148,29 @@ enum PTYSessionPasteboardPolicy {
         super.init()
     }
 
+    @objc(handleZoomEscape:)
+    func handleZoomEscape(_ event: NSEvent) -> Bool {
+        // Modified Escape remains available to user key bindings.
+        guard let session, session.textViewIsZoomedIn(),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              event.characters?.utf16.first == 0x1b else {
+            return false
+        }
+        return session.unzoomIfPossible()
+    }
+
+    @objc func unzoomIfPossible() -> Bool {
+        guard let session, session.textViewIsZoomedIn() else { return false }
+        if let filter = session.filter, !filter.isEmpty {
+            RLog("stopFiltering")
+            session.stopFiltering()
+        } else {
+            RLog("Unzooming")
+            session.delegate?.realParentWindow()?.replaceSyntheticActiveSessionWithLiveSessionIfNeeded()
+        }
+        return true
+    }
+
     // MARK: - iTermMetaFrustrationDetector
 
     @objc func metaFrustrationDetectorDidDetectFrustrationForLeftOption() {

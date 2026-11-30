@@ -13,8 +13,26 @@ import Foundation
 
     @objc(initWithFirstVisibleAbsoluteLineNumber:searchQuery:)
     init(firstVisibleAbsoluteLineNumber: Int64,
-               searchQuery: String?) {
+         searchQuery: String?) {
         self.firstVisibleAbsoluteLineNumber = firstVisibleAbsoluteLineNumber
         self.searchQuery = searchQuery
+    }
+}
+
+extension PTYSession {
+    @objc var stateToSaveForZoom: PTYSessionZoomState? {
+        guard filter == nil else { return nil }
+        let query = view?.findDriver?.findString
+        return PTYSessionZoomState(firstVisibleAbsoluteLineNumber: textview?.firstVisibleAbsoluteLineNumber ?? 0,
+                                   searchQuery: query?.isEmpty == false ? query : nil)
+    }
+
+    @objc(restoreStateForZoom:)
+    func restoreState(forZoom state: PTYSessionZoomState?) {
+        guard let state else { return }
+        textview?.scroll(toAbsoluteOffset: state.firstVisibleAbsoluteLineNumber, height: screen.height())
+        if let query = state.searchQuery, !query.isEmpty {
+            view?.findDriver?.setFindStringUnconditionally(query)
+        }
     }
 }

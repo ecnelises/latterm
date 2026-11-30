@@ -112,6 +112,25 @@ final class PTYSessionWave5CoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.findDriverSearchEngine() === session.screen.searchEngine())
     }
 
+    func testUserOpeningFindHidesFilterOnlyWhenPanelWasClosed() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let view = FindPanelView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        session.view = view
+        let original = try XCTUnwrap(view.findDriver)
+        let controller = try XCTUnwrap(original.viewController)
+        let driver = try XCTUnwrap(FilterVisibilityDriver(viewController: controller,
+                                                          filterViewController: original.filterViewController))
+        view.recordingDriver = driver
+        controller.view.isHidden = true
+
+        session.userInitiatedShowFindPanel()
+        XCTAssertTrue(controller.searchIsVisible)
+        XCTAssertEqual(driver.filterHiddenRequests, [true])
+
+        session.userInitiatedShowFindPanel()
+        XCTAssertEqual(driver.filterHiddenRequests, [true])
+    }
+
     func testViewLayoutPolicyGeometryAndFlags() {
         let grown = PTYSessionViewLayoutPolicy.safeWrapperFrame(
             proposed: NSRect(x: 0, y: 0, width: 400, height: 120),
@@ -146,5 +165,23 @@ final class PTYSessionWave5CoordinatorTests: XCTestCase {
         XCTAssertTrue(PTYSessionViewLayoutPolicy.selectionScrollAllowed(disabledInAltScreen: true, isAltScreen: false, isScrolledToBottom: true))
         XCTAssertTrue(PTYSessionViewLayoutPolicy.selectionScrollAllowed(disabledInAltScreen: true, isAltScreen: true, isScrolledToBottom: false))
         XCTAssertFalse(PTYSessionViewLayoutPolicy.selectionScrollAllowed(disabledInAltScreen: true, isAltScreen: true, isScrolledToBottom: true))
+    }
+}
+
+private final class FindPanelView: SessionView {
+    var recordingDriver: iTermFindDriver?
+
+    override var findDriver: iTermFindDriver? { recordingDriver ?? super.findDriver }
+
+    override func showFindUI() {
+        findDriver?.viewController.view.isHidden = false
+    }
+}
+
+private final class FilterVisibilityDriver: iTermFindDriver {
+    var filterHiddenRequests = [Bool]()
+
+    override func setFilterHidden(_ hidden: Bool) {
+        filterHiddenRequests.append(hidden)
     }
 }

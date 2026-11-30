@@ -55,6 +55,49 @@ enum PTYSessionFilterPolicy {
         asyncFilter = nil
     }
 
+    @objc func observeFindPasteboard() {
+        guard let session else { return }
+        iTermFindPasteboard.sharedInstance().addObserver(session) { [weak session] sender, query, internallyGenerated in
+            guard internallyGenerated,
+                  let session, session.view?.window?.isKeyWindow == true,
+                  iTermAdvancedSettingsModel.synchronizeQueryWithFindPasteboard() || (sender as? PTYSession) === session,
+                  let driver = session.view?.findDriver, driver.shouldSearchAutomatically else { return }
+            driver.highlightWithoutSelectingSearchResults(forQuery: query)
+        }
+    }
+
+    @objc func findWithSelection() {
+        guard let selection = session?.textview?.selectedText else { return }
+        session?.view?.findDriver?.setFindStringUnconditionally(selection)
+    }
+
+    @objc func userInitiatedShowFindPanel() {
+        guard let session else { return }
+        let wasVisible = session.view?.findDriver?.viewController?.searchIsVisible == true
+        session.showFindPanel()
+        if !wasVisible {
+            session.view?.findDriver?.setFilterHidden(true)
+        }
+        iTermFindPasteboard.sharedInstance().updateObservers(nil, internallyGenerated: true)
+    }
+
+    @objc func refreshSearchAfterResize() {
+        guard let session, let view = session.view, let driver = view.findDriver else { return }
+        // The permanent status-bar driver always reports itself hidden.
+        let isActive = view.findDriverType == .permanentStatusBar
+            ? driver.findString?.isEmpty == false
+            : driver.isVisible
+        guard isActive else { return }
+        // Resizing cancels the active request. Restart the last query through the driver
+        // so it schedules result consumption and selects the first match.
+        guard let engine = session.screen.searchEngine(),
+              let query = engine.lastQuery, !query.isEmpty else { return }
+        let mode = engine.lastMode
+        DLog("Refreshing search after resize: query=\(query) mode=\(mode.rawValue)")
+        view.createFindDriverIfNeeded()
+        view.findDriver?.refreshSearchResults(forQuery: query, mode: mode)
+    }
+
     @objc func searchNext() {
         guard let session else { return }
         session.view?.createFindDriverIfNeeded()

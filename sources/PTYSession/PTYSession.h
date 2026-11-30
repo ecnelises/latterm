@@ -704,7 +704,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 @property(nonatomic, copy, nullable) NSString *filter;
 @property(nonatomic, readonly, strong, nullable) iTermAsyncFilter *asyncFilter;
 @property(nonatomic, readonly, nullable) NSMutableArray<id<iTermContentSubscriber>> *contentSubscribers;
-@property(nonatomic, readonly, nullable) PTYSessionZoomState *stateToSaveForZoom;  // current state to restore after exiting zoom in the future
 @property(nonatomic, strong, nullable) PTYSessionZoomState *savedStateForZoom;  // set in synthetic sessions, not in live sessions.
 @property(nonatomic) BOOL inScreenshotMode;  // set for synthetic sessions used for screenshot capture
 // Set on the synthetic session when entering instant replay: the window frame from
@@ -1107,8 +1106,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)forceTmuxDetach;
 - (void)tmuxDidDisconnect;
 - (void)tmuxWindowTitleDidChange;
-
-- (void)restoreStateForZoom:(nullable PTYSessionZoomState *)state;
 
 // This is to work around a macOS bug where setNeedsDisplay: on the root view controller does not
 // cause the TextViewWrapper to be redrawn in its entirety.
