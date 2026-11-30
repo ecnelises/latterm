@@ -650,7 +650,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
     BOOL _promptStateAllowsAutoComposer;
     NSArray<ScreenCharArray *> *_desiredComposerPrompt;
 
-    NSMutableArray<PTYSessionHostState *> *_hostStack;
     BOOL _xtermMouseReportingEverAllowed;
     NSMutableArray<iTermTmuxOptionMonitor *> *_userTmuxOptionMonitors;
     iTermExpectation *_turdDetector;
@@ -823,7 +822,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTurdType) {
         // Lets the variable-changed match type observe session variables.
         _eventTriggerEvaluator.variableScope = self.genericScope;
         _sshState = iTermSSHStateNone;
-        _hostStack = [[NSMutableArray alloc] init];
         [iTermCPUUtilization instanceForSessionID:_guid];
         _channelClients = [[NSMutableArray alloc] init];
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -5709,7 +5707,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)userInitiatedReset {
     _modeHandler.mode = iTermSessionModeDefault;
-    [_hostStack removeAllObjects];
+    [_swiftState.hostHistory removeAll];
     [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
         [terminal resetForReason:VT100TerminalResetReasonUserRequest];
     }];
@@ -15012,29 +15010,18 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)pushOrPopHostState:(id<VT100RemoteHostReading>)host {
-    DLog(@"Search host stack %@ for %@", _hostStack, host);
-    const NSInteger i = [_hostStack indexOfObjectPassingTest:^BOOL(PTYSessionHostState * _Nonnull state, NSUInteger idx, BOOL * _Nonnull stop) {
-        return state.remoteHost == host || [state.remoteHost isEqualToRemoteHost:host];
-    }];
-    if (i == NSNotFound) {
-        DLog(@"Not found. Save current key mapping mode %@", @(_keyMappingMode));
-        PTYSessionHostState *state = [[PTYSessionHostState alloc] init];
-        state.keyMappingMode = _keyMappingMode;
-        state.remoteHost = self.currentHost;
-        state.iconName = self.variablesScope.terminalIconName;
-        state.windowName = self.variablesScope.windowName;
-        [_hostStack addObject:state];
+    PTYSessionHostState *state = [_swiftState.hostHistory transitionToHost:host
+                                                               leavingHost:self.currentHost
+                                                            keyMappingMode:_keyMappingMode
+                                                                  iconName:self.variablesScope.terminalIconName
+                                                                windowName:self.variablesScope.windowName];
+    if (!state) {
         return;
     }
-    PTYSessionHostState *state = _hostStack[i];
-    DLog(@"Found at %@: %@. Restore mode and pop", @(i), state);
-    [_hostStack removeObjectsInRange:NSMakeRange(i, _hostStack.count - i)];
-    // TODO: Add key reporting flags
     if (_keyMappingMode != state.keyMappingMode) {
         [self setKeyMappingMode:state.keyMappingMode];
     }
-    if (![(self.variablesScope.terminalIconName ?: @"") isEqual:(state.iconName ?: @"")] ||
-        ![(self.variablesScope.windowName ?: @"") isEqual:(state.windowName ?: @"")]) {
+    if ([state titlesDifferFromIconName:self.variablesScope.terminalIconName windowName:self.variablesScope.windowName]) {
         [self maybeOfferToRestoreIconName:state.iconName windowName:state.windowName];
     }
 }

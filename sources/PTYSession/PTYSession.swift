@@ -132,6 +132,7 @@ class PTYSessionSwiftState: NSObject {
     // before the sheet finishes.
     var activeAddClippingPanel: AddClippingPanel?
 
+    @objc let hostHistory = PTYSessionHostHistory()
     @objc let pasteCoordinator: PTYSessionPasteCoordinator
     @objc let metalCoordinator: PTYSessionMetalCoordinator
     @objc let tmuxState: PTYSessionTmuxState
