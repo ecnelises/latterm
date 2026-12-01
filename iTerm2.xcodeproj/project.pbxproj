@@ -769,7 +769,6 @@
 		A61E51472F98978000EB2B55 /* BulkCopyProfilePreferences.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E513F2F98978000EB2B55 /* BulkCopyProfilePreferences.xib */; };
 		A61E51482F98978000EB2B55 /* iTermEditKeyActionWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */; };
 		A61E51492F98978000EB2B55 /* iTermKeyMapping.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51412F98978000EB2B55 /* iTermKeyMapping.xib */; };
-		A61E51582F9897A800EB2B55 /* Autocomplete.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51562F9897A800EB2B55 /* Autocomplete.xib */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
 		A61ED2A620E99DCD0035BECD /* iTermStatusBarClockComponent.m in Sources */ = {isa = PBXBuildFile; fileRef = A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */; };
 		A61ED2A920E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */; };
@@ -2499,7 +2498,6 @@
 		A6F6AF672F98989200F9F8F3 /* iTermPasteSpecialViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF642F98989200F9F8F3 /* iTermPasteSpecialViewController.xib */; };
 		A6F6AF772F9898E400F9F8F3 /* iTermWindowShortcutAccessoryView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF742F9898E400F9F8F3 /* iTermWindowShortcutAccessoryView.xib */; };
 		A6F6AF7F2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */; };
-		A6F6AF812F98995600F9F8F3 /* PasteboardHistory.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF802F98995600F9F8F3 /* PasteboardHistory.xib */; };
 		A6F6AF872F98997300F9F8F3 /* PasteView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF842F98997300F9F8F3 /* PasteView.xib */; };
 		A6F6AF8A2F98999200F9F8F3 /* ProfilesWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF882F98999200F9F8F3 /* ProfilesWindow.xib */; };
 		A6F6AF8E2F9899AF00F9F8F3 /* PseudoTerminal.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF8C2F9899AF00F9F8F3 /* PseudoTerminal.xib */; };
@@ -3720,7 +3718,6 @@
 		A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermEditKeyActionWindowController.xib; sourceTree = "<group>"; };
 		A61E51412F98978000EB2B55 /* iTermKeyMapping.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermKeyMapping.xib; sourceTree = "<group>"; };
 		A61E51422F98978000EB2B55 /* iTermTriggersPanel.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermTriggersPanel.xib; sourceTree = "<group>"; };
-		A61E51562F9897A800EB2B55 /* Autocomplete.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = Autocomplete.xib; sourceTree = "<group>"; };
 		A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarClockComponent.h; sourceTree = "<group>"; };
 		A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStatusBarClockComponent.m; sourceTree = "<group>"; };
 		A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarVariableBaseComponent.h; sourceTree = "<group>"; };
@@ -5325,7 +5322,6 @@
 		A6F6AF742F9898E400F9F8F3 /* iTermWindowShortcutAccessoryView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermWindowShortcutAccessoryView.xib; sourceTree = "<group>"; };
 		A6F6AF782F98990800F9F8F3 /* MainMenu.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MainMenu.xib; sourceTree = "<group>"; };
 		A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = NumberOfSpacesAccessoryView.xib; sourceTree = "<group>"; };
-		A6F6AF802F98995600F9F8F3 /* PasteboardHistory.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PasteboardHistory.xib; sourceTree = "<group>"; };
 		A6F6AF842F98997300F9F8F3 /* PasteView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PasteView.xib; sourceTree = "<group>"; };
 		A6F6AF882F98999200F9F8F3 /* ProfilesWindow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ProfilesWindow.xib; sourceTree = "<group>"; };
 		A6F6AF8C2F9899AF00F9F8F3 /* PseudoTerminal.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PseudoTerminal.xib; sourceTree = "<group>"; };
@@ -7337,8 +7333,6 @@
 		A62A7A6E2F98886F007CAA0B /* Popups */ = {
 			isa = PBXGroup;
 			children = (
-				A6F6AF802F98995600F9F8F3 /* PasteboardHistory.xib */,
-				A61E51562F9897A800EB2B55 /* Autocomplete.xib */,
 				1DE214DF128212EE004E3ADF /* Autocomplete.h */,
 				1DE214E0128212EE004E3ADF /* Autocomplete.m */,
 				1DD7363F1283C2FA009B7829 /* iTermPopupWindowController.h */,
@@ -10964,7 +10958,6 @@
 				A623D94E1F8984700011F8C3 /* key@2x.png in Resources */,
 				A6E743412F98389A001349AE /* flowchart.png in Resources */,
 				A6E743422F98389A001349AE /* flowchart@2x.png in Resources */,
-				A61E51582F9897A800EB2B55 /* Autocomplete.xib in Resources */,
 				53FF9820209283BE008688D7 /* template_basic_daemon.py in Resources */,
 				A62DBB9920F47CFA008B63D1 /* GoBack.png in Resources */,
 				A67F615E214395990093940A /* graphic_monitor@2x.png in Resources */,
@@ -11207,7 +11200,6 @@
 				A6CB24A02C68149100005824 /* it2dl in Resources */,
 				A6C1FD4E1FC2A65E006B9A69 /* Licenses.txt in Resources */,
 				A6F7A734213CB143004DE961 /* StatusBarIconLoupe@2x.png in Resources */,
-				A6F6AF812F98995600F9F8F3 /* PasteboardHistory.xib in Resources */,
 				A6C978F424A0194500971AA7 /* WindowCornerFull@2x.png in Resources */,
 				A6E7AEA3214394F600DE9F3B /* graphic_git.png in Resources */,
 				A67F118018D82B9500B23C7B /* PrefsAdvanced.png in Resources */,

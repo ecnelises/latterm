@@ -22,9 +22,6 @@ const int kMaxResultContextWords = 4;
 
 @implementation AutocompleteView
 {
-    // Table view that displays choices.
-    IBOutlet NSTableView* table_;
-
     // Word before cursor.
     NSMutableString* prefix_;
 
@@ -67,14 +64,15 @@ const int kMaxResultContextWords = 4;
 
 - (instancetype)init {
     const int kMaxOptions = [AutocompleteView maxOptions];
-    self = [super initWithWindowNibName:@"Autocomplete"
-                               tablePtr:nil
-                                  model:[[PopupModel alloc] initWithMaxEntries:kMaxOptions]];
+    NSTableColumn *value = [AutocompleteView columnWithIdentifier:@"value"
+                                                           title:NSLocalizedString(@"Autocomplete", @"Popup column")
+                                                           width:446];
+    self = [super initWithModel:[[PopupModel alloc] initWithMaxEntries:kMaxOptions]
+                    contentSize:NSMakeSize(480, 556)
+                        columns:@[ value ]];
     if (!self) {
         return nil;
     }
-    [self window];
-    [self setTableView:table_];
     prefix_ = [[NSMutableString alloc] init];
     context_ = [[NSMutableArray alloc] init];
     stack_ = [[NSMutableArray alloc] init];
@@ -427,15 +425,15 @@ precededByWhitespace:(BOOL)precededByWhitespace
 }
 
 - (NSString *)insertableString {
-    PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:[table_ selectedRow]]];
+    PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:self.tableView.selectedRow]];
     NSString *result = moreText_ ?: @"";
     return [result stringByAppendingString:e.mainValue];
 }
 
 - (void)rowSelected:(id)sender
 {
-    if ([table_ selectedRow] >= 0) {
-        PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:[table_ selectedRow]]];
+    if (self.tableView.selectedRow >= 0) {
+        PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:self.tableView.selectedRow]];
         [stack_ removeAllObjects];
         if (moreText_) {
             [[self delegate] popupInsertText:moreText_ popup:self];
@@ -447,7 +445,7 @@ precededByWhitespace:(BOOL)precededByWhitespace
 }
 
 - (void)previewCurrentRow {
-    if ([table_ selectedRow] >= 0) {
+    if (self.tableView.selectedRow >= 0) {
         [self.delegate popupPreview:self.insertableString];
     }
 }
@@ -505,8 +503,8 @@ precededByWhitespace:(BOOL)precededByWhitespace
 - (void)more
 {
     AcLog(@"More");
-    if ([table_ selectedRow] >= 0) {
-        PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:[table_ selectedRow]]];
+    if (self.tableView.selectedRow >= 0) {
+        PopupEntry* e = [[self model] objectAtIndex:[self convertIndex:self.tableView.selectedRow]];
         NSString* selectedValue = [e mainValue];
         [self _pushStackObject];
         if (!moreText_) {

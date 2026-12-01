@@ -215,18 +215,24 @@
 @end
 
 @implementation PasteboardHistoryWindowController {
-    IBOutlet NSTableView *table_;
     NSTimer *minuteRefreshTimer_;
 }
 
 - (instancetype)init {
-    self = [super initWithWindowNibName:@"PasteboardHistory" tablePtr:nil model:[[PopupModel alloc] init]];
+    NSTableColumn *value = [PasteboardHistoryWindowController columnWithIdentifier:@"value"
+                                                                             title:NSLocalizedString(@"Value", @"Popup column")
+                                                                             width:435.5];
+    NSTableColumn *date = [PasteboardHistoryWindowController columnWithIdentifier:@"date"
+                                                                            title:NSLocalizedString(@"Time", @"Popup column")
+                                                                            width:245.5];
+    date.resizingMask |= NSTableColumnUserResizingMask;
+    self = [super initWithModel:[[PopupModel alloc] init]
+                    contentSize:NSMakeSize(716, 270)
+                        columns:@[ value, date ]];
     if (!self) {
         return nil;
     }
 
-    [self window];
-    [self setTableView:table_];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(pasteboardHistoryDidChange:)
                                                  name:kPasteboardHistoryDidChange
@@ -240,7 +246,7 @@
         return nil;
     }
     if ([[iTermSecureKeyboardEntryController sharedInstance] isEnabled]) {
-        return @"⚠️ Secure keyboard entry disables paste history.";
+        return NSLocalizedString(@"⚠️ Secure keyboard entry disables paste history.", @"Paste history footer");
     }
     return nil;
 }
@@ -311,10 +317,10 @@
     }
 }
 - (NSString *)insertableString {
-    if ([table_ selectedRow] < 0) {
+    if (self.tableView.selectedRow < 0) {
         return nil;
     }
-    PasteboardEntry *entry = [[self model] objectAtIndex:[self convertIndex:[table_ selectedRow]]];
+    PasteboardEntry *entry = [[self model] objectAtIndex:[self convertIndex:self.tableView.selectedRow]];
     return [entry mainValue];
 }
 

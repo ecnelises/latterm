@@ -85,6 +85,9 @@
 "Name" = "名称";
 "Name:" = "名称：";
 "Value" = "值";
+"Autocomplete" = "自动补全";
+"Time" = "时间";
+"⚠️ Secure keyboard entry disables paste history." = "⚠️ 安全键盘输入已停用剪贴板历史记录。";
 "Setting" = "设置项";
 "Action" = "操作";
 "Action:" = "操作：";

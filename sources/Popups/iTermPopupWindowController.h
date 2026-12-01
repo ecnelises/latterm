@@ -46,15 +46,16 @@
 
 @property(nonatomic, weak) id<PopupDelegate> delegate;
 
-- (instancetype)initWithWindowNibName:(NSString*)nibName
-                             tablePtr:(NSTableView**)table
-                                model:(PopupModel*)model;
+@property(nonatomic, readonly) NSTableView *tableView;
+
+- (instancetype)initWithModel:(PopupModel *)model
+                  contentSize:(NSSize)size
+                      columns:(NSArray<NSTableColumn *> *)columns;
+
++ (NSTableColumn *)columnWithIdentifier:(NSString *)identifier title:(NSString *)title width:(CGFloat)width;
 
 // Programmatically close the window.
 - (void)closePopupWindow;
-
-// Call this after initWithWindowNibName:tablePtr:model: if table was nil.
-- (void)setTableView:(NSTableView *)table;
 
 // Turn off focus follows mouse while this window is key.
 - (BOOL)disableFocusFollowsMouse;

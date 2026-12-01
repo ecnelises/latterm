@@ -10,7 +10,9 @@
 #import "PopupEntry.h"
 #import "PopupModel.h"
 #import "PopupWindow.h"
-#import "SolidColorView.h"
+#import "iTermClearView.h"
+#import "iTermKeyboardNavigatableTableView.h"
+#import "iTermRoundedCornerScrollView.h"
 #import "VT100Screen.h"
 
 #import <QuartzCore/QuartzCore.h>
@@ -18,13 +20,10 @@
 
 #define PopLog DLog
 
-@interface iTermPopupWindowController()<NSMenuItemValidation>
+@interface iTermPopupWindowController() <NSMenuItemValidation, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @end
 
 @implementation iTermPopupWindowController {
-    // Subclass-owned tableview.
-    NSTableView* tableView_;
-
     // Results currently being displayed.
     PopupModel* model_;
 
@@ -50,33 +49,74 @@
     // True while reloading data.
     BOOL reloading_;
 
-    NSString *footerString_;
     NSTextField *footerView_;
     NSView *_footerBackground;
 }
 
-- (instancetype)initWithWindowNibName:(NSString*)nibName tablePtr:(NSTableView**)table model:(PopupModel*)model {
-    self = [super initWithWindowNibName:nibName];
++ (NSTableColumn *)columnWithIdentifier:(NSString *)identifier title:(NSString *)title width:(CGFloat)width {
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:identifier];
+    column.title = title;
+    column.minWidth = 40;
+    column.maxWidth = 1000;
+    column.width = width;
+    column.editable = NO;
+    column.resizingMask = NSTableColumnAutoresizingMask;
+    return column;
+}
+
+- (instancetype)initWithModel:(PopupModel *)model
+                  contentSize:(NSSize)size
+                      columns:(NSArray<NSTableColumn *> *)columns {
+    const NSRect frame = NSMakeRect(0, 0, size.width, size.height);
+    PopupWindow *window = [[PopupWindow alloc] initWithContentRect:frame
+                                                         styleMask:NSWindowStyleMaskBorderless
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:YES];
+    self = [super initWithWindow:window];
     if (self) {
-        if (table) {
-            tableView_ = *table;
-        }
         model_ = [[PopupModel alloc] init];
         substring_ = [[NSMutableString alloc] init];
         unfilteredModel_ = model;
         selectionMainValue_ = [[NSMutableString alloc] init];
+
+        window.contentView = [[iTermClearView alloc] initWithFrame:frame];
+        window.delegate = self;
+        iTermRoundedCornerScrollView *scrollView = [[iTermRoundedCornerScrollView alloc] initWithFrame:frame];
+        scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        scrollView.drawsBackground = NO;
+        scrollView.hasVerticalScroller = YES;
+        scrollView.autohidesScrollers = YES;
+        scrollView.usesPredominantAxisScrolling = NO;
+
+        _tableView = [[iTermKeyboardNavigatableTableView alloc] initWithFrame:scrollView.contentView.bounds];
+        _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        _tableView.backgroundColor = NSColor.clearColor;
+        _tableView.headerView = nil;
+        _tableView.intercellSpacing = NSMakeSize(3, 2);
+        _tableView.allowsColumnReordering = NO;
+        _tableView.allowsTypeSelect = NO;
+        _tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+        _tableView.style = NSTableViewStyleSourceList;
+        for (NSTableColumn *column in columns) {
+            [_tableView addTableColumn:column];
+        }
+        _tableView.dataSource = self;
+        _tableView.delegate = self;
+        scrollView.documentView = _tableView;
+        [window.contentView addSubview:scrollView];
+        window.initialFirstResponder = _tableView;
+        [self configureBackgroundAndFooter];
     }
     return self;
 }
 
 - (void)dealloc
 {
-    [tableView_ setDelegate:nil];
-    [tableView_ setDataSource:nil];
+    [_tableView setDelegate:nil];
+    [_tableView setDataSource:nil];
 }
 
-- (void)awakeFromNib {
-    [super awakeFromNib];
+- (void)configureBackgroundAndFooter {
     NSVisualEffectView *vev = [[NSVisualEffectView alloc] init];
     vev.wantsLayer = YES;
     vev.layer.cornerRadius = 4;
@@ -85,13 +125,13 @@
     vev.frame = self.window.contentView.bounds;
     vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
-    footerString_ = [[self footerString] copy];
-    if (!footerString_) {
+    NSString *footerString = [self footerString];
+    if (!footerString) {
         return;
     }
 
     footerView_ = [NSTextField newLabelStyledTextField];
-    footerView_.stringValue = footerString_;
+    footerView_.stringValue = footerString;
     [self.window.contentView addSubview:footerView_];
     [footerView_ sizeToFit];
     const CGFloat footerHeight = footerView_.frame.size.height;
@@ -109,10 +149,10 @@
     _footerBackground.autoresizingMask = NSViewWidthSizable;
     [self.window.contentView insertSubview:_footerBackground atIndex:1];
 
-    NSRect frame = [[tableView_ enclosingScrollView] frame];
+    NSRect frame = [[_tableView enclosingScrollView] frame];
     frame.size.height = MAX(0, frame.size.height - footerHeight);
     frame.origin.y += footerHeight;
-    [[tableView_ enclosingScrollView] setFrame:frame];
+    [[_tableView enclosingScrollView] setFrame:frame];
 }
 
 - (void)shutdown
@@ -125,10 +165,6 @@
 
     // Force the window to close immediately.
     [self close];
-}
-
-- (void)setTableView:(NSTableView *)table {
-    tableView_ = table;
 }
 
 - (BOOL)disableFocusFollowsMouse
@@ -251,19 +287,19 @@
     }
     BOOL oldReloading = reloading_;
     reloading_ = YES;
-    [tableView_ reloadData];
+    [_tableView reloadData];
     [self setPosition:canChangeSide];
-    [tableView_ sizeToFit];
-    [[tableView_ enclosingScrollView] setHasHorizontalScroller:NO];
+    [_tableView sizeToFit];
+    [[_tableView enclosingScrollView] setHasHorizontalScroller:NO];
 
-    if (!haveChangedSelection_ && [tableView_ numberOfRows] > 0) {
+    if (!haveChangedSelection_ && [_tableView numberOfRows] > 0) {
         NSIndexSet* indexes = [NSIndexSet indexSetWithIndex:[self convertIndex:0]];
-        [tableView_ selectRowIndexes:indexes byExtendingSelection:NO];
-    } else if (haveChangedSelection_ && [tableView_ numberOfRows] > 0) {
+        [_tableView selectRowIndexes:indexes byExtendingSelection:NO];
+    } else if (haveChangedSelection_ && [_tableView numberOfRows] > 0) {
         int i = [model_ indexOfObjectWithMainValue:selectionMainValue_];
         if (i >= 0) {
             NSIndexSet* indexes = [NSIndexSet indexSetWithIndex:[self convertIndex:i]];
-            [tableView_ selectRowIndexes:indexes byExtendingSelection:NO];
+            [_tableView selectRowIndexes:indexes byExtendingSelection:NO];
         }
     }
     reloading_ = oldReloading;
@@ -285,7 +321,7 @@
 }
 
 - (CGFloat)desiredHeight {
-    CGFloat height = [[tableView_ headerView] frame].size.height + MIN(20, [model_ count]) * ([tableView_ rowHeight] + [tableView_ intercellSpacing].height);
+    CGFloat height = [[_tableView headerView] frame].size.height + MIN(20, [model_ count]) * ([_tableView rowHeight] + [_tableView intercellSpacing].height);
     // Fudge factor
     height += 20;
     if (footerView_) {
@@ -337,7 +373,7 @@
         const CGFloat footerHeight = footerView_.frame.size.height;
         frame.size.height = MAX(0, frame.size.height - footerHeight);
         frame.origin.y += footerHeight;
-        tableView_.enclosingScrollView.frame = frame;
+        _tableView.enclosingScrollView.frame = frame;
     }
 
     if (canChangeSide) {
@@ -346,15 +382,15 @@
         if (flip) {
             BOOL oldReloading = reloading_;
             reloading_ = YES;
-            NSIndexSet* indexes = [NSIndexSet indexSetWithIndex:[self convertIndex:[tableView_ selectedRow]]];
-            [tableView_ selectRowIndexes:indexes byExtendingSelection:NO];
+            NSIndexSet* indexes = [NSIndexSet indexSetWithIndex:[self convertIndex:[_tableView selectedRow]]];
+            [_tableView selectRowIndexes:indexes byExtendingSelection:NO];
             reloading_ = oldReloading;
         }
     }
     if (onTop) {
-        [tableView_ scrollToEndOfDocument:nil];
+        [_tableView scrollToEndOfDocument:nil];
     } else {
-        [tableView_ scrollToBeginningOfDocument:nil];
+        [_tableView scrollToBeginningOfDocument:nil];
     }
 }
 
@@ -364,22 +400,22 @@
 }
 
 - (void)moveDown:(id)sender {
-    NSInteger row = tableView_.selectedRow;
+    NSInteger row = _tableView.selectedRow;
     if (row == -1) {
         return;
     }
-    if (row + 1 == tableView_.numberOfRows) {
+    if (row + 1 == _tableView.numberOfRows) {
         return;
     }
-    [tableView_ selectRowIndexes:[NSIndexSet indexSetWithIndex:row + 1] byExtendingSelection:NO];
+    [_tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row + 1] byExtendingSelection:NO];
 }
 
 - (void)moveUp:(id)sender {
-    NSInteger row = tableView_.selectedRow;
+    NSInteger row = _tableView.selectedRow;
     if (row <= 0) {
         return;
     }
-    [tableView_ selectRowIndexes:[NSIndexSet indexSetWithIndex:row - 1] byExtendingSelection:NO];
+    [_tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:row - 1] byExtendingSelection:NO];
 }
 
 - (void)deleteBackward:(id)sender {
@@ -570,11 +606,11 @@
     haveChangedSelection_ = NO;
     [selectionMainValue_ setString:@""];
     [self refresh];
-    if ([tableView_ numberOfRows] > 0) {
+    if ([_tableView numberOfRows] > 0) {
         BOOL oldReloading = reloading_;
         reloading_ = YES;
         NSIndexSet* indexes = [NSIndexSet indexSetWithIndex:[self convertIndex:0]];
-        [tableView_ selectRowIndexes:indexes byExtendingSelection:NO];
+        [_tableView selectRowIndexes:indexes byExtendingSelection:NO];
         reloading_ = oldReloading;
     }
 }
@@ -605,10 +641,10 @@
 {
     if (!reloading_) {
         haveChangedSelection_ = YES;
-        int rowNum = [tableView_ selectedRow];
+        int rowNum = [_tableView selectedRow];
         NSString* s = nil;
         if (rowNum >= 0) {
-            [tableView_ scrollRowToVisible:rowNum];
+            [_tableView scrollRowToVisible:rowNum];
             s = [[model_ objectAtIndex:[self convertIndex:rowNum]] mainValue];
         }
         if (!s) {
