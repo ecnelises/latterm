@@ -14,26 +14,30 @@ final class TerminalPaneZoomTests: XCTestCase {
         fixture.window.layoutIfNeeded()
         let active = try XCTUnwrap(tab.activeSession)
         let frames = try [left, right, bottom].map { try XCTUnwrap($0.view).frame }
-        let original = tab.orderedSessions.compactMap { ($0 as? PTYSession)?.guid }
+        func orderedSessions() throws -> [PTYSession] {
+            try XCTUnwrap(tab.orderedSessions as? [PTYSession])
+        }
+        let original = try orderedSessions()
+        XCTAssertEqual(Set(original), Set([left, right, bottom]))
         active.screen.dvr = DVR(bufferCapacity: 1 << 20)
         active.screen.save(toDvr: IndexSet())
 
         tab.maximize()
         XCTAssertTrue(tab.isMaximized)
         XCTAssertEqual(tab.realRootView.subviews.count, 1)
-        XCTAssertEqual(tab.orderedSessions.compactMap { ($0 as? PTYSession)?.guid }, original)
+        XCTAssertEqual(try orderedSessions(), original)
         window.irAdvance(-1)
         let replay = try XCTUnwrap(tab.activeSession)
         XCTAssertTrue(replay.live === active)
         XCTAssertTrue(tab.isMaximized)
-        XCTAssertTrue((tab.orderedSessions as? [PTYSession])?.contains(replay) == true)
+        XCTAssertTrue(try orderedSessions().contains(replay))
         XCTAssertTrue(window.closeInstantReplay(nil, orTerminateSession: false))
         XCTAssertTrue(tab.isMaximized)
         XCTAssertTrue(tab.activeSession === active)
 
         tab.unmaximize()
         XCTAssertFalse(tab.isMaximized)
-        XCTAssertEqual(tab.orderedSessions.compactMap { ($0 as? PTYSession)?.guid }, original)
+        XCTAssertEqual(try orderedSessions(), original)
         XCTAssertEqual(try [left, right, bottom].map { try XCTUnwrap($0.view).frame }, frames)
     }
 
