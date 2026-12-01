@@ -4764,18 +4764,22 @@ static NSString *iTermOSC7MachineIDFromComponents(NSURLComponents *components) {
                                                                     commandStartLocation.x,
                                                                     commandStartLocation.y + self.numberOfScrollbackLines + self.cumulativeScrollbackOverflow);
     DLog(@"Prompt range is %@", VT100GridAbsCoordRangeDescription(promptRange));
-    const int maxPromptLines = 4;
-    if (promptRange.end.y - promptRange.start.y > maxPromptLines) {
-        DLog(@"Reduce to last %d lines", maxPromptLines);
-        promptRange.start.y = promptRange.end.y = maxPromptLines;
-    }
     if (shortCircuitDups &&
         VT100GridAbsCoordRangeEquals(self.currentPromptRange, promptRange)) {
         // See note in promptDidStartAt:wasInCommand:detectedByTrigger:.
         DLog(@"Re-setting end-of-prompt. Short circuit.");
         return;
     }
-    NSArray<ScreenCharArray *> *promptText = [[self contentInRange:promptRange] filteredArrayUsingBlock:^BOOL(ScreenCharArray *sca) {
+    // Keep the complete range for marks and command selection. The composer
+    // only needs the last four rows containing prompt cells. An end at column
+    // zero is the start of the next row, outside the half-open prompt range.
+    VT100GridAbsCoordRange captureRange = promptRange;
+    const long long lastRow = promptRange.end.y - (promptRange.end.x == 0);
+    const long long firstRow = lastRow - 3;
+    if (firstRow > captureRange.start.y) {
+        captureRange.start = VT100GridAbsCoordMake(0, firstRow);
+    }
+    NSArray<ScreenCharArray *> *promptText = [[self contentInRange:captureRange] filteredArrayUsingBlock:^BOOL(ScreenCharArray *sca) {
         return [[sca.stringValue stringByTrimmingTrailingWhitespace] length] > 0;
     }];
     self.currentPromptRange = promptRange;
@@ -4784,7 +4788,7 @@ static NSString *iTermOSC7MachineIDFromComponents(NSURLComponents *components) {
     id<VT100ScreenMarkReading> mark = [[self updatePromptMarkRangesForPromptEndingOnLine:line
                                                                               promptText:promptText] doppelganger];
     [_promptStateMachine didCapturePrompt:promptText];
-    [self addMarksForPathsInRange:promptRange];
+    [self addMarksForPathsInRange:captureRange];
     [self addSideEffect:^(id<VT100ScreenDelegate> delegate) {
         [delegate screenPromptDidEndWithMark:mark];
     } name:@"prompt ended and command started"];

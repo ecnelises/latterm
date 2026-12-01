@@ -14,6 +14,49 @@ import XCTest
 
 final class PromptMarkBaselineTests: XCTestCase {
 
+    func testLongPromptCapturesItsLastFourRowsAfterScrolling() throws {
+        for endsWithNewline in [false, true] {
+            let harness = TerminalTestHarness(width: 24, height: 4, restoresStateAfterJoin: true)
+            for _ in 0..<12 {
+                harness.appendText("before prompt")
+                harness.newline()
+            }
+            harness.sendPromptStart()
+            for index in 0..<7 {
+                harness.appendText("row-\(index)")
+                if index < 6 || endsWithNewline {
+                    harness.newline()
+                }
+            }
+            harness.sendCommandStart()
+            harness.sync()
+
+            let mark = try XCTUnwrap(harness.lastPromptMark)
+            XCTAssertEqual(mark.promptText?.map(\.stringValue), ["row-3", "row-4", "row-5", "row-6"])
+            let range = harness.screen.immutableState.currentPromptRange
+            XCTAssertEqual(range.start.y, 12)
+            XCTAssertEqual(range.end.y, endsWithNewline ? 19 : 18)
+            XCTAssertEqual(range.end.x, endsWithNewline ? 0 : 5)
+        }
+    }
+
+    func testPromptRestorationSnapshotIsReusedUntilTheStateChanges() throws {
+        let machine = PromptStateMachine()
+        let ground = machine.dictionaryValue
+        let row = MutableScreenCharArray.emptyLine(ofLength: 0)
+        row.append("$ ", fg: screen_char_t(), bg: screen_char_t())
+        machine.didCapturePrompt(promptText: [row])
+        let entering = machine.dictionaryValue
+        XCTAssertTrue(entering === machine.dictionaryValue)
+        XCTAssertEqual(entering["name"] as? String, "enteringCommand")
+
+        machine.loadPromptStateDictionary(ground)
+        XCTAssertEqual(machine.dictionaryValue, ground)
+        XCTAssertEqual(entering["name"] as? String, "enteringCommand")
+        machine.loadPromptStateDictionary(entering)
+        XCTAssertEqual(machine.dictionaryValue, entering)
+    }
+
     // MARK: - Test 12: A B C D;0 lifecycle
 
     /// A complete prompt → command → output → return-code cycle produces one mark

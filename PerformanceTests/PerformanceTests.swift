@@ -154,8 +154,28 @@ class PerformanceTests: XCTestCase {
     }
 
     func testScreenSynchronizationWithUnchangedTerminalModes() {
+        measureScreenSynchronization { _ in }
+    }
+
+    func testScreenSynchronizationAtMultilinePrompt() {
+        measureScreenSynchronization { terminal in
+            terminal.performBlock(joinedThreads: { _, state, _ in
+                state.terminalPromptDidStart(false, kind: .initial, freshLine: true, aid: nil)
+                for _ in 0..<3 {
+                    state.appendString(atCursor: String(repeating: "project-path/", count: 8))
+                    state.appendCarriageReturnLineFeed()
+                }
+                state.appendString(atCursor: "$ ")
+                state.terminalCommandDidStart()
+            })
+            XCTAssertEqual(terminal.immutableState.promptStateDictionary["name"] as? String, "enteringCommand")
+        }
+    }
+
+    private func measureScreenSynchronization(prepare: (VT100Screen) -> Void) {
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
             let terminal = self.screen(width: 120, height: 50)
+            prepare(terminal)
             self.startMeasuring()
             for _ in 0..<256 {
                 terminal.performLightweightBlock(joinedThreads: { state in

@@ -150,8 +150,10 @@ class PromptStateMachine: NSObject {
         }
     }
 
-    private var _state = State.ground
-    private var state: State { _state }
+    private var state = State.ground {
+        didSet { cachedDictionary = nil }
+    }
+    private var cachedDictionary: NSDictionary?
     private var currentEvent = ""
     @objc var isAtPrompt: Bool {
         switch state {
@@ -164,7 +166,7 @@ class PromptStateMachine: NSObject {
 
     private func set(state newValue: State, on event: String) {
         DLog("\(event): \(state.debugDescription) -> \(newValue)")
-        _state = newValue
+        state = newValue
     }
 
     @objc var isEnteringCommand: Bool {
@@ -453,7 +455,7 @@ class PromptStateMachine: NSObject {
 
     @objc
     func loadPromptStateDictionary(_ dict: NSDictionary) {
-        _state = State(dictionary: dict)
+        state = State(dictionary: dict)
         switch state {
         case .disabled, .ground, .receivingPrompt, .echoingBack, .executing:
             dismissComposer()
@@ -467,7 +469,14 @@ class PromptStateMachine: NSObject {
 
     @objc
     var dictionaryValue: NSDictionary {
-        return state.dictionaryValue as NSDictionary
+        if let cachedDictionary {
+            return cachedDictionary
+        }
+        // Screen synchronization publishes this value on each join. Prompt
+        // cells and metadata only need encoding when the state changes.
+        let dictionary = state.dictionaryValue as NSDictionary
+        cachedDictionary = dictionary
+        return dictionary
     }
 }
 

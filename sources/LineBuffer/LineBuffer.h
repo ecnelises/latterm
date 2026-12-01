@@ -332,7 +332,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)ensureLastBlockUncopied;
 
 - (void)mergeFrom:(LineBuffer *)source;
-- (void)forceMergeFrom:(LineBuffer *)source;
 
 - (void)performBlockWithTemporaryChanges:(void (^ NS_NOESCAPE)(void))block;
 

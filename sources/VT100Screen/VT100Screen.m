@@ -1577,11 +1577,6 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     }
     [_state mergeFrom:_mutableState];
 
-    // This is important during resizing since the search buffer has to be kept in lockstep with the readonly line buffer.
-    [self updateSearchBuffer:YES];
-    //if (_searchBuffer) {
-    //    assert([_searchBuffer isEqual:_state.linebuffer]);
-    //}
     if (resetDirty) {
         DLog(@"reset dirty");
         // More cells in the mutable grid were marked dirty since the last refresh.
@@ -1640,24 +1635,12 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     const BOOL namedMarksChanged = mutableState.namedMarksDirty;
     if (_state) {
         DLog(@"%@: merge state", self);
-        const BOOL mutableStateLineBufferWasDirty = mutableState.linebuffer.dirty;
         [_state mergeFrom:mutableState];
         mutableState.namedMarksDirty = NO;
-
-        [self updateSearchBuffer:mutableStateLineBufferWasDirty];
     } else {
         DLog(@"copy state");
         _state = [mutableState copy];
-
-        _searchBuffer = nil;
-        if (_wantsSearchBuffer) {
-            _searchBuffer = [_state.linebuffer copy];
-            DLog(@"Initialize searchBuffer to fresh copy");
-        } else {
-            DLog(@"nil out searchBuffer");
-        }
     }
-    _wantsSearchBuffer = NO;
     [unpauser unpause];
     [self.delegate screenDidSynchronize];
     // Capture before -didSynchronize: clears it on the mutable grid. The
@@ -1675,32 +1658,6 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
 
 - (NSString *)intervalTreeDump {
     return [_state.intervalTree debugString];
-}
-
-- (void)updateSearchBuffer:(BOOL)force {
-    if (!_state) {
-        return;
-    }
-    if (!_wantsSearchBuffer) {
-        _searchBuffer = nil;
-        DLog(@"nil out searchBuffer");
-    } else if (!_searchBuffer) {
-        _searchBuffer = [_state.linebuffer copy];
-        //assert([_searchBuffer isEqual:_state.linebuffer]);
-        DLog(@"Initialize searchBuffer to fresh copy");
-    } else {
-        if (force) {
-            // forceMergeFrom: is necessary because _state.linebuffer will
-            // not be marked dirty since it hasn't been mutated. Because it
-            // has an old copy, the merge did mutate it but linebuffer
-            // doesn't know that the copy will be merged so it doesn't get
-            // marked dirty.
-            [_searchBuffer forceMergeFrom:_state.linebuffer];
-            //assert([_searchBuffer isEqual:_state.linebuffer]);
-        } else {
-            DLog(@"Line buffer wasn't dirty so leaving searchBuffer alone");
-        }
-    }
 }
 
 - (void)injectData:(NSData *)data {
