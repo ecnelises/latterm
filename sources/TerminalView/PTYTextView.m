@@ -140,6 +140,7 @@ const CGFloat PTYTextViewMarginClickGraceWidth = 2.0;
     // NSTextInputClient support
 
     NSDictionary *_markedTextAttributes;
+    TerminalInputComposition *_inputComposition;
 
     // blinking cursor
     NSTimeInterval _timeOfLastBlink;
@@ -661,7 +662,7 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
     NSRect lastLine = [self visibleRect];
     lastLine.origin.y = (([_dataSource numberOfLines] - 1) * _lineHeight +
                          [self excess] +
-                         _drawingHelper.numberOfIMELines * _lineHeight);
+                         self.numberOfIMELines * _lineHeight);
     lastLine.size.height = _lineHeight;
     if (!NSContainsRect(self.visibleRect, lastLine)) {
         [self scrollRectToVisible:lastLine];
@@ -776,51 +777,23 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
     return _keyboardHandler.keyIsARepeat;
 }
 
-// Compute the length, in _charWidth cells, of the input method text.
-- (int)inputMethodEditorLength {
-    if (![self hasMarkedText]) {
+- (TerminalCompositionLayout *)inputMethodLayout {
+    if (!_inputComposition) {
+        return nil;
+    }
+    return [_inputComposition layoutAtColumn:_dataSource.cursorX - 1
+                                       width:_dataSource.width
+                           ambiguousIsDouble:[_delegate textViewAmbiguousWidthCharsAreDoubleWidth]
+                               normalization:[_delegate textViewUnicodeNormalizationForm]
+                              unicodeVersion:[_delegate textViewUnicodeVersion]
+                         softAlternateScreen:_dataSource.terminalSoftAlternateScreenMode];
+}
+
+- (int)numberOfIMELines {
+    if (!_inputComposition) {
         return 0;
     }
-    NSString* str = [_drawingHelper.markedText string];
-
-    const int maxLen = [str length] * kMaxParts;
-    screen_char_t buf[maxLen];
-    screen_char_t fg, bg;
-    memset(&bg, 0, sizeof(bg));
-    memset(&fg, 0, sizeof(fg));
-    int len;
-    StringToScreenChars(str,
-                        buf,
-                        fg,
-                        bg,
-                        &len,
-                        [_delegate textViewAmbiguousWidthCharsAreDoubleWidth],
-                        NULL,
-                        NULL,
-                        [_delegate textViewUnicodeNormalizationForm],
-                        [_delegate textViewUnicodeVersion],
-                        self.dataSource.terminalSoftAlternateScreenMode,
-                        NULL);
-
-    // Count how many additional cells are needed due to double-width chars
-    // that span line breaks being wrapped to the next line.
-    int x = [_dataSource cursorX] - 1;  // cursorX is 1-based
-    int width = [_dataSource width];
-    if (width == 0 && len > 0) {
-        // Width should only be zero in weirdo edge cases, but the modulo below caused crashes.
-        return len;
-    }
-    int extra = 0;
-    int curX = x;
-    for (int i = 0; i < len; ++i) {
-        if (curX == 0 && (ScreenCharIsDWC_RIGHT(buf[i]) || ScreenCharIsDWL_SPACER(buf[i]))) {
-            ++extra;
-            ++curX;
-        }
-        ++curX;
-        curX %= width;
-    }
-    return len + extra;
+    return MAX(0, _dataSource.cursorY - 1 + self.inputMethodLayout.occupiedRows - _dataSource.height);
 }
 
 #pragma mark - Scrolling Helpers
@@ -1164,18 +1137,16 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
     if ([_dataSource width] == 0) {
         return;
     }
-    const int length = [self inputMethodEditorLength];
-    if (length == 0) {
+    const int imeLines = self.inputMethodLayout.occupiedRows;
+    if (imeLines == 0) {
         // Composition cleared. Erase the entire previous footprint.
         _lastInvalidatedIMERect = NSZeroRect;
         [self requestDelegateRedraw];
         return;
     }
-    // Number of rows the marked text occupies, ceiling((cursorX-1+length) / width).
     const int width = [_dataSource width];
-    const int imeLines = ([_dataSource cursorX] - 1 + length - 1) / width + 1;
     // The IME is always drawn at the cursor's natural row in PTYTextView coords.
-    // _drawingHelper.numberOfIMELines enlarges PTYTextView's frame downward (see
+    // self.numberOfIMELines enlarges PTYTextView's frame downward (see
     // -desiredHeight) and bumps -virtualOffset (PTYTextView.m near 1552) so the
     // IME appears higher in the legacy viewport when it would otherwise overflow
     // the bottom of the grid — it does not change the IME's PTYTextView origin.
@@ -1508,7 +1479,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
     }
     const NSRect documentVisibleRect = self.enclosingScrollView.documentVisibleRect;
     const int overflow = [_dataSource scrollbackOverflow];
-    const int firstRow = MAX(0, documentVisibleRect.origin.y / _lineHeight - overflow) + _drawingHelper.numberOfIMELines;
+    const int firstRow = MAX(0, documentVisibleRect.origin.y / _lineHeight - overflow) + self.numberOfIMELines;
     const NSRect result = [self visibleRectExcludingTopMargin:!includeTopMargin
                                                 startingAtRow:firstRow];
     DLog(@"adjustedDocumentVisibleRect is %@", NSStringFromRect(result));
@@ -1528,7 +1499,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
     // called. Force the last lines to be drawn so the screen doesn't appear to jump as in issue
     // 9676.
     const int height = _dataSource.height;
-    const CGFloat virtualOffset = (_dataSource.numberOfLines - height + _drawingHelper.numberOfIMELines) * _lineHeight - [iTermPreferences topBottomMargins];
+    const CGFloat virtualOffset = (_dataSource.numberOfLines - height + self.numberOfIMELines) * _lineHeight - [iTermPreferences topBottomMargins];
     DLog(@"Force draw last rows. numberOfLines=%@ height=%@ lineHeight=%@ bottomMargins=%@ -> virtualOffset=%@",
          @(_dataSource.numberOfLines), @(height), @(_lineHeight), @([iTermPreferences topBottomMargins]), @(virtualOffset));
     return virtualOffset;
@@ -1922,7 +1893,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 - (NSRect)bottommostRectExcludingTopMargin:(BOOL)excludeTopMargin {
     const int height = _dataSource.height;
     return [self visibleRectExcludingTopMargin:excludeTopMargin
-                                 startingAtRow:_dataSource.numberOfLines - height + _drawingHelper.numberOfIMELines];
+                                 startingAtRow:_dataSource.numberOfLines - height + self.numberOfIMELines];
 }
 
 - (NSRect)visibleRectExcludingTopMargin:(BOOL)excludeTopMargin
@@ -2077,6 +2048,8 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
         helper.blinkAllowed = NO;
         helper.blinkingItemsVisible = YES;
     } else {
+        helper.inputMethodLayout = self.inputMethodLayout;
+        helper.numberOfIMELines = self.numberOfIMELines;
         // Onscreen rendering: use actual values
         helper.showStripes = (_showStripesWhenBroadcastingInput &&
                               [_delegate textViewSessionIsBroadcastingInput:YES]);
@@ -2267,6 +2240,11 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
                bottomMarginHeight);  // Never have less than VMARGIN excess, but it can be more (if another tab has a bigger font)
 }
 
+- (void)markFrameAnimated {
+    // Updating cadence must not reconfigure the complete drawing helper between Metal frames.
+    _drawingHelper.animated = YES;
+}
+
 - (BOOL)getAndResetDrawingAnimatedImageFlag {
     // Also return YES if cursor slide animation is in progress, to ensure
     // Metal keeps rendering at high cadence during the animation
@@ -2376,7 +2354,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
     // Force the height to always be correct
     return ([_dataSource numberOfLines] * _lineHeight +
             [self excess] +
-            _drawingHelper.numberOfIMELines * _lineHeight);
+            self.numberOfIMELines * _lineHeight);
 }
 
 - (NSPoint)locationInTextViewFromEvent:(NSEvent *)event {
@@ -5151,7 +5129,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 // Legacy NSTextInput method, probably not used by the system but used internally.
 - (void)insertText:(id)aString {
     // TODO: The replacement range is wrong
-    [self insertText:aString replacementRange:NSMakeRange(0, [_drawingHelper.markedText length])];
+    [self insertText:aString replacementRange:NSMakeRange(0, [_inputComposition.text length])];
 }
 
 // TODO: Respect replacementRange
@@ -5160,31 +5138,12 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
      replacementRange:(NSRange)replacementRange {
     DLog(@"setMarkedText%@ selectedRange%@ replacementRange:%@",
          aString, NSStringFromRange(selRange), NSStringFromRange(replacementRange));
-    if ([aString isKindOfClass:[NSAttributedString class]]) {
-        _drawingHelper.markedText = [[NSAttributedString alloc] initWithString:[aString string]
-                                                                     attributes:[self markedTextAttributes]];
+    NSString *string = [aString isKindOfClass:[NSAttributedString class]] ? [aString string] : aString;
+    if (string.length) {
+        NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:self.markedTextAttributes];
+        _inputComposition = [[TerminalInputComposition alloc] initWithText:text selectedRange:selRange];
     } else {
-        _drawingHelper.markedText = [[NSAttributedString alloc] initWithString:aString
-                                                                     attributes:[self markedTextAttributes]];
-    }
-    _drawingHelper.inputMethodMarkedRange = NSMakeRange(0, [_drawingHelper.markedText length]);
-    _drawingHelper.inputMethodSelectedRange = selRange;
-
-    // Compute the proper imeOffset.
-    int dirtStart;
-    int dirtEnd;
-    int dirtMax; 
-    _drawingHelper.numberOfIMELines = 0;
-    do {
-        dirtStart = ([_dataSource cursorY] - 1 - _drawingHelper.numberOfIMELines) * [_dataSource width] + [_dataSource cursorX] - 1;
-        dirtEnd = dirtStart + [self inputMethodEditorLength];
-        dirtMax = [_dataSource height] * [_dataSource width];
-        if (dirtEnd > dirtMax) {
-            _drawingHelper.numberOfIMELines = _drawingHelper.numberOfIMELines + 1;
-        }
-    } while (dirtEnd > dirtMax);
-
-    if (![_drawingHelper.markedText length]) {
+        _inputComposition = nil;
         // The call to refresh won't invalidate the IME rect because
         // there is no IME any more. If the user backspaced over the only
         // char in the IME buffer then this causes it be erased.
@@ -5201,8 +5160,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 - (void)unmarkText {
     DLog(@"unmarkText");
     // As far as I can tell this is never called.
-    _drawingHelper.inputMethodMarkedRange = NSMakeRange(0, 0);
-    _drawingHelper.numberOfIMELines = 0;
+    _inputComposition = nil;
     [self invalidateInputMethodEditorRect];
     [_delegate refresh];
     [self scrollEnd];
@@ -5214,7 +5172,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 
 - (NSRange)markedRange {
     NSRange cursor = [self nsrangeOfCursor];
-    NSRange range = NSMakeRange(cursor.location, _drawingHelper.inputMethodMarkedRange.length);
+    NSRange range = NSMakeRange(cursor.location, _inputComposition.text.length);
     DLog(@"markedRange->%@", NSStringFromRange(range));
     return range;
 }
@@ -5352,7 +5310,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
     // If the requested range overlaps with the IME marked text, return the
     // marked text content. Otherwise fall through to the screen buffer, which
     // Voice Control needs during composition to maintain context for spacing.
-    if (_drawingHelper.markedText.length > 0) {
+    if (_inputComposition.text.length > 0) {
         NSRange mRange = [self markedRange];
         NSRange overlap = NSIntersectionRange(proposedRange, mRange);
         if (overlap.length > 0) {
@@ -5361,7 +5319,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
             if (actualRange) {
                 *actualRange = overlap;
             }
-            return [_drawingHelper.markedText attributedSubstringFromRange:substringRange];
+            return [_inputComposition.text attributedSubstringFromRange:substringRange];
         }
     }
 
@@ -5786,8 +5744,13 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 
 - (NSPoint)cursorCenterInScreenCoords {
     NSPoint cursorCenter;
-    if ([self hasMarkedText]) {
-        cursorCenter = _drawingHelper.imeCursorLastPos;
+    TerminalCompositionLayout *layout = self.inputMethodLayout;
+    if (layout) {
+        VT100GridCoord caret = layout.cursor;
+        caret.y += _dataSource.cursorY - 1;
+        cursorCenter = [self rectForGridCoord:caret].origin;
+        cursorCenter.x = MIN(cursorCenter.x, [iTermPreferences sideMargins] + _dataSource.width * _charWidth - 2);
+        cursorCenter.y += round((_lineHeight - _charHeightWithoutSpacing) / 2);
     } else {
         cursorCenter = [self cursorFrame].origin;
     }
@@ -7178,7 +7141,7 @@ static NSString *iTermStringFromRange(NSRange range) {
 }
 
 - (NSRange)keyboardHandlerMarkedTextRange:(iTermKeyboardHandler *)keyboardhandler {
-    return _drawingHelper.inputMethodMarkedRange;
+    return NSMakeRange(0, _inputComposition.text.length);
 }
 
 - (BOOL)keyboardHandler:(iTermKeyboardHandler *)keyboardhandler
@@ -7192,9 +7155,7 @@ static NSString *iTermStringFromRange(NSRange range) {
     if ([self hasMarkedText]) {
         DLog(@"insertText: clear marked text");
         [self invalidateInputMethodEditorRect];
-        _drawingHelper.inputMethodMarkedRange = NSMakeRange(0, 0);
-        _drawingHelper.markedText = nil;
-        _drawingHelper.numberOfIMELines = 0;
+        _inputComposition = nil;
         _lastInvalidatedIMERect = NSZeroRect;
     }
 

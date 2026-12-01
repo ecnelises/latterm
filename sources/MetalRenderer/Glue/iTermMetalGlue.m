@@ -184,7 +184,7 @@ NS_ASSUME_NONNULL_BEGIN
         [self->_missingImages unionSet:missingImages];
         [self->_missingImages minusSet:foundImages];
         if (animatedLines.count) {
-            self->_textView.drawingHelper.animated = YES;
+            [self->_textView markFrameAnimated];
         }
         int width = self->_textView.dataSource.width;
         long long offset = self->_textView.dataSource.totalScrollbackOverflow;

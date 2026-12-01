@@ -29,6 +29,7 @@
 #define AccLog DLog
 
 @class CRunStorage;
+@class TerminalCompositionLayout;
 @class iTermAction;
 @class iTermBidiDisplayInfo;
 @class iTermExpect;
@@ -514,6 +515,10 @@ typedef void (^PTYTextViewDrawingHookBlock)(iTermTextDrawingHelper *);
 // Lines that are currently visible on the screen.
 @property(nonatomic, readonly) VT100GridRange rangeOfVisibleLines;
 
+// Current marked text in terminal cells, shared by the viewport renderers.
+@property(nonatomic, readonly) TerminalCompositionLayout *inputMethodLayout;
+@property(nonatomic, readonly) int numberOfIMELines;
+
 // Helps drawing text and background.
 @property (nonatomic, readonly) iTermTextDrawingHelper *drawingHelper;
 
@@ -781,6 +786,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries;
 // Minimum contrast level. 0 to 1.
 - (void)setMinimumContrast:(double)value;
 
+- (void)markFrameAnimated;
 - (BOOL)getAndResetDrawingAnimatedImageFlag;
 
 // A text badge shown in the top right of the window

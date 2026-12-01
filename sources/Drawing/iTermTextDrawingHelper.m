@@ -530,13 +530,7 @@ static CGFloat iTermTextDrawingHelperAlphaValueForDefaultBackgroundColor(BOOL ha
 
     // If the IME is in use, draw its contents over top of the "real" screen
     // contents.
-    [self drawInputMethodEditorTextAt:_cursorCoord.x
-                                    y:_cursorCoord.y
-                                width:_gridSize.width
-                               height:_gridSize.height
-                         cursorHeight:_cellSizeWithoutSpacing.height
-                                  ctx:ctx
-                        virtualOffset:virtualOffset];
+    [self drawInputMethodEditorInContext:ctx virtualOffset:virtualOffset];
     _blinkingFound |= self.cursorBlinking;
 
     if (!shouldDrawCursorGuideBelowText) {
@@ -3292,158 +3286,85 @@ iTermKittyImageDraw *iTermFindKittyImageDrawForVirtualPlaceholder(NSArray<iTermK
     [NSGraphicsContext restoreGraphicsState];
 }
 
-- (BOOL)drawInputMethodEditorTextAt:(int)xStart
-                                  y:(int)yStart
-                              width:(int)width
-                             height:(int)height
-                       cursorHeight:(double)cursorHeight
-                                ctx:(CGContextRef)ctx
-                      virtualOffset:(CGFloat)virtualOffset {
+- (void)drawInputMethodEditorInContext:(CGContextRef)ctx virtualOffset:(CGFloat)virtualOffset {
     iTermColorMap *colorMap = _colorMap;
 
-    // draw any text for NSTextInput
-    if ([self hasMarkedText]) {
-        NSString* str = [_markedText string];
-        const int maxLen = [str length] * kMaxParts;
-        screen_char_t buf[maxLen];
-        screen_char_t fg = {0}, bg = {0};
-        int len;
-        int cursorIndex = (int)_inputMethodSelectedRange.location;
-        // If I can ever find a case that reproduces IME + RTL then this code should be updated to support bidi.
-        StringToScreenChars(str,
-                            buf,
-                            fg,
-                            bg,
-                            &len,
-                            _ambiguousIsDoubleWidth,
-                            &cursorIndex,
-                            NULL,
-                            _normalization,
-                            self.unicodeVersion,
-                            self.softAlternateScreenMode,
-                            NULL);
-        CGFloat cursorX = 0;
-        CGFloat baseX = xStart * _cellSize.width + [iTermPreferences sideMargins];
-        int i;
-        int y = (yStart + _numberOfLines - height) * _cellSize.height;
-        int cursorY = y;
-        CGFloat x = baseX;
-        int preWrapY = 0;
-        BOOL justWrapped = NO;
-        BOOL foundCursor = NO;
-        for (i = 0; i < len; ) {
-            const int remainingCharsInBuffer = len - i;
-            const int remainingCharsInLine = width - xStart;
-            int charsInLine = MIN(remainingCharsInLine,
-                                  remainingCharsInBuffer);
-            int skipped = 0;
-            if (charsInLine + i < len &&
-                (ScreenCharIsDWC_RIGHT(buf[charsInLine + i]) || ScreenCharIsDWL_SPACER(buf[charsInLine + i]))) {
-                // If we actually drew 'charsInLine' chars then half of a
-                // double-width char would be drawn. Skip it and draw it on the
-                // next line.
-                skipped = 1;
-                --charsInLine;
-            }
-            // Draw the background.
-            NSRect r = NSMakeRect(x,
-                                  y,
-                                  charsInLine * _cellSize.width,
-                                  _cellSize.height);
-            [[self defaultBackgroundColor] set];
-            iTermRectFill(r, virtualOffset);
-            [self drawAccessoriesInRect:r virtualOffset:virtualOffset];
-
-            // Draw the characters.
-            [self constructAndDrawRunsForLine:buf
-                                     bidiInfo:nil
-                           externalAttributes:nil
-                              sourceLineNumer:y
-                            displayLineNumber:y
-                                      inRange:NSMakeRange(i, charsInLine)
-                              startingAtPoint:NSMakePoint(x, y)
-                                   bgselected:NO
-                                      bgColor:nil
-                     processedBackgroundColor:[self defaultBackgroundColor]
-                                     colorRun:nil
-                                      matches:nil
-                               forceTextColor:[self defaultTextColor]
-                                      context:ctx
-                                virtualOffset:virtualOffset
-                                lineAttribute:iTermLineAttributeSingleWidth];
-            // Draw an underline.
-            BOOL unusedBold = NO;
-            BOOL unusedItalic = NO;
-            UTF32Char ignore = 0;
-            PTYFontInfo *fontInfo = [_delegate drawingHelperFontForChar:128
-                                                              isComplex:NO
-                                                             renderBold:&unusedBold
-                                                           renderItalic:&unusedItalic
-                                                               remapped:&ignore];
-            NSRect rect = NSMakeRect(x,
-                                     y - round((_cellSize.height - _cellSizeWithoutSpacing.height) / 2.0),
-                                     charsInLine * _cellSize.width,
-                                     _cellSize.height);
-            [self drawUnderlineOrStrikethroughOfColor:[self defaultTextColor]
-                                        wantUnderline:YES
-                                                style:NSUnderlineStyleSingle
-                                                 font:fontInfo.font
-                                                 rect:rect
-                                              context:ctx
-                                        virtualOffset:virtualOffset];
-
-            // Save the cursor's cell coords
-            if (i <= cursorIndex && i + charsInLine > cursorIndex) {
-                // The char the cursor is at was drawn in this line.
-                const int cellsAfterStart = cursorIndex - i;
-                cursorX = x + _cellSize.width * cellsAfterStart;
-                cursorY = y;
-                foundCursor = YES;
-            }
-
-            // Advance the cell and screen coords.
-            xStart += charsInLine + skipped;
-            if (xStart == width) {
-                justWrapped = YES;
-                preWrapY = y;
-                xStart = 0;
-                yStart++;
-            } else {
-                justWrapped = NO;
-            }
-            x = xStart * _cellSize.width + [iTermPreferences sideMargins];
-            y = (yStart + _numberOfLines - height) * _cellSize.height;
-            i += charsInLine;
-        }
-
-        if (!foundCursor && i == cursorIndex) {
-            if (justWrapped) {
-                cursorX = [iTermPreferences sideMargins] + width * _cellSize.width;
-                cursorY = preWrapY;
-            } else {
-                cursorX = x;
-                cursorY = y;
-            }
-        }
-        const double kCursorWidth = 2.0;
-        double rightMargin = [iTermPreferences sideMargins] + _gridSize.width * _cellSize.width;
-        if (cursorX + kCursorWidth >= rightMargin) {
-            // Make sure the cursor doesn't draw in the margin. Shove it left
-            // a little bit so it fits.
-            cursorX = rightMargin - kCursorWidth;
-        }
-        NSRect cursorFrame = NSMakeRect(cursorX,
-                                        cursorY + round((_cellSize.height - _cellSizeWithoutSpacing.height) / 2.0),
-                                        2.0,
-                                        cursorHeight);
-        _imeCursorLastPos = cursorFrame.origin;
-        [self.delegate drawingHelperUpdateFindCursorView];
-        [[colorMap processedBackgroundColorForBackgroundColor:[colorMap colorForKey:kColorMapIMECursor]] set];
-        iTermRectFill(cursorFrame, virtualOffset);
-
-        return YES;
+    if (![self hasMarkedText]) {
+        return;
     }
-    return NO;
+    const screen_char_t *buf = _inputMethodLayout.characters.line;
+    const CGFloat firstY = (_cursorCoord.y + _numberOfLines - _gridSize.height) * _cellSize.height;
+    const CGFloat margin = [iTermPreferences sideMargins];
+    for (TerminalCompositionRow *row in _inputMethodLayout.rows) {
+        const CGFloat x = margin + row.origin.x * _cellSize.width;
+        const CGFloat y = firstY + row.origin.y * _cellSize.height;
+        const NSUInteger charsInLine = row.cells.length;
+        // Draw the background.
+        NSRect r = NSMakeRect(x,
+                              y,
+                              charsInLine * _cellSize.width,
+                              _cellSize.height);
+        [[self defaultBackgroundColor] set];
+        iTermRectFill(r, virtualOffset);
+        [self drawAccessoriesInRect:r virtualOffset:virtualOffset];
+
+        // Draw the characters.
+        [self constructAndDrawRunsForLine:buf
+                                 bidiInfo:nil
+                       externalAttributes:nil
+                          sourceLineNumer:y
+                        displayLineNumber:y
+                                  inRange:row.cells
+                          startingAtPoint:NSMakePoint(x, y)
+                               bgselected:NO
+                                  bgColor:nil
+                 processedBackgroundColor:[self defaultBackgroundColor]
+                                 colorRun:nil
+                                  matches:nil
+                           forceTextColor:[self defaultTextColor]
+                                  context:ctx
+                            virtualOffset:virtualOffset
+                            lineAttribute:iTermLineAttributeSingleWidth];
+        // Draw an underline.
+        BOOL unusedBold = NO;
+        BOOL unusedItalic = NO;
+        UTF32Char ignore = 0;
+        PTYFontInfo *fontInfo = [_delegate drawingHelperFontForChar:128
+                                                          isComplex:NO
+                                                         renderBold:&unusedBold
+                                                       renderItalic:&unusedItalic
+                                                           remapped:&ignore];
+        NSRect rect = NSMakeRect(x,
+                                 y - round((_cellSize.height - _cellSizeWithoutSpacing.height) / 2.0),
+                                 charsInLine * _cellSize.width,
+                                 _cellSize.height);
+        [self drawUnderlineOrStrikethroughOfColor:[self defaultTextColor]
+                                    wantUnderline:YES
+                                            style:NSUnderlineStyleSingle
+                                             font:fontInfo.font
+                                             rect:rect
+                                          context:ctx
+                                    virtualOffset:virtualOffset];
+
+    }
+    const VT100GridCoord caret = _inputMethodLayout.cursor;
+    CGFloat cursorX = margin + caret.x * _cellSize.width;
+    const CGFloat cursorY = firstY + caret.y * _cellSize.height;
+    const double kCursorWidth = 2.0;
+    double rightMargin = [iTermPreferences sideMargins] + _gridSize.width * _cellSize.width;
+    if (cursorX + kCursorWidth >= rightMargin) {
+        // Make sure the cursor doesn't draw in the margin. Shove it left
+        // a little bit so it fits.
+        cursorX = rightMargin - kCursorWidth;
+    }
+    NSRect cursorFrame = NSMakeRect(cursorX,
+                                    cursorY + round((_cellSize.height - _cellSizeWithoutSpacing.height) / 2.0),
+                                    2.0,
+                                    _cellSizeWithoutSpacing.height);
+    [self.delegate drawingHelperUpdateFindCursorView];
+    [[colorMap processedBackgroundColorForBackgroundColor:[colorMap colorForKey:kColorMapIMECursor]] set];
+    iTermRectFill(cursorFrame, virtualOffset);
+
 }
 
 #pragma mark - Drawing: Cursor
@@ -4004,7 +3925,7 @@ typedef struct {
 #pragma mark - Text Utilities
 
 - (BOOL)hasMarkedText {
-    return _inputMethodMarkedRange.length > 0;
+    return _inputMethodLayout != nil;
 }
 
 - (const screen_char_t *)lineAtIndex:(int)line {

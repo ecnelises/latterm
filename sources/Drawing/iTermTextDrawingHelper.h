@@ -17,6 +17,7 @@
 #import "VT100GridTypes.h"
 
 @class iTermAttributedStringBuilder;
+@class TerminalCompositionLayout;
 @class iTermButtonPillInfo;
 @class iTermColorMap;
 @class iTermExternalAttribute;
@@ -275,14 +276,7 @@ extern const CGFloat iTermCursorGuideAlphaThreshold;
 // Amount to shift anti-aliased text by horizontally to simulate bold
 @property(nonatomic, assign) CGFloat antiAliasedShift;
 
-// NSTextInputClient support
-@property(nonatomic, retain) NSAttributedString *markedText;
-
-// Marked text may have a selection. This gives the range of selected characters.
-@property(nonatomic, assign) NSRange inputMethodSelectedRange;
-
-// This gives the range of marked text. Used here to determine if there is marked text.
-@property(nonatomic, assign) NSRange inputMethodMarkedRange;
+@property(nonatomic, strong) TerminalCompositionLayout *inputMethodLayout;
 
 // This gives the number of lines added to the bottom of the frame that do
 // not correspond to a line in the _dataSource. They are used solely for
@@ -297,9 +291,6 @@ extern const CGFloat iTermCursorGuideAlphaThreshold;
 
 // Is the cursor blinking because "Find Cursor" has been activated?
 @property(nonatomic, readonly) BOOL blinkingFound;
-
-// Origin in view coordinates of the cursor. Valid only if there is marked text.
-@property(nonatomic, readonly) NSPoint imeCursorLastPos;
 
 // Where the cursor is drawn based on current cellSize and cursorCoord, assuming it is a solid rectangle.
 @property(nonatomic, readonly) NSRect cursorFrameForSolidRectangle;

@@ -139,7 +139,7 @@ typedef struct {
     CGRect _badgeDestinationRect;
 
     // IME
-    NSRange _inputMethodMarkedRange;
+    BOOL _hasMarkedText;
     iTermMetalIMEInfo *_imeInfo;
 
     NSMutableArray<iTermMetalPerFrameStateRow *> *_rows;
@@ -227,7 +227,7 @@ typedef struct {
                                       colorMap:_configuration->_colorMap
                                       delegate:self];
 
-    [self loadSettingsWithDrawingHelper:drawingHelper textView:textView];
+    [self loadSettingsFromTextView:textView];
     [self loadMetricsWithDrawingHelper:drawingHelper textView:textView screen:screen];
     [self loadLinesWithDrawingHelper:drawingHelper textView:textView screen:screen];
     [self loadBadgeWithDrawingHelper:drawingHelper textView:textView];
@@ -239,7 +239,7 @@ typedef struct {
 
     [self loadCursorInfoWithDrawingHelper:drawingHelper textView:textView];
     [self loadBackgroundImageWithGlue:glue];
-    [self loadMarkedTextWithDrawingHelper:drawingHelper];
+    [self loadMarkedTextFromView:textView];
     [self loadIndicatorsFromTextView:textView drawingHelper:drawingHelper];
     [self loadHighlightedRowsFromTextView:textView];
     [self loadAnnotationRangesFromTextView:textView];
@@ -254,11 +254,10 @@ typedef struct {
     }
 }
 
-- (void)loadSettingsWithDrawingHelper:(iTermTextDrawingHelper *)drawingHelper
-                             textView:(PTYTextView *)textView {
+- (void)loadSettingsFromTextView:(PTYTextView *)textView {
     _numberOfScrollbackLines = textView.dataSource.numberOfScrollbackLines;
     _cursorBlinking = textView.isCursorBlinking;
-    _inputMethodMarkedRange = drawingHelper.inputMethodMarkedRange;
+    _hasMarkedText = textView.hasMarkedText;
 }
 
 - (void)loadMetricsWithDrawingHelper:(iTermTextDrawingHelper *)drawingHelper
@@ -390,7 +389,7 @@ typedef struct {
             __weak __typeof(textView) weakTextView = textView;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                weakTextView.drawingHelper.animated = YES;
+                [weakTextView markFrameAnimated];
                 [weakTextView requestDelegateRedraw];
             });
         }
@@ -480,19 +479,47 @@ typedef struct {
 }
 
 // Replace screen contents with input method editor.
-- (void)loadMarkedTextWithDrawingHelper:(iTermTextDrawingHelper *)drawingHelper {
-    if ([self hasMarkedText]) {
-        VT100GridCoord startCoord = drawingHelper.cursorCoord;
-        startCoord.y += drawingHelper.numberOfScrollbackLines - _visibleRange.start.y;
-        [self copyMarkedText:drawingHelper.markedText.string
-              cursorLocation:drawingHelper.inputMethodSelectedRange.location
-                          to:drawingHelper.cursorCoord
-      ambiguousIsDoubleWidth:drawingHelper.ambiguousIsDoubleWidth
-               normalization:drawingHelper.normalization
-              unicodeVersion:drawingHelper.unicodeVersion
-                   gridWidth:drawingHelper.gridSize.width
-            numberOfIMELines:drawingHelper.numberOfIMELines
-         softAlternateScreen:drawingHelper.softAlternateScreenMode];
+- (void)loadMarkedTextFromView:(PTYTextView *)textView {
+    TerminalCompositionLayout *layout = textView.inputMethodLayout;
+    if (!layout) {
+        return;
+    }
+    // The viewport can start in scrollback or in the extra rows reserved for the IME.
+    const int firstRow = textView.dataSource.cursorY - 1 + textView.dataSource.numberOfScrollbackLines - _visibleRange.start.y;
+    _imeInfo = [[iTermMetalIMEInfo alloc] init];
+    _imeInfo.cursorColor = [_configuration->_colorMap colorForKey:kColorMapIMECursor];
+    BOOL foundStart = NO;
+    for (TerminalCompositionRow *run in layout.rows) {
+        const int y = firstRow + run.origin.y;
+        if (y < 0 || y >= (NSInteger)_rows.count) {
+            continue;
+        }
+        iTermMetalPerFrameStateRow *row = _rows[y];
+        const int x = run.origin.x;
+        const NSInteger count = MIN((NSInteger)run.cells.length, row->_screenCharLine.length - x);
+        if (count <= 0) {
+            continue;
+        }
+        if (!foundStart) {
+            [_imeInfo setRangeStart:VT100GridCoordMake(x, y)];
+            foundStart = YES;
+        }
+        MutableScreenCharArray *line = [row->_screenCharLine mutableCopy];
+        for (NSInteger i = 0; i < count; i++) {
+            line.mutableLine[x + i] = [self screenCharStyledForMarkedText:layout.characters.line[run.cells.location + i]];
+        }
+        row->_screenCharLine = line;
+        // The composition changes independently of the underlying screen row.
+        row->_contentIdentity.generation = iTermRowContentGenerationUncacheable;
+    }
+    _imeInfo.cursorCoord = VT100GridCoordMake(layout.cursor.x, firstRow + layout.cursor.y);
+    if (foundStart) {
+        [_imeInfo setRangeEnd:VT100GridCoordMake(layout.end.x, firstRow + layout.end.y)];
+    } else if (_imeInfo.cursorCoord.y >= 0 && _imeInfo.cursorCoord.y < (NSInteger)_rows.count) {
+        [_imeInfo setRangeStart:_imeInfo.cursorCoord];
+        [_imeInfo setRangeEnd:_imeInfo.cursorCoord];
+    } else {
+        _imeInfo = nil;
     }
 }
 
@@ -616,97 +643,6 @@ typedef struct {
     c.rtlStatus = RTLStatusUnknown;
 
     return c;
-}
-
-- (void)copyMarkedText:(NSString *)str
-        cursorLocation:(int)cursorLocation
-                    to:(VT100GridCoord)startCoord
-ambiguousIsDoubleWidth:(BOOL)ambiguousIsDoubleWidth
-         normalization:(iTermUnicodeNormalization)normalization
-        unicodeVersion:(NSInteger)unicodeVersion
-             gridWidth:(int)gridWidth
-      numberOfIMELines:(int)numberOfIMELines
-   softAlternateScreen:(BOOL)softAlternateScreen {
-    const int maxLen = [str length] * kMaxParts;
-    screen_char_t buf[maxLen];
-    screen_char_t fg = {0}, bg = {0};
-    int len;
-    int cursorIndex = cursorLocation;
-    StringToScreenChars(str,
-                        buf,
-                        fg,
-                        bg,
-                        &len,
-                        ambiguousIsDoubleWidth,
-                        &cursorIndex,
-                        NULL,
-                        normalization,
-                        unicodeVersion,
-                        softAlternateScreen,
-                        NULL);
-    VT100GridCoord coord = startCoord;
-    coord.y -= numberOfIMELines;
-    BOOL foundCursor = NO;
-    BOOL justWrapped = NO;
-    BOOL foundStart = NO;
-    if (coord.x == gridWidth) {
-        coord.x = 0;
-        coord.y++;
-        justWrapped = YES;
-    }
-
-    _imeInfo = [[iTermMetalIMEInfo alloc] init];
-    _imeInfo.cursorColor = [_configuration->_colorMap colorForKey:kColorMapIMECursor];
-    // i indexes into buf.
-    for (int i = 0; i < len; i++) {
-        if (coord.y >= 0 && coord.y < _rows.count) {
-            if (i == cursorIndex) {
-                foundCursor = YES;
-                _imeInfo.cursorCoord = coord;
-            }
-
-            const BOOL wouldSplit = (i + 1 < len &&
-                                     coord.x == gridWidth - 1 &&
-                                     (ScreenCharIsDWC_RIGHT(buf[i+1]) || ScreenCharIsDWL_SPACER(buf[i+1])) &&
-                                     !buf[i+1].complexChar);
-            if (wouldSplit) {
-                // Bump DWC to start of next line instead of splitting it
-                i--;
-            } else {
-                if (!foundStart) {
-                    foundStart = YES;
-                    [_imeInfo setRangeStart:coord];
-                }
-                ScreenCharArray *sca = _rows[coord.y]->_screenCharLine;
-                const screen_char_t styled = [self screenCharStyledForMarkedText:buf[i]];
-                _rows[coord.y]->_screenCharLine = [sca screenCharArrayBySettingCharacterAtIndex:coord.x
-                                                                                             to:styled];
-                // Marked text is not committed to the grid, so the underlying
-                // line's generation is frozen during composition while the row's
-                // content changes each keystroke. Mark the row uncacheable (as the
-                // offscreen-command-line path does) so the cache can't serve a
-                // stale pre-composition or earlier-composition blob under the same
-                // content identity.
-                _rows[coord.y]->_contentIdentity.generation = iTermRowContentGenerationUncacheable;
-            }
-        }
-        justWrapped = NO;
-        coord.x++;
-        if (coord.x == gridWidth) {
-            coord.x = 0;
-            coord.y++;
-            justWrapped = YES;
-        }
-        [_imeInfo setRangeEnd:coord];
-    }
-
-    if (!foundCursor) {
-        if (justWrapped) {
-            _imeInfo.cursorCoord = VT100GridCoordMake(gridWidth, coord.y - 1);
-        } else {
-            _imeInfo.cursorCoord = coord;
-        }
-    }
 }
 
 - (BOOL)isAnimating {
@@ -2790,7 +2726,7 @@ static int iTermEmitGlyphsAndSetAttributes(iTermMetalPerFrameState *self,
 }
 
 - (BOOL)hasMarkedText {
-    return _inputMethodMarkedRange.length > 0;
+    return _hasMarkedText;
 }
 
 - (NSArray<iTermTerminalButton *> *)terminalButtons {

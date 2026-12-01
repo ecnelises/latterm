@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep marked text, wrapping, and the IME cursor
+  aligned across terminal renderers.
 - Keep Metal active during live window resizing.
 - Build autocomplete and clipboard history popups
   with native AppKit controls.
