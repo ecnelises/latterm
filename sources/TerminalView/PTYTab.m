@@ -189,18 +189,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     // NSTabView -> NSTabViewItem -> NSSplitView (root) -> ... -> SessionView -> PTYScrollView -> etc.
     NSSplitView* root_;
 
-    // The active pane is maximized, meaning there are other panes that are hidden.
-    BOOL isMaximized_;
-
-    // Holds references to invisible session views. The key is a number that corresponds to the
-    // TAB_ARRANGEMENT_ID in a saved arrangement. It is used when a split pane is maximized to
-    // hold on to the SessionView's that are not currently visible. It used to be necessary to
-    // prevent SessionView's from getting released, but now that PTYSession has a strong reference
-    // to SessionView I'm not sure if we still need this.
-    NSMutableDictionary<NSNumber *, SessionView *> *idMap_;
-
-    NSDictionary* savedArrangement_;  // layout of splitters pre-maximize
-    NSSize savedSize_;  // pre-maximize active session size.
+    TerminalPaneZoom *_paneZoom;
 
     // If positive, then a tmux-originated resize is in progress and splitter
     // delegates won't interfere.
@@ -234,18 +223,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     NSMutableArray<PTYSession *> *_sessionsWithDeferredFontChanges;
     iTermVariableScope<iTermTabScope> *_variablesScope;
 
-    // Reading order of the panes, captured when a session is maximized, so
-    // next/previous-pane keeps working while maximized (the live split geometry
-    // is gone then). Stored as idMap_ keys rather than session GUIDs or raw
-    // SessionViews: idMap_ is the structure every while-maximized mutation
-    // already keeps current (peer swaps; synthetic-session teardown in
-    // -showLiveSession:inPlaceOf:), so resolving the order through it survives a
-    // pane getting a new GUID (Session > Restart Session, see -[PTYSession
-    // replaceTerminatedShellWithNewInstance]) or a new SessionView (synthetic
-    // sessions) without this snapshot drifting out of date. A raw-GUID or
-    // raw-SessionView snapshot would silently stop resolving the changed pane
-    // and break -sessionInDirection: (cmd-[ / cmd-]).
-    NSArray<NSNumber *> *_orderedSessionIDs;
     iTermBuiltInFunctions *_methods;
     iTermTmuxOptionMonitor *_tmuxTitleMonitor;
     BOOL _pinned;
@@ -254,7 +231,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 @synthesize parentWindow = parentWindow_;
 @synthesize activeSession = activeSession_;
 @synthesize broadcasting = broadcasting_;
-@synthesize isMaximized = isMaximized_;
 @synthesize tabViewItem = tabViewItem_;
 @synthesize lockedSession = lockedSession_;
 
@@ -497,8 +473,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                                                       userInfo:nil];
     PtyLog(@"PTYTab dealloc");
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    for (id key in idMap_) {
-        SessionView* aView = [idMap_ objectForKey:key];
+    for (SessionView *aView in _paneZoom.panes) {
 
         PTYSession* aSession = [self sessionForSessionView:aView];
         aSession.active = NO;
@@ -675,19 +650,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 - (PTYSession *)sessionForSessionView:(SessionView *)sessionView {
     return [self.viewToSessionMap objectForKey:sessionView];
-}
-
-// The idMap_ key whose stashed SessionView is `view`, or nil. Used to record the
-// maximized reading order (_orderedSessionIDs) by stable key rather than by a
-// SessionView/GUID that a later swap could invalidate. Only meaningful while
-// idMap_ is populated (i.e. maximized).
-- (NSNumber *)idMapKeyForView:(SessionView *)view {
-    for (NSNumber *key in idMap_) {
-        if (idMap_[key] == view) {
-            return key;
-        }
-    }
-    return nil;
 }
 
 - (NSRect)absoluteFrame {
@@ -998,7 +960,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     if (self.activeSession == session) {
         return;
     }
-    const BOOL wasMaximized = isMaximized_;
+    const BOOL wasMaximized = self.isMaximized;
     if (wasMaximized) {
         [self unmaximize];
     }
@@ -1032,7 +994,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSPoint)rootRelativeOriginOfSession:(PTYSession *)session {
-    if (!isMaximized_) {
+    if (!self.isMaximized) {
         return [root_ convertPoint:session.view.frame.origin
                           fromView:session.view.superview];
     } else {
@@ -1043,9 +1005,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 - (NSArray *)orderedSessions {
     if ([iTermAdvancedSettingsModel navigatePanesInReadingOrder]) {
         if (self.isMaximized) {
-            return [_orderedSessionIDs mapWithBlock:^id(NSNumber *idMapKey) {
-                SessionView *sessionView = idMap_[idMapKey];
-                return sessionView ? [self sessionForSessionView:sessionView] : nil;
+            return [_paneZoom.panesInReadingOrder mapWithBlock:^id(SessionView *sessionView) {
+                return [self sessionForSessionView:sessionView];
             }];
         }
         BOOL useTrueReadingOrder = !root_.isVertical;
@@ -1081,12 +1042,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 - (void)setActiveSessionPreservingMaximization:(PTYSession *)session {
     DLog(@"%@", session);
     BOOL maximize = NO;
-    if (isMaximized_ && self.activeSession.isTmuxClient) {
+    if (self.isMaximized && self.activeSession.isTmuxClient) {
         DLog(@"Set maximize to YES");
         maximize = YES;
         [self.activeSession toggleTmuxZoom];
     }
-    if (isMaximized_) {
+    if (self.isMaximized) {
         [root_ replaceSubview:[[root_ subviews] objectAtIndex:0]
                          with:[session view]];
     }
@@ -1123,10 +1084,10 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         RLog(@"sessionInDirection: activeSession %@ (guid=%@) not found in orderedSessions. "
              @"isMaximized=%@ activeIsTrackedPane=%@ activeKeyInSnapshot=%@ "
              @"orderedSessions=%@ sessions=%@ orderedSessionIDs=%@",
-             self.activeSession, self.activeSession.guid, @(isMaximized_),
+             self.activeSession, self.activeSession.guid, @(self.isMaximized),
              @([[self sessions] containsObject:self.activeSession]),
-             @([_orderedSessionIDs containsObject:[self idMapKeyForView:self.activeSession.view]]),
-             orderedSessions, [self sessions], _orderedSessionIDs);
+             @([_paneZoom.orderedIDs containsObject:[_paneZoom idForPane:self.activeSession.view]]),
+             orderedSessions, [self sessions], _paneZoom.orderedIDs);
         return nil;
     }
     index = (index + orderedSessions.count + offset) % orderedSessions.count;
@@ -1142,7 +1103,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 - (void)unmaximizeTemporarilyAndActivate:(PTYSession *(^)(void))sessionPicker {
     BOOL maximize = NO;
-    if (isMaximized_ && self.activeSession.isTmuxClient) {
+    if (self.isMaximized && self.activeSession.isTmuxClient) {
         DLog(@"Set maximize to YES");
         maximize = YES;
         [self.activeSession toggleTmuxZoom];
@@ -1150,7 +1111,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     PTYSession *session = sessionPicker();
     DLog(@"%@", session);
     if (session) {
-        if (isMaximized_) {
+        if (self.isMaximized) {
             [root_ replaceSubview:[[root_ subviews] objectAtIndex:0]
                              with:session.view];
         }
@@ -1354,7 +1315,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray<PTYSession *> *)sessionsAtTop {
-    if (isMaximized_) {
+    if (self.isMaximized) {
         return @[self.activeSession];
     }
     return [self.sessions minimumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
@@ -1365,7 +1326,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray<PTYSession *> *)sessionsAtLeft {
-    if (isMaximized_) {
+    if (self.isMaximized) {
         return @[self.activeSession];
     }
     return [self.sessions minimumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
@@ -1376,7 +1337,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray<PTYSession *> *)sessionsAtRight {
-    if (isMaximized_) {
+    if (self.isMaximized) {
         return @[self.activeSession];
     }
     return [self.sessions maximumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
@@ -1387,7 +1348,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray<PTYSession *> *)sessionsAtBottom {
-    if (isMaximized_) {
+    if (self.isMaximized) {
         return @[self.activeSession];
     }
     return [self.sessions maximumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
@@ -1622,8 +1583,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray *)sessions {
-    if (idMap_) {
-        NSArray<SessionView *> *sessionViews = [idMap_ allValues];
+    if (_paneZoom) {
+        NSArray<SessionView *> *sessionViews = _paneZoom.panes;
         NSMutableArray* result = [NSMutableArray arrayWithCapacity:[sessionViews count]];
         for (SessionView* sessionView in sessionViews) {
             PTYSession *session = [self sessionForSessionView:sessionView];
@@ -1654,8 +1615,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray<SessionView *> *)sessionViews {
-    if (idMap_) {
-        return [idMap_ allValues];
+    if (_paneZoom) {
+        return _paneZoom.panes;
     } else {
         return [self _recursiveSessionViews:[NSMutableArray arrayWithCapacity:1] atNode:root_];
     }
@@ -1738,22 +1699,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [hiddenLiveViews_ addObject:oldView];
     [parentSplit replaceSubview:oldView with:newView];
 
-    // If the tab is maximized, root_'s single slot now holds the synthetic
-    // newView, but idMap_ still references the live oldView. Mirror
-    // -showLiveSession:inPlaceOf: and remap idMap_ so the maximized slot's view
-    // is the one idMap_ knows about. Otherwise -removeSession: for the synthetic
-    // would skip its unmaximize guard (view not in idMap_) yet still pull the
-    // view out of root_, emptying it while isMaximized_ stays YES and crashing a
-    // later -unmaximize. The loop is a no-op when not maximized (idMap_ is nil).
-    // See issue 12992.
-    for (NSNumber *key in idMap_) {
-        if (idMap_[key] == oldView) {
-            idMap_[key] = newView;
-            // Copy the saved size so unmaximize restores to the correct pre-maximize size.
-            [newView setSavedSize:oldView.savedSize];
-            break;
-        }
-    }
+    // Keep the pane's stable arrangement ID when replay swaps its visible view.
+    [_paneZoom replacePane:oldView withPane:newView];
 
     // NOTE: We set newView.frame to oldView.frame above. If they are equal in
     // size then -resizeSubviewsWithOldSize: does not fire, so the synthetic
@@ -1877,16 +1824,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
     [self.viewToSessionMap removeObjectForKey:replaySession.view];
 
-    // Update idMap_ to replace the synthetic session's view with the live session's view.
-    // This is needed when the tab was maximized while a synthetic session was active.
-    for (NSNumber *key in idMap_) {
-        if (idMap_[key] == oldView) {
-            idMap_[key] = newView;
-            // Copy the saved size so unmaximize restores to the correct pre-maximize size.
-            [newView setSavedSize:oldView.savedSize];
-            break;
-        }
-    }
+    // Keep the pane's stable arrangement ID when replay swaps its visible view.
+    [_paneZoom replacePane:oldView withPane:newView];
 
     // The view swap above set newView.frame = oldView.frame, which usually does
     // not change size and so does not fire -resizeSubviewsWithOldSize:. Because
@@ -2098,16 +2037,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 - (void)removeSession:(PTYSession*)aSession {
     SessionView *theView = aSession.view;
 
-    // Unmaximize if the session's view is in idMap_ (the normal maximized case,
-    // where every pane's view is in idMap_). Also unmaximize if the view being
-    // removed currently occupies the maximized root_ slot even when it is not in
-    // idMap_ (e.g. a synthetic filter/instant-replay view swapped into root_
-    // after maximize): otherwise the removal below would empty root_ while
-    // isMaximized_ stays YES, corrupting the maximize invariant and crashing a
-    // later -unmaximize. When a synthetic session has already been swapped back
-    // to the live view in idMap_ (see -showLiveSession:inPlaceOf:), neither
-    // condition holds and we correctly skip unmaximize. See issue 12992.
-    if (idMap_ && ([[idMap_ allValues] containsObject:theView] ||
+    // Replay can remove either its visible pane or its already detached live session.
+    // Restore the layout only when this removal would change one of its saved slots.
+    if (_paneZoom && ([_paneZoom idForPane:theView] ||
                    [[root_ subviews] firstObject] == theView)) {
         [self unmaximize];
     }
@@ -2254,7 +2186,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
              newSession:(PTYSession *)newSession
                  before:(BOOL)before
           targetSession:(PTYSession *)targetSession  {
-    if (isMaximized_) {
+    if (self.isMaximized) {
         [self unmaximize];
     }
     PtyLog(@"PTYTab splitVertically");
@@ -2881,17 +2813,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)replaceWithContentsOfTab:(PTYTab *)tabToGut {
-    // This rewrites root_'s subviews wholesale (below). If either tab is
-    // maximized, its root_ holds only the zoomed view with the rest parked in
-    // idMap_, and isMaximized_/idMap_/savedArrangement_ describe a layout this
-    // rewrite would invalidate, leaving root_'s subview count != 1 and crashing
-    // a later -unmaximize (including during teardown). Restore both tabs to
-    // their full trees first, matching the pattern in -swapSession:*. See issue
-    // 12992.
-    if (isMaximized_) {
+    // Both complete trees must be visible before transferring their panes (issue 12992).
+    if (self.isMaximized) {
         [self unmaximize];
     }
-    if (tabToGut->isMaximized_) {
+    if (tabToGut.isMaximized) {
         [tabToGut unmaximize];
     }
     for (PTYSession *aSession in [tabToGut sessions]) {
@@ -3055,18 +2981,13 @@ NSString *const PTYTabArrangementOptionsReplacementSaveProgram = @"PTYTabArrange
 NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOptionsPendingJumps";
 
 // State restoration periodically saves the layout. Keep this independent of visible resizing.
-- (NSDictionary *)arrangementConstructingIdMap:(BOOL)constructIdMap
-                                      contents:(BOOL)contents {
-    return [self arrangementConstructingIdMap:constructIdMap contents:contents options:@{}];
-}
-
-- (NSDictionary *)arrangementConstructingIdMap:(BOOL)constructIdMap
-                                      contents:(BOOL)contents
-                                       options:(NSDictionary *)options {
+- (NSDictionary *)arrangementWithContents:(BOOL)contents
+                              captureMap:(NSMutableDictionary *)captureMap
+                                 options:(NSDictionary *)options {
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
     iTermMutableDictionaryEncoderAdapter *adapter = [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:dict];
     const BOOL commit = [self encodeWithContents:contents
-                                  constructIdMap:constructIdMap
+                                      captureMap:captureMap
                                          encoder:adapter
                                          options:options];
     if (!commit) {
@@ -3088,7 +3009,7 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
                                 PTYTabArrangementOptionsReplacementSaveProgram: @(saveProgram),
                              } dictionaryByRemovingNullValues];
     const BOOL commit = [self encodeWithContents:NO
-                                  constructIdMap:NO
+                                      captureMap:nil
                                          encoder:adapter
                                          options:options];
     if (!commit) {
@@ -3099,11 +3020,11 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
 
 - (BOOL)encodeWithContents:(BOOL)contents
                    encoder:(id<iTermEncoderAdapter>)encoder {
-    return [self encodeWithContents:contents constructIdMap:NO encoder:encoder options:@{}];
+    return [self encodeWithContents:contents captureMap:nil encoder:encoder options:@{}];
 }
 
 - (BOOL)encodeWithContents:(BOOL)contents
-            constructIdMap:(BOOL)constructIdMap
+                captureMap:(NSMutableDictionary *)captureMap
                    encoder:(id<iTermEncoderAdapter>)encoder
                    options:(NSDictionary *)options {
     DLog(@"Encode tab %@", self);
@@ -3116,15 +3037,15 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
         sessionToEncode = sessionToEncode.liveSession;
     }
     return [PTYTab encodeWithContents:contents
-                       constructIdMap:constructIdMap
+                       constructIdMap:captureMap != nil
                               encoder:encoder
                               options:options
                         activeSession:sessionToEncode
                               tabGuid:_guid
                         titleOverride:self.titleOverride.length ? self.titleOverride : nil
-                          isMaximized:isMaximized_
-                     savedArrangement:savedArrangement_
-                                idMap:idMap_
+                          isMaximized:self.isMaximized
+                     savedArrangement:_paneZoom.arrangement
+                                idMap:captureMap ?: _paneZoom.paneMapForEncoding
                                  root:root_
                     sessionViewFinder:^SessionView *(NSString *guid) {
                         // In screenshot mode, find the live session's view by guid
@@ -3148,17 +3069,17 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
 
 
 - (NSDictionary *)arrangementForDuplication {
-    NSMutableDictionary *arrangement = [[self arrangementConstructingIdMap:NO contents:NO options:@{ PTYSessionArrangementOptionsForDuplication: @YES }] mutableCopy];
+    NSMutableDictionary *arrangement = [[self arrangementWithContents:NO captureMap:nil options:@{ PTYSessionArrangementOptionsForDuplication: @YES }] mutableCopy];
     arrangement[TAB_GUID] = [[NSUUID UUID] UUIDString];
     return arrangement;
 }
 
 - (NSDictionary*)arrangement {
-    return [self arrangementConstructingIdMap:NO contents:NO];
+    return [self arrangementWithContents:NO captureMap:nil options:@{}];
 }
 
 - (NSDictionary*)arrangementWithContents:(BOOL)contents {
-    return [self arrangementConstructingIdMap:NO contents:contents];
+    return [self arrangementWithContents:contents captureMap:nil options:@{}];
 }
 
 typedef struct {
@@ -3450,14 +3371,14 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)reloadTmuxLayout {
-    BOOL shouldZoom = isMaximized_;
-    if (isMaximized_) {
+    BOOL shouldZoom = self.isMaximized;
+    if (self.isMaximized) {
         DLog(@"Unmaximizing");
         [self unmaximize];
     }
     [PTYTab setSizesInTmuxParseTree:parseTree_
                          inTerminal:realParentWindow_
-                             zoomed:isMaximized_
+                             zoomed:self.isMaximized
                             profile:[self.tmuxController profileForWindow:self.tmuxWindow]
                      tmuxController:self.tmuxController];
     [self resizeViewsInViewHierarchy:root_ forNewLayout:parseTree_];
@@ -3813,15 +3734,8 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 
 - (void)replaceViewHierarchyWithParseTree:(NSMutableDictionary *)parseTree
                            tmuxController:(TmuxController *)tmuxController {
-    // This reads [self sessions] (idMap_-backed while maximized) and rebuilds
-    // root_ via -setRoot:, terminating the leftover sessions. It is only correct
-    // when not maximized; its sole caller (-setTmuxLayout:...) unmaximizes first.
-    // Assert to catch any future or re-entrant caller that reaches here while
-    // maximized, which would terminate every parked pane and corrupt root_. See
-    // issue 12992.
-    ITAssertWithMessage(!isMaximized_,
-                        @"replaceViewHierarchyWithParseTree while maximized (idMap_ has %@ entries)",
-                        @(idMap_.count));
+    // Replacing a zoomed tree would terminate its parked panes (issue 12992).
+    ITAssertWithMessage(!self.isMaximized, @"Replacing tmux layout while maximized");
     SessionView *nearestNeighbor = [self nearestNeighborOfSession:self.activeSession];
 
     NSMutableDictionary *arrangement = [NSMutableDictionary dictionary];
@@ -3986,8 +3900,8 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
        tmuxController:(TmuxController *)tmuxController
                zoomed:(NSNumber *)zoomed {
     DLog(@"setTmuxLayout:tmuxController:%@zoomed:%@", tmuxController, zoomed);
-    BOOL shouldZoom = isMaximized_;
-    if (isMaximized_) {
+    BOOL shouldZoom = self.isMaximized;
+    if (self.isMaximized) {
         DLog(@"Unmaximizing");
         [self unmaximize];
     }
@@ -4106,8 +4020,12 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
             root_.frame.size.height > flexibleView_.frame.size.height);
 }
 
+- (BOOL)isMaximized {
+    return _paneZoom != nil;
+}
+
 - (BOOL)hasMaximizedPane {
-    return isMaximized_;
+    return self.isMaximized;
 }
 
 - (BOOL)areAllSessionsInTabLocked {
@@ -4146,29 +4064,18 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         session.savedRootRelativeOrigin = [self rootRelativeOriginOfSession:session];
     }
 
-    assert(!savedArrangement_);
-    assert(!idMap_);
-    assert(!isMaximized_);
-
-    SessionView* temp = [activeSession_ view];
-    savedSize_ = [temp frame].size;
-
-    idMap_ = [[NSMutableDictionary alloc] init];
-    savedArrangement_ = [self arrangementConstructingIdMap:YES contents:NO];
-    if (!savedArrangement_) {
-        idMap_ = nil;
+    ITAssertWithMessage(!_paneZoom, @"Pane is already maximized");
+    SessionView *temp = activeSession_.view;
+    NSArray<SessionView *> *readingOrder = [[self orderedSessions] mapWithBlock:^id(PTYSession *session) {
+        return session.view;
+    }];
+    _paneZoom = [[TerminalPaneZoom alloc] initWithPane:temp readingOrder:readingOrder capture:^NSDictionary *(NSMutableDictionary *map) {
+        return [self arrangementWithContents:NO captureMap:map options:@{}];
+    }];
+    if (!_paneZoom) {
         XLog(@"Could not save the pane layout before maximizing");
         return;
     }
-
-    // Capture the reading order as idMap_ keys now that idMap_ is populated, while
-    // still unmaximized so -orderedSessions returns true reading order. See the
-    // _orderedSessionIDs declaration for why we anchor on idMap_ keys.
-    _orderedSessionIDs = [[self orderedSessions] mapWithBlock:^id(PTYSession *session) {
-        return [self idMapKeyForView:session.view];
-    }];
-
-    isMaximized_ = YES;
 
     NSRect oldRootFrame = [root_ frame];
     [root_ removeFromSuperview];
@@ -4234,50 +4141,17 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)unmaximize {
-    ITAssertWithMessage(savedArrangement_, @"unmaximize with nil savedArrangement_");
-    ITAssertWithMessage(idMap_, @"unmaximize with nil idMap_");
-    ITAssertWithMessage(isMaximized_, @"unmaximize while not maximized");
-
-    // A properly maximized tab always has exactly one subview in root_. A
-    // different count means some view-hierarchy mutation corrupted the maximize
-    // invariant without going through the unmaximize/maximize dance. We do not
-    // expect this to happen (see issue 12992 fixes), but if it does, recover by
-    // rebuilding from idMap_/savedArrangement_ below rather than crashing.
-    // ITCriticalError captures a debug log and prompts the user to send it so the
-    // corrupter can be found, while letting the app keep running.
-    const NSUInteger rootSubviewCount = [[root_ subviews] count];
-    ITCriticalError(rootSubviewCount == 1,
-                    @"unmaximize: root_ has %@ subviews, expected 1. idMap_ has %@ entries. %@",
-                    @(rootSubviewCount), @(idMap_.count), self);
-    if (rootSubviewCount == 1) {
-        // Pull the formerly maximized sessionview out of the old root.
-        SessionView* formerlyMaximizedSessionView = [[root_ subviews] objectAtIndex:0];
-
-        // I'm not convinced this is necessary but I'm afraid to remove it. idMap_ should hold refs to all SessionViews that matter.
-        [formerlyMaximizedSessionView removeFromSuperview];
-        [formerlyMaximizedSessionView setFrameSize:savedSize_];
-    } else {
-        // Detach whatever root_ currently holds so nothing is double-parented
-        // when the rebuilt tree re-adds views from idMap_.
-        for (NSView *subview in [[root_ subviews] copy]) {
-            [subview removeFromSuperview];
-        }
-    }
-
-    // Build a tree with splitters and SessionViews/PTYSessions from idMap.
-    NSSplitView *newRoot = [PTYTab _recursiveRestoreSplitters:[savedArrangement_ objectForKey:TAB_ARRANGEMENT_ROOT]
-                                                    fromIdMap:idMap_
-                                                   sessionMap:nil
-                                              revivedSessions:nil];
+    ITAssertWithMessage(_paneZoom, @"Cannot unmaximize without a saved layout");
+    ITCriticalError(root_.subviews.count == 1,
+                    @"Expected one visible pane while unmaximizing, found %@ in %@",
+                    @(root_.subviews.count), self);
+    NSSplitView *newRoot = [_paneZoom restoreSplitTreeFromRoot:root_];
     [PTYTab _recursiveSetDelegateIn:newRoot to:self];
 
     // Create a tab.
     [self setRoot:newRoot];
 
-    idMap_ = nil;
-    savedArrangement_ = nil;
-    _orderedSessionIDs = nil;
-    isMaximized_ = NO;
+    _paneZoom = nil;
 
     [[root_ window] makeFirstResponder:[activeSession_ mainResponder]];
     [realParentWindow_ invalidateRestorableState];
@@ -4317,18 +4191,9 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         DLog(@"tmux");
         return;
     }
-    const BOOL wasMaximized = isMaximized_;
-    if (isMaximized_) {
-        // While maximized, root_ contains only the maximized session
-        // and idMap_ holds the original layout's SessionViews
-        // disconnected from any view hierarchy. -[self sessions]
-        // returns idMap_'s sessions, so a peer swap could pick an
-        // `existing` whose view's superview is a stash splitter (or
-        // nil), not root_. Mutating that splitter corrupts the
-        // saved layout and leaves root_ in a state that fails
-        // -unmaximize's "1 subview" invariant later, including
-        // during quit teardown. Restore the split layout first; the
-        // swap then operates on the live tree.
+    const BOOL wasMaximized = self.isMaximized;
+    if (self.isMaximized) {
+        // A buried pane may replace a hidden sibling. Restore the live tree before the swap.
         DLog(@"Unmaximize before peer swap");
         [self unmaximize];
     }
@@ -4339,21 +4204,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     [existing.view removeFromSuperview];
     [splitView insertSubview:buried.view atIndex:index];
     buried.delegate = self;
-    // When maximized, idMap_ and viewToSessionMap still resolve the swapped-out
-    // peer's view to the (now buried) existing session. -[self sessions]
-    // iterates idMap_ in maximized mode, so without remapping, updatePaneTitles
-    // never reaches buried to refresh its toolbar items, and unmaximize would
-    // restore existing.view in the active slot instead of buried.view.
-    if (isMaximized_) {
-        for (NSNumber *key in idMap_) {
-            if (idMap_[key] == existing.view) {
-                idMap_[key] = buried.view;
-                [buried.view setSavedSize:existing.view.savedSize];
-                break;
-            }
-        }
-        [self.viewToSessionMap removeObjectForKey:existing.view];
-    }
     [self setActiveSession:buried];
     [splitView adjustSubviews];
     [self updatePaneTitles];
@@ -4383,7 +4233,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 - (void)swapSession:(PTYSession *)session1 withSession:(PTYSession *)session2 {
     RLog(@"swapSession:%@ withSession:%@", session1, session2);
     assert(session1.delegate == self);
-    if (isMaximized_) {
+    if (self.isMaximized) {
         [self unmaximize];
     }
     if (session2.delegate.hasMaximizedPane) {
@@ -5035,7 +4885,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     const BOOL powerOK = [[iTermPowerManager sharedInstance] metalAllowed];
     __block iTermMetalUnavailableReason sessionReason = iTermMetalUnavailableReasonNone;
     NSArray<PTYSession *> *nonHiddenSessions = [self.sessions filteredArrayUsingBlock:^BOOL(PTYSession *session) {
-        if (!self->isMaximized_) {
+        if (!self.isMaximized) {
             // Invisible sessions in a maximized tab aren't in the view hierarchy and so will always
             // say Metal is disallowed.
             return YES;
@@ -5087,7 +4937,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     }
     DLog(@"_metalUnavailableReason = %@", iTermMetalUnavailableReasonDescription(_metalUnavailableReason));
     [self.sessions enumerateObjectsUsingBlock:^(PTYSession * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        if (self->isMaximized_) {
+        if (self.isMaximized) {
             obj.useMetal = useMetal && (obj == self.activeSession);
             return;
         }

@@ -263,10 +263,6 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 - (NSDictionary*)arrangementWithContents:(BOOL)contents;
 - (BOOL)encodeWithContents:(BOOL)contents
                    encoder:(id<iTermEncoderAdapter>)encoder;
-- (BOOL)encodeWithContents:(BOOL)contents
-            constructIdMap:(BOOL)constructIdMap
-                   encoder:(id<iTermEncoderAdapter>)encoder
-                   options:(NSDictionary *)options;
 
 // Recompute the tab's title (honoring a title override, the tmux prefix, and the
 // subtitle) and publish it to tab.title and the tab bar. Call this when something
