@@ -75,35 +75,96 @@ final class TerminalSplitLayoutTests: XCTestCase {
         XCTAssertEqual(first.frame.height, root.frame.height)
     }
 
-    func testLiveWindowResizeKeepsTheMetalViewAttachedAndResizesItsDrawable() throws {
+    private func withMetalEnabled(_ body: () throws -> Void) throws {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "A Metal device is required")
         let preferences = [kPreferenceKeyUseMetal: true, kPreferenceKeyDisableInLowPowerMode: false,
                            kPreferenceKeyDisableMetalWhenUnplugged: false]
         let saved = preferences.map { ($0.key, iTermPreferences.bool(forKey: $0.key)) }
         for (key, value) in preferences { iTermPreferences.setBool(value, forKey: key) }
         defer { for (key, value) in saved { iTermPreferences.setBool(value, forKey: key) } }
+        try body()
+    }
 
-        let fixture = TerminalWindowTestFixture()
-        defer { fixture.close() }
-        let tab = try XCTUnwrap(fixture.terminal.currentTab())
-        let session = try XCTUnwrap(tab.activeSession)
-        let pane = try XCTUnwrap(session.view)
-        tab.updateUseMetal()
-        let metal = try XCTUnwrap(pane.metalView, "Metal unavailable: \(tab.metalUnavailableReason.rawValue)")
-        let window = fixture.window
-        let delegate = try XCTUnwrap(window.delegate)
-        delegate.windowWillStartLiveResize?(Notification(name: NSWindow.willStartLiveResizeNotification, object: window))
-        defer { delegate.windowDidEndLiveResize?(Notification(name: NSWindow.didEndLiveResizeNotification, object: window)) }
-        tab.updateUseMetal()
-        let previous = pane.bounds.size
-        window.setContentSize(NSSize(width: window.contentView!.frame.width + 100,
-                                     height: window.contentView!.frame.height + 60))
-        window.layoutIfNeeded()
-        XCTAssertTrue(session.useMetal)
-        XCTAssertTrue(pane.metalView === metal)
-        XCTAssertNotEqual(pane.bounds.size, previous)
-        XCTAssertEqual(metal.frame, pane.bounds)
-        XCTAssertEqual(metal.drawableSize, metal.convertToBacking(metal.bounds).size)
+    func testLiveWindowResizeKeepsTheMetalViewAttachedAndResizesItsDrawable() throws {
+        try withMetalEnabled {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let tab = try XCTUnwrap(fixture.terminal.currentTab())
+            let session = try XCTUnwrap(tab.activeSession)
+            let pane = try XCTUnwrap(session.view)
+            tab.updateUseMetal()
+            let metal = try XCTUnwrap(pane.metalView, "Metal unavailable: \(tab.metalUnavailableReason.rawValue)")
+            let window = fixture.window
+            let delegate = try XCTUnwrap(window.delegate)
+            delegate.windowWillStartLiveResize?(Notification(name: NSWindow.willStartLiveResizeNotification, object: window))
+            defer { delegate.windowDidEndLiveResize?(Notification(name: NSWindow.didEndLiveResizeNotification, object: window)) }
+            tab.updateUseMetal()
+            let previous = pane.bounds.size
+            window.setContentSize(NSSize(width: window.contentView!.frame.width + 100,
+                                         height: window.contentView!.frame.height + 60))
+            window.layoutIfNeeded()
+            XCTAssertTrue(session.useMetal)
+            XCTAssertTrue(pane.metalView === metal)
+            XCTAssertNotEqual(pane.bounds.size, previous)
+            XCTAssertEqual(metal.frame, pane.bounds)
+            XCTAssertEqual(metal.drawableSize, metal.convertToBacking(metal.bounds).size)
+        }
+    }
+
+    func testSixVisiblePanesKeepTheirMetalSurfaces() throws {
+        try withMetalEnabled {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let tab = try XCTUnwrap(fixture.terminal.currentTab())
+            let first = try XCTUnwrap(tab.activeSession)
+            let right = fixture.split(first, vertically: true)
+            let bottomLeft = fixture.split(first, vertically: false)
+            let bottomRight = fixture.split(right, vertically: false)
+            let middleLeft = fixture.split(bottomLeft, vertically: false)
+            let middleRight = fixture.split(bottomRight, vertically: false)
+            fixture.window.layoutIfNeeded()
+            tab.updateUseMetal()
+            for session in [first, right, bottomLeft, bottomRight, middleLeft, middleRight] {
+                XCTAssertTrue(session.useMetal, "Unavailable reason: \(tab.metalUnavailableReason.rawValue)")
+                let pane = try XCTUnwrap(session.view)
+                let metal = try XCTUnwrap(pane.metalView)
+                XCTAssertTrue(metal.window === fixture.window)
+                XCTAssertEqual(metal.frame, pane.bounds)
+            }
+        }
+    }
+
+    func testTmuxDividerDragKeepsBothMetalDrawablesSized() throws {
+        try withMetalEnabled {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let tab = try XCTUnwrap(fixture.terminal.currentTab())
+            let first = try XCTUnwrap(tab.activeSession)
+            let second = fixture.split(first, vertically: true)
+            fixture.window.layoutIfNeeded()
+            let split = try XCTUnwrap(first.view?.superview as? PTYSplitView)
+            let drag = try XCTUnwrap(split.delegate as? PTYSplitViewDelegate)
+            let controller = try XCTUnwrap(TmuxController(gateway: nil, clientName: "metal-divider",
+                                                          profile: first.profile, profileModel: nil))
+            tab.setValue(controller, forKey: "tmuxController_")
+            defer {
+                tab.setValue(nil, forKey: "tmuxController_")
+                TmuxControllerRegistry.sharedInstance().setController(nil, forClient: controller.clientName)
+            }
+            tab.updateUseMetal()
+            let original = try XCTUnwrap(first.view?.metalView)
+            drag.splitView(split, draggingWillBeginOfSplit: 0)
+            defer { drag.splitView(split, draggingDidEndOfSplit: 0, pixels: .zero) }
+            split.setPosition(split.bounds.width * 0.6, ofDividerAt: 0)
+            tab.updateUseMetal()
+            for session in [first, second] {
+                let pane = try XCTUnwrap(session.view)
+                let metal = try XCTUnwrap(pane.metalView)
+                XCTAssertTrue(session.useMetal)
+                XCTAssertEqual(metal.drawableSize, metal.convertToBacking(pane.bounds).size)
+            }
+            XCTAssertTrue(first.view?.metalView === original)
+        }
     }
 
 }

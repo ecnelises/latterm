@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep Metal active in six or more panes and
+  while dragging tmux dividers.
 - Build both terminal find bars in AppKit and
   localize their search modes.
 - Preserve line counts across PTY read boundaries.

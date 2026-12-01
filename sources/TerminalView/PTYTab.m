@@ -4916,7 +4916,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     // Dragging looks a lot better if we turn on resizing subviews temporarily.
     _isDraggingSplitInTmuxTab = YES;
     [tmuxController_.gateway pauseTokenExecution];
-    [self updateUseMetal];
 }
 
 - (NSArray<PTYSession *> *)sessionsUnderView:(NSView *)parent {
@@ -4963,7 +4962,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     }
     _isDraggingSplitInTmuxTab = NO;
     [tmuxController_.gateway unpauseTokenExecution];
-    [self updateUseMetal];
     // Find a session view adjacent to the moved splitter.
     NSArray *subviews = [splitView subviews];
     NSView *theView = [subviews uncheckedObjectAtIndex:splitterIndex];  // the view right of or below the dragged splitter.
@@ -5355,18 +5353,9 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         return anObject.idleForMetal;
     }]);
 
-    // Limit the number of split panes using metal because each gets its own thread and I've seen
-    // some crazy stuff where people have over 50 split panes.
-    const NSInteger maxNumberOfSplitPanesForMetal = 6;
-    const BOOL numberOfSplitPanesIsReasonable = self.sessions.count < maxNumberOfSplitPanesForMetal;
-
     iTermMetalUnavailableReason reason = iTermMetalUnavailableReasonNone;
     BOOL allowed = NO;
-    // Split drags in tmux still need legacy drawing because keeping the Metal view sized correctly
-    // is hard there. Plain tab drags can stay on Metal.
-    if (_isDraggingSplitInTmuxTab) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonSplitPaneBeingDragged;
-    } else if (self.realParentWindow.windowIsAnimatingSize) {
+    if (self.realParentWindow.windowIsAnimatingSize) {
         _metalUnavailableReason = iTermMetalUnavailableReasonWindowResizing;
     } else if (!powerOK) {
         _metalUnavailableReason = iTermMetalUnavailableReasonDisconnectedFromPower;
@@ -5374,8 +5363,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         _metalUnavailableReason = sessionReason;
     } else if (allSessionsIdle) {
         _metalUnavailableReason = iTermMetalUnavailableReasonIdle;
-    } else if (!numberOfSplitPanesIsReasonable) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonTooManyPanesReason;
     } else if (![_delegate tabCanUseMetal:self reason:&reason]) {
         _metalUnavailableReason = reason;
     } else if (_bounceMetal) {
