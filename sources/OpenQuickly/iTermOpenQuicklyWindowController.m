@@ -1,6 +1,7 @@
 #import "iTermOpenQuicklyWindowController.h"
 
-#import "SFSymbolEnum/SFSymbolEnum.h"
+#import "iTermOpenQuicklyWindow.h"
+#import "iTermOpenQuicklyView.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "ITAddressBookMgr.h"
 #import "iTermApplication.h"
@@ -33,6 +34,7 @@
 @interface iTermOpenQuicklyWindowController () <
     iTermOpenQuicklyTextFieldDelegate,
     iTermOpenQuicklyModelDelegate,
+    NSTextFieldDelegate,
     NSTableViewDataSource,
     NSTableViewDelegate,
     NSWindowDelegate>
@@ -43,15 +45,14 @@
 
 @implementation iTermOpenQuicklyWindowController {
     // Text field where queries are entered
-    IBOutlet iTermOpenQuicklyTextField *_textField;
+    iTermOpenQuicklyTextField *_textField;
 
     // Table that shows search results
-    IBOutlet NSTableView *_table;
+    NSTableView *_table;
 
-    IBOutlet NSScrollView *_scrollView;
+    NSScrollView *_scrollView;
 
-    IBOutlet NSButton *_xButton;
-    IBOutlet NSImageView *_loupe;
+    NSButton *_xButton;
     iTermOpenQuicklyTextView *_textView;  // custom field editor
 
     // Preview side panel (a child window) shown when the highlighted row maps to a session.
@@ -74,65 +75,47 @@
 }
 
 - (instancetype)init {
-    self = [super initWithWindowNibName:@"iTermOpenQuicklyWindowController"];
+    const NSRect frame = NSMakeRect(0, 0, 488, 453);
+    iTermOpenQuicklyWindow *panel = [[iTermOpenQuicklyWindow alloc] initWithContentRect:frame
+                                                                           styleMask:NSWindowStyleMaskBorderless
+                                                                             backing:NSBackingStoreBuffered defer:NO];
+    self = [super initWithWindow:panel];
     if (self) {
         _model = [[iTermOpenQuicklyModel alloc] init];
         _model.delegate = self;
         _previewPanel = [[iTermSessionPreviewPanel alloc] init];
         _previewRefreshedForRow = NSNotFound;
+        [self configurePanel:panel];
     }
     return self;
 }
 
-- (void)awakeFromNib {
-    // Initialize the table
-    _table.style = NSTableViewStyleInset;
-    // Intercell spacing clips the selection rect for inset tables.
-    _table.intercellSpacing = NSZeroSize;
-    [_table setDoubleAction:@selector(doubleClick:)];
-
-    // Initialize the window's contentView
-    SolidColorView *contentView = [self.window contentView];
-
-    // Initialize the window
-    [self.window setOpaque:NO];
-    _table.backgroundColor = [NSColor clearColor];
-    _table.enclosingScrollView.drawsBackground = NO;
-    contentView.color = [NSColor clearColor];
-    self.window.backgroundColor = [NSColor clearColor];
-
-    {
-        NSImage *image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolMagnifyingglass)
-                                   accessibilityDescription:@"Search icon"];
-        NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:21
-                                                        weight:NSFontWeightRegular];
-        [_loupe setImage:[image imageWithSymbolConfiguration:config]];
-    }
-    {
-        NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:14
-                                                        weight:NSFontWeightRegular];
-        NSImage *image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolXmarkCircleFill)
-                                   accessibilityDescription:@"Clear search query"];
-        [_xButton setImage:[image imageWithSymbolConfiguration:config]];
-        NSRect frame = _xButton.frame;
-        const CGFloat delta = 2;
-        frame.size.width += delta;
-        frame.size.height += delta;
-        frame.origin.x -= delta / 2.0;
-        frame.origin.y -= delta / 2.0;
-        _xButton.frame = frame;
-    }
-
-    // Rounded corners for contentView
-    contentView.wantsLayer = YES;
-    contentView.layer.cornerRadius = 10;
-    contentView.layer.masksToBounds = YES;
-    if (@available(macOS 26, *)) {} else {
-        contentView.layer.borderColor = [[NSColor colorWithCalibratedRed:0.66 green:0.66 blue:0.66 alpha:1] CGColor];
-        contentView.layer.borderWidth = 0.5;
-    }
+- (void)configurePanel:(iTermOpenQuicklyWindow *)panel {
+    NSRect frame = panel.contentView.bounds;
+    panel.title = NSLocalizedString(@"Open Quickly", @"Window title");
+    panel.releasedWhenClosed = NO;
+    panel.restorable = NO;
+    panel.autorecalculatesKeyViewLoop = NO;
+    panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorTransient |
+        NSWindowCollectionBehaviorIgnoresCycle;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    iTermOpenQuicklyView *content = [[iTermOpenQuicklyView alloc] initWithFrame:frame];
+    _textField = content.queryField;
+    _table = content.resultsTable;
+    _scrollView = content.resultsScrollView;
+    _xButton = content.clearButton;
+    _textField.arrowHandler = self;
+    _textField.delegate = self;
+    _table.dataSource = self;
+    _table.delegate = self;
+    _table.target = self;
+    _table.doubleAction = @selector(doubleClick:);
+    _xButton.target = self;
+    _xButton.action = @selector(close:);
+    panel.contentView = content;
+    panel.delegate = self;
+    panel.initialFirstResponder = _textField;
 }
 
 - (void)presentWindow {
@@ -520,6 +503,10 @@
 
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
     iTermOpenQuicklyTableCellView *result = [tableView makeViewWithIdentifier:tableColumn.identifier owner:self];
+    if (!result) {
+        result = [[iTermOpenQuicklyTableCellView alloc] initWithFrame:NSMakeRect(0, 0, tableColumn.width, tableView.rowHeight)];
+        result.identifier = tableColumn.identifier;
+    }
     iTermOpenQuicklyItem *item = _model.items[row];
     item.view = result;
     result.imageView.image = item.icon;

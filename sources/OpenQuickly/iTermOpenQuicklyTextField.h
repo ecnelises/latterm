@@ -7,7 +7,7 @@
 // A text field that passes arrow keys to its arrowHandler.
 @interface iTermOpenQuicklyTextField : NSTextField
 
-@property(nonatomic, weak) IBOutlet id<iTermOpenQuicklyTextFieldDelegate> arrowHandler;
+@property(nonatomic, weak) id<iTermOpenQuicklyTextFieldDelegate> arrowHandler;
 
 @end
 

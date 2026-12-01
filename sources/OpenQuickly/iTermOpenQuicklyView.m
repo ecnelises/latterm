@@ -7,7 +7,9 @@
 //
 
 #import "iTermOpenQuicklyView.h"
-#import "NSView+iTerm.h"
+#import "iTermOpenQuicklyTextField.h"
+#import "iTermOpenQuicklyTableView.h"
+#import "SFSymbolEnum/SFSymbolEnum.h"
 #import "NSColor+iTerm.h"
 
 @implementation iTermOpenQuicklyView {
@@ -20,18 +22,18 @@
     return YES;
 }
 
-- (void)awakeFromNib {
-    // Flip subviews
-    NSArray *subviews = [self subviews];
-    CGFloat height = self.bounds.size.height;
-    for (NSView *view in subviews) {
-        NSRect frame = view.frame;
-        frame.origin.y = height - NSMaxY(frame);
-        view.frame = frame;
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
     }
-
+    self.color = NSColor.clearColor;
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 10;
+    self.layer.masksToBounds = YES;
+    self.autoresizesSubviews = NO;
     _container = [[NSView alloc] initWithFrame:self.bounds];
-    [self insertSubview:_container atIndex:0];
+    [self addSubview:_container];
 
     if (@available(macOS 26, *)) {
         NSGlassEffectView *glassView = [[NSGlassEffectView alloc] initWithFrame:self.bounds];
@@ -42,7 +44,8 @@
         glassView.contentView = _glassContentView;
         [_container addSubview:_backgroundEffectView];
     } else {
-        // Fallback for older macOS versions: use NSVisualEffectView
+        self.layer.borderColor = [NSColor colorWithCalibratedWhite:0.66 alpha:1].CGColor;
+        self.layer.borderWidth = 0.5;
         NSVisualEffectView *visual = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
         visual.blendingMode = NSVisualEffectBlendingModeBehindWindow;
         visual.material = NSVisualEffectMaterialMenu;
@@ -51,8 +54,62 @@
         [_container addSubview:_backgroundEffectView];
     }
 
-    // Even though this is set in IB, we have to set it manually.
-    self.autoresizesSubviews = NO;
+    _queryField = [[iTermOpenQuicklyTextField alloc] initWithFrame:NSMakeRect(43, 11, 410, 26)];
+    _queryField.bezeled = NO;
+    _queryField.drawsBackground = NO;
+    _queryField.focusRingType = NSFocusRingTypeNone;
+    _queryField.editable = YES;
+    _queryField.selectable = YES;
+    _queryField.continuous = YES;
+    _queryField.usesSingleLineMode = YES;
+    _queryField.font = [NSFont systemFontOfSize:20 weight:NSFontWeightLight];
+    _queryField.textColor = NSColor.headerTextColor;
+    _queryField.placeholderString = NSLocalizedString(@"Search for sessions, profiles, or arrangements", @"Open Quickly");
+    _queryField.accessibilityLabel = NSLocalizedString(@"Search", @"Open Quickly");
+    [self addSubview:_queryField];
+
+    _resultsScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 47, NSWidth(frame), MAX(0, NSHeight(frame) - 47))];
+    _resultsScrollView.borderType = NSNoBorder;
+    _resultsScrollView.drawsBackground = NO;
+    _resultsScrollView.hasVerticalScroller = YES;
+    _resultsScrollView.autohidesScrollers = YES;
+    _resultsTable = [[iTermOpenQuicklyTableView alloc] initWithFrame:_resultsScrollView.bounds];
+    _resultsTable.headerView = nil;
+    _resultsTable.style = NSTableViewStyleInset;
+    _resultsTable.rowHeight = 44;
+    _resultsTable.intercellSpacing = NSZeroSize;
+    _resultsTable.backgroundColor = NSColor.clearColor;
+    _resultsTable.allowsTypeSelect = NO;
+    _resultsTable.allowsColumnReordering = NO;
+    _resultsTable.allowsColumnResizing = NO;
+    _resultsTable.autoresizingMask = NSViewWidthSizable;
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"OpenQuicklyResult"];
+    column.minWidth = 40;
+    column.width = NSWidth(_resultsTable.bounds);
+    column.resizingMask = NSTableColumnAutoresizingMask;
+    [_resultsTable addTableColumn:column];
+    _resultsScrollView.documentView = _resultsTable;
+    [self addSubview:_resultsScrollView];
+
+    NSImage *loupe = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolMagnifyingglass)
+                               accessibilityDescription:nil];
+    NSImageView *icon = [NSImageView imageViewWithImage:[loupe imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:21 weight:NSFontWeightRegular]]];
+    icon.frame = NSMakeRect(13, 11, 22, 22);
+    [self addSubview:icon];
+
+    NSString *clearLabel = NSLocalizedString(@"Clear search query", @"Open Quickly");
+    NSImage *clear = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolXmarkCircleFill)
+                               accessibilityDescription:clearLabel];
+    _clearButton = [NSButton buttonWithImage:[clear imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightRegular]]
+                                       target:nil action:NULL];
+    _clearButton.bordered = NO;
+    _clearButton.accessibilityLabel = clearLabel;
+    _clearButton.frame = NSMakeRect(455, 12, 23, 23);
+    _clearButton.keyEquivalent = @"\e";
+    [self addSubview:_clearButton];
+    return self;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {

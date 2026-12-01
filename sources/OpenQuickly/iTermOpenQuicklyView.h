@@ -1,10 +1,12 @@
 #import <Cocoa/Cocoa.h>
 #import "SolidColorView.h"
 
-// This is a flipped view so that the scrollView can have its frame set
-// according to its top left coordinate, which is simple to compute since the
-// window changes height. On awakeFromNib, it flips its subviews so reality
-// matches Interface Builder.
-@interface iTermOpenQuicklyView : SolidColorView
+@class iTermOpenQuicklyTextField;
 
+// Flipped so the search field stays at the top as the result list grows.
+@interface iTermOpenQuicklyView : SolidColorView
+@property(nonatomic, readonly) iTermOpenQuicklyTextField *queryField;
+@property(nonatomic, readonly) NSTableView *resultsTable;
+@property(nonatomic, readonly) NSScrollView *resultsScrollView;
+@property(nonatomic, readonly) NSButton *clearButton;
 @end

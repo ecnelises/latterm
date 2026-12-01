@@ -1847,6 +1847,8 @@
 "Show Session Note" = "显示会话笔记";
 "Show Timestamps" = "显示时间戳";
 "Auto Composer" = "自动撰写器";
+"Search for sessions, profiles, or arrangements" = "搜索会话、配置方案或窗口布局";
+"Clear search query" = "清除搜索词";
 "Open Quickly" = "快速打开";
 "Size Changes Update Profile" = "尺寸变化时更新配置方案";
 "Always Show Alerts with Remembered Selections" = "始终显示已记住选择的提醒";
