@@ -370,6 +370,7 @@ typedef struct {
     [self.linebuffer appendLines:&items
                            width:width];
     CTVectorDestroy(&items);
+    iTermImmutableMetadataRelease(metadata);
 
     DLog(@"Append the rest to the grid starting at offset %d in token %d. The predicted cursor X location is %d",
          info.characterCount, info.tokenCount, coord.x);

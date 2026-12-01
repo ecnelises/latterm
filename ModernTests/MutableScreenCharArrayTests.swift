@@ -37,6 +37,16 @@ final class MutableScreenCharArrayTests: XCTestCase {
         return style
     }
 
+    func testAppendingPlainCellsEndsUniformAttributes() {
+        let row = MutableScreenCharArray.emptyLine(ofLength: 2)
+        let attribute = iTermExternalAttribute(underlineColor: VT100TerminalColorValue(),
+                                              url: nil, blockIDList: "linked", controlCode: nil)
+        row.setExternalAttributesIndex(iTermUniformExternalAttributes.withAttribute(attribute))
+        row.append(MutableScreenCharArray.emptyLine(ofLength: 3))
+        XCTAssertEqual((0..<row.length).map { row.eaIndex?.attribute(at: $0)?.blockIDList },
+                       ["linked", "linked", nil, nil, nil])
+    }
+
     /// Test that setMetadata: does not leak the external attributes index.
     /// This test creates metadata with an external attributes index, sets it on a
     /// MutableScreenCharArray, then replaces it with new metadata and verifies the

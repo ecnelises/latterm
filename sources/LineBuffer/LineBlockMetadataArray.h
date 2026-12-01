@@ -169,8 +169,11 @@ migrationIndex:(iTermExternalAttributeIndex * _Nullable)migrationIndex
 // Remove cache values in the first entry.
 - (void)eraseLastLineCache;
 
-// Remove cache values in the last entry.
+// Remove cache values in the first entry.
 - (void)eraseFirstLineCache;
+
+// Rebase the remaining cells' metadata after a partial scrollback trim.
+- (void)trimPrefixOfFirstLine:(int)count;
 
 // Provider plumbing. Do not call directly; use
 // iTermLineBlockMetadataProviderGetImmutable/GetMutable, which resolve the

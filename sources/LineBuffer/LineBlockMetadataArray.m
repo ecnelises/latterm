@@ -456,10 +456,23 @@
 - (void)eraseFirstLineCache {
     [self willMutate];
     if (_guts->_numEntries > _guts->_first) {
-        _guts->_array[_guts->_first].width_for_number_of_wrapped_lines = 0;
-        _guts->_array[_guts->_first].number_of_wrapped_lines = 0;
-        // TODO: Figure out why I don't reset double_width_characters here. seems sktch
-        _guts->_array[_guts->_numEntries - 1].bidi_display_info = nil;
+        LineBlockMetadata *first = &_guts->_array[_guts->_first];
+        first->width_for_number_of_wrapped_lines = 0;
+        first->number_of_wrapped_lines = 0;
+        first->doubleWidthCharacters = nil;
+    }
+}
+
+- (void)trimPrefixOfFirstLine:(int)count {
+    [self eraseFirstLineCache];
+    if (count > 0) {
+        LineBlockMetadata *first = &_guts->_array[_guts->_first];
+        first->bidi_display_info = nil;
+        iTermMetadata *metadata = &first->lineMetadata;
+        iTermExternalAttributeIndex *attributes = iTermMetadataGetExternalAttributesIndex(*metadata);
+        if (attributes) {
+            iTermMetadataSetExternalAttributes(metadata, [attributes subAttributesFromIndex:count]);
+        }
     }
 }
 

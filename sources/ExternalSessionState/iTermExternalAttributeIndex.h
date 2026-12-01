@@ -85,6 +85,9 @@ isEqualToExternalAttribute:(iTermExternalAttribute * _Nullable)rhs;
 - (id<iTermExternalAttributeIndexReading>)copy;
 - (iTermExternalAttributeIndex *)indexByDeletingFirst:(int)n;
 - (void)copyInto:(iTermExternalAttributeIndex *)destination;
+// Overlay attributes from the first length cells onto the destination at index.
+// Gaps in a sparse source leave destination cells alone.
+- (void)copyPrefixOfLength:(int)length to:(iTermExternalAttributeIndex *)destination at:(int)index;
 - (void)copyFrom:(id<iTermExternalAttributeIndexReading> _Nullable)destination startOffset:(int)startOffset;
 - (BOOL)isEqualToExternalAttributeIndex:(id<iTermExternalAttributeIndexReading>)other;
 - (iTermExternalAttribute * _Nullable)attributeAtIndex:(int)i;
@@ -127,9 +130,9 @@ isEqualToExternalAttribute:(iTermExternalAttribute * _Nullable)rhs;
 - (iTermExternalAttributeIndex *)subAttributesFromIndex:(int)index maximumLength:(int)maxLength;
 - (void)setObject:(iTermExternalAttribute * _Nullable)ea atIndexedSubscript:(NSUInteger)i;
 
-+ (iTermExternalAttributeIndex *)concatenationOf:(id<iTermExternalAttributeIndexReading>)lhs
++ (iTermExternalAttributeIndex *)concatenationOf:(nullable id<iTermExternalAttributeIndexReading>)lhs
                                       length:(int)lhsLength
-                                        with:(id<iTermExternalAttributeIndexReading>)rhs
+                                        with:(nullable id<iTermExternalAttributeIndexReading>)rhs
                                       length:(int)rhsLength;
 @end
 

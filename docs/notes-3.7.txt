@@ -15,6 +15,7 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Preserve links in split and trimmed scrollback.
 - Keep Metal active in six or more panes and
   while dragging tmux dividers.
 - Build both terminal find bars in AppKit and

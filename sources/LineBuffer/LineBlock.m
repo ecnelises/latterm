@@ -341,13 +341,12 @@ NS_INLINE void iTermLineBlockDidMutateInPlace(__unsafe_unretained LineBlock *lin
             const iTermAppendItem *item = &CTVectorGet(items, i);
             memcpy(outPtr, item->buffer, item->length * sizeof(screen_char_t));
             outPtr += item->length;
-            const int originalLength = cll_entries > 0 ? cll - cumulative_line_lengths[cll_entries - 1] : 0;
             cll += item->length;
             screen_char_t cont = item->continuation;
             cont.code = item->partial ? EOL_SOFT : EOL_HARD;
             if (is_partial) {
                 [_metadataArray appendToLastLine:&item->metadata
-                                  originalLength:originalLength
+                                  originalLength:[self lengthOfLastLine]
                                 additionalLength:item->length
                                     continuation:cont];
             } else {
@@ -976,26 +975,15 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
         if (!partial) {
             _appendOnlySinceLastCopy = NO;
         }
-        // update the numlines cache with the new number of full lines that the updated line has.
+        const int last = cll_entries - 1;
+        const int start = [self offsetOfRawLine:last];
+        const int originalLength = cumulative_line_lengths[last] - start;
         if (width != cached_numlines_width) {
             cached_numlines_width = -1;
         } else {
-            int prev_cll = cll_entries > _firstEntry + 1 ? cumulative_line_lengths[cll_entries - 2] - self.bufferStartOffset : 0;
-            int cll = cumulative_line_lengths[cll_entries - 1] - self.bufferStartOffset;
-            int old_length = cll - prev_cll;
-            int oldnum = [self numberOfFullLinesFromOffset:self.bufferStartOffset + prev_cll
-                                                    length:old_length
-                                                     width:width];
-            int newnum = [self numberOfFullLinesFromOffset:self.bufferStartOffset + prev_cll
-                                                    length:old_length + length
-                                                     width:width];
+            const int oldnum = [self numberOfFullLinesFromOffset:start length:originalLength width:width];
+            const int newnum = [self numberOfFullLinesFromOffset:start length:originalLength + length width:width];
             cached_numlines += newnum - oldnum;
-        }
-
-        int originalLength = cumulative_line_lengths[cll_entries - 1];
-        if (cll_entries != _firstEntry + 1) {
-            const int start = cumulative_line_lengths[cll_entries - 2] - self.bufferStartOffset;
-            originalLength -= start;
         }
         cert.mutableCumulativeLineLengths[cll_entries - 1] += length;
         const iTermMetadata *amendedMetadata = [_metadataArray appendToLastLine:&lineMetadata
@@ -2059,7 +2047,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
             _firstEntry = i;
             [_metadataArray removeFirst:_firstEntry - _metadataArray.first];
             assert(_metadataArray.first == _firstEntry);
-            [_metadataArray eraseFirstLineCache];
+            [_metadataArray trimPrefixOfFirstLine:offset];
 
             *charsDropped = self.bufferStartOffset - initialOffset;
             if (firstSurvivorPartialOffset) {
@@ -2167,6 +2155,9 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
         return;
     }
 
+    const int removedFromSurvivor = other->_firstEntry < cll_entries
+        ? other.bufferStartOffset - [self offsetOfRawLine:other->_firstEntry]
+        : 0;
     [_metadataArray willMutate];
 
     DLog(@"start_offset %@ -> %@", @(self.bufferStartOffset), @(other.bufferStartOffset));
@@ -2183,7 +2174,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
         // Force number_of_wrapped_lines to be recomputed for the first line in this block since it
         // may have experienced a partial drop (the first raw line was shorted by removing some from
         // its start).
-        [_metadataArray eraseFirstLineCache];
+        [_metadataArray trimPrefixOfFirstLine:removedFromSurvivor];
     }
 #ifdef TEST_LINEBUFFER_SANITY
     [self checkAndResetCachedNumlines:"dropLines" width:width];

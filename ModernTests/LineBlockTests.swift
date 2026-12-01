@@ -1013,6 +1013,62 @@ class LineBlockTests: XCTestCase {
                        "rawLine(2) should return the 5 surviving chars, not start 3 chars too early")
     }
 
+    func testBulkAppendKeepsAttributesAtTheirCellOffsets() {
+        let parts: [(String, Int32, String?)] = [("first", EOL_HARD, nil),
+                                                 ("ab", EOL_SOFT, "start"),
+                                                 ("cde", EOL_SOFT, "middle"),
+                                                 ("f", EOL_HARD, nil)]
+        let rows = parts.map { text, eol, tag in
+            let attribute = tag.map { iTermExternalAttribute(underlineColor: VT100TerminalColorValue(),
+                                                             url: nil, blockIDList: $0, controlCode: nil) }
+            return makeLineString(text, eol: eol, externalAttribute: attribute).screenCharArray(bidi: nil)
+        }
+        let history = LineBuffer(blockSize: 32)
+        withExtendedLifetime(rows) {
+            var items = rows.map { iTermAppendItem(buffer: $0.line, length: $0.length,
+                                                   partial: $0.eol == EOL_HARD ? 0 : 1,
+                                                   metadata: $0.metadata, continuation: $0.continuation) }
+            items.withUnsafeMutableBufferPointer { buffer in
+                let count = Int32(buffer.count)
+                var vector = CTVector_iTermAppendItem(capacity: count, elements: buffer.baseAddress, count: count)
+                history.appendLines(&vector, width: 10)
+            }
+        }
+        let row = history.rawLine(atWrappedLine: 1, width: 10)
+        XCTAssertEqual(row.stringValue, "abcdef")
+        XCTAssertEqual((0..<row.length).map { row.eaIndex?.attribute(at: $0)?.blockIDList },
+                       ["start", "start", "middle", "middle", "middle", nil])
+    }
+
+    func testAttributedContinuationAfterTrimmingScrollback() {
+        let width: Int32 = 2
+        let block = LineBlock(rawBufferSize: 64, absoluteBlockNumber: 0)
+        func append(_ text: String, _ eol: Int32, _ tag: String) {
+            let attribute = iTermExternalAttribute(underlineColor: VT100TerminalColorValue(),
+                                                  url: nil, blockIDList: tag, controlCode: nil)
+            XCTAssertTrue(block.appendLineString(makeLineString(text, eol: eol, externalAttribute: attribute),
+                                                width: width))
+        }
+        func tags(_ row: ScreenCharArray) -> [String?] {
+            (0..<row.length).map { row.eaIndex?.attribute(at: $0)?.blockIDList }
+        }
+        append("zz", EOL_HARD, "discard")
+        append("ab", EOL_SOFT, "head")
+        append("cdef", EOL_SOFT, "body")
+        let copy = block.cowCopy()
+        var dropped: Int32 = 0
+        XCTAssertEqual(block.dropLines(2, withWidth: width, chars: &dropped), 2)
+        let survivor = block.screenCharArray(forRawLine: block.firstEntry)
+        XCTAssertEqual(survivor.stringValue, "cdef")
+        XCTAssertEqual(tags(survivor), Array(repeating: "body", count: 4))
+        XCTAssertEqual(tags(copy.screenCharArray(forRawLine: 1)), ["head", "head", "body", "body", "body", "body"])
+        copy.dropMirroringProgenitor(block)
+        XCTAssertEqual(tags(copy.screenCharArray(forRawLine: copy.firstEntry)), Array(repeating: "body", count: 4))
+        append("gh", EOL_HARD, "tail")
+        XCTAssertEqual(tags(block.screenCharArray(forRawLine: block.firstEntry)),
+                       ["body", "body", "body", "body", "tail", "tail"])
+    }
+
     // MARK: - Serialization
 
     func testDictionaryRoundTripPreservesContents() {

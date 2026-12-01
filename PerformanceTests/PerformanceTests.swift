@@ -92,14 +92,16 @@ class PerformanceTests: XCTestCase {
 
     private func measureOutput(line: String,
                                lines: Int,
+                               prefix: String = "",
                                verify: (ScreenCharArray) -> Void) {
-        let data = Data(String(repeating: line + "\r\n", count: lines).utf8)
+        let data = Data((prefix + String(repeating: line + "\r\n", count: lines)).utf8)
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
             let terminal = self.screen(width: 120, height: 50)
             self.startMeasuring()
             self.write(data, to: terminal)
             self.stopMeasuring()
             XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
+            verify(terminal.screenCharArray(forLine: Int32(lines / 2)))
             verify(terminal.screenCharArray(forLine: Int32(lines - 1)))
         }
     }
@@ -115,6 +117,14 @@ class PerformanceTests: XCTestCase {
         measureOutput(line: String(repeating: run, count: 10), lines: 1_024) { row in
             XCTAssertEqual(row.line[0].foregroundColor, 1)
             XCTAssertEqual(row.line[3].foregroundColor, 2)
+        }
+    }
+
+    func testPTYHyperlinkedScrollbackThroughput() {
+        let url = "https://example.com/"
+        measureOutput(line: String(repeating: "abcdefghij", count: 10), lines: 16_384,
+                      prefix: "\u{1b}]8;;" + url + "\u{7}") { row in
+            XCTAssertEqual(row.eaIndex?.attribute(at: 99)?.url?.url.absoluteString, url)
         }
     }
 

@@ -403,23 +403,18 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
                                             with:(id<iTermExternalAttributeIndexReading>)rhs
                                           length:(int)rhsLength {
     iTermExternalAttributeIndex *result = [[iTermExternalAttributeIndex alloc] init];
-    [result appendValuesFrom:lhs range:NSMakeRange(0, lhsLength) at:0];
-    [result appendValuesFrom:rhs range:NSMakeRange(0, rhsLength) at:lhsLength];
+    [lhs copyPrefixOfLength:lhsLength to:result at:0];
+    [rhs copyPrefixOfLength:rhsLength to:result at:lhsLength];
     return result;
 }
 
-- (void)appendValuesFrom:(id<iTermExternalAttributeIndexReading>)source
-                   range:(NSRange)range
-                      at:(int)base {
-    [source.attributes enumerateKeysAndObjectsUsingBlock:^(NSNumber * _Nonnull key, iTermExternalAttribute * _Nonnull obj, BOOL * _Nonnull stop) {
-        const int intKey = key.intValue;
-        if (intKey < range.location) {
-            return;
+- (void)copyPrefixOfLength:(int)length to:(iTermExternalAttributeIndex *)destination at:(int)index {
+    NSDictionary *entries = destination == self ? [_attributes copy] : _attributes;
+    [entries enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, iTermExternalAttribute *value, BOOL *stop) {
+        const int x = key.intValue - _offset;
+        if (x >= 0 && x < length) {
+            destination[index + x] = value;
         }
-        if (intKey >= NSMaxRange(range)) {
-            return;
-        }
-        _attributes[@(intKey + base + _offset)] = obj;
     }];
 }
 
@@ -1114,6 +1109,10 @@ static NSArray<NSNumber *> *iTermUnderlineColorAsArray(const VT100TerminalColorV
 
 - (NSDictionary *)dictionaryValue {
     return @{ @"all": _attr.dictionaryValue };
+}
+
+- (void)copyPrefixOfLength:(int)length to:(iTermExternalAttributeIndex *)destination at:(int)index {
+    [destination setAttributes:_attr at:index count:length];
 }
 
 - (void)copyFrom:(id<iTermExternalAttributeIndexReading>)source

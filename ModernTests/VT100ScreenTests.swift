@@ -1237,6 +1237,23 @@ class VT100ScreenTests: XCTestCase {
                        gangExpected(initialLines: [], mixedTokens: [prefix, suffix]))
     }
 
+    func testGangKeepsHyperlinkAcrossTokenBoundaryInScrollback() {
+        let screen = self.screen(width: 10, height: 4)
+        let url = "https://example.com/"
+        feed(screen, "\u{1b}]8;;" + url + "\u{7}")
+        screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalAppendMixedAsciiGang([makeMixedToken(String(repeating: "w\r\n", count: 6))])
+            XCTAssertTrue(state.currentGrid.canTakeFastPath)
+            let tokens = [String(repeating: "a\r\n", count: 12) + "part",
+                          "end\r\n" + String(repeating: "b\r\n", count: 12)]
+            state.terminalAppendMixedAsciiGang(tokens.map(makeMixedToken))
+        })
+        let row = screen.screenCharArray(forLine: 18)
+        for x in 0..<7 {
+            XCTAssertEqual(row.eaIndex?.attribute(at: Int32(x))?.url?.url.absoluteString, url, "column \(x)")
+        }
+    }
+
     func testGang_basic() {
         gangTest(
             initialLines: [

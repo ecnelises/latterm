@@ -185,14 +185,18 @@ void iTermMetadataAppend(iTermMetadata *lhs,
     lhs->rtlFound |= rhs->rtlFound;
     // Preserve lhs lineAttribute — the line attribute was set on the original
     // row (start of the logical line); continuations are typically normal-width.
-    if (!rhs->externalAttributes) {
+    iTermExternalAttributeIndex *lhsAttrs = iTermMetadataGetExternalAttributesIndex(*lhs);
+    id<iTermExternalAttributeIndexReading> rhsAttrs = iTermImmutableMetadataGetExternalAttributesIndex(*rhs);
+    // A uniform source applies at every index. Bound its extent when merging
+    // plain cells, and keep it compact when the same run continues.
+    const BOOL uniformPrefix = [lhsAttrs isKindOfClass:iTermUniformExternalAttributes.class];
+    if (rhsLength == 0 || (uniformPrefix ? lhsAttrs == rhsAttrs : rhsAttrs == nil)) {
         return;
     }
-    iTermExternalAttributeIndex *lhsAttrs = iTermMetadataGetExternalAttributesIndexCreatingIfNeeded(lhs);
     iTermExternalAttributeIndex *eaIndex =
         [iTermExternalAttributeIndex concatenationOf:lhsAttrs
                                               length:lhsLength
-                                                with:iTermImmutableMetadataGetExternalAttributesIndex(*rhs)
+                                                with:rhsAttrs
                                               length:rhsLength];
     iTermMetadataSetExternalAttributes(lhs, eaIndex);
 }
