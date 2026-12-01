@@ -203,4 +203,32 @@ final class PTYSessionTabColorResetTests: XCTestCase {
         XCTAssertNil(after[darkTabColorKey])
         XCTAssertNil(after[lightTabColorKey])
     }
+
+    func testPaletteUsesIndexedDefaultsAndClearsDisabledUnderline() {
+        let profile: [AnyHashable: Any] = [
+            KEY_USE_UNDERLINE_COLOR: false,
+            KEY_UNDERLINE_COLOR: green.dictionaryValue,
+            String(format: KEYTEMPLATE_ANSI_X_COLOR, 1): green.dictionaryValue
+        ]
+        let palette = PTYSessionProfilePalette.table(profile: profile, dark: false)
+        XCTAssertTrue(palette[NSNumber(value: kColorMapUnderline)] is NSNull)
+        let first = Int(kColorMap8bitBase)
+        XCTAssertTrue((0..<16).allSatisfy { palette[NSNumber(value: first + $0)] is NSColor })
+        assertSameColor(palette[NSNumber(value: first)] as? NSColor,
+                        NSColor(srgbRed: 0.078431375, green: 0.098039217, blue: 0.117647059, alpha: 1))
+        assertSameColor(palette[NSNumber(value: first + 1)] as? NSColor, green)
+    }
+
+    func testColorFgBgUsesLastMatchingIndexForActiveAppearance() {
+        let suffix = COLORS_DARK_MODE_SUFFIX
+        let profile: [AnyHashable: Any] = [
+            KEY_USE_SEPARATE_COLORS_FOR_LIGHT_AND_DARK_MODE: true,
+            KEY_FOREGROUND_COLOR + suffix: green.dictionaryValue,
+            KEY_BACKGROUND_COLOR + suffix: NSColor.black.dictionaryValue,
+            String(format: KEYTEMPLATE_ANSI_X_COLOR, 3) + suffix: NSColor.black.dictionaryValue,
+            String(format: KEYTEMPLATE_ANSI_X_COLOR, 5) + suffix: green.dictionaryValue,
+            String(format: KEYTEMPLATE_ANSI_X_COLOR, 14) + suffix: green.dictionaryValue
+        ]
+        XCTAssertEqual(PTYSessionProfilePalette.colorFgBg(profile: profile, keyProfile: profile, dark: true), "14;3")
+    }
 }

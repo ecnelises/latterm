@@ -49,3 +49,54 @@ extension PTYSession {
         }
     }
 }
+
+extension PTYSession {
+    @objc(activatePeerForSilentReveal)
+    func activatePeerForSilentReveal() {
+        guard let port = peerPort, let identifier = port.identifier(for: self),
+              port.activeSession !== self else { return }
+        RLog("Switch workgroup peer without activating its window")
+        _ = port.activate(identifier: identifier)
+    }
+
+    private enum RevealTarget {
+        case session, containingTab, unavailable
+    }
+
+    /// A non-visible workgroup peer has no window delegate until its view is swapped in.
+    private func resolveWindowForReveal() -> RevealTarget {
+        let buried = iTermBuriedSessions.sharedInstance()
+        if buried?.buriedSessions()?.contains(self) == true {
+            buried?.restore(self)
+        }
+        guard let port = peerPort, let identifier = port.identifier(for: self) else { return .session }
+        var activated = port.activeSession !== self && port.activate(identifier: identifier)
+
+        if delegate == nil, buried?.buriedSessions()?.contains(self) != true {
+            if port.hasRestorableAnchor() {
+                // A resize lock may have declined the first swap even though activation succeeded.
+                // Retry against the anchor before considering a separate window.
+                activated = port.activate(identifier: identifier)
+            } else {
+                disinter()
+                iTermController.sharedInstance()?.reviveSession(intoWindow: self)
+                if delegate != nil, port.activeSession !== self {
+                    activated = port.activate(identifier: identifier)
+                }
+            }
+        }
+        guard activated else { return .session }
+        return delegate == nil ? .unavailable : .containingTab
+    }
+
+    @objc(revealTerminalWindowAndPane:)
+    func revealTerminalWindowAndPane(orderWindow: () -> Void) {
+        RLog("Reveal session \(guid)")
+        let target = resolveWindowForReveal()
+        guard target != .unavailable else { return }
+        orderWindow()
+        // Activating a peer already selected that pane. For other sessions, select it before its tab.
+        if target == .session { delegate?.setActiveSessionPreservingMaximization(self) }
+        delegate?.sessionSelectContainingTab()
+    }
+}

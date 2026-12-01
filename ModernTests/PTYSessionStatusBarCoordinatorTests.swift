@@ -10,6 +10,30 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionStatusBarCoordinatorTests: XCTestCase {
+    func testReloadAndSyntheticSessionTransferPreserveTheStatusBarController() throws {
+        let live = try XCTUnwrap(PTYSession(synthetic: false))
+        let replay = try XCTUnwrap(PTYSession(synthetic: true))
+        let profile: [AnyHashable: Any] = [KEY_STATUS_BAR_LAYOUT: ["components": []]]
+        let source = live.swiftState.statusBarCoordinator
+        let destination = replay.swiftState.statusBarCoordinator
+
+        source.apply(profile: profile, enabled: true)
+        let controller = try XCTUnwrap(live.statusBarViewController)
+        source.apply(profile: profile, enabled: true)
+        XCTAssertTrue(live.statusBarViewController === controller)
+
+        destination.takeViewController(from: source)
+        XCTAssertNil(live.statusBarViewController)
+        XCTAssertTrue(replay.statusBarViewController === controller)
+        XCTAssertTrue(controller.delegate === destination)
+
+        source.takeViewController(from: destination)
+        XCTAssertNil(replay.statusBarViewController)
+        XCTAssertTrue(controller.delegate === source)
+        source.apply(profile: profile, enabled: false)
+        XCTAssertNil(live.statusBarViewController)
+    }
+
     func testSeparatorResolutionMinimalAndCustomAndAllTabStyles() {
         let customColor = NSColor.systemRed
 

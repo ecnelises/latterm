@@ -20,8 +20,12 @@
 @class PTYSessionPublishRequest;
 
 @interface PTYSession () <
+PTYSessionBackgroundImageTarget,
 PTYSessionBellOutput,
 PTYSessionKeyBindingResponder,
+PTYSessionLaunchContext,
+PTYSessionMouseReportingOutput,
+PTYSessionTerminalKeyModeTarget,
 iTermHotKeyNavigableSession,
 iTermImmutableColorMapDelegate,
 iTermObject,

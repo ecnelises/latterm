@@ -227,7 +227,7 @@ extern NSString *const iTermDidCreateTerminalWindowNotification;
 - (void)setWindowTitle:(NSString *)title subtitle:(NSString *)subtitle;
 
 // Sessions in the broadcast group.
-- (NSArray *)broadcastSessions;
+- (NSArray<PTYSession *> *)broadcastSessions;
 
 // Enter full screen mode in the next mainloop.
 - (void)delayedEnterFullscreen;

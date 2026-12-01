@@ -18,7 +18,7 @@ protocol PasteboardReporterDelegate: AnyObject {
 @objc(iTermPasteboardReporter)
 class PasteboardReporter: NSObject {
     private static let userDefaultsKey = "NoSyncNeverAllowPaste"
-    @objc var delegate: PasteboardReporterDelegate? = nil
+    @objc weak var delegate: PasteboardReporterDelegate?
 
     // The int values match tags in prefs.
     @objc(iTermPasteboardReporterConfiguration) enum Configuration: Int {

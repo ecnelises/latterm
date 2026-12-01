@@ -57,6 +57,45 @@ private class FindIndicatorWindowContentView: NSView, CALayerDelegate {
     }
 }
 
+struct FindIndicatorLayout {
+    let range: VT100GridCoordRange
+    let imageSize: NSSize
+    let crop: NSRect
+    let frameInView: NSRect
+
+    init?(match: VT100GridWindowedRange, visibleLines: VT100GridRange, columns: Int32,
+          cell: NSSize, margins: NSSize, padding: NSSize) {
+        guard visibleLines.length > 0, columns > 0, cell.width > 0, cell.height > 0 else { return nil }
+        let first = visibleLines.location
+        let last = VT100GridRangeMax(visibleLines)
+        var range = match.coordRange
+        guard range.start.y <= range.end.y, range.start.y <= last, range.end.y >= first else { return nil }
+        if range.start.y < first {
+            range.start = VT100GridCoordMake(0, first)
+        }
+        if range.end.y > last {
+            range.end = VT100GridCoordMake(columns, last)
+        }
+        self.range = range
+
+        var left = range.start.x
+        var right = range.end.x
+        if range.start.y != range.end.y {
+            let window = match.columnWindow
+            left = window.length > 0 ? window.location : 0
+            right = window.length > 0 ? window.location + window.length : columns
+        }
+        guard left >= 0, right >= left else { return nil }
+        let height = CGFloat(range.end.y - range.start.y + 1) * cell.height + 2 * padding.height
+        imageSize = NSSize(width: CGFloat(columns) * cell.width + 2 * padding.width, height: height)
+        crop = NSRect(x: margins.width + CGFloat(left) * cell.width, y: 0,
+                      width: CGFloat(right - left) * cell.width + 2 * padding.width, height: height)
+        frameInView = NSRect(x: crop.minX - padding.width,
+                             y: CGFloat(range.start.y - first) * cell.height + margins.height - padding.height,
+                             width: crop.width, height: crop.height)
+    }
+}
+
 // Borderless window that exists briefly when showing the location of a search match. Emulates
 // NSTextView.showFindIndicator(for:).
 class FindIndicatorWindow: NSWindow, PTYTrackingChildWindow {
@@ -67,12 +106,46 @@ class FindIndicatorWindow: NSWindow, PTYTrackingChildWindow {
     private var firstVisibleLine: Int64
     var requestRemoval: (() -> ())?
 
-    @objc(showWithImage:view:rect:firstVisibleLine:)
-    static func show(image: NSImage,
-                     parent: NSView,
-                     rect: NSRect,
-                     firstVisibleLine: Int64) -> FindIndicatorWindow? {
-        return FindIndicatorWindow(image: image, parent: parent, rect: rect, firstVisibleLine: firstVisibleLine)
+    @objc(showMatch:inTextView:screen:referenceView:)
+    static func show(match: VT100GridWindowedRange, in textView: PTYTextView, screen: VT100Screen,
+                     referenceView: NSView) -> FindIndicatorWindow? {
+        let visibleLines = textView.rangeOfVisibleLines
+        let padding = TextClipDrawing.padding
+        guard referenceView.window != nil,
+              let layout = FindIndicatorLayout(
+                match: match, visibleLines: visibleLines, columns: screen.width(),
+                cell: NSSize(width: textView.charWidth, height: textView.lineHeight),
+                margins: NSSize(width: CGFloat(iTermPreferences.sideMargins()),
+                                height: CGFloat(iTermPreferences.topBottomMargins())),
+                padding: padding) else { return nil }
+
+        // Capture the match now while the drawing helper still represents these lines.
+        let image = NSImage.flippedImage(of: layout.imageSize) {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let transform = NSAffineTransform()
+            transform.translateX(by: padding.width, yBy: padding.height)
+            transform.concat()
+            TextClipDrawing.drawClip(drawingHelper: textView.drawingHelper,
+                                     numHistoryLines: screen.numberOfScrollbackLines(),
+                                     range: layout.range)
+        }
+        let cropped = image.it_subimage(with: layout.crop)
+        let shadowInset: CGFloat = 12
+        let frame = layout.frameInView.insetBy(dx: -shadowInset, dy: -shadowInset)
+        let shadowed = NSImage.flippedImage(of: frame.size) {
+            let bounds = NSRect(origin: NSPoint(x: shadowInset, y: shadowInset), size: cropped.size)
+            for (blur, opacity): (CGFloat, CGFloat) in [(4, 0.4), (1, 0.6)] {
+                let shadow = NSShadow()
+                shadow.shadowOffset = .zero
+                shadow.shadowBlurRadius = blur
+                shadow.shadowColor = NSColor(white: 0, alpha: opacity)
+                shadow.set()
+                cropped.draw(in: bounds)
+            }
+        }
+        return FindIndicatorWindow(image: shadowed, parent: referenceView, rect: frame,
+                                   firstVisibleLine: Int64(visibleLines.location) + screen.totalScrollbackOverflow())
     }
 
     private init?(image: NSImage, parent: NSView, rect: NSRect, firstVisibleLine: Int64) {

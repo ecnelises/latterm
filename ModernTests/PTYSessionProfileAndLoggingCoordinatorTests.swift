@@ -2,6 +2,44 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionProfileAndLoggingCoordinatorTests: XCTestCase {
+    func testProfileMergeUsesLatestLocalEditsAndReleasesMatchingOverrides() {
+        let state = PTYSessionProfileOverrides()
+        state.beginDivorce()
+        let shared = [KEY_GUID: "shared", "Triggers": "baseline", "Font": "font", "Removed": "was"]
+        let local = [KEY_GUID: "pane", KEY_ORIGINAL_GUID: "shared", "Triggers": "local", "Font": "font"]
+        state.sessionChanged(from: shared, to: local, shared: shared)
+        let current = [KEY_GUID: "pane", KEY_ORIGINAL_GUID: "shared", "Triggers": "editor-updated", "Font": "font"]
+        let updated = [KEY_GUID: "shared", "Triggers": "baseline", "Font": "new font", "Added": "from parent"]
+        let merged = state.merge(shared: updated, latestSession: current)
+        XCTAssertEqual(merged["Triggers"] as? String, "editor-updated")
+        XCTAssertEqual(merged["Font"] as? String, "new font")
+        XCTAssertEqual(merged["Added"] as? String, "from parent")
+        XCTAssertNil(merged["Removed"])
+        XCTAssertEqual(merged[KEY_GUID] as? String, "pane")
+        var matching = updated
+        matching["Triggers"] = "editor-updated"
+        _ = state.merge(shared: matching, latestSession: merged)
+        XCTAssertFalse(state.contains("Triggers"))
+        XCTAssertTrue(state.contains(KEY_GUID))
+    }
+
+    func testProfilePatchCannotReplaceIdentityAndRetainsIntentionalRemoval() {
+        let state = PTYSessionProfileOverrides()
+        state.beginDivorce()
+        let original = [KEY_GUID: "pane", "onlyLocal": "value"]
+        let changes: [String: Any] = [KEY_GUID: "foreign", "onlyLocal": NSNull()]
+        let next = PTYSessionProfileOverrides.profile(original, applying: changes)
+        XCTAssertEqual(next[KEY_GUID] as? String, "pane")
+        XCTAssertNil(next["onlyLocal"])
+        state.sessionChanged(from: original, to: next, shared: [KEY_GUID: "shared"])
+        let inherited = state.merge(shared: [KEY_GUID: "shared", "onlyLocal": "new parent value"], latestSession: next)
+        XCTAssertNil(inherited["onlyLocal"])
+        XCTAssertFalse(PTYSessionProfileOverrides.modifications([KEY_GUID: "foreign"], change: original))
+        let keys = Set(state.arrangementFields(profile: inherited, replacement: ["extra": true]) ?? [])
+        XCTAssertTrue(keys.isSuperset(of: ["onlyLocal", "extra", KEY_GUID]))
+    }
+
+
     func testAutomaticProfileSwitchFontZoomDelta() {
         XCTAssertEqual(
             PTYSessionAutomaticProfileSwitchPolicy.fontZoomDelta(

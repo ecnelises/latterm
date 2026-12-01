@@ -592,7 +592,7 @@ NSString *iTermPathToSSH(void);
 
 + (id)sharedInstance;
 + (NSDictionary*)encodeColor:(NSColor*)origColor;
-+ (NSColor*)decodeColor:(NSDictionary*)plist;
++ (NSColor *)decodeColor:(id)plist;
 + (void)setDefaultsInBookmark:(NSMutableDictionary*)aDict;
 + (NSString *)shellLauncherCommandWithCustomShell:(NSString *)customShell;
 // Login command that leaves you in your home directory.

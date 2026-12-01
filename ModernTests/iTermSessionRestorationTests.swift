@@ -14,6 +14,76 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class iTermSessionRestorationTests: XCTestCase {
+    func testNamedKeyLabelFramesSurviveArrangementRestore() {
+        let state = PTYSessionKeyLabels()
+        XCTAssertFalse(state.push("before-first-label"))
+        state.set(label: "ready", for: "status") { 15 }
+        state.set(label: "ready", for: "status") { 16 }
+        XCTAssertEqual(state.statusChangedAbsLine, 15)
+        XCTAssertTrue(state.push(".overlay"))
+        XCTAssertEqual(state.labels?["status"], "ready")
+        state.set(label: "building", for: "status") { 17 }
+        XCTAssertTrue(state.push("clear"))
+        XCTAssertTrue(state.labels?.isEmpty == true)
+        state.set(label: "Build", for: "F1") { 18 }
+
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        state.encode(into: encoder)
+        let restored = PTYSessionKeyLabels()
+        restored.restore(from: encoder.mutableDictionary, updateStatusLine: true) { 40 }
+        XCTAssertEqual(restored.labels, ["F1": "Build"])
+        XCTAssertEqual(restored.statusChangedAbsLine, -1)
+        restored.pop("")
+        XCTAssertEqual(restored.labels, ["status": "building"])
+        restored.pop(".overlay")
+        XCTAssertEqual(restored.labels, ["status": "ready"])
+        restored.pop("absent")
+        XCTAssertNil(restored.labels)
+    }
+
+    func testArchivedStatusLabelTakesItsLineOnlyWhenRestoringContents() {
+        let archive: NSDictionary = ["Key Labels": ["status": "busy", "F2": ""]]
+        let state = PTYSessionKeyLabels()
+        state.restore(from: archive, updateStatusLine: false) { 7 }
+        XCTAssertEqual(state.statusChangedAbsLine, -1)
+        XCTAssertEqual(state.labels, ["status": "busy"])
+        state.restore(from: archive, updateStatusLine: true) { 12 }
+        XCTAssertEqual(state.statusChangedAbsLine, 12)
+    }
+
+
+    func testClippingHistoryRoundTripAndStaleIndexRepair() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let clipping = ["type": "text", "title": "sample", "detail": "one"]
+        let archive: NSDictionary = ["Clippings": [clipping], "Clippings Archive": [[clipping]],
+                                     "Clippings View Index": 0, "Clippings Visible": true,
+                                     "Auto Send Clippings When Idle": true]
+        PTYSessionArrangementState.restoreClippings(archive, session: session)
+        XCTAssertEqual(session.localClippingsAsDictionaries, [clipping])
+        XCTAssertEqual(session.localClippingsArchiveAsDictionaries, [[clipping]])
+        XCTAssertEqual(session.localClippingsViewIndex, 0)
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        PTYSessionArrangementState.encodeClippings(of: session, with: encoder)
+        XCTAssertTrue(encoder.mutableDictionary.isEqual(archive))
+        PTYSessionArrangementState.restoreClippings(["Clippings View Index": 7], session: session)
+        XCTAssertEqual(session.localClippingsViewIndex, -1)
+        XCTAssertFalse(session.autoSendClippingsWhenIdle)
+    }
+
+    func testReattachedSessionCanRestoreTTYWhileNewSessionKeepsItsLiveTTY() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let scope = session.genericScope
+        _ = scope.setValue("live", forVariableNamed: iTermVariableKeySessionTTY)
+        let archive: NSDictionary = ["Variables": [iTermVariableKeySessionTTY: "saved",
+                                                    iTermVariableKeyIsBroadcastSource: true,
+                                                    "user.test": "value"]]
+        PTYSessionArrangementState.restorePresentation(archive, session: session, attached: false)
+        XCTAssertEqual(scope.value(forVariableName: iTermVariableKeySessionTTY) as? String, "live")
+        XCTAssertEqual(scope.value(forVariableName: "user.test") as? String, "value")
+        XCTAssertNotEqual(scope.value(forVariableName: iTermVariableKeyIsBroadcastSource) as? Bool, true)
+        PTYSessionArrangementState.restorePresentation(archive, session: session, attached: true)
+        XCTAssertEqual(scope.value(forVariableName: iTermVariableKeySessionTTY) as? String, "saved")
+    }
 
     func testSavedProgramRoundTripsCustomShellAndForcesWorkingDirectoryWithContents() throws {
         let customShell = "/bin/zsh"

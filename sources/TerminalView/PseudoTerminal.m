@@ -62,7 +62,6 @@
 #import "iTermApplication.h"
 #import "iTermApplicationDelegate.h"
 #import "iTermBroadcastInputHelper.h"
-#import "iTermBroadcastPasswordHelper.h"
 #import "iTermBuiltInFunctions.h"
 #import "iTermColorPresets.h"
 #import "iTermController.h"
@@ -83,7 +82,6 @@
 #import "iTermNotificationController.h"
 #import "iTermObject.h"
 #import "iTermOpenQuicklyWindow.h"
-#import "iTermPasswordManagerWindowController.h"
 #import "iTermPreferences.h"
 #import "iTermProfilePreferences.h"
 #import "iTermProfilesWindowController.h"
@@ -200,17 +198,14 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 };
 
 @interface PseudoTerminal () <
-    iTermBroadcastInputHelperDelegate,
     iTermGraphCodable,
     iTermObject,
     iTermRestorableWindowController,
     iTermTabBarControlViewDelegate,
-    iTermPasswordManagerDelegate,
     iTermUniquelyIdentifiable,
     iTermWindowInitialPositionerDelegate,
     PTYTabDelegate,
     iTermRootTerminalViewDelegate,
-    iTermToolbeltViewDelegate,
     NSComboBoxDelegate,
     NSFontChanging,
     NSMenuItemValidation,
@@ -319,7 +314,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Used to prevent infinite reentrancy in windowDidChangeScreen:.
     BOOL _inWindowDidChangeScreen;
 
-    iTermPasswordManagerWindowController *_passwordManagerWindowController;
+    TerminalPasswordSheet *_passwordSheet;
 
     // Keeps the touch bar from updating on every keypress which is distracting.
     iTermRateLimitedIdleUpdate *_touchBarRateLimitedUpdate;
@@ -424,6 +419,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _automaticallyOrderFrontNewTabs = YES;
         _instantReplay = [[TerminalInstantReplay alloc] initWithTerminal:self];
         _displayLayout = [[TerminalWindowDisplayLayout alloc] initWithTerminal:self];
+        _passwordSheet = [[TerminalPasswordSheet alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -1036,7 +1032,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _didEnterLionFullscreen = nil;
     _desiredTitle = nil;
     _tabsTouchBarItem = nil;
-    _passwordManagerWindowController = nil;
+    _passwordSheet = nil;
     [_touchBarRateLimitedUpdate invalidate];
     _touchBarRateLimitedUpdate = nil;
     _previousTouchBarWord = nil;
@@ -2304,14 +2300,6 @@ ITERM_WEAKLY_REFERENCEABLE
     [[self currentSession] screenSaveScrollPosition];
 }
 
-- (IBAction)addNamedMark:(id)sender {
-    __weak PTYSession *session = self.currentSession;
-    [iTermBookmarkDialogViewController showInWindow:self.window
-                                     withCompletion:^(NSString * _Nonnull name) {
-        [session saveScrollPositionWithName:name];
-    }];
-}
-
 // Jump to the saved scroll position
 - (IBAction)jumpToSavedScrollPosition:(id)sender {
     [[self currentSession] jumpToSavedScrollPosition];
@@ -2761,14 +2749,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSArray<PTYSession *> *)broadcastSessions {
-    NSArray<PTYSession *> *allSessions = [self allSessions];
-    return [[_broadcastInputHelper currentDomain].allObjects mapWithBlock:^id(NSString *guid) {
-        PTYSession *session = [[iTermController sharedInstance] sessionWithGUID:guid];
-        if (![allSessions containsObject:session]) {
-            return nil;
-        }
-        return session;
-    }];
+    return [self broadcastRecipientsForHelper:_broadcastInputHelper];
 }
 
 - (void)sendInputToAllSessions:(NSString *)string
@@ -2802,21 +2783,6 @@ ITERM_WEAKLY_REFERENCEABLE
 - (BOOL)sessionIsBroadcastSource:(PTYSession *)session {
     return ([_broadcastInputHelper.sources containsObject:session.guid] &&  // Is a source
             [_broadcastInputHelper shouldBroadcastToSessionWithID:session.guid fromSessionWithGUID:nil]); // Belongs to a domain
-}
-
-- (BOOL)broadcastInputHelper:(iTermBroadcastInputHelper *)helper tabWithSessionIsBroadcasting:(NSString *)sessionID {
-    PTYSession *session = [[iTermController sharedInstance] sessionWithGUID:sessionID];
-    if (!session) {
-        RLog(@"NO: No session with id %@", sessionID);
-        return NO;
-    }
-    PTYTab *tab = [self tabForSession:session];
-    if (!tab) {
-        RLog(@"NO: Session %@ belongs to no tab (wtf)", session);
-        return NO;
-    }
-    RLog(@"Return %@", @(tab.isBroadcasting));
-    return tab.isBroadcasting;
 }
 
 + (void)drawArrangementPreview:(NSDictionary*)terminalArrangement
@@ -7759,40 +7725,11 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
                                inSession:(PTYSession *)session
                                  forUser:(BOOL)forUser
                          didSendUserName:(void (^)(void))didSendUserName {
-    RLog(@"openPasswordManagerToAccountName:%@ inSession:%@", name, session);
-    if (session && !session.canOpenPasswordManager) {
-        RLog(@"Can't open password manager right now");
-        return;
-    }
-    if (_passwordManagerWindowController != nil) {
-        RLog(@"Password manager sheet already open");
-        return;
-    }
-    // It would be a shame to send a focus report to a password prompt.
-    PTYSession *effectiveSession = session ?: self.currentSession;
-    [effectiveSession performBlockWithoutFocusReporting:^{
-        [session reveal];
-        RLog(@"Show the password manager as a sheet");
-        _passwordManagerWindowController.delegate = nil;
-        _passwordManagerWindowController = [[iTermPasswordManagerWindowController alloc] init];
-        _passwordManagerWindowController.sendUserByDefault = forUser;
-        _passwordManagerWindowController.didSendUserName = didSendUserName;
-        _passwordManagerWindowController.delegate = self;
-
-        [self.window beginSheet:[_passwordManagerWindowController window] completionHandler:^(NSModalResponse returnCode) {
-            [[self->_passwordManagerWindowController window] close];
-            self->_passwordManagerWindowController = nil;
-        }];
-
-        [_passwordManagerWindowController selectAccountName:name];
-        _passwordManagerWindowController.defaultAccountName = name;
-    }];
+    [_passwordSheet openAccount:name session:session forUser:forUser didSendUsername:didSendUserName];
 }
 
 - (BOOL)tabPasswordManagerWindowIsOpen {
-    return [self.window.sheets anyWithBlock:^BOOL(__kindof NSWindow *anObject) {
-        return [anObject isKindOfClass:[iTermPasswordManagerPanel class]];
-    }];
+    return _passwordSheet.isOpen;
 }
 
 // You can drag the window by the pane title bar if it's the only pane in the only tab and the
@@ -11218,7 +11155,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 // Called when the "Close tab" contextual menu item is clicked.
 - (void)closeTabContextualMenuAction:(id)sender {
-    PTYTab *tabToClose = (PTYTab *)[[sender representedObject] identifier];
+    PTYTab *tabToClose = (PTYTab *)[(NSTabViewItem *)[sender representedObject] identifier];
     if ([self tabView:_contentView.tabView shouldCloseTabViewItem:tabToClose.tabViewItem]) {
         [self closeTab:tabToClose];
     }
@@ -11227,7 +11164,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 // togglePinTab: is in PseudoTerminal.swift
 
 - (IBAction)newTabToTheRight:(id)sender {
-    PTYTab *tab = [PTYTab castFrom:[[sender representedObject] identifier]];
+    PTYTab *tab = [PTYTab castFrom:[(NSTabViewItem *)[sender representedObject] identifier]];
     if (!tab) {
         return;
     }
@@ -11250,7 +11187,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
         RLog(@"Layout is locked, refusing to duplicate tab");
         return;
     }
-    [self createDuplicateOfTab:(PTYTab *)[[sender representedObject] identifier]];
+    [self createDuplicateOfTab:(PTYTab *)[(NSTabViewItem *)[sender representedObject] identifier]];
 }
 
 - (IBAction)duplicateWindow:(id)sender {
@@ -11328,7 +11265,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)saveTabAsWindowArrangement:(id)sender {
-    PTYTab *theTab = (PTYTab *)[[sender representedObject] identifier];
+    PTYTab *theTab = (PTYTab *)[(NSTabViewItem *)[sender representedObject] identifier];
     if (!theTab) {
         theTab = [self currentTab];
     }
@@ -11936,91 +11873,6 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     }
 }
 
-#pragma mark - iTermPasswordManagerDelegate
-
-- (BOOL)iTermPasswordManagerCanEnterPassword {
-    PTYSession *session = [self currentSession];
-    return session && ![session exited];
-}
-
-- (BOOL)iTermPasswordManagerCanBroadcast {
-    return self.broadcastSessions.count > 1;
-}
-
-- (void)iTermPasswordManagerWillClose {
-    [self.currentSession incrementDisableFocusReporting:1];
-}
-
-- (void)iTermPasswordManagerDidClose {
-    [self.currentSession incrementDisableFocusReporting:-1];
-}
-
-- (void)broadcastPassword:(NSString *)password {
-    [iTermBroadcastPasswordHelper tryToSendPassword:password
-                                         toSessions:self.broadcastSessions
-                                         completion:
-     ^NSArray<PTYSession *> * _Nonnull(NSArray<PTYSession *> * _Nonnull okSessions,
-                                       NSArray<PTYSession *> * _Nonnull problemSessions) {
-         if (problemSessions.count == 0) {
-             return okSessions;
-         }
-         NSArray<NSString *> *names = [problemSessions mapWithBlock:^id(PTYSession *session) {
-             return session.nameController.presentationSessionTitle;
-         }];
-         NSString *message;
-         if (names.count < 2) {
-             message = [NSString stringWithFormat:@"The session named “%@” does not appear to be at a password prompt.", names.firstObject];
-         } else {
-             message = [NSString stringWithFormat:@"The following sessions to which input is broadcast do not appear to be at a password prompt: %@", [names componentsJoinedWithOxfordComma]];
-         }
-         NSArray *actions;
-         if (okSessions.count > 0) {
-             actions = @[ @"Cancel", @"Enter Password in Sessions at Prompt" ];
-         } else {
-             actions = @[ @"OK" ];
-         }
-         iTermWarningSelection selection = [iTermWarning showWarningWithTitle:message
-                                                                      actions:actions
-                                                                    accessory:nil
-                                                                   identifier:nil
-                                                                  silenceable:kiTermWarningTypePersistent
-                                                                      heading:@"Not all sessions at password prompt"
-                                                                       window:self.window];
-         switch (selection) {
-             case kiTermWarningSelection0:
-                 return @[];
-             case kiTermWarningSelection1:
-                 return okSessions;
-             default:
-                 break;  // shouldn't happen
-         }
-         return @[];
-     }];
-}
-
-- (void)iTermPasswordManagerEnterPassword:(NSString *)password broadcast:(BOOL)broadcast {
-    if (broadcast) {
-        [self broadcastPassword:password];
-    } else {
-        [[self currentSession] enterPassword:password];
-    }
-}
-
-- (BOOL)iTermPasswordManagerCanEnterUserName {
-    return YES;
-}
-
-- (void)iTermPasswordManagerEnterUserName:(NSString *)username broadcast:(BOOL)broadcast {
-    if (broadcast) {
-        for (PTYSession *session in self.broadcastSessions) {
-            [session enterUsername:username];
-        }
-    } else {
-        [[self currentSession] enterUsername:username];
-    }
-}
-
-
 #pragma mark - PTYTabDelegate
 
 - (void)tab:(PTYTab *)tab didChangeProcessingStatus:(BOOL)isProcessing {
@@ -12222,25 +12074,8 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     }
 }
 
-- (void)toolbeltUpdateMouseCursor {
-    [[[self currentSession] textview] updateCursor:[[NSApplication sharedApplication] currentEvent]];
-}
-
-- (void)toolbeltInsertText:(NSString *)text {
-    [[[self currentSession] textview] insertText:text];
-    [[self currentSession] takeFocus];
-}
-
-- (id<VT100RemoteHostReading>)toolbeltCurrentHost {
-    return [[self currentSession] currentHost];
-}
-
-- (NSString *)toolbeltCurrentSessionGUID {
-    return self.currentSession.guid;
-}
-
-- (NSArray<id<iTermGenericNamedMarkReading>> *)toolbeltNamedMarks {
-    return self.currentSession.namedMarks;
+- (void)toolbeltApplyActionToCurrentSession:(iTermAction *)action {
+    [self.currentSession applyAction:action];
 }
 
 - (pid_t)toolbeltCurrentShellProcessId {
@@ -12249,36 +12084,6 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 - (id<ProcessInfoProvider>)toolbeltCurrentShellProcessInfoProvider {
     return self.currentSession.processInfoProvider;
-}
-
-- (id<VT100ScreenMarkReading>)toolbeltLastCommandMark {
-    return self.currentSession.screen.lastCommandMark;
-}
-
-- (void)toolbeltDidSelectMark:(id<iTermMark>)mark {
-    [self.currentSession scrollToMark:mark];
-    [self.currentSession takeFocus];
-}
-
-- (void)toolbeltDidSelectNamedMark:(id<iTermGenericNamedMarkReading>)mark {
-    [self.currentSession scrollToNamedMark:mark];
-    [self.currentSession takeFocus];
-}
-
-- (BOOL)toolbeltCurrentSessionHasGuid:(NSString *)guid {
-    return [self.currentSession.guid isEqualToString:guid];
-}
-
-- (void)toolbeltApplyActionToCurrentSession:(iTermAction *)action {
-    [self.currentSession applyAction:action];
-}
-
-- (void)toolbeltOpenAdvancedPasteWithString:(NSString *)text escaping:(iTermSendTextEscaping)escaping {
-    [self.currentSession openAdvancedPasteWithText:text escaping:escaping];
-}
-
-- (void)toolbeltOpenComposerWithString:(NSString *)text escaping:(iTermSendTextEscaping)escaping {
-    [self.currentSession openComposerWithString:text escaping:escaping];
 }
 
 - (iTermSessionNoteModel *)toolbeltCurrentSessionNoteModel {
@@ -12296,47 +12101,8 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     return session.sessionNoteModel;
 }
 
-- (void)toolbeltAddNamedMark {
-    [self addNamedMark:nil];
-}
-
-- (void)toolbeltRemoveNamedMark:(id<iTermGenericNamedMarkReading>)mark {
-    [self.currentSession removeNamedMark:mark];
-}
-
-- (void)toolbeltRenameNamedMark:(id<VT100ScreenMarkReading>)mark to:(NSString *)newName {
-    __weak PTYSession *session = self.currentSession;
-    if (!newName) {
-        [iTermBookmarkDialogViewController showInWindow:self.window
-                                        withDefaultName:mark.name ?: @""
-                                             completion:^(NSString * _Nonnull name) {
-            [session renameMark:mark to:name];
-        }];
-    } else {
-        [session renameMark:mark to:newName];
-    }
-}
-
-- (NSArray<NSString *> *)toolbeltSnippetTags {
-    return [self currentSnippetTags];
-}
-
 - (NSArray<NSString *> *)currentSnippetTags {
     return [iTermProfilePreferences objectForKey:KEY_SNIPPETS_FILTER inProfile:self.currentSession.profile];
-}
-
-- (void)toolbeltMakeCurrentSessionFirstResponder {
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
-    [[self currentTab] recheckBlur];
-}
-
-- (BOOL)toolbeltWindowContainsSessionWithGUID:(NSString *)guid {
-    return [self.allSessions anyWithBlock:^BOOL(PTYSession *session) {
-        if ([session.guid isEqualToString:guid]) {
-            return YES;
-        }
-        return [session.peerPort containsPeerWithGUID:guid];
-    }];
 }
 
 #pragma mark - Quick Look panel support
@@ -12462,90 +12228,6 @@ backgroundColor:(NSColor *)backgroundColor {
 - (NSColor *)minimalTabStyleBackgroundColor {
     DLog(@"Getting bg color for session %@, colormap %@", self.currentSession, self.currentSession.screen.colorMap);
     return self.currentSession.effectiveUnprocessedBackgroundColor;
-}
-
-#pragma mark - iTermBroadcastInputHelperDelegate
-
-- (NSArray<NSString *> *)broadcastInputHelperSessionsInCurrentTab:(iTermBroadcastInputHelper *)helper
-                                                    includeExited:(BOOL)includeExited {
-    return [self.currentTab.sessions mapWithBlock:^id(PTYSession *session) {
-        if (!includeExited && session.exited) {
-            return nil;
-        }
-        return session.guid;
-    }];
-}
-
-- (NSArray<NSString *> *)broadcastInputHelper:(iTermBroadcastInputHelper *)helper
-                     sessionsInTabWithSession:(NSString *)guid
-                                includeExited:(BOOL)includeExited {
-    PTYTab *tab = [[self tabs] objectPassingTest:^BOOL(PTYTab *tab, NSUInteger index, BOOL *stop) {
-        return [tab.sessions anyWithBlock:^BOOL(PTYSession *session) {
-            return [session.guid isEqual:guid];
-        }];
-    }];
-    return [tab.sessions mapWithBlock:^id _Nullable(PTYSession *session) {
-        if (!includeExited && session.exited) {
-            return nil;
-        }
-        return session.guid;
-    }];
-}
-
-- (NSArray<NSString *> *)broadcastInputHelperSessionsInAllTabs:(iTermBroadcastInputHelper *)helper
-                                                 includeExited:(BOOL)includeExited {
-    return [self.allSessions mapWithBlock:^id(PTYSession *session) {
-        if (!includeExited && session.exited) {
-            return nil;
-        }
-        return session.guid;
-    }];
-}
-
-- (NSString *)broadcastInputHelperCurrentSession:(iTermBroadcastInputHelper *)helper {
-    return self.currentSession.guid;
-}
-
-- (void)broadcastInputHelperDidUpdate:(iTermBroadcastInputHelper *)helper {
-    RLog(@"broadcastInputHelperDidUpdate");
-    for (PTYTab *tab in [self tabs]) {
-        for (PTYSession *session in tab.sessions) {
-            [session.view setNeedsDisplay:YES];
-        }
-    }
-    // Update dimming of panes.
-    [self refreshTerminal:nil];
-    [self setDimmingForSessions];
-    
-    // Post a notification to reload menus
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowBecameKey"
-                                                        object:self
-                                                      userInfo:nil];
-    [self setWindowTitle];
-}
-
-- (BOOL)broadcastInputHelperCurrentTabIsBroadcasting:(iTermBroadcastInputHelper *)helper {
-    return self.currentTab.isBroadcasting;
-}
-
-- (BOOL)broadcastInputHelperAnyTabIsBroadcasting:(iTermBroadcastInputHelper *)helper {
-    return [self.tabs anyWithBlock:^BOOL(PTYTab *anObject) {
-        return anObject.isBroadcasting;
-    }];
-}
-
-- (void)broadcastInputHelperSetNoTabBroadcasting:(iTermBroadcastInputHelper *)helper {
-    for (PTYTab *tab in self.tabs) {
-        tab.broadcasting = NO;
-    }
-}
-
-- (void)broadcastInputHelper:(iTermBroadcastInputHelper *)helper setCurrentTabBroadcasting:(BOOL)broadcasting {
-    self.currentTab.broadcasting = broadcasting;
-}
-
-- (NSWindow *)broadcastInputHelperWindowForWarnings:(iTermBroadcastInputHelper *)helper {
-    return self.window;
 }
 
 #pragma mark - iTermObject

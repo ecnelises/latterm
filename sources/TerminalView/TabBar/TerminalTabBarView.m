@@ -1124,7 +1124,8 @@ static NSString *PSMSmartTruncationPrefix(NSString *title, NSInteger length) {
             }
 
             if ([cell hasIcon]) {
-                [menuItem setImage:(NSImage *)[(id)[[cell representedObject] identifier] icon]];
+                NSTabViewItem *tabItem = cell.representedObject;
+                [menuItem setImage:(NSImage *)[(id)tabItem.identifier icon]];
             }
 
             if ([cell count] > 0) {
@@ -1747,7 +1748,8 @@ static NSString *PSMSmartTruncationPrefix(NSString *title, NSInteger length) {
 
 - (PSMTabBarCell *)cellWithIdentifier:(id)identifier {
     for (PSMTabBarCell *cell in _cells) {
-        if ([cell.representedObject identifier] == identifier) {
+        NSTabViewItem *tabItem = cell.representedObject;
+        if (tabItem.identifier == identifier) {
             return cell;
         }
     }

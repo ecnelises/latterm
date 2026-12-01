@@ -1,3 +1,4 @@
+import Carbon
 import XCTest
 @testable import iTerm2SharedARC
 
@@ -18,6 +19,39 @@ private final class KeyBindingRecordingSession: PTYSession {
 }
 
 final class PTYSessionInputModeCoordinatorTests: XCTestCase {
+    func testTerminalStateMenuDistinguishesPaneKeyModeAndLocalRawMode() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let pane = try XCTUnwrap(TmuxPaneKeyMode.mode(for: "Kitty 5"))
+        let screen = session.screen
+        XCTAssertTrue(PTYSessionTerminalStateMenu.checked(tag: 12, screen: screen, keyMode: .standard, pane: pane))
+        XCTAssertFalse(PTYSessionTerminalStateMenu.checked(tag: 13, screen: screen, keyMode: .standard, pane: pane))
+        XCTAssertTrue(PTYSessionTerminalStateMenu.checked(tag: 14, screen: screen, keyMode: .standard, pane: pane))
+        XCTAssertFalse(PTYSessionTerminalStateMenu.checked(tag: 7, screen: screen, keyMode: .standard, pane: pane))
+        XCTAssertTrue(PTYSessionTerminalStateMenu.checked(tag: 11, screen: screen, keyMode: .raw, pane: pane))
+        XCTAssertFalse(PTYSessionTerminalStateMenu.enabled(tag: 12, tmuxClient: true, serverEncodesAllKeys: false))
+        XCTAssertFalse(PTYSessionTerminalStateMenu.enabled(tag: 9, tmuxClient: true, serverEncodesAllKeys: true))
+        XCTAssertTrue(PTYSessionTerminalStateMenu.enabled(tag: 7, tmuxClient: true, serverEncodesAllKeys: true))
+    }
+
+    func testTmuxNamingLeavesInputMethodAndExplicitEncodingsInControl() throws {
+        func key(_ text: String, code: Int, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                           windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                                           isARepeat: false, keyCode: UInt16(code)))
+        }
+        func name(_ event: NSEvent, before: Bool = false, mode: iTermKeyMappingMode = .standard) -> String? {
+            PTYSessionKeyboardInput.tmuxName(for: event, beforeInputMethod: before, serverEncodesAllKeys: true,
+                                             mapper: nil, mode: mode) { _ in false }
+        }
+        let enter = try key("\r", code: kVK_Return)
+        XCTAssertNil(name(enter, before: true))
+        XCTAssertEqual(name(enter), "Enter")
+        XCTAssertNil(name(enter, mode: .raw))
+        XCTAssertNil(name(enter, mode: .csIu))
+        XCTAssertNil(name(try key("ab", code: kVK_ANSI_A)))
+        XCTAssertEqual(name(try key("\u{19}", code: kVK_Tab, modifiers: .shift)), "BTab")
+    }
+
     func testSessionActionsSendTextAndRawBackspaceOnlyToALivePane() throws {
         let session = try XCTUnwrap(KeyBindingRecordingSession(synthetic: true))
         let text = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "abc",

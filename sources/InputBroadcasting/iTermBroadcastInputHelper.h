@@ -21,22 +21,26 @@ typedef NS_ENUM(NSInteger, BroadcastMode) {
 @class iTermBroadcastInputHelper;
 @class NSWindow;
 
+NS_SWIFT_MAIN_ACTOR
 @protocol iTermBroadcastInputHelperDelegate<NSObject>
 
 - (NSArray<NSString *> *)broadcastInputHelperSessionsInCurrentTab:(iTermBroadcastInputHelper *)helper
-                                                    includeExited:(BOOL)includeExited;
+                                                    includeExited:(BOOL)includeExited
+    NS_SWIFT_NAME(broadcastSessionsInCurrentTab(for:includingExited:));
 - (NSArray<NSString *> *)broadcastInputHelper:(iTermBroadcastInputHelper *)helper
                      sessionsInTabWithSession:(NSString *)session
-                                includeExited:(BOOL)includeExited;
+                                includeExited:(BOOL)includeExited
+    NS_SWIFT_NAME(broadcastSessions(for:inTabContaining:includingExited:));
 - (NSArray<NSString *> *)broadcastInputHelperSessionsInAllTabs:(iTermBroadcastInputHelper *)helper
-                                                 includeExited:(BOOL)includeExited;
-- (NSString *)broadcastInputHelperCurrentSession:(iTermBroadcastInputHelper *)helper;
+                                                 includeExited:(BOOL)includeExited
+    NS_SWIFT_NAME(broadcastSessionsInAllTabs(for:includingExited:));
+- (nullable NSString *)broadcastInputHelperCurrentSession:(iTermBroadcastInputHelper *)helper;
 - (void)broadcastInputHelperDidUpdate:(iTermBroadcastInputHelper *)helper;
 - (BOOL)broadcastInputHelperCurrentTabIsBroadcasting:(iTermBroadcastInputHelper *)helper;
 - (BOOL)broadcastInputHelperAnyTabIsBroadcasting:(iTermBroadcastInputHelper *)helper;
 - (void)broadcastInputHelperSetNoTabBroadcasting:(iTermBroadcastInputHelper *)helper;
 - (void)broadcastInputHelper:(iTermBroadcastInputHelper *)helper setCurrentTabBroadcasting:(BOOL)broadcasting;
-- (NSWindow *)broadcastInputHelperWindowForWarnings:(iTermBroadcastInputHelper *)helper;
+- (nullable NSWindow *)broadcastInputHelperWindowForWarnings:(iTermBroadcastInputHelper *)helper;
 - (BOOL)broadcastInputHelper:(iTermBroadcastInputHelper *)helper tabWithSessionIsBroadcasting:(NSString *)sessionID;
 
 @end

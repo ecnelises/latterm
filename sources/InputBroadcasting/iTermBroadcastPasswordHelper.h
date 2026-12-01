@@ -16,7 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)tryToSendPassword:(NSString *)password
                toSessions:(NSArray<PTYSession *> *)sessions
                completion:(NSArray<PTYSession *> *(^)(NSArray<PTYSession *> *okSessions,
-                                                      NSArray<PTYSession *> *problemSessions))completion;
+                                                      NSArray<PTYSession *> *problemSessions))completion
+    NS_SWIFT_NAME(send(_:to:completion:));
 
 - (instancetype)init NS_UNAVAILABLE;
 

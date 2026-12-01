@@ -78,10 +78,46 @@ struct PTYSessionStatusBarPolicy {
 @objc
 final class PTYSessionStatusBarCoordinator: NSObject, iTermStatusBarViewControllerDelegate {
     private weak var session: PTYSession?
+    @objc private(set) var viewController: iTermStatusBarViewController?
 
     init(session: PTYSession) {
         self.session = session
         super.init()
+    }
+
+    /// The live and synthetic sessions share a visible find driver and status bar.
+    @objc(takeViewControllerFrom:)
+    func takeViewController(from donor: PTYSessionStatusBarCoordinator) {
+        guard let session else { return }
+        let donorView = donor.session?.view
+        if let donorView { session.view?.takeFindDriver(from: donorView, delegate: session) }
+        viewController?.delegate = nil
+        viewController = donor.viewController
+        viewController?.delegate = self
+        if let donorView { session.view?.takeStatusBarView(from: donorView) }
+        donor.viewController = nil
+    }
+
+    @objc(applyProfile:enabled:)
+    func apply(profile: [AnyHashable: Any], enabled: Bool) {
+        guard let session else { return }
+        guard enabled else {
+            if viewController != nil && session.swiftState.findCoordinator.hasActiveAsyncFilter {
+                session.stopFiltering()
+            }
+            viewController = nil
+            session.invalidateStatusBar()
+            return
+        }
+        let requested = iTermProfilePreferences.object(forKey: KEY_STATUS_BAR_LAYOUT, inProfile: profile) as? NSDictionary
+        let existing = viewController?.layout.dictionaryValue() as NSDictionary?
+        guard existing != requested else { return }
+        let layout = iTermStatusBarLayout(dictionary: requested as? [AnyHashable: Any] ?? [:], scope: session.genericScope)
+        // The initializer normalizes old layouts and removes unknown components.
+        guard existing != layout.dictionaryValue() as NSDictionary else { return }
+        viewController = iTermStatusBarViewController(layout: layout, scope: session.genericScope)
+        viewController?.delegate = self
+        session.invalidateStatusBar()
     }
 
     // MARK: - Helpers Bridged to PTYSession

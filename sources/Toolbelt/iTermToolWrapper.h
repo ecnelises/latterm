@@ -22,22 +22,16 @@
 @class iTermSessionNoteModel;
 @class iTermToolWrapper;
 
-@protocol iTermToolbeltViewDelegate<NSObject>
-
-- (CGFloat)growToolbeltBy:(CGFloat)amount;
-// Dragging of the toolbelt's handle finished.
-- (void)toolbeltDidFinishGrowing;
+NS_SWIFT_MAIN_ACTOR
+@protocol iTermToolbeltSessionActions<NSObject>
 - (void)toolbeltUpdateMouseCursor;
 - (void)toolbeltInsertText:(NSString *)text;
 - (id<VT100RemoteHostReading>)toolbeltCurrentHost;
-- (pid_t)toolbeltCurrentShellProcessId;
-- (id<ProcessInfoProvider>)toolbeltCurrentShellProcessInfoProvider;
 - (id<VT100ScreenMarkReading>)toolbeltLastCommandMark;
 - (void)toolbeltDidSelectMark:(id<iTermMark>)mark;
 - (void)toolbeltDidSelectNamedMark:(id<iTermGenericNamedMarkReading>)mark;
 - (BOOL)toolbeltCurrentSessionHasGuid:(NSString *)guid;
 - (NSString *)toolbeltCurrentSessionGUID;
-- (void)toolbeltApplyActionToCurrentSession:(iTermAction *)action;
 - (void)toolbeltOpenAdvancedPasteWithString:(NSString *)text escaping:(iTermSendTextEscaping)escaping;
 - (void)toolbeltOpenComposerWithString:(NSString *)text escaping:(iTermSendTextEscaping)escaping;
 - (void)toolbeltAddNamedMark;
@@ -47,8 +41,20 @@
 - (void)toolbeltMakeCurrentSessionFirstResponder;
 - (NSArray<id<iTermGenericNamedMarkReading>> *)toolbeltNamedMarks;
 - (BOOL)toolbeltWindowContainsSessionWithGUID:(NSString *)guid;
+@end
+
+@protocol iTermToolbeltWindowDelegate<NSObject>
+- (void)toolbeltApplyActionToCurrentSession:(iTermAction *)action;
+- (CGFloat)growToolbeltBy:(CGFloat)amount;
+// Dragging of the toolbelt's handle finished.
+- (void)toolbeltDidFinishGrowing;
+- (pid_t)toolbeltCurrentShellProcessId;
+- (id<ProcessInfoProvider>)toolbeltCurrentShellProcessInfoProvider;
 - (iTermSessionNoteModel *)toolbeltCurrentSessionNoteModel;
 - (iTermSessionNoteModel *)toolbeltEnsureCurrentSessionNoteModel;
+@end
+
+@protocol iTermToolbeltViewDelegate<iTermToolbeltWindowDelegate, iTermToolbeltSessionActions>
 @end
 
 @protocol ToolWrapperDelegate <NSObject>

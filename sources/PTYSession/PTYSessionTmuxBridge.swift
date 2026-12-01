@@ -630,6 +630,38 @@ extension PTYSession {
 
     // MARK: - tmux Output
 
+    @objc(handleCharacterPressedInTmuxGateway:)
+    func handleTmuxGatewayCharacter(_ character: UInt16) {
+        switch character {
+        case 0x1b:
+            tmuxDetach()
+        case 0x4c: // L
+            let enabled = !(sessionTmuxGateway?.tmuxLogging ?? false)
+            sessionTmuxGateway?.tmuxLogging = enabled
+            swift_printTmuxMessage("tmux logging " + (sessionTmuxGateway?.tmuxLogging == true ? "on" : "off"))
+        case 0x43: // C
+            let alert = NSAlert()
+            alert.messageText = "Enter command to send tmux:"
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Cancel")
+            let command = NSTextField(frame: CGRect(x: 0, y: 0, width: 200, height: 24))
+            command.isEditable = true
+            command.isSelectable = true
+            alert.accessoryView = command
+            alert.layout()
+            alert.window.makeFirstResponder(command)
+            if alert.runModal() == .alertFirstButtonReturn, !command.stringValue.isEmpty {
+                swift_printTmuxMessage("Run command “\(command.stringValue)”")
+                sessionTmuxGateway?.sendCommand(command.stringValue, responseTarget: self,
+                                                responseSelector: #selector(swift_printTmuxCommandOutput(toScreen:)))
+            }
+        case 0x58: // X
+            forceTmuxDetach()
+        default:
+            break
+        }
+    }
+
     @objc(swift_printTmuxMessage:)
     func swift_printTmuxMessage(_ message: String) {
         DLog("\(message)")

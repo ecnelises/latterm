@@ -148,6 +148,40 @@ enum PTYSessionPasteboardPolicy {
         super.init()
     }
 
+    /// The first handler to consume the event wins. Replay handles every key,
+    /// while bindings can override unbound gateway commands and zoomed-pane input.
+    @objc(handleSpecialKey:)
+    func handleSpecialKey(_ event: NSEvent) -> Bool {
+        guard let session else { return false }
+        if handleZoomEscape(event) { return true }
+        if session.delegate?.realParentWindow()?.inInstantReplay() == true {
+            if event.characters?.utf16.first == 0x1b {
+                _ = session.delegate?.realParentWindow()?.closeInstantReplay(session, orTerminateSession: true)
+            } else {
+                let count = event.it_modifierFlags.contains(.shift) ? 15 : 1
+                switch event.charactersIgnoringModifiers?.utf16.first.map(Int.init) {
+                case NSLeftArrowFunctionKey:
+                    for _ in 0..<count { session.delegate?.realParentWindow()?.irPrev(session) }
+                case NSRightArrowFunctionKey:
+                    for _ in 0..<count { session.delegate?.realParentWindow()?.irNext(session) }
+                default:
+                    NSSound.beep()
+                }
+            }
+            return true
+        }
+        if let binding = iTermKeyMappings.action(for: iTermKeystroke.withEvent(event),
+                                                  keyMappings: session.profile?[KEY_KEYBOARD_MAP] as? [AnyHashable: Any]) {
+            session.perform(binding, event: event)
+            return true
+        }
+        if !session.exited && session.isTmuxGateway {
+            session.handleTmuxGatewayCharacter(event.characters?.utf16.first ?? 0)
+            return true
+        }
+        return session.textViewIsZoomedIn()
+    }
+
     @objc(handleZoomEscape:)
     func handleZoomEscape(_ event: NSEvent) -> Bool {
         // Modified Escape remains available to user key bindings.
@@ -484,6 +518,17 @@ enum PTYSessionPasteboardPolicy {
     @objc(copyModeHandlerCopySelection:)
     func copyModeHandlerCopySelection(_ handler: iTermCopyModeHandler) {
         session?.textview?.copySelectionAccordingToUserPreferences()
+    }
+
+    private lazy var terminalPasteboardReporter: PasteboardReporter = {
+        let reporter = PasteboardReporter()
+        reporter.delegate = self
+        return reporter
+    }()
+
+    @objc(requestTerminalPasteboardReport:completion:)
+    func requestTerminalPasteboardReport(_ pasteboard: String, completion: @escaping () -> Void) {
+        terminalPasteboardReporter.handleRequest(pasteboard: pasteboard, completion: completion)
     }
 
     // MARK: - PasteboardReporterDelegate

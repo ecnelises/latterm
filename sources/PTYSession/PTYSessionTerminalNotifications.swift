@@ -84,3 +84,60 @@ extension PTYSession {
         }
     }
 }
+
+extension PTYSession {
+    @objc(shouldAlertForMarkWhenOffscreenEnabled:suspended:)
+    func shouldAlertForMark(offscreenEnabled: Bool, suspended: Bool) -> Bool {
+        if alertOnNextMark { return true }
+        guard offscreenEnabled, !suspended else { return false }
+        if delegate?.hasMaximizedPane() == true, delegate?.sessionIsActive(inTab: self) != true { return true }
+        guard let window = view?.window else { return true }
+        return !window.isVisible || window.isMiniaturized || !window.isOnActiveSpace ||
+            delegate?.sessionIs(inSelectedTab: self) != true
+    }
+
+    @objc(deliverMarkAlert:requested:suspended:rearm:completion:)
+    func deliverMarkAlert(_ mark: iTermMarkProtocol, requested: Bool, suspended: Bool,
+                          rearm: @escaping () -> Void, completion: @escaping () -> Void) {
+        let shouldAlert = requested || (!suspended &&
+            iTermPreferences.bool(forKey: kPreferenceKeyAlertOnMarksInOffscreenSessions) &&
+            delegate?.sessionIs(inSelectedTab: self) != true)
+        guard shouldAlert else {
+            DispatchQueue.main.async(execute: rearm)
+            completion()
+            return
+        }
+
+        alertOnNextMark = false
+        switch (NSApp.delegate as? iTermApplicationDelegate)?.markAlertAction {
+        case NSNotification.Name.markAlertActionPost.rawValue:
+            let format = NSLocalizedString("Session “%@” in tab #%d had a mark set.", comment: "User notification")
+            let body = String(format: format, name.removingHTMLFromTabTitleIfNeeded(), delegate?.tabNumber() ?? 0)
+            _ = iTermNotificationController.sharedInstance()?.notify(NSLocalizedString("Mark Set", comment: "User notification"),
+                                                                    withDescription: body, windowIndex: screenWindowIndex(),
+                                                                    tabIndex: screenTabIndex(), viewIndex: screenViewIndex(), sticky: true)
+            completion()
+
+        case kMarkAlertActionRingBell:
+            let failed = (screen.screenMark(before: mark.entry?.interval)?.code ?? 0) != 0
+            let preferred = failed ? iTermAdvancedSettingsModel.errorSound() : iTermAdvancedSettingsModel.successSound()
+            let fallback = failed ? "error-sound.mp3" : "success-sound.mp3"
+            let sound = preferred.flatMap { NSSound(named: $0) } ?? NSSound(named: fallback)
+            _ = sound?.play()
+            completion()
+
+        default:
+            // A modal alert can run a nested loop; finish the screen side effect on the main queue.
+            DispatchQueue.main.async { [weak self] in
+                defer { completion() }
+                guard let self else { return }
+                let alert = NSAlert()
+                alert.messageText = "Alert"
+                alert.informativeText = "Mark set in session “\(name).”"
+                alert.addButton(withTitle: "Reveal")
+                alert.addButton(withTitle: "OK")
+                if alert.runModal() == .alertFirstButtonReturn { reveal() }
+            }
+        }
+    }
+}

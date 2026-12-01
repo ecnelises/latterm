@@ -415,12 +415,12 @@ iTermPercentage iTermPercentageFromProfile(Profile *profile, iTermWindowType win
     return [origColor dictionaryValue];
 }
 
-+ (NSColor *)decodeColor:(NSDictionary*)plist {
++ (NSColor *)decodeColor:(id)plist {
     if (!plist) {
         return nil;
     }
     if ([plist isKindOfClass:[NSDictionary class]]) {
-        return [plist colorValue];
+        return [(NSDictionary *)plist colorValue];
     }
     DLog(@"Bogus color %@ from %@", plist, [NSThread callStackSymbols]);
     NSString *string = [NSString castFrom:plist];

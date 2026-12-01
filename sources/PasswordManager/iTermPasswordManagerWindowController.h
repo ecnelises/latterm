@@ -10,6 +10,7 @@
 
 extern NSString *const iTermPasswordManagerDidLoadAccounts;
 
+NS_SWIFT_MAIN_ACTOR
 @protocol iTermPasswordManagerDelegate <NSObject>
 
 - (BOOL)iTermPasswordManagerCanEnterPassword;
@@ -26,7 +27,7 @@ extern NSString *const iTermPasswordManagerDidLoadAccounts;
 
 @interface iTermPasswordManagerWindowController : NSWindowController
 
-@property(nonatomic, assign) id<iTermPasswordManagerDelegate> delegate;
+@property(nonatomic, weak) id<iTermPasswordManagerDelegate> delegate;
 
 @property(nonatomic) BOOL sendUserByDefault;
 @property(nonatomic, copy) NSString *defaultAccountName;

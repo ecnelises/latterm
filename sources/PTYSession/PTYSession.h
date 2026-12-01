@@ -669,7 +669,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // If we want to show quicklook this will not be nil.
 @property(nonatomic, readonly, nullable) iTermQuickLookController *quickLookController;
 
-@property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *keyLabels;
+@property(nonatomic, readonly, nullable) NSDictionary<NSString *, NSString *> *keyLabels;
 @property(nonatomic, readonly) iTermRestorableSession *restorableSession;
 @property(nonatomic) BOOL copyMode;
 
@@ -961,7 +961,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // Display timer stuff
 - (void)updateDisplayBecause:(NSString *)reason;
 - (void)doAntiIdle;
-- (nullable NSString*)ansiColorsMatchingForeground:(NSDictionary*)fg andBackground:(NSDictionary*)bg inBookmark:(Profile*)aDict;
 
 - (void)changeFontSizeDirection:(int)dir;
 - (void)setFontTable:(iTermFontTable *)fontTable
@@ -1002,7 +1001,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)convertVisibleSearchResultsToContentNavigationShortcutsWithAction:(iTermContentNavigationAction)action
                                                                clearOnEnd:(BOOL)clearOnEnd;
 
-- (void)setPasteboard:(nullable NSString *)pbName;
 - (void)stopCoprocess;
 - (void)launchSilentCoprocessWithCommand:(NSString *)command;
 
@@ -1245,9 +1243,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
        inDirectory:(nullable NSString *)directory
             onHost:(nullable NSString *)hostname
             asUser:(nullable NSString *)username;
-- (BOOL)handleKeyDownWithBuckyBits:(NSEvent *)event;
-- (BOOL)handleKeyUpWithBuckyBits:(NSEvent *)event;
-- (BOOL)handleFlagsChangedWithBuckyBits:(NSEvent *)event;
+- (BOOL)handleEventWithBuckyBits:(NSEvent *)event;
 - (CGFloat)desiredRightExtra;
 + (CGFloat)desiredRightExtraForProfile:(Profile *)profile
                                session:(nullable PTYSession *)session;

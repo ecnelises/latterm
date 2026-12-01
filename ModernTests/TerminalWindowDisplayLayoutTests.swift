@@ -84,4 +84,18 @@ final class TerminalWindowDisplayLayoutTests: XCTestCase {
         XCTAssertEqual(terminal.fullscreenLayout, .windowed)
         XCTAssertTrue(terminal.currentSession() === pane)
     }
+
+    func testRevealingAnInactiveSplitPaneSelectsItsTabAndPane() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let target = try XCTUnwrap(fixture.terminal.currentSession())
+        let targetTab = try XCTUnwrap(fixture.terminal.currentTab())
+        _ = fixture.split(target, vertically: true)
+        let otherTab = fixture.addTab()
+        target.revealAsPeerWithoutActivatingWindow()
+        XCTAssertTrue(fixture.terminal.currentSession() === otherTab)
+        target.reveal()
+        XCTAssertTrue(fixture.terminal.currentTab() === targetTab)
+        XCTAssertTrue(fixture.terminal.currentSession() === target)
+    }
 }

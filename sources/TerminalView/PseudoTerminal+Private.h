@@ -7,6 +7,7 @@
 //
 
 #import "PseudoTerminal.h"
+#import "iTermToolWrapper.h"
 
 @class iTermRootTerminalView;
 @class iTermWindowShortcutLabelTitlebarAccessoryViewController;
@@ -51,7 +52,7 @@ extern NSString *const TERMINAL_ARRANGEMENT_MINIATURIZED;
 extern NSString *const TERMINAL_ARRANGEMENT_SIZE_LOCKED;
 extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 
-@interface PseudoTerminal() {
+@interface PseudoTerminal() <iTermToolbeltWindowDelegate> {
     // Is this a full screen window?
     BOOL _fullScreen;
 
@@ -141,6 +142,7 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (void)updateTabBarControlIsTitlebarAccessory;
 - (NSSize)windowDecorationSize;
 - (void)fitTabsToWindow;
+- (void)refreshTerminal:(NSNotification *)notification;
 - (void)updateUseTransparency;
 - (BOOL)updateSessionScrollbars;
 - (void)saveTmuxWindowOrigins;

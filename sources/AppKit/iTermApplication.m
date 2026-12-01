@@ -640,7 +640,7 @@ static void iTermUncaughtExceptionHandler(NSException *exception) {
         if ([self handleWorkgroupToolbarShortcut:event inWindowController:currentTerminal]) {
             return YES;
         }
-        if ([[self sessionOfFirstResponder] handleKeyDownWithBuckyBits:event]) {
+        if ([[self sessionOfFirstResponder] handleEventWithBuckyBits:event]) {
             return YES;
         }
     }
@@ -720,7 +720,7 @@ static void iTermUncaughtExceptionHandler(NSException *exception) {
     RLog(@"Posting flags-changed notification for event %@", event);
     [[iTermFlagsChangedNotification notificationWithEvent:event] post];
 
-    if ([[self sessionOfFirstResponder] handleFlagsChangedWithBuckyBits:event]) {
+    if ([[self sessionOfFirstResponder] handleEventWithBuckyBits:event]) {
         return YES;
     }
 
@@ -884,7 +884,7 @@ static void iTermUncaughtExceptionHandler(NSException *exception) {
 #if DEBUG
             _it_modifierFlags = event.it_modifierFlags;
 #endif
-            if ([[self sessionOfFirstResponder] handleKeyUpWithBuckyBits:event]) {
+            if ([[self sessionOfFirstResponder] handleEventWithBuckyBits:event]) {
                 return;
             }
             break;

@@ -37,8 +37,7 @@ class PTYSessionSwiftState: NSObject {
     // Keep the detached view available until the user revives the session
     // or its undo window expires.
     @objc var viewAwaitingTerminationUndo: SessionView?
-    fileprivate var showingEscapeCursor = false
-    @objc var cursorOverrideChangedDuringFlash = false
+    @objc let terminalCursor = TerminalCursorState()
 
     // The iTermWorkgroupInstance owns the peer port (held
     // strongly by it and by the workgroup controller's dict).
@@ -184,24 +183,6 @@ extension PTYSession {
         }
     }
 
-    @objc(showEscapeCursorWithCurrentType:)
-    func showEscapeCursor(currentType: ITermCursorType) {
-        guard !swiftState.showingEscapeCursor,
-              iTermPreferences.bool(forKey: kPreferenceKeyVisualIndicatorForEsc) else { return }
-        swiftState.showingEscapeCursor = true
-        let original = cursorTypeOverride
-        let temporary: ITermCursorType = currentType == .CURSOR_BOX ? .CURSOR_UNDERLINE : .CURSOR_BOX
-        cursorTypeOverride = NSNumber(value: temporary.rawValue)
-        textview?.setCursorNeedsDisplay()
-        swiftState.cursorOverrideChangedDuringFlash = false
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 15.0) { [self] in
-            if !swiftState.cursorOverrideChangedDuringFlash {
-                cursorTypeOverride = original
-            }
-            swiftState.showingEscapeCursor = false
-        }
-    }
 }
 
 // MARK: - Saved sessions
@@ -1415,7 +1396,7 @@ extension PTYSession {
         set { swiftState.clippingsViewIndex = newValue }
     }
 
-    private static func clampClippingsViewIndex(_ index: Int, archiveCount: Int) -> Int {
+    static func clampClippingsViewIndex(_ index: Int, archiveCount: Int) -> Int {
         if index < 0 || index >= archiveCount {
             return -1
         }
