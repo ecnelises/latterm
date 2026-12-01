@@ -37,18 +37,22 @@ final class TerminalPasswordSheet: NSObject, iTermPasswordManagerDelegate {
             let panel = iTermPasswordManagerWindowController()
             panel.sendUserByDefault = forUser
             panel.didSendUserName = didSendUsername
-            panel.delegate = self
-            guard let sheet = panel.window else { return }
-            controller = panel
-            window.beginSheet(sheet) { [weak self, weak panel] _ in
-                guard let panel else { return }
-                panel.close()
-                panel.delegate = nil
-                if self?.controller === panel { self?.controller = nil }
-            }
-            panel.selectAccountName(account)
-            panel.defaultAccountName = account
+            present(panel, in: window, selecting: account)
         }
+    }
+
+    func present(_ panel: iTermPasswordManagerWindowController, in window: NSWindow, selecting account: String?) {
+        panel.delegate = self
+        guard let sheet = panel.window else { return }
+        controller = panel
+        window.beginSheet(sheet) { [weak self, weak panel] _ in
+            guard let panel else { return }
+            panel.close()
+            // endSheet can invoke this completion before the controller sends its final didClose.
+            if self?.controller === panel { self?.controller = nil }
+        }
+        panel.selectAccountName(account)
+        panel.defaultAccountName = account
     }
 
     @objc var isOpen: Bool { host?.window?.sheets.contains { $0 is iTermPasswordManagerPanel } == true }

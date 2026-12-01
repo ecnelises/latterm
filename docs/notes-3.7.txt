@@ -15,8 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Restore terminal focus reporting when closing
+  the password manager sheet.
 - Keep saved screens stable as new output arrives.
-- Keep Metal active when showing file drop targets.
+- Keep Metal active while showing drop targets.
 - Keep the last four rows of multiline prompts
   when capturing their displayed contents.
 - Capture one pane’s GPU work while other panes
@@ -25,7 +27,7 @@ Terminal-first fork changes:
   matching modes.
 - Keep wrapped output aligned across PTY reads.
 - Execute each queued terminal token only once.
-- Build Open Quickly and its result rows in AppKit.
+- Build Open Quickly and its rows in AppKit.
 - Build Instant Replay controls in AppKit.
 - Refresh full-screen window layout when moving
   between displays with different safe areas.
@@ -34,7 +36,6 @@ Terminal-first fork changes:
   while dragging tmux dividers.
 - Build both terminal find bars in AppKit and
   localize their search modes.
-- Preserve line counts across PTY read boundaries.
 - Stop visible-row scans at the requested row.
 - Keep marked text, wrapping, and the IME cursor
   aligned across terminal renderers.

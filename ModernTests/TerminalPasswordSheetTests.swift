@@ -34,6 +34,28 @@ final class TerminalPasswordSheetTests: XCTestCase {
         XCTAssertEqual(second.focusChanges, [1, -1])
     }
 
+    func testClosingAnAttachedSheetRestoresFocusReportingAfterEndSheet() throws {
+        let host = Host()
+        let pane = try XCTUnwrap(Pane(synthetic: true))
+        host.passwordEntrySession = pane
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 120)
+        let parent = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        host.window = parent
+        let window = iTermPasswordManagerPanel(contentRect: frame, styleMask: .titled,
+                                               backing: .buffered, defer: false)
+        // Start with an empty panel so the test can close the real controller without fetching credentials.
+        let controller = iTermPasswordManagerWindowController(window: window)
+        window.delegate = controller as? NSWindowDelegate
+        let sheet = TerminalPasswordSheet(host: host)
+        sheet.present(controller, in: parent, selecting: nil)
+        XCTAssertTrue(sheet.isOpen)
+        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("closeCurrentSession:"), to: controller, from: nil))
+        XCTAssertFalse(sheet.isOpen)
+        XCTAssertEqual(pane.focusChanges.first, 1)
+        XCTAssertEqual(pane.focusChanges.last, -1)
+        XCTAssertEqual(pane.focusChanges.reduce(0, +), 0)
+    }
+
     func testEntryUsesCurrentPaneUnlessBroadcastIsSelected() throws {
         let host = Host()
         let first = try XCTUnwrap(Pane(synthetic: true))
