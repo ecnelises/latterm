@@ -7970,36 +7970,13 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 }
 
 - (void)captureMetalFrameInSession:(PTYSession *)session {
-    PTYTab *tab = [self tabForSession:session];
-
-    // Disable metal in all other sessions
-    NSMutableDictionary<NSString *, id> *tokens = [NSMutableDictionary dictionary];
-    for (PseudoTerminal *term in [[iTermController sharedInstance] terminals]) {
-        for (PTYSession *s in term.allSessions) {
-            if (s == session) {
-                continue;
-            }
-            if (s.useMetal) {
-                tokens[s.guid] = [s temporarilyDisableMetal];
-            }
-        }
-    }
-
-    // Sleep for a second to drain the metal queue.
-    [NSThread sleepForTimeInterval:1];
-
-    // Capture the next frame the driver draws
-    session.view.driver.captureDebugInfoForNextFrame = YES;
-
-    // If the session was idle, make it draw anyway.
+    // An idle pane may need a driver before it can accept the capture request.
+    const BOOL wasOverridingIdleSetting = session.overrideGlobalDisableMetalWhenIdleSetting;
     session.overrideGlobalDisableMetalWhenIdleSetting = YES;
-    [tab updateUseMetal];
-    session.overrideGlobalDisableMetalWhenIdleSetting = NO;
-
-    // After it is captured, re-enable metal everywhere.
-    [MetalCaptureRestoration whileCaptureIsPending:^BOOL {
-        return !session.exited && session.view.driver.captureDebugInfoForNextFrame;
-    } restoreSessionsWithTokens:tokens];
+    [[self tabForSession:session] updateUseMetal];
+    session.view.driver.captureDebugInfoForNextFrame = YES;
+    session.overrideGlobalDisableMetalWhenIdleSetting = wasOverridingIdleSetting;
+    [session.textview requestDelegateRedraw];
 }
 
 - (IBAction)zoomOut:(id)sender {

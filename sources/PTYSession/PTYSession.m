@@ -14613,13 +14613,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     [self.delegate sessionUpdateMetalAllowed];
 }
 
-- (id)temporarilyDisableMetal {
-    return [_swiftState.metalCoordinator temporarilyDisableMetal];
-}
-
-- (void)drawFrameAndRemoveTemporarilyDisablementOfMetalForToken:(id)token {
-    [_swiftState.metalCoordinator drawFrameAndRemoveTemporarilyDisablementOfMetalForToken:token];
-}
 
 - (void)sessionViewRecreateMetalView {
     [_swiftState.metalCoordinator sessionViewRecreateMetalView];

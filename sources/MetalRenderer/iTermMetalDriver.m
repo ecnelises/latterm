@@ -497,13 +497,19 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
     });
 }
 
-- (MTLCaptureDescriptor *)triggerProgrammaticCapture:(id<MTLDevice>)device {
-    MTLCaptureManager* captureManager = [MTLCaptureManager sharedCaptureManager];
+- (MTLCaptureDescriptor *)frameCaptureDescriptor {
     MTLCaptureDescriptor* captureDescriptor = [[MTLCaptureDescriptor alloc] init];
     NSString *filename = [NSString stringWithFormat:@"/tmp/%@.gputrace", [[NSUUID UUID] UUIDString]];
     captureDescriptor.outputURL = [NSURL fileURLWithPath:filename];
     captureDescriptor.destination = MTLCaptureDestinationGPUTraceDocument;
-    captureDescriptor.captureObject = device;
+    // Each pane owns a command queue. Other panes may keep presenting during the capture.
+    captureDescriptor.captureObject = _commandQueue;
+    return captureDescriptor;
+}
+
+- (MTLCaptureDescriptor *)triggerProgrammaticCapture {
+    MTLCaptureManager *captureManager = [MTLCaptureManager sharedCaptureManager];
+    MTLCaptureDescriptor *captureDescriptor = [self frameCaptureDescriptor];
 
     NSError *error;
     if (![captureManager startCaptureWithDescriptor:captureDescriptor error:&error]) {
@@ -573,11 +579,6 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
         }
     }
 
-    if (self.captureDebugInfoForNextFrame) {
-        frameData.debugInfo = [[iTermMetalDebugInfo alloc] init];
-        frameData.captureDescriptor = [self triggerProgrammaticCapture:frameData.device];
-        self.captureDebugInfoForNextFrame = NO;
-    }
     if (_total > 1) {
         [_startToStartHistogram addValue:startToStartTime * 1000];
     }
@@ -605,6 +606,11 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
 #endif  // ENABLE_UNFAMILIAR_TEXTURE_WORKAROUND
 #endif  // ENABLE_PRIVATE_QUEUE
 
+    if (self.captureDebugInfoForNextFrame) {
+        frameData.debugInfo = [[iTermMetalDebugInfo alloc] init];
+        frameData.captureDescriptor = [self triggerProgrammaticCapture];
+        self.captureDebugInfoForNextFrame = NO;
+    }
     @synchronized(self) {
         [_currentFrames addObject:frameData];
     }

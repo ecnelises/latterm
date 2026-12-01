@@ -127,53 +127,6 @@ enum PTYSessionMetalPolicy {
     }
 }
 
-struct PTYSessionMetalDisablementTracker {
-    private var nextToken: Int = 0
-    private var tokens = Set<Int>()
-
-    var activeCount: Int {
-        return tokens.count
-    }
-
-    var isDisabled: Bool {
-        return !tokens.isEmpty
-    }
-
-    var allTokensDescription: String {
-        return tokens.sorted().description
-    }
-
-    mutating func acquireToken() -> NSNumber {
-        let token = nextToken
-        nextToken += 1
-        tokens.insert(token)
-        return NSNumber(value: token)
-    }
-
-    func contains(_ token: Any?) -> Bool {
-        guard let number = token as? NSNumber else {
-            return false
-        }
-        return tokens.contains(number.intValue)
-    }
-
-    var hasMultipleActiveTokens: Bool {
-        return tokens.count > 1
-    }
-
-    @discardableResult
-    mutating func release(_ token: Any?) -> Bool {
-        guard let number = token as? NSNumber else {
-            return false
-        }
-        return tokens.remove(number.intValue) != nil
-    }
-
-    mutating func clearAll() {
-        tokens.removeAll()
-    }
-}
-
 @objc
 final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
     private weak var session: PTYSession?
@@ -187,7 +140,6 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
     private var metalContextDoubleWidth: CGContext?
     private var errorCreatingMetalContext = false
     private var metalDeviceChanging = false
-    private var disablementTracker = PTYSessionMetalDisablementTracker()
 
     private static var hostBitmapInfo: UInt32 {
         let byteOrder: UInt32 = CFByteOrderGetCurrent() == CFByteOrder(CFByteOrderBigEndian.rawValue)
@@ -343,7 +295,6 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
             // wrapper.useMetal becomes YES after the first frame is done drawing
         } else {
             session.textViewWrapperUseMetal = false
-            disablementTracker.clearAll()
             if metalContext != nil {
                 // If metal is re-enabled later, it must not use the same context.
                 // It's possible that a metal driver thread has survived this point
@@ -427,102 +378,15 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
         guard let session else {
             return
         }
-        // After a peer swap, the view may have had outstanding temporarilyDisableMetal
-        // tokens dropped while it had no window, leaving the metal view stuck at alpha=0.
-        // Now that we have a window again, render frames and show it.
+        // A detached peer cannot draw until it rejoins a window.
         let alphaIsZero = MainActor.assumeIsolated {
             session.view?.metalView?.alphaValue == 0
         }
         if session.view?.window != nil &&
             useMetal &&
-            !disablementTracker.isDisabled &&
             alphaIsZero {
-            DLog("sessionViewDidChangeWindow: metal view alpha is 0 with no pending tokens; re-showing \(session)")
+            DLog("sessionViewDidChangeWindow: metal view alpha is 0; re-showing \(session)")
             renderTwoMetalFramesAndShowMetalView()
-        }
-    }
-
-    @objc
-    func temporarilyDisableMetal() -> Any {
-        it_assert(useMetal, "temporarilyDisableMetal called when useMetal is false")
-        session?.textViewWrapperUseMetal = false
-        session?.textview?.suppressDrawing = false
-        session?.view?.setSuppressLegacyDrawing(false)
-        session?.updateWrapperAlpha(forMetalEnabled: false)
-        setMetalViewAlphaValue(0)
-        let token = disablementTracker.acquireToken()
-        DLog("temporarilyDisableMetal return new token=\(token) \(String(describing: session))")
-        return token
-    }
-
-    @objc(drawFrameAndRemoveTemporarilyDisablementOfMetalForToken:)
-    func drawFrameAndRemoveTemporarilyDisablementOfMetal(forToken token: Any?) {
-        DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal \(String(describing: token))")
-        if !useMetal {
-            DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal returning early because useMetal is off")
-            return
-        }
-        if disablementTracker.contains(token) {
-            DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Found token \(String(describing: token))")
-            if disablementTracker.hasMultipleActiveTokens {
-                disablementTracker.release(token)
-                DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: There are still other tokens remaining: \(disablementTracker.allTokensDescription)")
-                return
-            }
-        } else {
-            DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Bogus token \(String(describing: token))")
-            return
-        }
-
-        guard let session else {
-            return
-        }
-        DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal beginning async draw")
-        session.drawMetalFrameAsynchronously { [weak self] ok in
-            guard let self, let session = self.session else {
-                return
-            }
-            DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal drawAsynchronouslyInView finished with ok=\(ok)")
-            if !self.disablementTracker.contains(token) {
-                DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Token \(String(describing: token)) is gone, not proceeding.")
-                return
-            }
-            if session.view?.window == nil {
-                // Drop the token instead of leaking it. We can't draw without a window, but a later
-                // sessionViewDidChangeWindow will re-show the metal view when it returns.
-                self.disablementTracker.release(token)
-                DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Returning because the view has no window. Tokens are now \(self.disablementTracker.allTokensDescription)")
-                return
-            }
-            if !self.useMetal {
-                DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Returning because useMetal is off")
-                return
-            }
-            if !ok {
-                DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Schedule drawFrameAndRemoveTemporarilyDisablementOfMetal to run after a spin of the mainloop")
-                if session.delegate == nil {
-                    self.useMetal = false
-                    return
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    if !self.disablementTracker.contains(token) {
-                        DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: [after a spin of the runloop] Token \(String(describing: token)) is gone, not proceeding.")
-                        return
-                    }
-                    self.drawFrameAndRemoveTemporarilyDisablementOfMetal(forToken: token)
-                }
-                return
-            }
-
-            it_assert(self.disablementTracker.contains(token), "Expected active metal disablement token")
-            self.disablementTracker.release(token)
-            DLog("drawFrameAndRemoveTemporarilyDisablementOfMetal: Remove temporarily disablement. Tokens are now \(self.disablementTracker.allTokensDescription)")
-            if !self.disablementTracker.isDisabled && self.useMetal {
-                self.reallyShowMetalViewImmediately()
-            }
         }
     }
 
@@ -694,15 +558,10 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
             DLog("Declining to show metal view immediately in \(session) because the screen's size is \(session.screen.width())x\(session.screen.height())")
             return
         }
-        reallyShowMetalViewImmediately()
-    }
-
-    private func reallyShowMetalViewImmediately() {
-        DLog("reallyShowMetalViewImmediately")
-        session?.view?.needsDisplay = true
+        session.view?.needsDisplay = true
         showMetalAndStopDrawingTextView()
         MainActor.assumeIsolated {
-            session?.view?.metalView?.enableSetNeedsDisplay = true
+            session.view?.metalView?.enableSetNeedsDisplay = true
         }
     }
 

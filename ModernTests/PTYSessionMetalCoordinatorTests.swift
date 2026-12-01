@@ -76,30 +76,5 @@ final class PTYSessionMetalCoordinatorTests: XCTestCase {
         XCTAssertFalse(PTYSessionMetalPolicy.isViewSizeLegal(CGSize(width: 8192, height: 600)))
     }
 
-    func testDisablementTrackerOverlappingOutOfOrderAndClear() {
-        var tracker = PTYSessionMetalDisablementTracker()
-        XCTAssertFalse(tracker.isDisabled)
 
-        let t1 = tracker.acquireToken()
-        let t2 = tracker.acquireToken()
-        XCTAssertNotEqual(t1, t2)
-        XCTAssertTrue(tracker.isDisabled)
-        XCTAssertTrue(tracker.hasMultipleActiveTokens)
-
-        // Out-of-order release leaves t1 active.
-        XCTAssertTrue(tracker.release(t2))
-        XCTAssertTrue(tracker.isDisabled)
-        XCTAssertFalse(tracker.hasMultipleActiveTokens)
-        XCTAssertFalse(tracker.release(t2))
-        XCTAssertFalse(tracker.release("invalid"))
-
-        XCTAssertTrue(tracker.release(t1))
-        XCTAssertFalse(tracker.isDisabled)
-
-        // clearAll invalidates all pending tokens cleanly.
-        let t3 = tracker.acquireToken()
-        tracker.clearAll()
-        XCTAssertFalse(tracker.contains(t3))
-        XCTAssertFalse(tracker.isDisabled)
-    }
 }

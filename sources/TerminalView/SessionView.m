@@ -913,8 +913,7 @@ NSString *const SessionViewWasSelectedForInspectionNotification = @"SessionViewW
         [_scrollview setNeedsDisplay:YES];
     }
 
-    // Legacy view is hidden when metal is enabled, but when temporarily disabling metal you can get
-    // here while _useMetal is YES and _legacyView is also NOT hidden. Issue 9587.
+    // The legacy view can remain visible until the first Metal frame is ready.
     [_legacyView setNeedsDisplay:YES];
 }
 
