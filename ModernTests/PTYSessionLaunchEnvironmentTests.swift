@@ -42,6 +42,12 @@ final class PTYSessionLaunchEnvironmentTests: XCTestCase {
         XCTAssertEqual(build([:], context: context, local: true)["PWD"] as? String, ("~" as NSString).expandingTildeInPath)
     }
 
+    func testTrailingDirectorySeparatorCanShareAGraphemeWithTheDirectoryName() {
+        let directory = "/tmp/\u{0600}"
+        let env = build(["PWD": directory + "/"], context: Context(), local: true)
+        XCTAssertEqual(env["PWD"] as? String, directory)
+    }
+
     func testRemoteTmuxKeepsFeaturesAndDoesNotInheritALocalWorkingDirectory() {
         let context = Context()
         context.isTmuxClient = true

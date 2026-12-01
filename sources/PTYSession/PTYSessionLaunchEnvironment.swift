@@ -59,8 +59,8 @@ import Foundation
 
     private static func workingDirectory(_ value: String?, local: Bool) -> String? {
         guard let path = value ?? (local ? ("~" as NSString).expandingTildeInPath : nil) else { return nil }
-        guard let last = path.lastIndex(where: { $0 != "/" }) else { return local ? "/" : "" }
-        return String(path[...last])
+        let trimmed = (path as NSString).trimmingTrailingCharacters(from: CharacterSet(charactersIn: "/"))
+        return trimmed.isEmpty && local ? "/" : trimmed
     }
 
     private static func updateLocale(in env: inout [AnyHashable: Any], context: PTYSessionLaunchContext,
