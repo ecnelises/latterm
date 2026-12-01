@@ -1986,170 +1986,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     }
 }
 
-// When removing a view some invariants must be maintained:
-// 1. A non-root splitview must have at least two children.
-// 2. The root splitview may have exactly one child iff that child is a SessionView
-// 3. A non-root splitview's orientation must be the opposite of its parent's.
-//
-// The algorithm is:
-// Remove the view from its parent.
-// Clean up the parent.
-//
-// Where "clean up splitView" consists of:
-// If splitView (orientation -1^n) has one child
-//   If that child (orientation -1^(n+1) is a splitview
-//     If splitView is root:
-//       Remove only child
-//       swap splitView's orientation (to -1^(n+1), matching child's)
-//       move grandchildren into splitView
-//     else if splitView is not root:
-//       Move grandchildren into splitView's parent (orientation -1^(n-1), same as child)
-//   else if only child is a session:
-//     If splitView is root:
-//       Do nothing. This is allowed.
-//     else if splitView is not root:
-//       Replace splitView with child in its parent.
-// else if splitView has no children:
-//   Remove splitView from its parent
-
-- (void)checkInvariants:(NSSplitView *)node when:(NSString *)when {
-    DLog(@"checkInvariants for %@", when);
-    if (node != root_) {
-        if ([node isKindOfClass:[NSSplitView class]]) {
-            // 1. A non-root splitview must have at least two children.
-            ITCriticalError([[node subviews] count] > 1, @"A non-root splitview must have at least two children. %@", when);
-            NSSplitView* parentSplit = (NSSplitView*)[node superview];
-            // 3. A non-root splitview's orientation must be the opposite of its parent's.
-            ITCriticalError([node isVertical] != [parentSplit isVertical], @"A non-root splitview's orientation must be the opposite of its parent's. %@", when);
-        } else {
-            if ([[node subviews] count] == 1) {
-                NSView* onlyChild = [[node subviews] objectAtIndex:0];
-                // The root splitview may have exactly one child iff that child is a SessionView.
-                ITCriticalError([onlyChild isKindOfClass:[SessionView class]], @"The root splitview may have exactly one child iff that child is a SessionView. %@", when);
-            }
-        }
-    }
-
-    if ([node isKindOfClass:[NSSplitView class]]) {
-        for (NSView* subView in [node subviews]) {
-            if ([subView isKindOfClass:[NSSplitView class]]) {
-                [self checkInvariants:(NSSplitView*)subView when:when];
-            }
-        }
-    }
-}
-
-- (void)cleanupAfterRemove:(NSSplitView *)splitView {
-    const int initialNumberOfSubviews = [[splitView subviews] count];
-    if (initialNumberOfSubviews == 1) {
-        NSView *onlyChild = [[splitView subviews] objectAtIndex:0];
-        if ([onlyChild isKindOfClass:[NSSplitView class]]) {
-            if (splitView == root_) {
-                PtyLog(@"Case 1");
-                // Remove only child.
-                [onlyChild removeFromSuperview];
-
-                // Swap splitView's orientation to match child's
-                [splitView setVertical:![splitView isVertical]];
-
-                // Move grandchildren into splitView
-                for (NSView *grandchild in [[onlyChild subviews] copy]) {
-                    [grandchild removeFromSuperview];
-                    [splitView addSubview:grandchild];
-                }
-            } else {
-                PtyLog(@"Case 2");
-                // splitView is not root
-                NSSplitView *splitViewParent = (NSSplitView *)[splitView superview];
-                // Replace splitView (which has only one subview, a split view) with its grandchildren.
-                //
-                //        BEFORE                               AFTER
-                // --------------------------------------------------------------
-                //    splitViewParent            |         splitViewParent
-                //    /     |        \           |        /       |       \
-                //  ...  splitView    ...        |      ...       |        ...
-                //          |                    |         [grandchildren]
-                //   needless splitview          |
-                //        /  |  \                |
-                //     [grandchildren]           |
-                {
-                    NSMutableArray<NSView *> *newSubviews = [splitViewParent.subviews mutableCopy];
-                    const NSUInteger i = [newSubviews indexOfObject:splitView];
-                    [newSubviews replaceObjectsInRange:NSMakeRange(i, 1)
-                                  withObjectsFromArray:onlyChild.subviews];
-                    splitViewParent.subviews = newSubviews;
-                }
-            }
-        } else {
-            // onlyChild is a session
-            if (splitView != root_) {
-                PtyLog(@"Case 3");
-                // Replace splitView with child in its parent.
-                NSSplitView *splitViewParent = (NSSplitView*)[splitView superview];
-                [splitViewParent replaceSubview:splitView with:onlyChild];
-            }
-        }
-    } else if (initialNumberOfSubviews == 0) {
-        if (splitView != root_) {
-            PtyLog(@"Case 4");
-            [self _recursiveRemoveView:splitView];
-        }
-    }
-}
-
 - (void)checkInvariants:(NSString *)when {
-    [self checkInvariants:root_ when:when];
-}
-
-- (void)_recursiveRemoveView:(NSView *)theView {
-    NSSplitView *parentSplit = (NSSplitView *)[theView superview];
-    if (parentSplit) {
-        // When a session is in instant replay, both the live session (which has no superview)
-        // and the fakey DVR session are called here. If parentSplit is null the it's the live
-        // session and there's nothing to do here. Otherwise, it's the one that is visible and
-        // we take this path.
-        [self checkInvariants:root_ when:@"Before removal"];
-        [theView removeFromSuperview];
-        [self cleanupAfterRemove:parentSplit];
-        [self checkInvariants:root_ when:@"After removal"];
-    }
-}
-
-- (NSRect)_recursiveViewFrame:(NSView*)aView {
-    NSRect localFrame = [aView frame];
-    if (aView != root_) {
-        NSRect parentFrame = [self _recursiveViewFrame:[aView superview]];
-        localFrame.origin.x += parentFrame.origin.x;
-        localFrame.origin.y += parentFrame.origin.y;
-    } else {
-        localFrame.origin.x = 0;
-        localFrame.origin.y = 0;
-    }
-    return localFrame;
-}
-
-- (PTYSession*)_recursiveSessionAtPoint:(NSPoint)point relativeTo:(__kindof NSView *)node {
-    NSRect nodeFrame = [node frame];
-    if (!NSPointInRect(point, nodeFrame)) {
-        return nil;
-    }
-    if ([node isKindOfClass:[SessionView class]]) {
-        SessionView *sessionView = node;
-        return [self sessionForSessionView:sessionView];
-    } else {
-        NSSplitView *splitView = (NSSplitView*)node;
-        if (node != root_) {
-            point.x -= nodeFrame.origin.x;
-            point.y -= nodeFrame.origin.y;
-        }
-        for (NSView *child in [splitView subviews]) {
-            PTYSession *theSession = [self _recursiveSessionAtPoint:point relativeTo:child];
-            if (theSession) {
-                return theSession;
-            }
-        }
-    }
-    return nil;
+    NSString *error = [TerminalSplitTree validationErrorInRoot:root_];
+    ITCriticalError(!error, @"%@ %@", when, error);
 }
 
 - (void)fitSubviewsToRoot {
@@ -2278,7 +2117,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     SessionView *nearestNeighbor = [self nearestNeighborOfSession:aSession];
 
     // Remove the session.
-    [self _recursiveRemoveView:[aSession view]];
+    [self checkInvariants:@"Before removal"];
+    [TerminalSplitTree removeView:aSession.view inRoot:root_];
+    [self checkInvariants:@"After removal"];
 
     if (aSession == activeSession_) {
         [self setActiveSession:[self sessionForSessionView:nearestNeighbor]];
@@ -2367,33 +2208,10 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         [self arrangeTmuxSplitPanesEvenly];
         return;
     }
-    CGFloat size;
-    if (splitView.vertical) {
-        size = splitView.frame.size.width - splitView.subviews.count * splitView.dividerThickness;
-    } else {
-        size = splitView.frame.size.height - splitView.subviews.count * splitView.dividerThickness;
-    }
-    size /= splitView.subviews.count;
-    CGFloat offset = 0;
-    for (NSView *view in splitView.subviews) {
-        NSRect frame = view.frame;
-        if (splitView.vertical) {
-            frame.origin.x = offset;
-            frame.size.width = size;
-        } else {
-            frame.origin.y = offset;
-            frame.size.height = size;
-        }
-        view.frame = frame;
-        NSSplitView *child = [NSSplitView castFrom:view];
-        if (child) {
-            [self arrangeSplitPanesEvenlyInSplitView:child];
-        }
-        offset += size;
-        offset += splitView.dividerThickness;
-    }
-    [self adjustSubviewsOf:splitView];
-    [self _splitViewDidResizeSubviews:splitView];
+    [TerminalSplitTree arrangeEvenly:splitView didArrange:^(NSSplitView *split) {
+        [self adjustSubviewsOf:split];
+        [self _splitViewDidResizeSubviews:split];
+    }];
 }
 
 - (BOOL)allSplitsAreVertical:(NSSplitView *)node {
@@ -4472,141 +4290,21 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (BOOL)canMoveCurrentSessionDividerBy:(int)direction horizontally:(BOOL)horizontally {
-    SessionView *view = [[self activeSession] view];
-    PTYSplitView *split = (PTYSplitView *)[view superview];
-    if (horizontally) {
-        if ([split isVertical]) {
-            return [self canMoveView:view inSplit:split horizontally:YES by:direction];
-        } else {
-            return [self canMoveView:split inSplit:[split superview] horizontally:YES by:direction];
-        }
-    } else {
-        if ([split isVertical]) {
-            return [self canMoveView:split inSplit:[split superview] horizontally:NO by:direction];
-        } else {
-            return [self canMoveView:view inSplit:split horizontally:NO by:direction];
-        }
-    }
+    return [self moveDividerBy:direction horizontally:horizontally apply:NO];
 }
 
 - (void)moveCurrentSessionDividerBy:(int)direction horizontally:(BOOL)horizontally {
-    SessionView *view = [[self activeSession] view];
-    PTYSplitView *split = (PTYSplitView *)[view superview];
-    // Either adjust the superview of the active session's view or the
-    // superview of the superview of the current session's view. If you're
-    // trying to resize horizontally and the active view is inside a split view
-    // with horizontal dividers, for example, the split view that needs to
-    // change is actually the view's grandparent.
-    if (horizontally) {
-        if ([split isVertical]) {
-            [self moveView:view inSplit:split horizontally:YES by:direction];
-        } else {
-            [self moveView:split inSplit:[split superview] horizontally:YES by:direction];
-        }
-    } else {
-        if ([split isVertical]) {
-            [self moveView:split inSplit:[split superview] horizontally:NO by:direction];
-        } else {
-            [self moveView:view inSplit:split horizontally:NO by:direction];
-        }
-    }
+    [self moveDividerBy:direction horizontally:horizontally apply:YES];
 }
 
-// This computes what to do and returns a block that actually does it. But if
-// it's not allowed, then it returns null. This combines the "can move" with
-// the "move" into a single function.
-- (void (^)(void))blockToMoveView:(NSView *)view
-                          inSplit:(NSView *)possibleSplit
-                     horizontally:(BOOL)horizontally
-                               by:(int)direction {
-    if (![possibleSplit isKindOfClass:[PTYSplitView class]] ||
-        possibleSplit.subviews.count == 1) {
-        return NULL;
-    }
-
-    // Compute the index of the passed-in view and divider that are affected.
-    PTYSplitView *split = (PTYSplitView *)possibleSplit;
-    assert(([split isVertical] && horizontally) ||
-           (![split isVertical] && !horizontally));
-    NSUInteger subviewIndex = [[split subviews] indexOfObject:view];
-    if (subviewIndex == NSNotFound) {
-        return NULL;
-    }
-    NSArray *subviews = [split subviews];
-    const NSInteger numSubviews = [subviews count];
-    NSInteger splitterIndex;
-    if (subviewIndex + 1 == numSubviews) {
-        splitterIndex = numSubviews - 2;
-    } else {
-        splitterIndex = subviewIndex;
-    }
-
-    const CGFloat step = [self stepForMovementOfDividerIndex:splitterIndex ofSplitView:split];
-
-    // Compute the new frames for the subview before and after the divider.
-    // No other subviews are affected.
-    NSSize movement = NSMakeSize(horizontally ? direction * step : 0,
-                                 horizontally ? 0 : direction * step);
-
-    NSView *before = subviews[splitterIndex];
-    NSRect beforeFrame = before.frame;
-    beforeFrame.size.width += movement.width;
-    beforeFrame.size.height += movement.height;
-
-    // See if any constraint would be violated.
-    const CGFloat proposed = horizontally ? NSMaxX(beforeFrame) : NSMaxY(beforeFrame);
-
-    if (direction > 0) {
-        const CGFloat proposedMinusDivider = proposed - split.dividerThickness;
-        const CGFloat constraint = [self splitView:split
-                            constrainMaxCoordinate:proposedMinusDivider
-                                       ofSubviewAt:splitterIndex];
-        if (constraint < proposed) {
-            return NULL;
-        }
-
-    } else {
-        const CGFloat constraint = [self splitView:split
-                            constrainMinCoordinate:proposed
-                                       ofSubviewAt:splitterIndex];
-        if (constraint > proposed) {
-            return NULL;
-        }
-    }
-
-    // It would be ok to move the divider. Return a block that updates views' frames.
-    void (^block)(void) = ^void() {
-        [self splitView:split draggingWillBeginOfSplit:splitterIndex];
-        [split setPosition:proposed ofDividerAtIndex:splitterIndex];
-        [self splitView:split draggingDidEndOfSplit:splitterIndex pixels:movement];
-        [split adjustSubviews];
-        [split setNeedsDisplay:YES];
-    };
-    return [block copy];
-}
-
-- (void)moveView:(NSView *)view
-         inSplit:(NSView *)possibleSplit
-    horizontally:(BOOL)horizontally
-              by:(int)direction {
-    void (^block)(void) = [self blockToMoveView:view
-                                        inSplit:possibleSplit
+- (BOOL)moveDividerBy:(int)direction horizontally:(BOOL)horizontally apply:(BOOL)apply {
+    return [TerminalSplitTree moveDividerOfPane:self.activeSession.view
                                    horizontally:horizontally
-                                             by:direction];
-    if (block) {
-        block();
-    }
-}
-
-- (BOOL)canMoveView:(NSView *)view
-            inSplit:(NSView *)possibleSplit
-       horizontally:(BOOL)horizontally
-                 by:(int)direction {
-    void (^block)(void) = [self blockToMoveView:view
-                                        inSplit:possibleSplit
-                                   horizontally:horizontally
-                                             by:direction];
-    return block != nil;
+                                             by:direction
+                                          apply:apply
+                                           step:^CGFloat(NSSplitView *split, NSInteger divider) {
+        return [self stepForMovementOfDividerIndex:divider ofSplitView:split];
+    }];
 }
 
 - (void)swapSession:(PTYSession *)existing withBuriedSession:(PTYSession *)buried {

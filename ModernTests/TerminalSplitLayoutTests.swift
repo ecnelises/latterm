@@ -143,7 +143,7 @@ final class TerminalSplitLayoutTests: XCTestCase {
             let second = fixture.split(first, vertically: true)
             fixture.window.layoutIfNeeded()
             let split = try XCTUnwrap(first.view?.superview as? PTYSplitView)
-            let drag = try XCTUnwrap(split.delegate as? PTYSplitViewDelegate)
+            let drag = try XCTUnwrap(split.delegate)
             let controller = try XCTUnwrap(TmuxController(gateway: nil, clientName: "metal-divider",
                                                           profile: first.profile, profileModel: nil))
             tab.setValue(controller, forKey: "tmuxController_")
