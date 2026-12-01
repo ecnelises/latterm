@@ -16,16 +16,19 @@ class GlobalSearchWindowController: NSWindowController,
                                     NSWindowDelegate {
     private var engine: GlobalSearchEngine?
     private var resultsBySessionGUID: [String: [GlobalSearchResultProtocol]]?
-    @IBOutlet private var _searchField: iTermFocusReportingSearchField!
-    @IBOutlet private var _findType: NSPopUpButton!
-    @IBOutlet private var _outlineView: NSOutlineView!
-    @IBOutlet private var _panel: NSPanel!
+    private let queryField = iTermFocusReportingSearchField(frame: .zero)
+    private let modePicker = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let resultsOutline = GlobalSearchOutlineView(frame: .zero)
     private var ignoreClick = false
     private var animationTimer: Timer?
     private let screenState = NSMutableDictionary()
 
     @objc convenience init() {
-        self.init(windowNibName: "iTermGlobalSearch")
+        let panel = iTermFocusablePanel(contentRect: NSRect(x: 196, y: 240, width: 741, height: 567),
+                                        styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                        backing: .buffered, defer: false)
+        self.init(window: panel)
+        configure(panel)
     }
 
     deinit {
@@ -33,15 +36,81 @@ class GlobalSearchWindowController: NSWindowController,
         restoreAlternateScreens(announce: true)
     }
 
-    override func windowDidLoad() {
-        super.windowDidLoad()
-        window?.delegate = self
-        window?.level = .floating
-        _outlineView.expandItem(nil, expandChildren: true)
-        _panel.becomesKeyOnlyIfNeeded = true
-        _findType.selectItem(withTag: Int(iTermUserDefaults.globalSearchMode))
-        _outlineView.target = self
-        _outlineView.action = #selector(didClick(_:))
+    private func configure(_ panel: NSPanel) {
+        guard let content = panel.contentView else { return }
+        panel.title = NSLocalizedString("Find Globally", comment: "Window title")
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = true
+        panel.autorecalculatesKeyViewLoop = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.delegate = self
+        panel.level = .floating
+
+        let label = NSTextField(labelWithString: NSLocalizedString("Find", comment: "Global search"))
+        label.frame = NSRect(x: 20, y: 529, width: 32, height: 17)
+        label.autoresizingMask = [.minYMargin]
+        content.addSubview(label)
+
+        modePicker.frame = NSRect(x: 56, y: 525, width: 213, height: 25)
+        modePicker.autoresizingMask = [.minYMargin]
+        func addMode(_ title: String, _ mode: iTermFindMode) {
+            modePicker.addItem(withTitle: title)
+            modePicker.lastItem?.tag = Int(mode.rawValue)
+        }
+        addMode(NSLocalizedString("Substring — Automatic", comment: "Global search match mode"), .smartCaseSensitivity)
+        modePicker.menu?.addItem(.separator())
+        addMode(NSLocalizedString("Substring — Case Sensitive", comment: "Global search match mode"), .caseSensitiveSubstring)
+        addMode(NSLocalizedString("Substring — Case Insensitive", comment: "Global search match mode"), .caseInsensitiveSubstring)
+        modePicker.menu?.addItem(.separator())
+        addMode(NSLocalizedString("Regex — Case Sensitive", comment: "Global search match mode"), .caseSensitiveRegex)
+        addMode(NSLocalizedString("Regex — Case Insensitive", comment: "Global search match mode"), .caseInsensitiveRegex)
+        modePicker.selectItem(withTag: Int(iTermUserDefaults.globalSearchMode))
+        modePicker.target = self
+        modePicker.action = #selector(modeDidChange(_:))
+        modePicker.setAccessibilityLabel(NSLocalizedString("Match mode", comment: "Global search"))
+        content.addSubview(modePicker)
+
+        queryField.frame = NSRect(x: 277, y: 528, width: 444, height: 22)
+        queryField.cell = iTermMinimalSearchFieldCell(textCell: "")
+        queryField.isEditable = true
+        queryField.isSelectable = true
+        queryField.usesSingleLineMode = true
+        queryField.focusRingType = .none
+        queryField.wantsLayer = true
+        queryField.isAutomaticTextCompletionEnabled = false
+        queryField.autoresizingMask = [.width, .minYMargin]
+        queryField.delegate = self
+        queryField.target = self
+        queryField.action = #selector(search(_:))
+        queryField.setAccessibilityLabel(label.stringValue)
+        content.addSubview(queryField)
+
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 701, height: 497))
+        scroll.autoresizingMask = [.width, .height]
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.usesPredominantAxisScrolling = false
+        resultsOutline.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        resultsOutline.autoresizingMask = [.width, .height]
+        resultsOutline.indentationPerLevel = 16
+        resultsOutline.intercellSpacing = NSSize(width: 2, height: 3)
+        resultsOutline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("GlobalSearchResults"))
+        column.title = ""
+        column.minWidth = 16
+        column.maxWidth = 4096
+        column.width = scroll.contentSize.width
+        resultsOutline.addTableColumn(column)
+        resultsOutline.outlineTableColumn = column
+        resultsOutline.dataSource = self
+        resultsOutline.delegate = self
+        resultsOutline.target = self
+        resultsOutline.action = #selector(didClick(_:))
+        scroll.documentView = resultsOutline
+        content.addSubview(scroll)
+        panel.initialFirstResponder = queryField
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -49,13 +118,13 @@ class GlobalSearchWindowController: NSWindowController,
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        window?.makeFirstResponder(_searchField)
+        window?.makeFirstResponder(queryField)
     }
 
     /// Brings the global search panel to the front and focuses its search field.
     @objc func activate() {
         window?.makeKeyAndOrderFront(nil)
-        _searchField.window?.makeFirstResponder(_searchField)
+        queryField.window?.makeFirstResponder(queryField)
     }
 
     @IBAction func closeCurrentSession(_ sender: Any?) {
@@ -72,23 +141,23 @@ class GlobalSearchWindowController: NSWindowController,
 
     @IBAction func modeDidChange(_ sender: Any?) {
         search(nil)
-        iTermUserDefaults.globalSearchMode = UInt(_findType.selectedTag())
+        iTermUserDefaults.globalSearchMode = UInt(modePicker.selectedTag())
     }
 
     private var mode: iTermFindMode {
-        return iTermFindMode(rawValue: UInt(max(0, _findType.selectedTag()))) ?? .smartCaseSensitivity
+        return iTermFindMode(rawValue: UInt(max(0, modePicker.selectedTag()))) ?? .smartCaseSensitivity
     }
 
     @IBAction func search(_ sender: Any?) {
         engine?.stop()
         resultsBySessionGUID = [:]
         setFraction(0)
-        _outlineView.reloadData()
-        guard !_searchField.stringValue.isEmpty else {
+        resultsOutline.reloadData()
+        guard !queryField.stringValue.isEmpty else {
             return
         }
         engine = GlobalSearchEngine(
-            query: _searchField.stringValue,
+            query: queryField.stringValue,
             sessions: sessions,
             mode: mode) { [weak self] session, results, progress in
                 self?.addResults(results ?? [], for: session, progress: progress)
@@ -111,9 +180,9 @@ class GlobalSearchWindowController: NSWindowController,
     }
 
     func focusReportingSearchFieldCurrentIndex(_ sender: iTermFocusReportingSearchField) -> Int {
-        let row = _outlineView.selectedRow
+        let row = resultsOutline.selectedRow
         guard row >= 0,
-              let item = _outlineView.item(atRow: row),
+              let item = resultsOutline.item(atRow: row),
               let result = item as? GlobalSearchResultProtocol,
               let targetGUID = result.session?.guid,
               let resultsBySessionGUID else {
@@ -211,9 +280,9 @@ class GlobalSearchWindowController: NSWindowController,
     }
 
     private func setFraction(_ progress: Double) {
-        guard let cell = _searchField.cell as? iTermSearchFieldCell else { return }
+        guard let cell = queryField.cell as? iTermSearchFieldCell else { return }
         if round(progress * 100) != round(Double(cell.fraction) * 100) {
-            _searchField.needsDisplay = true
+            queryField.needsDisplay = true
         }
         cell.fraction = CGFloat(progress)
         if cell.needsAnimation && animationTimer == nil {
@@ -226,13 +295,13 @@ class GlobalSearchWindowController: NSWindowController,
     }
 
     private func redrawSearchField() {
-        guard let cell = _searchField.cell as? iTermSearchFieldCell else { return }
+        guard let cell = queryField.cell as? iTermSearchFieldCell else { return }
         cell.willAnimate()
         if !cell.needsAnimation {
             animationTimer?.invalidate()
             animationTimer = nil
         }
-        _searchField.needsDisplay = true
+        queryField.needsDisplay = true
     }
 
     private func addResults(_ results: [GlobalSearchResultProtocol],
@@ -256,29 +325,29 @@ class GlobalSearchWindowController: NSWindowController,
         var updated = existing ?? []
         updated.append(contentsOf: results)
 
-        _outlineView.beginUpdates()
+        resultsOutline.beginUpdates()
         resultsBySessionGUID?[guid] = updated
         let indexes = IndexSet(integersIn: startIndex..<(startIndex + results.count))
         var expand = false
         let parentItem = guid as NSString
         if isNew, let sessionIndex = sortedNonEmptyResultSessionGUIDs.firstIndex(of: guid) {
-            _outlineView.insertItems(at: IndexSet(integer: sessionIndex),
+            resultsOutline.insertItems(at: IndexSet(integer: sessionIndex),
                                      inParent: nil,
                                      withAnimation: [])
             expand = true
         }
-        _outlineView.insertItems(at: indexes, inParent: parentItem, withAnimation: [])
+        resultsOutline.insertItems(at: indexes, inParent: parentItem, withAnimation: [])
         if expand {
-            _outlineView.expandItem(parentItem, expandChildren: true)
+            resultsOutline.expandItem(parentItem, expandChildren: true)
         }
-        _outlineView.endUpdates()
-        _searchField.needsDisplay = true
+        resultsOutline.endUpdates()
+        queryField.needsDisplay = true
     }
 
     private func revealSelection() {
-        _searchField.needsDisplay = true
-        let row = _outlineView.selectedRow
-        guard row >= 0, let item = _outlineView.item(atRow: row) else {
+        queryField.needsDisplay = true
+        let row = resultsOutline.selectedRow
+        guard row >= 0, let item = resultsOutline.item(atRow: row) else {
             restoreAlternateScreens(announce: true)
             return
         }
@@ -294,10 +363,10 @@ class GlobalSearchWindowController: NSWindowController,
         }
         // Toggle expansion for fold groups instead of revealing/unfolding them.
         if item is GlobalSearchFoldGroup {
-            if _outlineView.isItemExpanded(item) {
-                _outlineView.collapseItem(item)
+            if resultsOutline.isItemExpanded(item) {
+                resultsOutline.collapseItem(item)
             } else {
-                _outlineView.expandItem(item)
+                resultsOutline.expandItem(item)
             }
             return
         }
@@ -310,7 +379,8 @@ class GlobalSearchWindowController: NSWindowController,
     }
 
     private func movePanelAway(from hull: NSRect) {
-        let windowRect = _panel.frame
+        guard let panel = window else { return }
+        let windowRect = panel.frame
         guard windowRect.intersects(hull) else { return }
 
         let candidates = [
@@ -319,7 +389,7 @@ class GlobalSearchWindowController: NSWindowController,
             NSRect(x: windowRect.minX, y: hull.maxY, width: windowRect.width, height: windowRect.height),
             NSRect(x: windowRect.minX, y: hull.minY - windowRect.height, width: windowRect.width, height: windowRect.height)
         ]
-        let screenFrame = _panel.screen?.visibleFrame ?? .zero
+        let screenFrame = panel.screen?.visibleFrame ?? .zero
         let totalArea = windowRect.width * windowRect.height
         var bestAreaOffScreen = CGFloat.infinity
         var bestDistance = CGFloat.infinity
@@ -339,7 +409,7 @@ class GlobalSearchWindowController: NSWindowController,
             }
         }
         if let bestRect {
-            _panel.setFrame(bestRect, display: true, animate: true)
+            panel.setFrame(bestRect, display: true, animate: true)
         }
     }
 

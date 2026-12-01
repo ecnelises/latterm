@@ -1803,6 +1803,13 @@
 "Select Output of Last Command" = "选择上一条命令的输出";
 "Select Current Command" = "选择当前命令";
 "Clear Find" = "清除查找";
+"Find Globally" = "全局查找";
+"Match mode" = "匹配模式";
+"Substring — Automatic" = "子串 — 自动识别大小写";
+"Substring — Case Sensitive" = "子串 — 区分大小写";
+"Substring — Case Insensitive" = "子串 — 忽略大小写";
+"Regex — Case Sensitive" = "正则表达式 — 区分大小写";
+"Regex — Case Insensitive" = "正则表达式 — 忽略大小写";
 "Find Globally..." = "全局查找…";
 "Select Matches" = "选择匹配项";
 "Find URLs" = "查找网址";

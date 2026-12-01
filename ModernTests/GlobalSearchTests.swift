@@ -12,11 +12,24 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertTrue(outlineView.acceptsFirstMouse(for: nil))
     }
 
-    func testWindowControllerLoadsXIBCleanly() {
+    func testWindowRoutesQueryAndModeThroughNativeControls() throws {
         let controller = GlobalSearchWindowController()
-        let window = controller.window
-        XCTAssertNotNil(window)
+        let panel = try XCTUnwrap(controller.window as? iTermFocusablePanel)
+        let content = try XCTUnwrap(panel.contentView)
+        let query = try XCTUnwrap(panel.initialFirstResponder as? iTermFocusReportingSearchField)
+        let picker = try XCTUnwrap(content.subviews.compactMap { $0 as? NSPopUpButton }.first)
+        let scroll = try XCTUnwrap(content.subviews.compactMap { $0 as? NSScrollView }.first)
+        let outline = try XCTUnwrap(scroll.documentView as? GlobalSearchOutlineView)
+        XCTAssertEqual(picker.itemArray.filter { !$0.isSeparatorItem }.map(\.tag), [0, 1, 2, 3, 4])
+        XCTAssertTrue(query.delegate === controller)
+        XCTAssertTrue(outline.dataSource === controller)
+        XCTAssertTrue(outline.outlineTableColumn === outline.tableColumns.first)
         XCTAssertFalse(controller.autoHidesHotKeyWindow())
+        let initial = query.frame
+        panel.setContentSize(NSSize(width: content.bounds.width + 120, height: content.bounds.height + 60))
+        XCTAssertEqual(query.frame.width, initial.width + 120)
+        XCTAssertEqual(query.frame.minY, initial.minY + 60)
+        XCTAssertGreaterThan(query.frame.minY, scroll.frame.maxY)
     }
 
     func testEmptyEngineCompletesWithFullProgress() {
