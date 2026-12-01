@@ -333,9 +333,6 @@ static CGFloat iTermTextDrawingHelperAlphaValueForDefaultBackgroundColor(BOOL ha
         visibleLines:visibleLines
        virtualOffset:virtualOffset];
 
-    if (_showDropTargets) {
-        [self drawDropTargetsWithVirtualOffset:virtualOffset];
-    }
     [NSGraphicsContext restoreGraphicsState];
 
     [self stopTiming];
@@ -1543,82 +1540,6 @@ static CGFloat iTermTextDrawingHelperAlphaValueForDefaultBackgroundColor(BOOL ha
              @(_cellSize.height));
     }
     return buttons;
-}
-
-#pragma mark - Drawing: Drop targets
-
-- (void)drawDropTargetsWithVirtualOffset:(CGFloat)virtualOffset {
-    NSColor *scrimColor;
-    NSColor *borderColor;
-    NSColor *labelColor;
-    NSColor *outlineColor;
-
-    if ([[self defaultBackgroundColor] isDark]) {
-        outlineColor = [NSColor whiteColor];
-        scrimColor = [NSColor whiteColor];
-        borderColor = [NSColor lightGrayColor];
-        labelColor = [NSColor blackColor];
-    } else {
-        outlineColor = [NSColor blackColor];
-        scrimColor = [NSColor blackColor];
-        borderColor = [NSColor darkGrayColor];
-        labelColor = [NSColor whiteColor];
-    }
-    scrimColor = [scrimColor colorWithAlphaComponent:0.6];
-
-    NSDictionary *attributes = @{ NSForegroundColorAttributeName: labelColor,
-                                  NSStrokeWidthAttributeName: @-4,
-                                  NSStrokeColorAttributeName: outlineColor };
-
-    [self enumerateDropTargets:^(NSString *label, NSRange range) {
-        NSRect rect = NSMakeRect(0,
-                                 range.location * _cellSize.height,
-                                 _scrollViewDocumentVisibleRect.size.width,
-                                 _cellSize.height * range.length);
-
-        if (NSLocationInRange(_dropLine, range)) {
-            [[[NSColor selectedControlColor] colorWithAlphaComponent:0.7] set];
-        } else {
-            [scrimColor set];
-        }
-        iTermRectFillUsingOperation(rect, NSCompositingOperationSourceOver, virtualOffset);
-
-        [borderColor set];
-        iTermFrameRect(rect, virtualOffset);
-
-        [label it_drawInRect:rect
-              withAttributes:[label attributesUsingFont:[NSFont boldSystemFontOfSize:8]
-                                            fittingSize:rect.size
-                                             attributes:attributes]
-               virtualOffset:virtualOffset];
-    }];
-}
-
-- (void)enumerateDropTargets:(void (^NS_NOESCAPE)(NSString *, NSRange))block {
-    NSRect rect = _scrollViewDocumentVisibleRect;
-    VT100GridCoordRange coordRange = [self drawableCoordRangeForRect:rect];
-    CGFloat y = coordRange.start.y * _cellSize.height;
-    NSMutableArray *labels = [NSMutableArray array];
-    NSMutableArray *lineRanges = [NSMutableArray array];
-    int firstLine = coordRange.start.y;
-    for (int line = coordRange.start.y; line <= coordRange.end.y; line++, y += _cellSize.height) {
-        NSString *label = [_delegate drawingHelperLabelForDropTargetOnLine:line];
-        if (!label) {
-            continue;
-        }
-        NSString *previousLabel = labels.lastObject;
-        if ([label isEqualToString:previousLabel]) {
-            [labels removeLastObject];
-            [lineRanges removeLastObject];
-        } else {
-            firstLine = line;
-        }
-        [labels addObject:label];
-        [lineRanges addObject:[NSValue valueWithRange:NSMakeRange(firstLine, line - firstLine + 1)]];
-    }
-    for (NSInteger i = 0; i < labels.count; i++) {
-        block(labels[i], [lineRanges[i] rangeValue]);
-    }
 }
 
 #pragma mark - Drawing: Foreground

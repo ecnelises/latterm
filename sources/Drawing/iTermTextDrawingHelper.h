@@ -315,12 +315,6 @@ extern const CGFloat iTermCursorGuideAlphaThreshold;
 // Change the cursor to indicate that a search is being performed.
 @property(nonatomic, assign) BOOL showSearchingCursor;
 
-// Should drop targets be indicated?
-@property(nonatomic, assign) BOOL showDropTargets;
-
-// Line number that is being hovered over for drop
-@property(nonatomic, assign) int dropLine;
-
 // Lazily loading images that could not be drawn. Contains unique identifiers of iTermImageInfo*s
 @property(nonatomic, readonly) NSSet<NSString *> *missingImages;
 

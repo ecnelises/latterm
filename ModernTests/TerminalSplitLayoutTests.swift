@@ -134,6 +134,40 @@ final class TerminalSplitLayoutTests: XCTestCase {
         }
     }
 
+    func testFileDropTargetsRemainAboveTheClipViewWithoutReplacingTheMetalSurface() throws {
+        try withMetalEnabled {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let tab = try XCTUnwrap(fixture.terminal.currentTab())
+            let session = try XCTUnwrap(tab.activeSession)
+            let text = try XCTUnwrap(session.textview)
+            let scroll = try XCTUnwrap(text.enclosingScrollView)
+            tab.updateUseMetal()
+            let original = try XCTUnwrap(session.view?.metalView)
+
+            let point = fixture.center(of: text)
+            text.updateFileDropTargets(atWindowPoint: point, visible: true)
+            let overlay = try XCTUnwrap(scroll.subviews.compactMap { $0 as? TerminalFileDropOverlay }.first)
+            tab.updateUseMetal()
+            XCTAssertTrue(session.view?.metalView === original)
+            XCTAssertEqual(overlay.frame, scroll.contentView.frame)
+            XCTAssertGreaterThan(try XCTUnwrap(scroll.subviews.firstIndex(of: overlay)),
+                                 try XCTUnwrap(scroll.subviews.firstIndex(of: scroll.contentView)))
+            XCTAssertNil(overlay.hitTest(.zero))
+            text.updateFileDropTargets(atWindowPoint: .zero, visible: true)
+            XCTAssertEqual(overlay.windowDropPoint, .zero)
+            text.draggingExited(nil)
+            XCTAssertNil(overlay.superview)
+        }
+    }
+
+    func testRemoteDirectoriesSeparatedByLocalRowsRemainSeparateDropTargets() {
+        let labels = ["/src", "/src", nil, "/src", "/docs", nil]
+        let targets = TerminalFileDropOverlay.targets(in: 10..<16) { labels[$0 - 10] }
+        XCTAssertEqual(targets, [.init(label: "/src", lines: 10..<12), .init(label: "/src", lines: 13..<14),
+                                 .init(label: "/docs", lines: 14..<15)])
+    }
+
     func testTmuxDividerDragKeepsBothMetalDrawablesSized() throws {
         try withMetalEnabled {
             let fixture = TerminalWindowTestFixture()

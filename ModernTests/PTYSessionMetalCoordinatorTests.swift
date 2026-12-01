@@ -47,7 +47,6 @@ final class PTYSessionMetalCoordinatorTests: XCTestCase {
             metalDeviceChanging: false,
             metalViewSizeIsLegal: true,
             hasTextView: true,
-            showDropTargets: false,
             usingIntegratedGPU: false,
             windowOccludedFraction: 0.0
         )

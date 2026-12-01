@@ -150,6 +150,7 @@ const CGFloat PTYTextViewMarginClickGraceWidth = 2.0;
 
     // Helps drawing text and background.
     iTermTextDrawingHelper *_drawingHelper;
+    TerminalFileDropOverlay *_fileDropOverlay;
 
     // Last position that accessibility was read up to.
     int _lastAccessibilityCursorX;
@@ -1087,6 +1088,7 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
 
 - (void)viewWillMoveToWindow:(NSWindow *)win {
     if (!win && [self window]) {
+        [self updateFileDropTargetsAtWindowPoint:NSZeroPoint visible:NO];
         [self removeAllTrackingAreas];
     }
     [super viewWillMoveToWindow:win];
@@ -2042,8 +2044,6 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
         helper.panelReservation = 0;
         helper.highlightedBlockLineRange = NSMakeRange(NSNotFound, 0);
         helper.timestampBaseline = 0;
-        helper.showDropTargets = NO;
-        helper.dropLine = -1;
         helper.highlightCursorLine = NO;
         helper.blinkAllowed = NO;
         helper.blinkingItemsVisible = YES;
@@ -4687,35 +4687,32 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     // NOTE: draggingUpdated: calls this method because they need the same implementation.
     int numValid = -1;
-    if ([NSEvent modifierFlags] & NSEventModifierFlagOption) {  // Option-drag to copy
-        _drawingHelper.showDropTargets = YES;
-        [self.delegate textViewDidUpdateDropTargetVisibility];
-    }
+    [self updateFileDropTargetsAtWindowPoint:sender.draggingLocation
+                                     visible:([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0];
     NSDragOperation operation = [self dragOperationForSender:sender numberOfValidItems:&numValid];
     if (numValid != sender.numberOfValidItemsForDrop) {
         sender.numberOfValidItemsForDrop = numValid;
     }
-    [self requestDelegateRedraw];
     return operation;
 }
 
-- (void)draggingExited:(nullable id <NSDraggingInfo>)sender {
-    _drawingHelper.showDropTargets = NO;
-    [self.delegate textViewDidUpdateDropTargetVisibility];
-    [self requestDelegateRedraw];
+- (void)updateFileDropTargetsAtWindowPoint:(NSPoint)point visible:(BOOL)visible {
+    if (!visible) {
+        [_fileDropOverlay removeFromSuperview];
+        _fileDropOverlay = nil;
+        return;
+    }
+    if (!_fileDropOverlay) {
+        _fileDropOverlay = [[TerminalFileDropOverlay alloc] initWithTextView:self];
+    }
+    _fileDropOverlay.windowDropPoint = point;
 }
 
-//
-// Called when the dragged object is moved within our drop area
-//
+- (void)draggingExited:(nullable id <NSDraggingInfo>)sender {
+    [self updateFileDropTargetsAtWindowPoint:NSZeroPoint visible:NO];
+}
+
 - (NSDragOperation)draggingUpdated:(id <NSDraggingInfo>)sender {
-    NSPoint windowDropPoint = [sender draggingLocation];
-    NSPoint dropPoint = [self convertPoint:windowDropPoint fromView:nil];
-    int dropLine = dropPoint.y / _lineHeight;
-    if (dropLine != _drawingHelper.dropLine) {
-        _drawingHelper.dropLine = dropLine;
-        [self requestDelegateRedraw];
-    }
     return [self draggingEntered:sender];
 }
 
@@ -4978,8 +4975,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 // Called when the dragged item is released in our drop area.
 //
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
-    _drawingHelper.showDropTargets = NO;
-    [self.delegate textViewDidUpdateDropTargetVisibility];
+    [self updateFileDropTargetsAtWindowPoint:NSZeroPoint visible:NO];
     NSPasteboard *draggingPasteboard = [sender draggingPasteboard];
     NSDragOperation dragOperation = [sender draggingSourceOperationMask];
     RLog(@"Perform drag operation");
@@ -6316,14 +6312,6 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 - (void)drawingHelperDidFindRunOfAnimatedCellsStartingAt:(VT100GridCoord)coord
                                                 ofLength:(int)length {
     [_dataSource setRangeOfCharsAnimated:NSMakeRange(coord.x, length) onLine:coord.y];
-}
-
-- (NSString *)drawingHelperLabelForDropTargetOnLine:(int)line {
-    SCPPath *scpFile = [_dataSource scpPathForFile:@"" onLine:line];
-    if (!scpFile) {
-        return nil;
-    }
-    return [NSString stringWithFormat:@"%@@%@:%@", scpFile.username, scpFile.hostname, scpFile.path];
 }
 
 - (BOOL)drawingHelperShouldPadBackgrounds:(out NSSize *)padding {

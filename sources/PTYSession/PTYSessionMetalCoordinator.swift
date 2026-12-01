@@ -75,7 +75,6 @@ struct PTYSessionMetalEligibilityInputs: Equatable {
     var metalDeviceChanging: Bool
     var metalViewSizeIsLegal: Bool
     var hasTextView: Bool
-    var showDropTargets: Bool
     var usingIntegratedGPU: Bool
     var windowOccludedFraction: Double
 }
@@ -115,9 +114,6 @@ enum PTYSessionMetalPolicy {
         }
         if !inputs.hasTextView {
             return .sessionInitializing
-        }
-        if inputs.showDropTargets {
-            return .dropTargetsVisible
         }
         // Use window occlusion because of issue 9174, only for integrated GPUs because of issue 9044.
         if inputs.usingIntegratedGPU && inputs.windowOccludedFraction > 0.5 {
@@ -234,7 +230,6 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
             metalDeviceChanging: metalDeviceChanging,
             metalViewSizeIsLegal: metalViewSizeIsLegal(),
             hasTextView: session.textview != nil,
-            showDropTargets: session.textview?.drawingHelper.showDropTargets ?? false,
             usingIntegratedGPU: usingIntegratedGPU(),
             windowOccludedFraction: session.delegate?.realParentWindow()?.ptyWindow()?.approximateFractionOccluded() ?? 0
         )

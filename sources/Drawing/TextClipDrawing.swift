@@ -376,10 +376,6 @@ extension TextClipDrawing: iTermTextDrawingHelperDelegate {
     func drawingHelperDidFindRunOfAnimatedCellsStarting(at coord: VT100GridCoord, ofLength length: Int32) {
     }
 
-    func drawingHelperLabelForDropTarget(onLine line: Int32) -> String? {
-        return nil
-    }
-
     func textDrawingHelperVisibleRectExcludingTopMargin() -> NSRect {
         return originalDelegate.textDrawingHelperVisibleRectExcludingTopMargin()
     }

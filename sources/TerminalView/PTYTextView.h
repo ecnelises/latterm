@@ -277,7 +277,6 @@ extern const CGFloat PTYTextViewMarginClickGraceWidth;
 - (CGFloat)textViewBadgeRightMargin;
 - (iTermVariableScope *)textViewVariablesScope;
 - (BOOL)textViewTerminalBackgroundColorDeterminesWindowDecorationColor;
-- (void)textViewDidUpdateDropTargetVisibility;
 - (void)textViewDidDetectMouseReportingFrustration;
 - (BOOL)textViewCanBury;
 - (void)textViewFindOnPageLocationsDidChange;

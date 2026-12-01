@@ -10846,10 +10846,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     return self.view.window.ptyWindow.it_terminalWindowUseMinimalStyle;
 }
 
-- (void)textViewDidUpdateDropTargetVisibility {
-    [self.delegate sessionUpdateMetalAllowed];
-}
-
 - (iTermExpect *)textViewExpect {
     __weak __typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{

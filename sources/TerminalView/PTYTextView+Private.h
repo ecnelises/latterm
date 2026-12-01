@@ -61,6 +61,7 @@ NSMenuItemValidation> {
 @property(nonatomic, strong) iTermQuickLookController *quickLookController;
 @property(strong, readwrite) NSTouchBar *touchBar;
 @property(nonatomic, readonly) BOOL hasUnderline;
+@property(nonatomic, readonly) NSColor *defaultBackgroundColor;
 @property(nonatomic, strong) id<iTermCancelable> lastUrlActionCanceler;
 @property(nonatomic, readonly, strong) NSMutableArray<id<Porthole>> *portholes;
 @property(nonatomic, strong) iTermIdempotentOperationJoiner *portholesNeedUpdatesJoiner;
@@ -87,6 +88,7 @@ NSMenuItemValidation> {
 - (BOOL)withRelativeCoordRange:(VT100GridAbsCoordRange)range
                          block:(void (^ NS_NOESCAPE)(VT100GridCoordRange))block;
 - (NSRect)adjustedDocumentVisibleRect;
+- (void)updateFileDropTargetsAtWindowPoint:(NSPoint)point visible:(BOOL)visible;
 
 // exposed for tests
 + (NSArray<NSString *> *)accessibilityAnnouncementLinesForTrimmedLines:(NSArray<NSString *> *)trimmedLines
