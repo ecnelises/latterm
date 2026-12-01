@@ -401,10 +401,13 @@ class IntervalTreeGraphEncodingTests: XCTestCase {
 
     // MARK: - VT100Screen Scrollback Overflow Tests
 
-    private var session = FakeSession()
+    private var delegates = [SpyingScreenDelegate]()
 
     private func screen(width: Int32, height: Int32, maxScrollback: UInt32) -> VT100Screen {
         let screen = VT100Screen()
+        let session = SpyingScreenDelegate()
+        delegates.append(session)
+        session.restoresStateAfterJoin = true
         session.screen = screen
         screen.delegate = session
         screen.performBlock(joinedThreads: { _, mutableState, _ in

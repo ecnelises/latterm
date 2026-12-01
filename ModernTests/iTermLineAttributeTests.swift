@@ -106,9 +106,11 @@ final class iTermLineAttributeTests: XCTestCase {
     func testMutableCopyPreservesLineAttribute() {
         var mutable = iTermMetadataDefault()
         mutable.lineAttribute = iTermLineAttribute.doubleHeightBottom
+        mutable.rtlFound = true
         let immutable = iTermMetadataMakeImmutable(mutable)
         let mutableCopy = iTermImmutableMetadataMutableCopy(immutable)
         XCTAssertEqual(mutableCopy.lineAttribute, iTermLineAttribute.doubleHeightBottom)
+        XCTAssertTrue(mutableCopy.rtlFound.boolValue)
         iTermMetadataRelease(mutableCopy)
     }
 

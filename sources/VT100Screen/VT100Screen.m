@@ -1326,31 +1326,33 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
 }
 
 // Deprecated
-- (int)numberOfLinesDroppedWhenEncodingLegacyFormatWithEncoder:(id<iTermEncoderAdapter>)encoder
-                                                intervalOffset:(long long *)intervalOffsetPtr {
+- (int)encodeLegacyHistoryOfState:(VT100ScreenState *)state
+                          encoder:(id<iTermEncoderAdapter>)encoder
+                   intervalOffset:(long long *)intervalOffsetPtr {
     if (gDebugLogging) {
-        DLog(@"Saving state with width=%@", @(_state.width));
-        for (id<IntervalTreeObject> object in _state.intervalTree.allObjects) {
+        DLog(@"Saving state with width=%@", @(state.width));
+        for (id<IntervalTreeObject> object in state.intervalTree.allObjects) {
             if (![object isKindOfClass:[PTYAnnotation class]]) {
                 continue;
             }
-            DLog(@"Save note with coord range %@", VT100GridCoordRangeDescription([_state coordRangeForInterval:object.entry.interval]));
+            DLog(@"Save note with coord range %@", VT100GridCoordRangeDescription([state coordRangeForInterval:object.entry.interval]));
         }
     }
-    return [_state numberOfLinesDroppedWhenEncodingContentsIncludingGrid:YES
+    return [state numberOfLinesDroppedWhenEncodingContentsIncludingGrid:YES
                                                                  encoder:encoder
                                                           intervalOffset:intervalOffsetPtr
                                                                unlimited:NO];
 }
 
-- (int)numberOfLinesDroppedWhenEncodingModernFormatWithEncoder:(id<iTermEncoderAdapter>)encoder
-                                                intervalOffset:(long long *)intervalOffsetPtr
-                                                     unlimited:(BOOL)unlimited {
+- (int)encodeHistoryAndGridsOfState:(VT100ScreenState *)state
+                            encoder:(id<iTermEncoderAdapter>)encoder
+                     intervalOffset:(long long *)intervalOffsetPtr
+                          unlimited:(BOOL)unlimited {
     __block int linesDropped = 0;
     [encoder encodeDictionaryWithKey:@"LineBuffer"
                           generation:iTermGenerationAlwaysEncode
                                block:^BOOL(id<iTermEncoderAdapter>  _Nonnull subencoder) {
-        linesDropped = [_state numberOfLinesDroppedWhenEncodingContentsIncludingGrid:NO
+        linesDropped = [state numberOfLinesDroppedWhenEncodingContentsIncludingGrid:NO
                                                                              encoder:subencoder
                                                                       intervalOffset:intervalOffsetPtr
                                                                            unlimited:unlimited];
@@ -1361,16 +1363,16 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     // New keys (…V2): the pre-3.x nodes were AlwaysEncode; using a new key orphans
     // them on upgrade instead of colliding with the content-generation namespace.
     [encoder encodeDictionaryWithKey:@"PrimaryGridV2"
-                          generation:_state.primaryGrid.contentGeneration
+                          generation:state.primaryGrid.contentGeneration
                                block:^BOOL(id<iTermEncoderAdapter>  _Nonnull subencoder) {
-        [_state.primaryGrid encode:subencoder];
+        [state.primaryGrid encode:subencoder];
         return YES;
     }];
-    if (_state.altGrid) {
+    if (state.altGrid) {
         [encoder encodeDictionaryWithKey:@"AltGridV2"
-                              generation:_state.altGrid.contentGeneration
+                              generation:state.altGrid.contentGeneration
                                    block:^BOOL(id<iTermEncoderAdapter>  _Nonnull subencoder) {
-            [_state.altGrid encode:subencoder];
+            [state.altGrid encode:subencoder];
             return YES;
         }];
     }
@@ -1380,103 +1382,112 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
 - (BOOL)encodeContents:(id<iTermEncoderAdapter>)encoder
           linesDropped:(int *)linesDroppedOut
              unlimited:(BOOL)unlimited {
-    [self performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        NSDictionary *extra;
-
-        // Interval tree
-        long long capturedIntervalOffset;
-        if ([iTermAdvancedSettingsModel useNewContentFormat]) {
-            long long intervalOffset = 0;
-            const int linesDroppedForBrevity = [self numberOfLinesDroppedWhenEncodingModernFormatWithEncoder:encoder
-                                                                                              intervalOffset:&intervalOffset
-                                                                                                   unlimited:unlimited];
-            extra = @{};
-            capturedIntervalOffset = intervalOffset;
-            if (linesDroppedOut) {
-                *linesDroppedOut = linesDroppedForBrevity;
-            }
-        } else {
-            long long intervalOffset = 0;
-            const int linesDroppedForBrevity = [self numberOfLinesDroppedWhenEncodingLegacyFormatWithEncoder:encoder
-                                                                                              intervalOffset:&intervalOffset];
-            capturedIntervalOffset = intervalOffset;
-            extra = @{
-                kScreenStateCursorCoord: VT100GridCoordToDictionary(_state.primaryGrid.cursor),
-            };
-            if (linesDroppedOut) {
-                *linesDroppedOut = linesDroppedForBrevity;
-            }
-        }
-
-        // Encode interval tree using graph encoding for efficient delta encoding
-        id<IntervalTreeReading> intervalTree = _state.intervalTree;
-
-        [encoder encodeDictionaryWithKey:kScreenStateKey
-                              generation:iTermGenerationAlwaysEncode
-                                   block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder) {
-            [encoder mergeDictionary:extra];
-            NSDictionary *dict =
-            @{ kScreenStateTabStopsKey: [_state.tabStops allObjects] ?: @[],
-               kScreenStateTerminalKey: _state.terminalState ?: @{},
-               kScreenStateLineDrawingModeKey: @[ @([_state.charsetUsesLineDrawingMode containsObject:@0]),
-                                                  @([_state.charsetUsesLineDrawingMode containsObject:@1]),
-                                                  @([_state.charsetUsesLineDrawingMode containsObject:@2]),
-                                                  @([_state.charsetUsesLineDrawingMode containsObject:@3]) ],
-               kScreenStateNonCurrentGridKey: [self contentsOfNonCurrentGrid] ?: @{},
-               kScreenStateCurrentGridIsPrimaryKey: @(_state.primaryGrid == _state.currentGrid),
-               kScreenStateCommandStartXKey: @(_state.commandStartCoord.x),
-               kScreenStateCommandStartYKey: @(_state.commandStartCoord.y),
-               kScreenStateNextCommandOutputStartKey: [NSDictionary dictionaryWithGridAbsCoord:_state.startOfRunningCommandOutput],
-               kScreenStateCursorVisibleKey: @(_state.cursorVisible),
-               kScreenStateTrackCursorLineMovementKey: @(_state.trackCursorLineMovement),
-               kScreenStateLastCommandOutputRangeKey: [NSDictionary dictionaryWithGridAbsCoordRange:_state.lastCommandOutputRange],
-               kScreenStateShellIntegrationInstalledKey: @(_state.shellIntegrationInstalled),
-               kScreenStateLastCommandMarkKey: _state.lastCommandMark.guid ?: [NSNull null],
-               kScreenStatePrimaryGridStateKey: _state.primaryGrid.dictionaryValue ?: @{},
-               kScreenStateAlternateGridStateKey: _state.altGrid.dictionaryValue ?: [NSNull null],
-               kScreenStateProtectedMode: @(_state.protectedMode),
-               kScreenStatePromptStateKey: _state.promptStateDictionary ?: [NSNull null],
-               kScreenStateBlockStartAbsLineKey: _state.blockStartAbsLine ?: @{},
-               kScreenStateProgressKey: @(_state.progress),
-               // OSC 133 aid plumbing: persist the stack of currently-open
-               // aids. We rebuild marksByAid from this on restore rather
-               // than walking the tree for "endDate==nil" marks, which is
-               // unreliable. Empty for shells that don't emit aid.
-               kScreenStateOpenAidStackKey: _state.openAidStack ?: @[],
-            };
-            dict = [dict dictionaryByRemovingNullValues];
-            [encoder mergeDictionary:dict];
-
-            // Encode interval trees using graph encoding for efficient delta encoding of large marks
-            [encoder encodeDictionaryWithKey:kScreenStateIntervalTreeKey
-                                  generation:iTermGenerationAlwaysEncode
-                                       block:^BOOL(id<iTermEncoderAdapter> subencoder) {
-                [intervalTree encodeWithEncoder:subencoder offset:capturedIntervalOffset];
-                return YES;
-            }];
-            id<IntervalTreeReading> savedIntervalTree = _state.savedIntervalTree;
-            if (savedIntervalTree.allObjects.count > 0) {
-                [encoder encodeDictionaryWithKey:kScreenStateSavedIntervalTreeKey
-                                      generation:iTermGenerationAlwaysEncode
-                                           block:^BOOL(id<iTermEncoderAdapter> subencoder) {
-                    [savedIntervalTree encodeWithEncoder:subencoder offset:0];
-                    return YES;
-                }];
-            }
-            return YES;
+    // Drain pending side effects and publish scrollback, grids and marks together.
+    // Encoding the resulting main-thread view is synchronous, while incoming
+    // PTY output can continue to update the independent mutation-thread state.
+    if (!self.stateIsShared) {
+        [self performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {}];
+    }
+    if (self.stateIsShared) {
+        // A caller already sharing the mutation state must finish reading it
+        // inside its join. A delegate can also leave the shared state installed.
+        [self performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
+            [self encodeState:_state withEncoder:encoder linesDropped:linesDroppedOut unlimited:unlimited];
         }];
-    }];
+    } else {
+        [self encodeState:_state withEncoder:encoder linesDropped:linesDroppedOut unlimited:unlimited];
+    }
     return YES;
 }
 
+- (void)encodeState:(VT100ScreenState *)state
+        withEncoder:(id<iTermEncoderAdapter>)encoder
+       linesDropped:(int *)linesDroppedOut
+          unlimited:(BOOL)unlimited {
+    long long intervalOffset = 0;
+    int dropped;
+    NSDictionary *extra;
+    if ([iTermAdvancedSettingsModel useNewContentFormat]) {
+        dropped = [self encodeHistoryAndGridsOfState:state
+                                             encoder:encoder
+                                      intervalOffset:&intervalOffset
+                                           unlimited:unlimited];
+        extra = @{};
+    } else {
+        dropped = [self encodeLegacyHistoryOfState:state encoder:encoder intervalOffset:&intervalOffset];
+        extra = @{ kScreenStateCursorCoord: VT100GridCoordToDictionary(state.primaryGrid.cursor) };
+    }
+    if (linesDroppedOut) {
+        *linesDroppedOut = dropped;
+    }
+
+    // Encode interval tree using graph encoding for efficient delta encoding
+    id<IntervalTreeReading> intervalTree = state.intervalTree;
+
+    [encoder encodeDictionaryWithKey:kScreenStateKey
+                          generation:iTermGenerationAlwaysEncode
+                               block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder) {
+        [encoder mergeDictionary:extra];
+        NSDictionary *dict =
+        @{ kScreenStateTabStopsKey: [state.tabStops allObjects] ?: @[],
+           kScreenStateTerminalKey: state.terminalState ?: @{},
+           kScreenStateLineDrawingModeKey: @[ @([state.charsetUsesLineDrawingMode containsObject:@0]),
+                                              @([state.charsetUsesLineDrawingMode containsObject:@1]),
+                                              @([state.charsetUsesLineDrawingMode containsObject:@2]),
+                                              @([state.charsetUsesLineDrawingMode containsObject:@3]) ],
+           kScreenStateNonCurrentGridKey: [self contentsOfNonCurrentGridInState:state] ?: @{},
+           kScreenStateCurrentGridIsPrimaryKey: @(state.primaryGrid == state.currentGrid),
+           kScreenStateCommandStartXKey: @(state.commandStartCoord.x),
+           kScreenStateCommandStartYKey: @(state.commandStartCoord.y),
+           kScreenStateNextCommandOutputStartKey: [NSDictionary dictionaryWithGridAbsCoord:state.startOfRunningCommandOutput],
+           kScreenStateCursorVisibleKey: @(state.cursorVisible),
+           kScreenStateTrackCursorLineMovementKey: @(state.trackCursorLineMovement),
+           kScreenStateLastCommandOutputRangeKey: [NSDictionary dictionaryWithGridAbsCoordRange:state.lastCommandOutputRange],
+           kScreenStateShellIntegrationInstalledKey: @(state.shellIntegrationInstalled),
+           kScreenStateLastCommandMarkKey: state.lastCommandMark.guid ?: [NSNull null],
+           kScreenStatePrimaryGridStateKey: state.primaryGrid.dictionaryValue ?: @{},
+           kScreenStateAlternateGridStateKey: state.altGrid.dictionaryValue ?: [NSNull null],
+           kScreenStateProtectedMode: @(state.protectedMode),
+           kScreenStatePromptStateKey: state.promptStateDictionary ?: [NSNull null],
+           kScreenStateBlockStartAbsLineKey: state.blockStartAbsLine ?: @{},
+           kScreenStateProgressKey: @(state.progress),
+           // OSC 133 aid plumbing: persist the stack of currently-open
+           // aids. We rebuild marksByAid from this on restore rather
+           // than walking the tree for "endDate==nil" marks, which is
+           // unreliable. Empty for shells that don't emit aid.
+           kScreenStateOpenAidStackKey: state.openAidStack ?: @[],
+        };
+        dict = [dict dictionaryByRemovingNullValues];
+        [encoder mergeDictionary:dict];
+
+        // Encode interval trees using graph encoding for efficient delta encoding of large marks
+        [encoder encodeDictionaryWithKey:kScreenStateIntervalTreeKey
+                              generation:iTermGenerationAlwaysEncode
+                                   block:^BOOL(id<iTermEncoderAdapter> subencoder) {
+            [intervalTree encodeWithEncoder:subencoder offset:intervalOffset];
+            return YES;
+        }];
+        id<IntervalTreeReading> savedIntervalTree = state.savedIntervalTree;
+        if (savedIntervalTree.allObjects.count > 0) {
+            [encoder encodeDictionaryWithKey:kScreenStateSavedIntervalTreeKey
+                                  generation:iTermGenerationAlwaysEncode
+                                       block:^BOOL(id<iTermEncoderAdapter> subencoder) {
+                [savedIntervalTree encodeWithEncoder:subencoder offset:0];
+                return YES;
+            }];
+        }
+        return YES;
+    }];
+}
+
 // Deprecated - old format
-- (NSDictionary *)contentsOfNonCurrentGrid {
+- (NSDictionary *)contentsOfNonCurrentGridInState:(VT100ScreenState *)state {
     LineBuffer *temp = [[LineBuffer alloc] initWithBlockSize:4096];
     VT100Grid *grid;
-    if (_state.currentGrid == _state.primaryGrid) {
-        grid = _state.altGrid;
+    if (state.currentGrid == state.primaryGrid) {
+        grid = state.altGrid;
     } else {
-        grid = _state.primaryGrid;
+        grid = state.primaryGrid;
     }
     if (!grid) {
         return @{};

@@ -199,6 +199,82 @@ class VT100ScreenTests: XCTestCase {
         }
     }
 
+    private final class ScreenArchiveEncoder: iTermMutableDictionaryEncoderAdapter {
+        var onFirstDictionary: (() -> Void)?
+
+        override func encodeDictionary(withKey key: String,
+                                       generation: Int,
+                                       block: (any iTermEncoderAdapter) -> Bool) -> Bool {
+            if let callback = onFirstDictionary {
+                onFirstDictionary = nil
+                callback()
+            }
+            return super.encodeDictionary(withKey: key, generation: generation, block: block)
+        }
+    }
+
+    func testArchiveUsesPublishedScreenWhileNewOutputExecutes() throws {
+        let harness = TerminalTestHarness(width: 12, height: 4, restoresStateAfterJoin: true)
+        for index in 0..<12 {
+            harness.appendText("line-\(index)")
+            harness.newline()
+        }
+        harness.sendPromptStart()
+        harness.appendText("$ ")
+        harness.sendCommandStart()
+        harness.sync()
+        let before = harness.screen.compactLineDumpWithHistory()
+        let mark = try XCTUnwrap(harness.lastPromptMark?.guid)
+
+        let encoder = ScreenArchiveEncoder(mutableDictionary: NSMutableDictionary())
+        encoder.onFirstDictionary = {
+            guard !VT100ScreenMutableState.performingJoinedBlock else {
+                XCTFail("The archive encoder should run after releasing the mutation thread")
+                return
+            }
+            harness.screen.mutateAsynchronously { _, state, _ in
+                for _ in 0..<8 {
+                    state.appendString(atCursor: "later")
+                    state.appendCarriageReturnLineFeed()
+                }
+            }
+            iTermGCD.mutationQueue().sync {}
+        }
+        var dropped: Int32 = 0
+        XCTAssertTrue(harness.screen.encodeContents(encoder, linesDropped: &dropped, unlimited: true))
+        XCTAssertNil(encoder.onFirstDictionary)
+        XCTAssertEqual(dropped, 0)
+        harness.sync()
+        XCTAssertNotEqual(harness.screen.compactLineDumpWithHistory(), before)
+
+        let restored = TerminalTestHarness(width: 12, height: 4, restoresStateAfterJoin: true)
+        restored.screen.performBlock(joinedThreads: { _, state, _ in state.maxScrollbackLines = 100 })
+        let archive = try XCTUnwrap(encoder.mutableDictionary as? [AnyHashable: Any])
+        restored.screen.restore(from: archive, includeRestorationBanner: false,
+                                reattached: false, isArchive: false, largeContentProvider: nil)
+        restored.sync()
+        XCTAssertEqual(restored.screen.compactLineDumpWithHistory(), before)
+        XCTAssertEqual(restored.lastPromptMark?.guid, mark)
+        XCTAssertEqual(restored.lastPromptMark?.promptText?.first?.stringValue, "$ ")
+    }
+
+    func testArchiveFromWithinJoinIncludesEarlierEditsOnly() throws {
+        let harness = TerminalTestHarness(width: 12, height: 4, restoresStateAfterJoin: true)
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        harness.screen.performBlock(joinedThreads: { _, state, _ in
+            state.appendString(atCursor: "inside")
+            XCTAssertTrue(harness.screen.encodeContents(encoder, linesDropped: nil, unlimited: true))
+            state.appendString(atCursor: " later")
+        })
+        let restored = TerminalTestHarness(width: 12, height: 4, restoresStateAfterJoin: true)
+        let archive = try XCTUnwrap(encoder.mutableDictionary as? [AnyHashable: Any])
+        restored.screen.restore(from: archive, includeRestorationBanner: false,
+                                reattached: false, isArchive: false, largeContentProvider: nil)
+        restored.sync()
+        XCTAssertEqual(restored.screen.screenCharArray(forLine: 0).stringValue, "inside")
+        XCTAssertEqual(harness.screen.screenCharArray(forLine: 0).stringValue, "inside later")
+    }
+
     func testPublishedKeySequencesSurviveTermTypeAndModeChanges() throws {
         let harness = TerminalTestHarness(width: 10, height: 4, restoresStateAfterJoin: true)
         let published = try XCTUnwrap(harness.screen.terminalOutput)

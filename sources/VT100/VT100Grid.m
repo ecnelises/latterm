@@ -2836,7 +2836,8 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
         return anObject.encodedMetadata;
     }];
     NSArray<NSData *> *lines = [[NSArray sequenceWithRange:NSMakeRange(0, size_.height)] mapWithBlock:^id(NSNumber *i) {
-        return [self lineDataAtLineNumber:i.intValue];
+        // The encoder can retain these rows after the next grid update.
+        return [[self lineDataAtLineNumber:i.intValue] copy];
     }];
     NSArray<NSData *> *legacyLines = [lines mapEnumeratedWithBlock:^id(NSUInteger i, NSData *modernData, BOOL *stop) {
         return [modernData legacyScreenCharArrayWithExternalAttributes:[self externalAttributesOnLine:i createIfNeeded:NO]];
