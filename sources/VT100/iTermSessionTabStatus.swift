@@ -1,7 +1,7 @@
 // An incremental update from OSC 21337. Each field may be not set (omitted),
 // cleared (empty value), or set to a value.
 @objc(VT100TabStatusUpdate)
-class VT100TabStatusUpdate: NSObject {
+public class VT100TabStatusUpdate: NSObject {
     @objc static var clear: VT100TabStatusUpdate {
         let update = VT100TabStatusUpdate()
         update.indicatorPresence = .cleared
@@ -26,7 +26,7 @@ class VT100TabStatusUpdate: NSObject {
     @objc var backgroundTasksPresence: VT100TabStatusUpdateFieldPresence = .notSet
     @objc var backgroundTasks: Int = 0
 
-    override var description: String {
+    public override var description: String {
         var parts = [String]()
         switch indicatorPresence {
         case .notSet: break

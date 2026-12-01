@@ -120,13 +120,6 @@ NS_INLINE size_t iTermNumFullLinesCacheKeyHash(iTermNumFullLinesCacheKey k) {
     return hash;
 }
 
-static void iTermNumFullLinesCacheInit(iTermNumFullLinesCache *cache, size_t initialCapacity) {
-    size_t capacity = initialCapacity > 0 ? initialCapacity : 16;
-    cache->slots = (iTermNumFullLinesCacheSlot *)iTermCalloc(capacity, sizeof(iTermNumFullLinesCacheSlot));
-    cache->capacity = capacity;
-    cache->count = 0;
-}
-
 static void iTermNumFullLinesCacheDestroy(iTermNumFullLinesCache *cache) {
     if (cache->slots) {
         free(cache->slots);
@@ -184,8 +177,10 @@ static void iTermNumFullLinesCacheInsertNoGrow(iTermNumFullLinesCache *cache,
 static void iTermNumFullLinesCacheSet(iTermNumFullLinesCache *cache,
                                       iTermNumFullLinesCacheKey key,
                                       int value) {
-    if (!cache->slots || cache->capacity == 0) {
-        iTermNumFullLinesCacheInit(cache, 16);
+    if (!cache->slots) {
+        // Most blocks contain only narrow cells and never need this table.
+        cache->capacity = 16;
+        cache->slots = iTermCalloc(cache->capacity, sizeof(*cache->slots));
     } else if ((cache->count + 1) * 10 > cache->capacity * 7) {
         const size_t oldCapacity = cache->capacity;
         iTermNumFullLinesCacheSlot *oldSlots = cache->slots;
@@ -244,6 +239,8 @@ static inline void ModifyLineBlock(LineBlock *self,
 
 @synthesize progenitor = _progenitor;
 @synthesize absoluteBlockNumber = _absoluteBlockNumber;
+@synthesize generation = _generation;
+@synthesize mutationCounter = _mutationCounter;
 
 // Globally-unique, monotonically increasing counter for LineBlock content
 // identity. Deliberately separate from VT100LineInfo's grid-line generation
@@ -366,7 +363,6 @@ NS_INLINE void iTermLineBlockDidMutateInPlace(__unsafe_unretained LineBlock *lin
 }
 
 - (void)commonInit {
-    iTermNumFullLinesCacheInit(&_numberOfFullLinesCache, 16);
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         if ([iTermAdvancedSettingsModel dwcLineCache]) {

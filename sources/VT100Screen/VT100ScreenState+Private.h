@@ -14,6 +14,14 @@ extern NSString *VT100ScreenTerminalStateKeyLineDrawingCharacterSets;
 extern NSString *VT100ScreenTerminalStateKeyRemoteHost;
 extern NSString *VT100ScreenTerminalStateKeyPath;
 
+// Returns a row from the grid or materializes a scrollback row into destination.
+// The caller owns both backing stores. The returned pointer stays valid until
+// the grid or destination changes.
+const screen_char_t * _Nonnull VT100ScreenReadRow(int index,
+                                                  id<LineBufferRowReading> _Nonnull history,
+                                                  id<VT100GridReading> _Nonnull grid,
+                                                  NSMutableData * _Nonnull destination);
+
 @class iTermFoldMark;
 
 @interface VT100ScreenState() <VT100ScreenMutableState> {

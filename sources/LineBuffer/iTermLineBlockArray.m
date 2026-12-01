@@ -356,7 +356,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     return index;
 }
 
-- (LineBlock *)blockContainingLineNumber:(int)lineNumber width:(int)width remainder:(out nonnull int *)remainderPtr {
+- (LineBlock *)findBlockContainingLineNumber:(int)lineNumber width:(int)width remainder:(out nonnull int *)remainderPtr {
     int remainder = 0;
     NSInteger i = [self indexOfBlockContainingLineNumber:lineNumber
                                                    width:width
@@ -376,6 +376,27 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     return block;
 }
 
+- (id<LineBlockRowReading>)blockContainingLineNumber:(int)lineNumber width:(int)width remainder:(int *)remainder {
+    return [self findBlockContainingLineNumber:lineNumber width:width remainder:remainder];
+}
+
+- (id<LineBlockRowReading>)blockForCopyingLine:(int)lineNumber width:(int)width remainder:(int *)remainder {
+    LineBlock *block = [self findBlockContainingLineNumber:lineNumber width:width remainder:remainder];
+    const int indexInBlock = *remainder;
+    __weak __typeof(self) weakSelf = self;
+    __weak LineBlock *weakBlock = block;
+    block.debugInfo = ^NSString *{
+        __strong __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return nil;
+        }
+        return [NSString stringWithFormat:@"Block index %@, width=%@, lineNum=%@, remainder=%@\n%@",
+                @([strongSelf.blocks indexOfObject:weakBlock]), @(width), @(lineNumber),
+                @(indexInBlock), strongSelf.dumpForCrashlog];
+    };
+    return block;
+}
+
 - (int)numberOfWrappedLinesForWidth:(int)width {
     [self buildCacheForWidth:width];
     [self updateCacheIfNeeded];
@@ -383,7 +404,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     return [[_numLinesCaches numLinesCacheForWidth:width] sumOfAllValues];
 }
 
-- (void)enumerateLinesInRange:(NSRange)range
+- (BOOL)enumerateLinesInRange:(NSRange)range
                         width:(int)width
                         block:(void (^)(const screen_char_t * _Nonnull,
                                         int,
@@ -391,6 +412,9 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
                                         screen_char_t,
                                         iTermImmutableMetadata,
                                         BOOL * _Nullable))callback {
+    if (range.length == 0) {
+        return YES;
+    }
     int remainder;
     NSInteger startIndex = [self indexOfBlockContainingLineNumber:range.location width:width remainder:&remainder];
     ITAssertWithMessage(startIndex != NSNotFound, @"Line %@ not found", @(range.location));
@@ -433,7 +457,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
             ITAssertWithMessage(length <= width, @"Length too long");
             callback(chars, length, eol, continuation, metadata, &stop);
             if (stop) {
-                return;
+                return NO;
             }
             numberLeft--;
             DLog(@"  Got line at %@ of this block. Remaining: %@", @(line), @(numberLeft));
@@ -445,6 +469,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
         }
     }
     ITAssertWithMessage(numberLeft == 0, @"not all lines available in range %@. Have %@ remaining.", NSStringFromRange(range), @(numberLeft));
+    return YES;
 }
 
 - (NSInteger)numberOfRawLines {

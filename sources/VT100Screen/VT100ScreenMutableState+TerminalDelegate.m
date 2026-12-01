@@ -286,6 +286,17 @@ typedef struct {
     }
 
     ITAssertWithMessage(info.tokenCount >= 0, @"Negative token count. cursor=%d, height=%d, tokens=%@", coord.y, self.height, tokens);
+    // A PTY read may end immediately before a CRLF. Finish the cursor row on
+    // the grid in that case. Appending a separate empty hard row to a partial
+    // scrollback row has different semantics (e.g. a wrapped row was erased).
+    CTVector(int) *firstControls = tokens.firstObject.crlfs;
+    const BOOL finishesCursorRow = (self.currentGrid.cursorX > 0 &&
+                                    CTVectorCount(firstControls) > 0 &&
+                                    CTVectorGet(firstControls, 0) == 0);
+    if (finishesCursorRow) {
+        [self terminalCarriageReturn];
+        [self terminalLineFeed];
+    }
     // Scroll the whole grid into the line buffer.
     // This does not drop from the line buffer. We'll do that at the end for better performance.
     [self.currentGrid fastPathScrollLinesAtAndAboveCursorIntoLineBuffer:self.linebuffer];
@@ -313,10 +324,11 @@ typedef struct {
 
         CTVector(int) *crlfs = token.crlfs;
         AsciiData *asciiData = token.asciiData;
-        int start = 0;
+        const int firstOffset = (finishesCursorRow && ti == 0) ? 2 : 0;
+        int start = firstOffset;
         const NSInteger count = CTVectorCount(crlfs);
 
-        for (NSInteger i = 0; i < count + 2; i += 2) {
+        for (NSInteger i = firstOffset; i < count + 2; i += 2) {
             const int control = (i < count) ? CTVectorGet(crlfs, i) : asciiData->length;
             ScreenChars screenChars = {
                 .buffer = asciiData->screenChars->buffer + start,

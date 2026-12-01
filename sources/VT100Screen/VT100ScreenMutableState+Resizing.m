@@ -201,14 +201,16 @@
 }
 
 // It's kind of wrong to use VT100GridRun here, but I think it's harmless enough.
-- (VT100GridRun)runByTrimmingNullsFromRun:(VT100GridRun)run {
+- (VT100GridRun)runByTrimmingNullsFromRun:(VT100GridRun)run
+                            visibleHistory:(id<LineBufferRowReading>)history {
     VT100GridRun result = run;
     int x = result.origin.x;
     int y = result.origin.y;
     ITBetaAssert(y >= 0, @"Negative y to runByTrimmingNullsFromRun");
-    const screen_char_t *line = [self getLineAtIndex:y];
-    int numberOfLines = self.numberOfLines;
-    int width = self.width;
+    id<VT100GridReading> grid = self.currentGrid;
+    const int width = grid.size.width;
+    const int numberOfLines = [history numLinesWithWidth:width] + grid.size.height;
+    const screen_char_t *line = VT100ScreenReadRow(y, history, grid, grid.resultLineData);
     if (x > 0) {
         while (result.length > 0 && line[x].code == 0 && y < numberOfLines) {
             x++;
@@ -231,7 +233,7 @@
     x = end.x;
     y = end.y;
     ITBetaAssert(y >= 0, @"Negative y to from max of run %@", VT100GridRunDescription(run));
-    line = [self getLineAtIndex:y];
+    line = VT100ScreenReadRow(y, history, grid, grid.resultLineData);
     if (x < width - 1) {
         while (result.length > 0 && line[x].code == 0 && y < numberOfLines) {
             if (x <= 0) {
@@ -299,6 +301,7 @@ static void SwapInt(int *a, int *b) {
 
 - (BOOL)trimSelectionFromStart:(VT100GridCoord)start
                            end:(VT100GridCoord)end
+                visibleHistory:(id<LineBufferRowReading>)history
                       toStartX:(VT100GridCoord *)startPtr
                         toEndX:(VT100GridCoord *)endPtr {
     if (start.x < 0 || end.x < 0 ||
@@ -336,7 +339,7 @@ static void SwapInt(int *a, int *b) {
              VT100GridCoordDescription(end));
         return NO;
     }
-    run = [self runByTrimmingNullsFromRun:run];
+    run = [self runByTrimmingNullsFromRun:run visibleHistory:history];
     if (run.length == 0) {
         RLog(@"After trimming, run has length 0 given start and end of %@ and %@", VT100GridCoordDescription(start),
              VT100GridCoordDescription(end));
@@ -350,7 +353,8 @@ static void SwapInt(int *a, int *b) {
 }
 
 - (LineBufferPositionRange *)positionRangeForCoordRange:(VT100GridCoordRange)range
-                                           inLineBuffer:(LineBuffer *)lineBuffer
+                                           inLineBuffer:(id<LineBufferReading>)lineBuffer
+                                         visibleHistory:(id<LineBufferRowReading>)history
                                           tolerateEmpty:(BOOL)tolerateEmpty {
     VLog(@"positionRangeForCoordRange:%@ tolerateEmpty:%@", VT100GridCoordRangeDescription(range), @(tolerateEmpty));
     assert(range.end.y >= 0);
@@ -419,6 +423,7 @@ static void SwapInt(int *a, int *b) {
     VT100GridCoord trimmedEnd;
     BOOL ok = [self trimSelectionFromStart:VT100GridCoordMake(range.start.x, range.start.y)
                                        end:VT100GridCoordMake(range.end.x, range.end.y)
+                            visibleHistory:history
                                   toStartX:&trimmedStart
                                     toEndX:&trimmedEnd];
     VLog(@"positionRangeForCoordRange: Trimming %@ gives %@ - %@", VT100GridCoordRangeDescription(range), VT100GridCoordDescription(trimmedStart), VT100GridCoordDescription(trimmedEnd));
@@ -489,6 +494,7 @@ static void SwapInt(int *a, int *b) {
             LineBufferPositionRange *positionRange =
             [self positionRangeForCoordRange:range
                                 inLineBuffer:lineBufferWithAltScreen
+                              visibleHistory:self.linebuffer
                                tolerateEmpty:NO];
             if (positionRange) {
                 [altScreenSubSelectionTuples addObject:@[ positionRange, sub ]];
@@ -540,6 +546,7 @@ static void SwapInt(int *a, int *b) {
         LineBufferPositionRange *positionRange =
         [self positionRangeForCoordRange:range
                             inLineBuffer:appendOnlyLineBuffer
+                          visibleHistory:realLineBuffer
                            tolerateEmpty:[self intervalTreeObjectMayBeEmpty:note]];
         if (positionRange) {
             DLog(@"Add note on alt screen at %@ (position %@ to %@) to triples",
@@ -600,14 +607,11 @@ static void SwapInt(int *a, int *b) {
         return NO;
     }
 
-    // Temporarily swap in the passed-in linebuffer so the call below can access lines in the right line buffer.
-    LineBuffer *savedLineBuffer = self.linebuffer;
-    self.linebuffer = lineBuffer;
     LineBufferPositionRange *selectionRange = [self positionRangeForCoordRange:range
                                                                   inLineBuffer:lineBuffer
+                                                                visibleHistory:lineBuffer
                                                                  tolerateEmpty:tolerateEmpty];
     DLog(@"convertRange: range=%@ -> selectionRange=%@", VT100GridCoordRangeDescription(range), selectionRange);
-    self.linebuffer = savedLineBuffer;
     if (!selectionRange) {
         // One case where this happens is when the start and end of the range are past the last
         // character in the line buffer (e.g., all nulls). It could occur when a note exists on a

@@ -11,14 +11,17 @@ import iTerm2SharedARC
 
 class PerformanceTests: XCTestCase {
     private var session = FakeSession()
+    private let ptyReader = DispatchQueue(label: "PerformanceTests.ptyReader")
 
     private func screen(width: Int32, height: Int32) -> VT100Screen {
         let screen = VT100Screen()
+        session = FakeSession()
         session.screen = screen
         screen.delegate = session
         screen.performBlock(joinedThreads: { _, mutableState, _ in
-            mutableState?.terminalEnabled = true
-            mutableState!.terminal!.termType = "xterm"
+            mutableState.terminalEnabled = true
+            mutableState.terminal!.termType = "xterm"
+            mutableState.maxScrollbackLines = 100_000
             screen.destructivelySetScreenWidth(width, height: height, mutableState: mutableState)
         })
         return screen
@@ -44,13 +47,100 @@ class PerformanceTests: XCTestCase {
 
     // MARK: - Performance Tests
 
+    // Each sample starts with an empty terminal. Exclude setup, assertions and
+    // teardown from both the elapsed-time and process-memory measurements.
+    private var sampleOptions: XCTMeasureOptions {
+        let options = XCTMeasureOptions()
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        return options
+    }
+
+    // Feed PTY-sized reads to the production parser and token executor. A join
+    // alone can interrupt a partially executed batch, so wait until all input
+    // bytes have been accounted for before taking the main-thread snapshot.
+    private func write(_ data: Data, to screen: VT100Screen) {
+        let drained = expectation(description: "Executed the complete PTY stream")
+        var executed = 0
+        session.onExecutorUpdate = { update in
+            guard update.numberOfBytesExecutedTotal > 0 else { return }
+            executed += update.numberOfBytesExecutedTotal
+            if executed == data.count {
+                drained.fulfill()
+            }
+        }
+        ptyReader.async {
+            data.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: CChar.self)
+                var offset = 0
+                while offset < bytes.count {
+                    let length = min(16 * 1024, bytes.count - offset)
+                    screen.threadedReadTask(UnsafeMutablePointer(mutating: bytes.baseAddress! + offset),
+                                            length: Int32(length))
+                    offset += length
+                }
+            }
+        }
+        wait(for: [drained], timeout: 60)
+        session.onExecutorUpdate = nil
+        XCTAssertEqual(executed, data.count)
+        screen.performLightweightBlock(joinedThreads: { state in
+            _ = screen.synchronize(withConfig: self.session.configuration,
+                                   expect: nil, checkTriggers: .none,
+                                   resetOverflow: false, mutableState: state)
+        })
+    }
+
+    private func measureOutput(line: String,
+                               lines: Int,
+                               verify: (ScreenCharArray) -> Void) {
+        let data = Data(String(repeating: line + "\r\n", count: lines).utf8)
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+            let terminal = self.screen(width: 120, height: 50)
+            self.startMeasuring()
+            self.write(data, to: terminal)
+            self.stopMeasuring()
+            XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
+            verify(terminal.screenCharArray(forLine: Int32(lines - 1)))
+        }
+    }
+
+    func testPTYPlainTextThroughput() {
+        measureOutput(line: String(repeating: "abcdefghij", count: 10), lines: 16_384) { row in
+            XCTAssertEqual(row.line[99].code, 106) // j
+        }
+    }
+
+    func testPTYFrequentSGRThroughput() {
+        let run = "\u{1b}[31mred\u{1b}[32mgreen\u{1b}[0m"
+        measureOutput(line: String(repeating: run, count: 10), lines: 1_024) { row in
+            XCTAssertEqual(row.line[0].foregroundColor, 1)
+            XCTAssertEqual(row.line[3].foregroundColor, 2)
+        }
+    }
+
+    func testLongScrollbackResize() {
+        let lines = 16_384
+        let line = String(repeating: "abcdefghij", count: 10) + "\r\n"
+        let data = Data(String(repeating: line, count: lines).utf8)
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+            let terminal = self.screen(width: 120, height: 50)
+            self.write(data, to: terminal)
+            XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
+            self.startMeasuring()
+            terminal.size = VT100GridSizeMake(60, 40)
+            let narrowRows = terminal.numberOfLines()
+            terminal.size = VT100GridSizeMake(120, 50)
+            self.stopMeasuring()
+            XCTAssertEqual(narrowRows, Int32(2 * lines + 1))
+            XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
+            XCTAssertEqual(terminal.screenCharArray(forLine: 0).line[99].code, 106)
+        }
+    }
+
     func testGang_fastPathPerformance() {
         // Use a wide, tall screen with plenty of scrollback so we don't hit
         // edge cases like block drops during the measured loop.
         let screen = self.screen(width: 120, height: 50)
-        screen.performBlock(joinedThreads: { _, ms, _ in
-            ms!.maxScrollbackLines = 100_000
-        })
 
         // Pre-build tokens: 100 lines of 80-char ASCII + CRLF per gang call.
         // This simulates a burst of plain text output (e.g. `cat` of a file).
@@ -64,7 +154,7 @@ class PerformanceTests: XCTestCase {
             // Each iteration sends 100 gang calls of 100 lines each = 10,000 lines.
             screen.performBlock(joinedThreads: { _, ms, _ in
                 for _ in 0..<100 {
-                    ms!.terminalAppendMixedAsciiGang(tokens)
+                    ms.terminalAppendMixedAsciiGang(tokens)
                 }
             })
         }
@@ -74,9 +164,6 @@ class PerformanceTests: XCTestCase {
         // Same workload but using character-at-a-time appendString/CRLF
         // (the pre-gang-optimization path). This is the baseline to beat.
         let screen = self.screen(width: 120, height: 50)
-        screen.performBlock(joinedThreads: { _, ms, _ in
-            ms!.maxScrollbackLines = 100_000
-        })
 
         let lines = (0..<100).map { i -> String in
             let ch = Character(UnicodeScalar(65 + (i % 26))!)
@@ -87,8 +174,8 @@ class PerformanceTests: XCTestCase {
             screen.performBlock(joinedThreads: { _, ms, _ in
                 for _ in 0..<100 {
                     for line in lines {
-                        ms!.appendString(atCursor: line)
-                        ms!.appendCarriageReturnLineFeed()
+                        ms.appendString(atCursor: line)
+                        ms.appendCarriageReturnLineFeed()
                     }
                 }
             })
@@ -134,9 +221,12 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenStartWrappedCommand(_ command: String, channel uid: String) {}
     func screenSync(_ mutableState: VT100ScreenMutableState) {}
     func screenUpdateCommandUse(withGuid screenmarkGuid: String, onHost lastRemoteHost: (any VT100RemoteHostReading)?, toReferToMark screenMark: any VT100ScreenMarkReading) {}
-    func screenExecutorDidUpdate(_ update: VT100ScreenTokenExecutorUpdate) {}
+    var onExecutorUpdate: ((VT100ScreenTokenExecutorUpdate) -> Void)?
+    func screenExecutorDidUpdate(_ update: VT100ScreenTokenExecutorUpdate) {
+        onExecutorUpdate?(update)
+    }
     func screenSwitchToSharedState() -> VT100ScreenState { screen!.switchToSharedState() }
-    func screenRestore(_ state: VT100ScreenState) {}
+    func screenRestore(_ state: VT100ScreenState) { screen?.restore(state) }
     func screenConfiguration() -> VT100MutableScreenConfiguration { configuration }
     func screenSyncExpect(_ mutableState: VT100ScreenMutableState) {}
     func screenOfferToDisableTriggersInInteractiveApps() {}
@@ -217,7 +307,7 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenSetColor(_ color: NSColor?, profileKey: String?) -> Bool { true }
     func screenResetColor(withColorMapKey key: Int32, profileKey: String, dark: Bool) -> [NSNumber : Any] { [:] }
     func screenSelectColorPresetNamed(_ name: String) {}
-    func screenCurrentHostDidChange(_ host: any VT100RemoteHostReading, pwd workingDirectory: String?, ssh: Bool) {}
+    func screenCurrentHostDidChange(_ host: any VT100RemoteHostReading, pwd workingDirectory: String?, viaSSHIntegration: Bool) {}
     func screenCurrentDirectoryDidChange(to newPath: String?, remoteHost: (any VT100RemoteHostReading)?) {}
     func screenDidReceiveCustomEscapeSequence(withParameters parameters: [String : String], payload: String) {}
     func screenMiniaturizeWindow(_ flag: Bool) {}
@@ -253,7 +343,12 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenClearHighlights() {}
     func screenNeedsRedraw() {}
     func screenScheduleRedrawSoon() {}
-    func screenUpdateDisplay(_ redraw: Bool) {}
+    func screenUpdateDisplay(_ redraw: Bool) {
+        guard let screen else { return }
+        _ = screen.synchronize(withConfig: configuration, expect: nil,
+                               checkTriggers: .none, resetOverflow: false,
+                               mutableState: screen.mutableState)
+    }
     func screenRefreshFindOnPageView() {}
     func screenSizeDidChange(withNewTopLine newTop: Int32) {}
     func screenSizeDidChangeWithNewTopLine(at newTop: Int32) {}
@@ -307,4 +402,11 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func triggerSessionSetBufferInput(_ shouldBuffer: Bool) {}
     func screenUpdateBlock(_ blockID: String, action: iTermUpdateBlockAction) {}
     func screenPollLocalDirectoryOnly() {}
+    func screenDidShiftLines(atAbsLine absLine: Int64, by delta: Int64, mark: (any iTermWidthSavingMark)?, reason: iTermLinesShiftedReason, replacedRange: NSRange, converter: @escaping (VT100GridCoord) -> VT100GridCoord) {}
+    func screenDidClearFromAbsoluteLine(toEnd absY: Int64) {}
+    func screenResizeResilientCoordinates(_ convert: @escaping (VT100GridAbsCoord) -> VT100GridAbsCoord) {}
+    func screenResizeResilientCoordinates(forSavedTree convert: @escaping (VT100GridAbsCoord) -> VT100GridAbsCoord, guid: String) {}
+    func screenSetTabStatus(_ status: VT100TabStatusUpdate) {}
+    func triggerSideEffectEnterWorkgroup(withIdentifier identifier: String) {}
+    func triggerSideEffectExitWorkgroupLeaderOnly(_ leaderOnly: Bool) {}
 }

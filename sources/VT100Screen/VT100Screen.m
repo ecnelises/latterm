@@ -524,47 +524,6 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     return [_state getLineAtIndex:theIndex withBuffer:buffer];
 }
 
-- (NSArray<ScreenCharArray *> *)gridLinesInRange:(const NSRange)range {
-    const int width = _state.currentGrid.size.width;
-    const int numLinesInLineBuffer = [_state.linebuffer numLinesWithWidth:width];
-    NSMutableArray<ScreenCharArray *> *result = [NSMutableArray array];
-    for (NSInteger i = range.location; i < NSMaxRange(range); i++) {
-        const screen_char_t *line = [_state.currentGrid immutableScreenCharsAtLineNumber:i - numLinesInLineBuffer];
-        ScreenCharArray *array = [[ScreenCharArray alloc] initWithLine:line
-                                                                 length:width
-                                                           continuation:line[width]];
-        [result addObject:array];
-    }
-    return result;
-}
-
-- (NSArray<ScreenCharArray *> *)historyLinesInRange:(const NSRange)range {
-    return [_state.linebuffer wrappedLinesFromIndex:range.location width:_state.currentGrid.size.width count:range.length];
-}
-
-- (NSArray<ScreenCharArray *> *)linesInRange:(NSRange)range {
-    const int numLinesInLineBuffer = [_state.linebuffer numLinesWithWidth:_state.currentGrid.size.width];
-    const NSRange gridRange = NSMakeRange(numLinesInLineBuffer, _state.currentGrid.size.height);
-    const NSRange historyRange = NSMakeRange(0, numLinesInLineBuffer);
-    const NSRange rangeForGrid = NSIntersectionRange(range, gridRange);
-
-    NSArray<ScreenCharArray *> *gridLines = nil;
-    if (rangeForGrid.length > 0) {
-        gridLines = [self gridLinesInRange:rangeForGrid];
-    } else {
-        gridLines = @[];
-    }
-    const NSRange rangeForHistory = NSIntersectionRange(range, historyRange);
-    NSArray<ScreenCharArray *> *historyLines = nil;
-    if (rangeForHistory.length > 0) {
-        historyLines = [self historyLinesInRange:rangeForHistory];
-    } else {
-        historyLines = @[];
-    }
-
-    return [historyLines arrayByAddingObjectsFromArray:gridLines];
-}
-
 - (int)numberOfScrollbackLines {
     return _state.numberOfScrollbackLines;
 }

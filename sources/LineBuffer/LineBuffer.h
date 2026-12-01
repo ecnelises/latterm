@@ -47,7 +47,18 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)lineBufferDidDropLines:(LineBuffer * _Nonnull)lineBuffer;
 @end
 
-@protocol LineBufferReading<NSObject, NSCopying>
+// Wrapped history rows consumed by the grid and resize code. The caller owns
+// the destination, so an implementation may decode a row on demand.
+@protocol LineBufferRowReading<NSObject>
+// Get the number of buffer lines at a given width.
+- (int)numLinesWithWidth:(int)width;
+- (int)copyLineToData:(NSMutableData *)destinationData
+                width:(int)width
+              lineNum:(int)lineNum
+         continuation:(screen_char_t * _Nullable)continuationPtr;
+@end
+
+@protocol LineBufferReading<LineBufferRowReading, NSCopying>
 @property(nonatomic, readonly) BOOL mayHaveDoubleWidthCharacter;
 // Absolute block number of last block.
 @property(nonatomic, readonly) int largestAbsoluteBlockNumber;
@@ -72,12 +83,8 @@ NS_ASSUME_NONNULL_BEGIN
                 lineNum:(int)lineNum
            continuation:(screen_char_t * _Nullable)continuationPtr;
 
-- (int)copyLineToData:(NSMutableData *)destinationData
-                width:(int)width
-              lineNum:(int)lineNum
-         continuation:(screen_char_t * _Nullable)continuationPtr;
-
-- (void)enumerateLinesInRange:(NSRange)range
+// Returns NO when the callback stops the enumeration.
+- (BOOL)enumerateLinesInRange:(NSRange)range
                         width:(int)width
                         block:(void (^ _Nonnull)(int,
                                                  ScreenCharArray * _Nonnull,
@@ -131,14 +138,6 @@ NS_ASSUME_NONNULL_BEGIN
                                             eligibleForDWC:(BOOL)eligibleForDWC;
 
 - (ScreenCharArray * _Nonnull)rawLineAtWrappedLine:(int)lineNum width:(int)width;
-
-// This is the fast way to get a bunch of lines at once.
-- (NSArray<ScreenCharArray *> * _Nonnull)wrappedLinesFromIndex:(int)lineNum
-                                                         width:(int)width
-                                                         count:(int)count;
-
-// Get the number of buffer lines at a given width.
-- (int)numLinesWithWidth:(int)width;
 
 // If the last wrapped line has the cursor, return true and set *x to its horizontal position.
 // 0 <= *x <= width (if *x == width then the cursor is actually on the next line).

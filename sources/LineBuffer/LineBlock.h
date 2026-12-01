@@ -19,16 +19,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class LineBlock;
 
-// LineBlock represents an ordered collection of lines of text. It stores them contiguously
-// in a buffer.
-@interface LineBlock : NSObject <iTermUniquelyIdentifiable>
-
-// Once this is set to true, it stays true. If double width characters are
-// possibly present then a slower algorithm is used to count the number of
-// lines. The default (fast) algorithm would give incorrect results for DWCs
-// that get wrapped to the next line.
-@property(nonatomic, assign) BOOL mayHaveDoubleWidthCharacter;
-@property(nonatomic, readonly) int numberOfCharacters;
+// Row readers operate on the block version held by the enclosing LineBuffer.
+// Mutation, copy-on-write, trimming and archive restoration stay on LineBlock.
+@protocol LineBlockRowReading<NSObject>
+@property(nonatomic, readonly) long long absoluteBlockNumber;
 
 // Monotonically increasing value used for both synchronization among related
 // instances and for delta encoding during state restoration. Allocated from a
@@ -48,10 +42,52 @@ NS_ASSUME_NONNULL_BEGIN
 // would have collided at the same value for different content).
 @property(nonatomic, readonly) int64_t mutationCounter;
 
+// Try to get a line that is lineNum after the first line in this block after wrapping them to a given width.
+// If the line is present, return a pointer to its start and fill in *lineLength with the number of bytes in the line.
+// If the line is not present, decrement *lineNum by the number of lines in this block and return NULL.
+- (const screen_char_t * _Nullable)getWrappedLineWithWrapWidth:(int)width
+                                      lineNum:(int * _Nonnull)lineNum
+                                   lineLength:(int * _Nonnull)lineLength
+                            includesEndOfLine:(int * _Nonnull)includesEndOfLine
+                                 continuation:(screen_char_t * _Nullable)continuationPtr;
+
+// Sets *yOffsetPtr (if not null) to the number of consecutive empty lines just before |lineNum| because
+// there's no way for the returned pointer to indicate this.
+- (const screen_char_t * _Nullable)getWrappedLineWithWrapWidth:(int)width
+                                             lineNum:(int * _Nonnull)lineNum
+                                          lineLength:(int * _Nonnull)lineLength
+                                   includesEndOfLine:(int * _Nonnull)includesEndOfLine
+                                             yOffset:(int * _Nullable)yOffsetPtr
+                                        continuation:(screen_char_t * _Nullable)continuationPtr
+                                isStartOfWrappedLine:(BOOL * _Nullable)isStartOfWrappedLine
+                                            metadata:(out iTermImmutableMetadata * _Nullable)metadataPtr;
+
+- (nullable ScreenCharArray *)screenCharArrayForWrappedLineWithWrapWidth:(int)width
+                                                                 lineNum:(int)lineNum
+                                                                paddedTo:(int)paddedSize
+                                                          eligibleForDWC:(BOOL)eligibleForDWC;
+
+- (nullable ScreenCharArray *)rawLineAtWrappedLineOffset:(int)lineNum width:(int)width;
+
+- (iTermImmutableMetadata)metadataForLineNumber:(int)lineNum width:(int)width;
+- (iTermImmutableMetadata)metadataForRawLineAtWrappedLineOffset:(int)lineNum width:(int)width;
+- (nullable iTermBidiDisplayInfo *)bidiInfoForLineNumber:(int)lineNum width:(int)width;
+@end
+
+// LineBlock represents an ordered collection of lines of text. It stores them contiguously
+// in a buffer.
+@interface LineBlock : NSObject <iTermUniquelyIdentifiable, LineBlockRowReading>
+
+// Once this is set to true, it stays true. If double width characters are
+// possibly present then a slower algorithm is used to count the number of
+// lines. The default (fast) algorithm would give incorrect results for DWCs
+// that get wrapped to the next line.
+@property(nonatomic, assign) BOOL mayHaveDoubleWidthCharacter;
+@property(nonatomic, readonly) int numberOfCharacters;
+
 // Block this was copied from.
 @property(nonatomic, weak, readonly, nullable) LineBlock *progenitor;
 @property(nonatomic, readonly) BOOL invalidated;
-@property(nonatomic, readonly) long long absoluteBlockNumber;
 
 // Get the size of the raw buffer.
 @property(nonatomic, readonly) int rawBufferSize;
@@ -99,32 +135,6 @@ NS_ASSUME_NONNULL_BEGIN
           metadata:(iTermImmutableMetadata)metadata
       continuation:(screen_char_t)continuation;
 
-// Try to get a line that is lineNum after the first line in this block after wrapping them to a given width.
-// If the line is present, return a pointer to its start and fill in *lineLength with the number of bytes in the line.
-// If the line is not present, decrement *lineNum by the number of lines in this block and return NULL.
-- (const screen_char_t * _Nullable)getWrappedLineWithWrapWidth:(int)width
-                                      lineNum:(int * _Nonnull)lineNum
-                                   lineLength:(int * _Nonnull)lineLength
-                            includesEndOfLine:(int * _Nonnull)includesEndOfLine
-                                 continuation:(screen_char_t * _Nullable)continuationPtr;
-
-// Sets *yOffsetPtr (if not null) to the number of consecutive empty lines just before |lineNum| because
-// there's no way for the returned pointer to indicate this.
-- (const screen_char_t * _Nullable)getWrappedLineWithWrapWidth:(int)width
-                                             lineNum:(int * _Nonnull)lineNum
-                                          lineLength:(int * _Nonnull)lineLength
-                                   includesEndOfLine:(int * _Nonnull)includesEndOfLine
-                                             yOffset:(int * _Nullable)yOffsetPtr
-                                        continuation:(screen_char_t * _Nullable)continuationPtr
-                                isStartOfWrappedLine:(BOOL * _Nullable)isStartOfWrappedLine
-                                            metadata:(out iTermImmutableMetadata * _Nullable)metadataPtr;
-
-- (nullable ScreenCharArray *)screenCharArrayForWrappedLineWithWrapWidth:(int)width
-                                                                 lineNum:(int)lineNum
-                                                                paddedTo:(int)paddedSize
-                                                          eligibleForDWC:(BOOL)eligibleForDWC;
-
-- (nullable ScreenCharArray *)rawLineAtWrappedLineOffset:(int)lineNum width:(int)width;
 - (nullable NSNumber *)rawLineNumberAtWrappedLineOffset:(int)lineNum width:(int)width;
 
 // Get the number of lines in this block at a given screen width.
@@ -202,11 +212,6 @@ firstSurvivorPartialOffset:(int * _Nullable)firstSurvivorPartialOffset;
 - (void)dump:(int)rawOffset droppedChars:(long long)droppedChars toDebugLog:(BOOL)toDebugLog;
 
 // Returns the metadata associated with a line when wrapped to the specified width.
-- (iTermImmutableMetadata)metadataForLineNumber:(int)lineNum width:(int)width;
-- (iTermImmutableMetadata)metadataForRawLineAtWrappedLineOffset:(int)lineNum width:(int)width;
-
-- (nullable iTermBidiDisplayInfo *)bidiInfoForLineNumber:(int)lineNum width:(int)width;
-
 // Appends the contents of the block to |s|.
 - (void)appendToDebugString:(NSMutableString *)s;
 

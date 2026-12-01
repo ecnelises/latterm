@@ -2706,7 +2706,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 
     // Any characters that changed selection status since the last update or
     // are blinking should be set dirty.
-    anythingIsBlinking = [self _markChangedSelectionAndBlinkDirty:redrawBlink width:width];
+    anythingIsBlinking = [self _markChangedSelectionAndBlinkDirty:redrawBlink];
 
     // Copy selection position to detect change in selected chars next call.
     _oldSelection = [_selection copy];
@@ -3564,44 +3564,38 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
     }
 }
 
-- (BOOL)_markChangedSelectionAndBlinkDirty:(BOOL)redrawBlink width:(int)width {
-    BOOL anyBlinkers = NO;
-    // Visible chars that have changed selection status are dirty
-    // Also mark blinking text as dirty if needed
-    int lineStart = ([self visibleRect].origin.y + [iTermPreferences topBottomMargins]) / _lineHeight;  // add VMARGIN because stuff under top margin isn't visible.
-    int lineEnd = ceil(([self visibleRect].origin.y + [self visibleRect].size.height - [self excess]) / _lineHeight);
-    if (lineStart < 0) {
-        lineStart = 0;
+- (BOOL)_markChangedSelectionAndBlinkDirty:(BOOL)redrawBlink {
+    const NSRect visible = self.visibleRect;
+    const int lineStart = MAX(0, (int)((NSMinY(visible) + [iTermPreferences topBottomMargins]) / _lineHeight));
+    const int lineEnd = MIN([_dataSource numberOfLines], (int)ceil((NSMaxY(visible) - [self excess]) / _lineHeight));
+    if (lineStart >= lineEnd) {
+        return NO;
     }
-    if (lineEnd > [_dataSource numberOfLines]) {
-        lineEnd = [_dataSource numberOfLines];
-    }
-    NSArray<ScreenCharArray *> *lines = nil;
+
+    __block BOOL anyBlinkers = NO;
     if (_blinkAllowed) {
-        lines = [_dataSource linesInRange:NSMakeRange(lineStart, lineEnd - lineStart)];
-    }
-    const NSInteger numLines = lines.count;
-    DLog(@"Visible lines are [%d,%d)", lineStart, lineEnd);
-    for (int y = lineStart, i = 0; y < lineEnd; y++, i++) {
-        if (_blinkAllowed && i < numLines) {
-            // First, mark blinking chars as dirty.
-            const screen_char_t *theLine = lines[i].line;
-            for (int x = 0; x < lines[i].length; x++) {
-                const BOOL charBlinks = theLine[x].blink;
-                anyBlinkers |= charBlinks;
-                const BOOL blinked = redrawBlink && charBlinks;
-                if (blinked) {
-                    if (gDebugLogging) {
+        [_dataSource enumerateLinesInRange:NSMakeRange(lineStart, lineEnd - lineStart)
+                                     block:^(int y, ScreenCharArray *row, iTermImmutableMetadata metadata, BOOL *stop) {
+            const screen_char_t *cells = row.line;
+            const int length = row.length;
+            for (int x = 0; x < length; x++) {
+                if (cells[x].blink) {
+                    anyBlinkers = YES;
+                    if (redrawBlink) {
                         DLog(@"Found blinking char on line %d", y);
+                        [self setNeedsDisplayOnLine:y];
+                    } else {
+                        *stop = YES;
                     }
-                    [self setNeedsDisplayOnLine:y];
                     break;
                 }
             }
-        }
+        }];
+    }
 
-        // Now mark chars whose selection status has changed as needing display.
-        const long long overflow = _dataSource.totalScrollbackOverflow;
+    DLog(@"Visible lines are [%d,%d)", lineStart, lineEnd);
+    const long long overflow = _dataSource.totalScrollbackOverflow;
+    for (int y = lineStart; y < lineEnd; y++) {
         NSIndexSet *areSelected = [_selection selectedIndexesOnAbsoluteLine:y + overflow];
         NSIndexSet *wereSelected = [_oldSelection selectedIndexesOnAbsoluteLine:y + overflow];
         if (![areSelected isEqualToIndexSet:wereSelected]) {

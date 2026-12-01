@@ -495,8 +495,8 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 - (NSString *)compactLineDumpWithBlockDelimitersAndWidth:(int)width andContinuationMarks:(BOOL)continuationMarks {
     NSMutableString *s = [NSMutableString string];
     int n = [self numLinesWithWidth:width];
-    LineBlock *block = nil;
-    LineBlock *lastBlock = nil;
+    id<LineBlockRowReading> block = nil;
+    id<LineBlockRowReading> lastBlock = nil;
     for (int i = 0; i < n; i++) {
         screen_char_t continuation;
         int remainder = 0;
@@ -769,7 +769,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 
 - (iTermImmutableMetadata)metadataForLineNumber:(int)lineNumber width:(int)width {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNumber
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNumber
                                                         width:width
                                                     remainder:&remainder];
     return [block metadataForLineNumber:remainder width:width];
@@ -780,7 +780,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
         return nil;
     }
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNumber
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNumber
                                                         width:width
                                                     remainder:&remainder];
     return [block bidiInfoForLineNumber:remainder width:width];
@@ -788,7 +788,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 
 - (BOOL)isFirstLineOfBlock:(int)lineNumber width:(int)width {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNumber
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNumber
                                                         width:width
                                                     remainder:&remainder];
     return block != nil && remainder == 0;
@@ -796,7 +796,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 
 - (iTermImmutableMetadata)metadataForRawLineWithWrappedLineNumber:(int)lineNum width:(int)width {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
     return [block metadataForRawLineAtWrappedLineOffset:remainder width:width];
 }
 
@@ -832,7 +832,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
            continuation:(screen_char_t * _Nullable)continuationPtr {
     ITBetaAssert(lineNum >= 0, @"Negative lineNum to copyLineToBuffer");
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockForCopyingLine:lineNum width:width remainder:&remainder];
     ITBetaAssert(remainder >= 0, @"Negative lineNum BEFORE consuming block_lines");
     if (!block) {
         NSLog(@"Couldn't find line %d", lineNum);
@@ -847,18 +847,6 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     int eol;
     screen_char_t continuation;
     const int requestedLine = remainder;
-    __weak __typeof(self) weakSelf = self;
-    __weak __typeof(block) weakBlock = block;
-    block.debugInfo = ^NSString *{
-        __strong __typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) {
-            return nil;
-        }
-        const NSInteger i = [strongSelf->_lineBlocks.blocks indexOfObject:weakBlock];
-        NSString *lineBlockDump = [strongSelf->_lineBlocks dumpForCrashlog];
-        return [NSString stringWithFormat:@"Block index %@, width=%@, lineNum=%@, remainder=%@\n%@",
-                @(i), @(width), @(lineNum), @(remainder), lineBlockDump];
-    };
     const screen_char_t *p = [block getWrappedLineWithWrapWidth:width
                                                         lineNum:&remainder
                                                      lineLength:&length
@@ -972,7 +960,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
                               mutationCount:(out int64_t * _Nullable)mutationCount
                                   remainder:(out int * _Nullable)remainderOut {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&remainder];
     if (!block) {
         ITAssertWithMessage(NO, @"Failed to find line %@ with width %@. Cache is: %@", @(line), @(width),
                             [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
@@ -999,7 +987,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
               forLine:(int)line
                 width:(int)width {
     int rem = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&rem];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&rem];
     if (!block) {
         return NO;
     }
@@ -1014,7 +1002,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
                                         paddedTo:(int)paddedSize
                                   eligibleForDWC:(BOOL)eligibleForDWC {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&remainder];
     if (!block) {
         return nil;
     }
@@ -1033,7 +1021,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
                                   width:(int)width
                            continuation:(screen_char_t *)continuationPtr {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
     if (!block) {
         ITAssertWithMessage(NO, @"Failed to find line %@ with width %@. Cache is: %@", @(lineNum), @(width),
                             [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
@@ -1069,7 +1057,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 
 - (ScreenCharArray * _Nonnull)rawLineAtWrappedLine:(int)lineNum width:(int)width {
     int remainder = 0;
-    LineBlock *block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
+    id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
     return [block rawLineAtWrappedLineOffset:remainder width:width];
 }
 
@@ -1085,33 +1073,11 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     return nil;
 }
 
-- (NSArray<ScreenCharArray *> *)wrappedLinesFromIndex:(int)lineNum width:(int)width count:(int)count {
-    if (count <= 0) {
-        return @[];
-    }
-
-    NSMutableArray<ScreenCharArray *> *arrays = [NSMutableArray array];
-    [_lineBlocks enumerateLinesInRange:NSMakeRange(lineNum, count)
-                                 width:width
-                                 block:^(const screen_char_t * _Nonnull chars,
-                                         int length,
-                                         int eol,
-                                         screen_char_t continuation,
-                                         iTermImmutableMetadata metadata,
-                                         BOOL * _Nonnull stop) {
-        ScreenCharArray *lineResult = [[ScreenCharArray alloc] initWithLine:chars
-                                                                     length:length
-                                                               continuation:continuation];
-        [arrays addObject:lineResult];
-    }];
-    return arrays;
-}
-
-- (void)enumerateLinesInRange:(NSRange)range
+- (BOOL)enumerateLinesInRange:(NSRange)range
                         width:(int)width
                         block:(void (^)(int, ScreenCharArray *, iTermImmutableMetadata, BOOL *))block {
     __block int count = range.location;
-    [_lineBlocks enumerateLinesInRange:range
+    return [_lineBlocks enumerateLinesInRange:range
                                  width:width
                                  block:
      ^(const screen_char_t * _Nonnull chars,

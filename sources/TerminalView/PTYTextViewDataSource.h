@@ -62,7 +62,10 @@
 
 // Provide a buffer as large as sizeof(screen_char_t*) * ([SCREEN width] + 1)
 - (const screen_char_t *)getLineAtIndex:(int)theIndex withBuffer:(screen_char_t*)buffer;
-- (NSArray<ScreenCharArray *> *)linesInRange:(NSRange)range;
+// Row cells are borrowed for the duration of the callback. Set *stop to end the scan.
+- (void)enumerateLinesInRange:(NSRange)range
+                        block:(void (^)(int line, ScreenCharArray *row,
+                                                 iTermImmutableMetadata metadata, BOOL *stop))block;
 - (int)numberOfScrollbackLines;
 - (int)scrollbackOverflow;
 - (long long)absoluteLineNumberOfCursor;

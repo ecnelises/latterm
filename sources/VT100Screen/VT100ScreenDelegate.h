@@ -34,12 +34,12 @@ typedef NS_ENUM(NSInteger, iTermLinesShiftedReason) {
 @class VT100MutableScreenConfiguration;
 @class VT100SavedColorsSlot;
 
+// Immutable summary published to the main thread after an executor flush.
 @interface VT100ScreenTokenExecutorUpdate: NSObject
 
 @property (nonatomic, readonly) NSInteger estimatedThroughput;
 @property (nonatomic, readonly) NSInteger numberOfBytesExecutedTotal;
 @property (nonatomic, readonly) NSInteger numberOfBytesExecutedExcludingInBandSignaling;
-@property (nonatomic, readonly) BOOL inputHandled;
 
 @end
 

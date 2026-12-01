@@ -59,17 +59,10 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagIntervalTreeVisibleRan
 const int64_t VT100ScreenMutableStateSideEffectFlagDidReceiveLineFeed = (1 << 2);
 static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines = (1 << 3);
 
-@interface VT100ScreenTokenExecutorUpdate()
-
-@property (nonatomic, readonly) BOOL dirty;
-@property (nonatomic, readwrite) NSInteger estimatedThroughput;
-
-- (void)addBytesExecutedTotal:(NSInteger)total excludingInBandSignaling:(NSInteger)excludingInBandSignaling;
-- (void)didHandleInput;
-
-// Returns a copy and resets self.
-- (VT100ScreenTokenExecutorUpdate *)fork;
-
+@interface VT100ScreenTokenExecutorUpdate ()
+- (instancetype)initWithBytesExecuted:(NSInteger)total
+              excludingInBandSignaling:(NSInteger)excludingInBandSignaling
+                   estimatedThroughput:(NSInteger)throughput;
 @end
 
 @implementation VT100ScreenMutableState {
@@ -77,8 +70,10 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
     BOOL _terminalEnabled;
     VT100Terminal *_terminal;
     BOOL _echoProbeShouldSendPassword;
-    _Atomic int _executorUpdatePending;
-    VT100ScreenTokenExecutorUpdate *_executorUpdate;
+    // The executor and its periodic flush both run on the mutation queue.
+    NSInteger _pendingExecutedBytes;
+    NSInteger _pendingExecutedBytesExcludingInBandSignaling;
+    NSInteger _estimatedThroughput;
     iTermPeriodicScheduler *_executorUpdateScheduler;
     BOOL _screenNeedsUpdate;
     BOOL _alertOnNextMark;
@@ -135,7 +130,6 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
         // _openAidStack is owned and initialized by the base class
         // (VT100ScreenState) so the base's openAidStack getter sees it.
         _queue = queue;
-        _executorUpdate = [[VT100ScreenTokenExecutorUpdate alloc] init];
         __weak __typeof(self) weakSelf = self;
         _executorUpdateScheduler = [[iTermPeriodicScheduler alloc] initWithQueue:queue period:1 / 120.0 block:^{
             [weakSelf updateExecutor];
@@ -232,7 +226,13 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
 }
 
 - (void)updateExecutor {
-    VT100ScreenTokenExecutorUpdate *update = [_executorUpdate fork];
+    [iTermGCD assertMutationQueueSafe];
+    VT100ScreenTokenExecutorUpdate *update = [[VT100ScreenTokenExecutorUpdate alloc]
+        initWithBytesExecuted:_pendingExecutedBytes
+      excludingInBandSignaling:_pendingExecutedBytesExcludingInBandSignaling
+           estimatedThroughput:_estimatedThroughput];
+    _pendingExecutedBytes = 0;
+    _pendingExecutedBytesExcludingInBandSignaling = 0;
 
     // Not a side-effect since it might join.
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -8224,9 +8224,10 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)tokenExecutorDidExecuteWithLengthTotal:(NSInteger)lengthTotal
                 lengthExcludingInBandSignaling:(NSInteger)lengthExcludingInBandSignaling
                                     throughput:(NSInteger)throughput {
-    [_executorUpdate addBytesExecutedTotal:lengthTotal
-                  excludingInBandSignaling:lengthExcludingInBandSignaling];
-    _executorUpdate.estimatedThroughput = throughput;
+    [iTermGCD assertMutationQueueSafe];
+    _pendingExecutedBytes += lengthTotal;
+    _pendingExecutedBytesExcludingInBandSignaling += lengthExcludingInBandSignaling;
+    _estimatedThroughput = throughput;
     [_executorUpdateScheduler markNeedsUpdate];
 }
 
@@ -8440,66 +8441,18 @@ launchCoprocessWithCommand:(NSString *)command
 @end
 
 
-@implementation VT100ScreenTokenExecutorUpdate {
-    NSInteger _numberOfBytesExecutedTotal;
-    NSInteger _numberOfBytesExecutedExcludingInBandSignaling;
-    BOOL _inputHandled;
-}
+@implementation VT100ScreenTokenExecutorUpdate
 
-- (void)addBytesExecutedTotal:(NSInteger)total excludingInBandSignaling:(NSInteger)excludingInBandSignaling {
-    @synchronized (self) {
-        _dirty = YES;
-        _numberOfBytesExecutedTotal += total;
-        _numberOfBytesExecutedExcludingInBandSignaling += excludingInBandSignaling;
+- (instancetype)initWithBytesExecuted:(NSInteger)total
+              excludingInBandSignaling:(NSInteger)excludingInBandSignaling
+                   estimatedThroughput:(NSInteger)throughput {
+    self = [super init];
+    if (self) {
+        _numberOfBytesExecutedTotal = total;
+        _numberOfBytesExecutedExcludingInBandSignaling = excludingInBandSignaling;
+        _estimatedThroughput = throughput;
     }
-}
-
-- (NSInteger)numberOfBytesExecutedTotal {
-    @synchronized (self) {
-        return _numberOfBytesExecutedTotal;
-    }
-}
-
-- (NSInteger)numberOfBytesExecutedExcludingInBandSignaling {
-    @synchronized (self) {
-        return _numberOfBytesExecutedExcludingInBandSignaling;
-    }
-}
-
-- (void)didHandleInput {
-    @synchronized (self) {
-        _dirty = YES;
-        _inputHandled = YES;
-    }
-}
-
-- (BOOL)inputHandled {
-    @synchronized (self) {
-        return _inputHandled;
-    }
-}
-
-- (VT100ScreenTokenExecutorUpdate *)fork {
-    @synchronized (self) {
-        VT100ScreenTokenExecutorUpdate *copy = [self copyWithZone:nil];
-        _numberOfBytesExecutedTotal = 0;
-        _numberOfBytesExecutedExcludingInBandSignaling = 0;
-        _inputHandled = NO;
-        return copy;
-    }
-}
-
-- (id)copyWithZone:(NSZone *)zone {
-    @synchronized (self) {
-        VT100ScreenTokenExecutorUpdate *copy = [[VT100ScreenTokenExecutorUpdate alloc] init];
-        [copy addBytesExecutedTotal:_numberOfBytesExecutedTotal
-                       excludingInBandSignaling:_numberOfBytesExecutedExcludingInBandSignaling];
-        if (_inputHandled) {
-            [copy didHandleInput];
-        }
-        copy.estimatedThroughput = self.estimatedThroughput;
-        return copy;
-    }
+    return self;
 }
 
 @end

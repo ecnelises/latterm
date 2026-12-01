@@ -1011,12 +1011,10 @@ extension PTYTextView {
 
         let cursorY = dataSource.cursorY()  // 1-based
         let lineIndex = dataSource.numberOfScrollbackLines() + cursorY - 1
-        let lines = dataSource.lines(in: NSRange(location: Int(lineIndex), length: 1))
-
-        guard let screenCharArray = lines?.first else {
+        guard lineIndex >= 0, lineIndex < dataSource.numberOfLines() else {
             return result
         }
-
+        let screenCharArray = dataSource.screenCharArray(forLine: lineIndex)
         let line = screenCharArray.line
         let length = Int(screenCharArray.length)
         let privateRange = unichar(ITERM2_PRIVATE_BEGIN)...unichar(ITERM2_PRIVATE_END)

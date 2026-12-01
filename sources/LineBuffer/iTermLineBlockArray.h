@@ -12,6 +12,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @class LineBlock;
+@protocol LineBlockRowReading;
 @class iTermLineBlockArray;
 
 @protocol iTermLineBlockArrayDelegate <NSObject>
@@ -42,11 +43,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeLastBlock;
 - (void)setAllBlocksMayHaveDoubleWidthCharacters;
 - (NSInteger)indexOfBlockContainingLineNumber:(int)lineNumber width:(int)width remainder:(out nonnull int *)remainderPtr;
-- (nullable LineBlock *)blockContainingLineNumber:(int)lineNumber
+- (nullable id<LineBlockRowReading>)blockContainingLineNumber:(int)lineNumber
                                             width:(int)width
                                         remainder:(out int *)remainderPtr;
+// Records the enclosing buffer context for the raw cell copy's crash diagnostics.
+- (nullable id<LineBlockRowReading>)blockForCopyingLine:(int)lineNumber
+                                                  width:(int)width
+                                              remainder:(out int *)remainder;
 - (int)numberOfWrappedLinesForWidth:(int)width;
-- (void)enumerateLinesInRange:(NSRange)range
+- (BOOL)enumerateLinesInRange:(NSRange)range
                         width:(int)width
                         block:(void (^)(const screen_char_t *chars,
                                         int length,

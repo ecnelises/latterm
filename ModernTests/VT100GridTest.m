@@ -11,6 +11,7 @@
 #import "DVRBuffer.h"
 #import "LineBuffer.h"
 #import "VT100Grid.h"
+#import "VT100ScreenState+Private.h"
 
 // Returns true iff two foreground colors are equal.
 static inline BOOL ForegroundAttributesEqual(const screen_char_t a,
@@ -42,6 +43,27 @@ static inline BOOL ForegroundAttributesEqual(const screen_char_t a,
     }
 }
 
+// A decoded row has no LineBlock or contiguous scrollback backing.
+@interface SingleHistoryRow : NSObject<LineBufferRowReading>
+@end
+
+@implementation SingleHistoryRow
+- (int)numLinesWithWidth:(int)width {
+    return 1;
+}
+
+- (int)copyLineToData:(NSMutableData *)destination
+                width:(int)width
+              lineNum:(int)lineNum
+         continuation:(screen_char_t *)continuation {
+    screen_char_t *cells = destination.mutableBytes;
+    memset(cells, 0, width * sizeof(*cells));
+    cells[0].code = 'H';
+    *continuation = (screen_char_t){ .code = EOL_SOFT };
+    return EOL_SOFT;
+}
+@end
+
 @interface VT100GridTest : XCTestCase
 @end
 
@@ -61,6 +83,20 @@ do { \
     BOOL isAnsi_;
     screen_char_t foregroundColor_;
     screen_char_t backgroundColor_;
+}
+
+- (void)testReadRowFromHistoryAcrossWideCharacterAtGridBoundary {
+    SingleHistoryRow *history = [[SingleHistoryRow alloc] init];
+    VT100Grid *grid = [[VT100Grid alloc] initWithSize:VT100GridSizeMake(3, 2) delegate:self];
+    screen_char_t *gridCells = [grid screenCharsAtLineNumber:0];
+    gridCells[0].code = 0x754c;
+    ScreenCharSetDWC_RIGHT(&gridCells[1]);
+    NSMutableData *destination = [NSMutableData dataWithLength:4 * sizeof(screen_char_t)];
+    const screen_char_t *first = VT100ScreenReadRow(0, history, grid, destination);
+    XCTAssertEqual(first[0].code, 'H');
+    XCTAssertTrue(ScreenCharIsDWC_SKIP(first[2]));
+    XCTAssertEqual(first[3].code, EOL_DWC);
+    XCTAssertEqual(VT100ScreenReadRow(1, history, grid, destination), gridCells);
 }
 
 // This is run before each test.

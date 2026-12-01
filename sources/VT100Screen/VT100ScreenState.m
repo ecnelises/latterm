@@ -773,62 +773,48 @@ static NSRange NSRangeFromBounds(NSInteger lowerBound, NSInteger upperBound) {
 }
 
 - (const screen_char_t *)getLineAtIndex:(int)theIndex {
-    return [self getLineAtIndex:theIndex
-                    destination:[self.currentGrid resultLineData]
-                          width:self.currentGrid.size.width];
+    id<VT100GridReading> grid = self.currentGrid;
+    return VT100ScreenReadRow(theIndex, self.linebuffer, grid, grid.resultLineData);
 }
 
 // `buffer` must be width+1 cells large. The extra one holds the continuation mark.
 - (const screen_char_t *)getLineAtIndex:(int)theIndex withBuffer:(screen_char_t *)buffer {
-    return [self getLineAtIndex:theIndex
-                    destination:[NSMutableData dataWithBytesNoCopy:buffer
-                                                            length:(self.currentGrid.size.width + 1) * sizeof(screen_char_t)
-                                                      freeWhenDone:NO]
-                          width:self.currentGrid.size.width];
+    id<VT100GridReading> grid = self.currentGrid;
+    NSMutableData *destination = [NSMutableData dataWithBytesNoCopy:buffer
+                                                             length:(grid.size.width + 1) * sizeof(screen_char_t)
+                                                       freeWhenDone:NO];
+    return VT100ScreenReadRow(theIndex, self.linebuffer, grid, destination);
 }
 
-// `dataBuffer` must be width+1 cells large. The extra one holds the continuation mark.
-- (const screen_char_t *)getLineAtIndex:(int)theIndex
-                            destination:(NSMutableData *)dataBuffer
-                                  width:(int)width {
-    ITBetaAssert(theIndex >= 0, @"Negative index to getLineAtIndex");
-    assert(dataBuffer.length >= (width + 1) * sizeof(screen_char_t));
-    int numLinesInLineBuffer = [self.linebuffer numLinesWithWidth:self.currentGrid.size.width];
-    screen_char_t *buffer = dataBuffer.mutableBytes;
-    if (theIndex >= numLinesInLineBuffer) {
-        // Get a line from the circular screen buffer
-        return [self.currentGrid immutableScreenCharsAtLineNumber:(theIndex - numLinesInLineBuffer)];
-    } else {
-        // Get a line from the scrollback buffer.
-        screen_char_t continuation;
-        ITAssertWithMessage(width == self.currentGrid.size.width,
-                            @"width is %@, data length is %@, current grid %@ has width %@",
-                            @(width), @(dataBuffer.length), self.currentGrid, @(self.currentGrid.size.width));
-        int cont = [self.linebuffer copyLineToData:dataBuffer
-                                             width:width
-                                           lineNum:theIndex
-                                      continuation:&continuation];
-        if (cont == EOL_SOFT &&
-            theIndex == numLinesInLineBuffer - 1 &&
-            self.currentGrid.size.width > 1 &&
-            (ScreenCharIsDWC_RIGHT([self.currentGrid immutableScreenCharsAtLineNumber:0][1]) ||
-             (ScreenCharIsDWL_SPACER([self.currentGrid immutableScreenCharsAtLineNumber:0][1]) &&
-              self.currentGrid.size.width > 2 &&
-              ScreenCharIsDWC_RIGHT([self.currentGrid immutableScreenCharsAtLineNumber:0][2]))) &&
-            buffer[self.currentGrid.size.width - 1].code == 0) {
-            // The last line in the scrollback buffer is actually a split DWC
-            // if the first char on the screen is double-width and the buffer is soft-wrapped without
-            // a last char.
-            cont = EOL_DWC;
-        }
-        if (cont == EOL_DWC) {
-            ScreenCharSetDWC_SKIP(&buffer[self.currentGrid.size.width - 1]);
-        }
-        buffer[self.currentGrid.size.width] = continuation;
-        buffer[self.currentGrid.size.width].code = cont;
-
-        return buffer;
+const screen_char_t *VT100ScreenReadRow(int index,
+                                        id<LineBufferRowReading> history,
+                                        id<VT100GridReading> grid,
+                                        NSMutableData *destination) {
+    const int width = grid.size.width;
+    ITBetaAssert(index >= 0, @"Negative index to getLineAtIndex");
+    assert(destination.length >= (width + 1) * sizeof(screen_char_t));
+    const int historyRows = [history numLinesWithWidth:width];
+    if (index >= historyRows) {
+        return [grid immutableScreenCharsAtLineNumber:index - historyRows];
     }
+
+    screen_char_t continuation;
+    int eol = [history copyLineToData:destination width:width lineNum:index continuation:&continuation];
+    screen_char_t *cells = destination.mutableBytes;
+    if (eol == EOL_SOFT && index == historyRows - 1 && width > 1 && cells[width - 1].code == 0) {
+        // A wide character can straddle the history/grid boundary.
+        const screen_char_t *firstGridRow = [grid immutableScreenCharsAtLineNumber:0];
+        if (ScreenCharIsDWC_RIGHT(firstGridRow[1]) ||
+            (ScreenCharIsDWL_SPACER(firstGridRow[1]) && width > 2 && ScreenCharIsDWC_RIGHT(firstGridRow[2]))) {
+            eol = EOL_DWC;
+        }
+    }
+    if (eol == EOL_DWC) {
+        ScreenCharSetDWC_SKIP(&cells[width - 1]);
+    }
+    cells[width] = continuation;
+    cells[width].code = eol;
+    return cells;
 }
 
 - (iTermStringLine *)stringLineAsStringAtAbsoluteLineNumber:(long long)absoluteLineNumber
@@ -886,28 +872,20 @@ static NSRange NSRangeFromBounds(NSInteger lowerBound, NSInteger upperBound) {
                                         ScreenCharArray *,
                                         iTermImmutableMetadata,
                                         BOOL *))block {
-    NSInteger i = range.location;
-    const NSInteger lastLine = NSMaxRange(range);
-    const NSInteger numLinesInLineBuffer = [self.linebuffer numLinesWithWidth:self.currentGrid.size.width];
     const int width = self.width;
-    while (i < lastLine) {
-        if (i < numLinesInLineBuffer) {
-            [self.linebuffer enumerateLinesInRange:NSMakeRange(i, MAX(0, MIN(numLinesInLineBuffer, lastLine) - i))
-                                             width:width
-                                             block:block];
-            i = numLinesInLineBuffer;
-            continue;
-        }
+    const int historyLines = [self.linebuffer numLinesWithWidth:width];
+    const NSRange historyRange = NSIntersectionRange(range, NSMakeRange(0, historyLines));
+    if (historyRange.length && ![self.linebuffer enumerateLinesInRange:historyRange width:width block:block]) {
+        return;
+    }
+    const NSRange gridRange = NSIntersectionRange(range, NSMakeRange(historyLines, self.currentGrid.size.height));
+    for (NSInteger i = gridRange.location; i < NSMaxRange(gridRange); i++) {
         BOOL stop = NO;
-        const int screenIndex = i - numLinesInLineBuffer;
-        block(i,
-              [self screenCharArrayAtScreenIndex:screenIndex],
-              [self.currentGrid immutableMetadataAtLineNumber:screenIndex],
-              &stop);
+        ScreenCharArray *row = [self screenCharArrayAtScreenIndex:(int)i - historyLines];
+        block((int)i, row, row.metadata, &stop);
         if (stop) {
             return;
         }
-        i += 1;
     }
 }
 

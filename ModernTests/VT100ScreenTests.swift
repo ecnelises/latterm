@@ -185,6 +185,20 @@ class VT100ScreenTests: XCTestCase {
         }
     }
 
+    func testEnumeratingRowsCanStopInScrollbackOrOnGrid() {
+        let screen = self.screen(width: 8, height: 2)
+        appendLinesNoNewline(["one", "two", "three", "four", "five"], screen: screen)
+        let range = NSRange(location: 1, length: 4)
+        for last in [1, 3, 4] {
+            var visited = [Int]()
+            screen.enumerateLines(in: range) { index, _, _, stop in
+                visited.append(Int(index))
+                stop.pointee = ObjCBool(Int(index) == last)
+            }
+            XCTAssertEqual(visited, Array(1...last))
+        }
+    }
+
     func testResizeNoteInPrimaryWhileInAltAndSomeHistory() {
         // Put a note on the primary grid, switch to alt, resize width, swap back to primary. Note should
         // still be there.
@@ -1208,6 +1222,19 @@ class VT100ScreenTests: XCTestCase {
             print("Actual:\n\(actual)\n\nExpected:\n\(expected)")
         }
         return actual == expected
+    }
+
+    func testGangBeginsWithCRLFAfterPartialRead() {
+        let screen = self.screen(width: 10, height: 4)
+        let prefix = String(repeating: "a\r\n", count: 16) + "part"
+        let suffix = "\r\n" + String(repeating: "b\r\n", count: 16)
+        screen.performBlock(joinedThreads: { _, state, _ in
+            state.maxScrollbackLines = 1000
+            state.terminalAppendMixedAsciiGang([makeMixedToken(prefix)])
+            state.terminalAppendMixedAsciiGang([makeMixedToken(suffix)])
+        })
+        XCTAssertEqual(screen.compactLineDumpWithDividedHistoryAndContinuationMarks(),
+                       gangExpected(initialLines: [], mixedTokens: [prefix, suffix]))
     }
 
     func testGang_basic() {
