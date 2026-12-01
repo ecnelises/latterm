@@ -9,17 +9,13 @@
 // TokenArray which is not coalescable.
 class TokenArrayGroup {
     let arrays: [TokenArray]
-    let lengthTotal: Int
-    let lengthExcludingInBandSignaling: Int
     var isEmpty: Bool {
         return arrays.isEmpty
     }
     let coalescable: Bool
-    init(_ arrays: [TokenArray], coalescable: Bool, lengthTotal: Int, lengthExcludingInBandSignaling: Int) {
+    init(_ arrays: [TokenArray], coalescable: Bool) {
         self.arrays = arrays
         self.coalescable = coalescable
-        self.lengthTotal = lengthTotal
-        self.lengthExcludingInBandSignaling = lengthExcludingInBandSignaling
     }
     private var gang: VT100Token {
         it_assert(coalescable)
@@ -43,7 +39,7 @@ class TokenArrayGroup {
     func consume() -> Bool {
         if coalescable {
             for array in arrays {
-                _ = array.consume()
+                array.skipToEnd()
             }
             return false
         }
@@ -88,8 +84,15 @@ class TwoTierTokenQueue {
     // Used to hold on to unused arrays so they can be cleaned up in another queue to reduce latency.
     private var garbage: [TokenArray] = []
 
-    // Closure returns false to stop, true to keep going
-    func enumerateTokenArrayGroups(_ closure: (TokenArrayGroup, Int) -> Bool) {
+    struct ExecutedBytes {
+        var total = 0
+        var excludingInBandSignaling = 0
+    }
+
+    // Charge each PTY read once, when its last token leaves the queue. A group can
+    // be interrupted for a join or a higher-priority token and resumed later.
+    func enumerateTokenArrayGroups(_ closure: (TokenArrayGroup, Int) -> Bool) -> ExecutedBytes {
+        var executed = ExecutedBytes()
         if gDebugLogging.boolValue {
             DLog("Begin number remaining=\(queues.map { $0.totalNumberRemaining })")
         }
@@ -101,6 +104,8 @@ class TwoTierTokenQueue {
                     if gDebugLogging.boolValue {
                         DLog("Token array fully consumed")
                     }
+                    executed.total += tokenArray.lengthTotal
+                    executed.excludingInBandSignaling += tokenArray.lengthExcludingInBandSignaling
                     tokenArray.didFinish()
                     garbage.append(tokenArray)
                     queue.removeFirst()
@@ -122,6 +127,7 @@ class TwoTierTokenQueue {
                 }
             }
         }
+        return executed
     }
 
     var hasHighPriorityToken: Bool {
@@ -163,28 +169,13 @@ fileprivate class Queue: CustomDebugStringConvertible {
             guard let firstArray = arrays.first else {
                 return nil
             }
-            var result = [TokenArray]()
-            var lengthTotal = 0
-            var lengthExcludingInBandSignaling = 0
-            for i in 0..<arrays.count {
-                if !arrays[i].canCoalesce(withNext: arrays[safe: i + 1]?.peek) {
-                    break
-                }
-                result.append(arrays[i])
-                lengthTotal += arrays[i].lengthTotal
-                lengthExcludingInBandSignaling += arrays[i].lengthExcludingInBandSignaling
+            let count = arrays.indices.first { index in
+                !arrays[index].canCoalesce(withNext: arrays[safe: index + 1]?.peek)
+            } ?? arrays.count
+            if count == 0 {
+                return TokenArrayGroup([firstArray], coalescable: false)
             }
-            return if result.isEmpty {
-                TokenArrayGroup([firstArray],
-                                coalescable: false,
-                                lengthTotal: firstArray.lengthTotal,
-                                lengthExcludingInBandSignaling: firstArray.lengthExcludingInBandSignaling)
-            } else {
-                TokenArrayGroup(result,
-                                coalescable: true,
-                                lengthTotal: lengthTotal,
-                                lengthExcludingInBandSignaling: lengthExcludingInBandSignaling)
-            }
+            return TokenArrayGroup(Array(arrays.prefix(count)), coalescable: true)
         }
     }
 

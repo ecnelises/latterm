@@ -663,11 +663,6 @@ private class TokenExecutorImpl {
     }
 #endif
 
-    private struct ByteExecutionStats {
-        var total = 0
-        var excludingInBandSignaling = 0
-    }
-
     private func execute() {
         DLog("execute()")
 #if DEBUG
@@ -695,14 +690,14 @@ private class TokenExecutorImpl {
             return
         }
         let hadTokens = !tokenQueue.isEmpty
-        var accumulatedLength = ByteExecutionStats()
+        var accumulatedLength = TwoTierTokenQueue.ExecutedBytes()
         if !delegate.tokenExecutorShouldQueueTokens() {
             slownessDetector.measure(event: PTYSessionSlownessEventExecute) {
                 var first = true
                 if gDebugLogging.boolValue {
                     DLog("Will enumerate token arrays")
                 }
-                tokenQueue.enumerateTokenArrayGroups { (tokenArrayGroup, priority) in
+                accumulatedLength = tokenQueue.enumerateTokenArrayGroups { (tokenArrayGroup, priority) in
                     if first {
                         delegate.tokenExecutorWillExecuteTokens()
                         first = false
@@ -717,7 +712,6 @@ private class TokenExecutorImpl {
                     }
                     return executeTokenGroups(tokenArrayGroup,
                                               priority: priority,
-                                              accumulatedLength: &accumulatedLength,
                                               delegate: delegate)
                 }
                 if !isBackgroundSession && tokenQueue.isEmpty {
@@ -738,7 +732,6 @@ private class TokenExecutorImpl {
 
     private func executeTokenGroups(_ group: TokenArrayGroup,
                                     priority: Int,
-                                    accumulatedLength: inout ByteExecutionStats,
                                     delegate: TokenExecutorDelegate) -> Bool {
         if gDebugLogging.boolValue { DLog("Begin for \(delegate)") }
         defer {
@@ -800,8 +793,6 @@ private class TokenExecutorImpl {
             return false
         }
         if gDebugLogging.boolValue { DLog("normal termination") }
-        accumulatedLength.total += group.lengthTotal
-        accumulatedLength.excludingInBandSignaling += group.lengthExcludingInBandSignaling
         return true
     }
 

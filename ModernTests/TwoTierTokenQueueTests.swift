@@ -34,6 +34,75 @@ final class TwoTierTokenQueueTests: XCTestCase {
         XCTAssertEqual(queue.count, 0)
     }
 
+    func testCoalescedReadConsumesEveryTokenExactlyOnce() {
+        let queue = TwoTierTokenQueue()
+        let tokens = (0..<3).map { _ in VT100Token() }
+        for token in tokens {
+            token.type = VT100_ASCIISTRING
+        }
+        let first = makeTokenArray(Array(tokens.prefix(2)))
+        let second = makeTokenArray([tokens[2]])
+        queue.addTokens(first, highPriority: false)
+        queue.addTokens(second, highPriority: false)
+
+        var executed = [VT100Token]()
+        let bytes = queue.enumerateTokenArrayGroups { group, _ in
+            guard let gang = group.peek, let subtokens = gang.subtokens else {
+                XCTFail("Expected a gang containing the queued ASCII tokens")
+                return false
+            }
+            executed.append(contentsOf: subtokens)
+            XCTAssertFalse(group.consume())
+            return true
+        }
+
+        XCTAssertEqual(executed.map(ObjectIdentifier.init), tokens.map(ObjectIdentifier.init))
+        XCTAssertEqual(first.numberRemaining, 0)
+        XCTAssertEqual(second.numberRemaining, 0)
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertEqual(bytes.total, 6)
+        XCTAssertEqual(bytes.excludingInBandSignaling, 3)
+    }
+
+    func testByteCountsFollowCompletionAcrossPreemption() {
+        let queue = TwoTierTokenQueue()
+        let controls = (0..<2).map { _ -> VT100Token in
+            let token = VT100Token()
+            token.type = VT100CSI_SET_MODIFIERS
+            return token
+        }
+        queue.addTokens(makeTokenArray(controls), highPriority: false)
+
+        let partial = queue.enumerateTokenArrayGroups { group, _ in
+            XCTAssertTrue(group.consume())
+            return false
+        }
+        XCTAssertEqual(partial.total, 0)
+        XCTAssertEqual(partial.excludingInBandSignaling, 0)
+
+        queue.addTokens(makeTokenArray([controls[0]]), highPriority: true)
+        for (priority, size) in [(0, 1), (1, 2)] {
+            let completed = queue.enumerateTokenArrayGroups { group, actualPriority in
+                XCTAssertEqual(actualPriority, priority)
+                XCTAssertFalse(group.consume())
+                return false
+            }
+            XCTAssertEqual(completed.total, 2 * size)
+            XCTAssertEqual(completed.excludingInBandSignaling, size)
+        }
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    private func makeTokenArray(_ tokens: [VT100Token]) -> TokenArray {
+        var vector = CVector()
+        CVectorCreate(&vector, Int32(tokens.count))
+        for token in tokens {
+            CVectorAppendVT100Token(&vector, token)
+        }
+        return TokenArray(vector, lengthTotal: tokens.count * 2,
+                          lengthExcludingInBandSignaling: tokens.count, semaphore: nil)
+    }
+
     private func makeTokenArray() -> TokenArray {
         var vector = CVector()
         CVectorCreate(&vector, 1)

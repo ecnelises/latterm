@@ -199,6 +199,24 @@ class VT100ScreenTests: XCTestCase {
         }
     }
 
+    func testPublishedKeySequencesSurviveTermTypeAndModeChanges() throws {
+        let harness = TerminalTestHarness(width: 10, height: 4, restoresStateAfterJoin: true)
+        let published = try XCTUnwrap(harness.screen.terminalOutput)
+        let backspace = published.keyBackspace()
+        let arrow = published.keyArrowUp(0)
+        harness.screen.performBlock(joinedThreads: { terminal, _, _ in
+            terminal?.termType = "dumb"
+            terminal?.cursorMode = true
+        })
+        let updated = try XCTUnwrap(harness.screen.terminalOutput)
+        XCTAssertEqual(published.termType, "xterm")
+        XCTAssertEqual(published.keyBackspace(), backspace)
+        XCTAssertEqual(published.keyArrowUp(0), arrow)
+        XCTAssertEqual(updated.termType, "dumb")
+        XCTAssertNotEqual(updated.keyArrowUp(0), arrow)
+        XCTAssertEqual(updated.keyBackspace(), VT100Output().keyBackspace())
+    }
+
     func testResizeNoteInPrimaryWhileInAltAndSomeHistory() {
         // Put a note on the primary grid, switch to alt, resize width, swap back to primary. Note should
         // still be there.
@@ -1211,6 +1229,9 @@ class VT100ScreenTests: XCTestCase {
         })
         appendLines(initialLines, screen: screen)
         screen.performBlock(joinedThreads: { _, mutableState, _ in
+            // These fixtures only contain ASCII, including any initial grid
+            // contents. Exercise the same fast path as a warmed-up PTY.
+            mutableState.currentGrid.didAppendDWCFreeLines(mutableState.height)
             let gang = mixedTokens.map {
                 makeMixedToken($0)
             }
@@ -1251,6 +1272,26 @@ class VT100ScreenTests: XCTestCase {
         let row = screen.screenCharArray(forLine: 18)
         for x in 0..<7 {
             XCTAssertEqual(row.eaIndex?.attribute(at: Int32(x))?.url?.url.absoluteString, url, "column \(x)")
+        }
+    }
+
+    func testBulkOutputAtViewportBoundaryMatchesScalarWrites() {
+        let warmup = String(repeating: "w\r\n", count: 8)
+        let prefix = String(repeating: "a\r\n", count: 12)
+        for chunks in [
+            [prefix + "ab", "cde", "fgh", "ij", "kl", "\r\n", "m\r\nn\r\n"],
+            [prefix + "abcdef", "gh", "ij", "\r\n", "\r\n", "m\r\nn\r\n"],
+            [prefix, "12345", "67890", "12345", "67890", "end\r\n", "last\r\n"],
+            [prefix + "ABCDEFGH", "IJKLMNOPQRSTUVWXYZ0123456789", "abcdef\r\n", "last\r\n"]
+        ] {
+            let screen = self.screen(width: 10, height: 4)
+            screen.performBlock(joinedThreads: { _, state, _ in
+                state.terminalAppendMixedAsciiGang([makeMixedToken(warmup)])
+                XCTAssertTrue(state.currentGrid.canTakeFastPath)
+                state.terminalAppendMixedAsciiGang(chunks.map(makeMixedToken))
+            })
+            XCTAssertEqual(screen.compactLineDumpWithDividedHistoryAndContinuationMarks(),
+                           gangExpected(initialLines: [], mixedTokens: [warmup] + chunks))
         }
     }
 

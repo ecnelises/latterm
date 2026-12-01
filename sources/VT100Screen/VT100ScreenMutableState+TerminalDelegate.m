@@ -146,95 +146,81 @@ typedef struct {
     int tokenCount;
     // How many characters of the last token to append directly to line buffer
     int characterCount;
-    // (Over)estimate of the Number of raw lines
+    // Maximum number of pieces to append to scrollback
     int lineCount;
 } VT100ScreenMutableStateAppendInfo;
 
+// Only segments that advance the cursor to another row can contain the
+// beginning of the final viewport. Keep the last screenful of such segments.
+typedef struct {
+    VT100GridCoord start;
+    int endY;
+    int tokenIndex;
+    int startOffset;
+    int offsetAfterCRLF;  // -1 if this segment ends without a hard break
+} VT100RowTransition;
+
 - (VT100ScreenMutableStateAppendInfo)appendInfoForTokens:(NSArray<VT100Token *> *)tokens {
-    VT100ScreenMutableStateAppendInfo info = { 0 };
-
-    // Count how many lines will be appended.
     const int width = self.width;
-    VT100GridCoord cursor = self.currentGrid.cursor;
-    // A vector of threeples for each raw line in tokens: (token Index, offset into token, line length)
-    CTVector(WrappedLineInfo) wrappedLineInfos;
-    CTVectorCreate(&wrappedLineInfos, tokens.count * 25);
-
-    DLog(@"Initial cursor at %@", VT100GridCoordDescription(cursor));
-
-    int tokenIndex = 0;
-    int lineCount = 0;
+    const int height = self.height;
+    VT100ScreenMutableStateAppendInfo info = { .tokenCount = -1 };
     for (VT100Token *token in tokens) {
-        DLog(@"Begin token number %d", tokenIndex);
-        WrappedLineInfo info = {
-            .tokenIndex = tokenIndex
-        };
-        int start = 0;
-        AsciiData *asciiData = token.asciiData;
+        info.lineCount += 1 + CTVectorCount(token.crlfs) / 2;
+    }
+    const int capacity = MAX(1, MIN(height, info.lineCount));
+    VT100RowTransition *tail = iTermMalloc(capacity * sizeof(*tail));
+    int next = 0;
+    int stored = 0;
+    VT100GridCoord cursor = self.currentGrid.cursor;
+    for (int ti = 0; ti < tokens.count; ti++) {
+        VT100Token *token = tokens[ti];
+        const AsciiData *ascii = token.asciiData;
         CTVector(int) *crlfs = token.crlfs;
-        const NSInteger count = CTVectorCount(crlfs);
-        lineCount += count;
-        for (int j = 0; j < count + 2; j += 2) {
-            int control = (j < count) ? CTVectorGet(crlfs, j) : asciiData->length;
-            const int length = control - start;
-            ITAssertWithMessage(length >= 0, @"length >= 0");
-            DLog(@"Check range %@..≤%@ on segment %d/%@: %.*s", @(start), @(control), j, @(count + 1), length, asciiData->buffer + start);
-            info.startOffset = start;
-            info.startX = cursor.x;
-            info.startY = cursor.y;
+        const int count = CTVectorCount(crlfs);
+        int offset = 0;
+        for (int j = 0; j <= count; j += 2) {
+            const BOOL hard = j < count;
+            const int end = hard ? CTVectorGet(crlfs, j) : ascii->length;
+            const int length = end - offset;
+            ITAssertWithMessage(length >= 0, @"Invalid segment length %@", @(length));
+            const VT100GridCoord start = cursor;
             if (length > 0) {
-                if (cursor.x == width) {
-                    cursor.x = 0;
-                    cursor.y += 1;
-                }
-
-                ITAssertWithMessage(cursor.x >= 0, @"cursor.x >= 0");
-                cursor.x += length;
-                ITAssertWithMessage(cursor.x >= 0, @"cursor.x >= 0");
-                cursor.y += cursor.x / width;
-                cursor.x %= width;
-                ITAssertWithMessage(cursor.x >= 0, @"cursor.x >= 0");
-
-                if (cursor.x == 0) {
-                    // Leave cursor in the right margin.
-                    cursor.x = width;
-                    cursor.y -= 1;
-                }
-
-                DLog(@"After text of length %@, cursor is at %@", @(length), VT100GridCoordDescription(cursor));
+                // The last cell of a full row leaves the cursor at the right
+                // margin. Wrapping takes effect on the next printable byte.
+                const long long last = (long long)cursor.x + length - 1;
+                cursor.y += last / width;
+                cursor.x = 1 + last % width;
             }
-            if (j < count) {
-                cursor.y += 1;
+            if (hard) {
+                cursor.y++;
                 cursor.x = 0;
-                DLog(@"After crlf, cursor is at %@", VT100GridCoordDescription(cursor));
             }
-            info.length = length;
-            info.endX = cursor.x;
-            info.endY = cursor.y;
-            info.hard = j < count;
-            CTVectorAppend(&wrappedLineInfos, info);
-
-            start = control + 2;
+            if (cursor.y > start.y) {
+                tail[next] = (VT100RowTransition){ start, cursor.y, ti, offset, hard ? end + 2 : -1 };
+                next = (next + 1 == capacity) ? 0 : next + 1;
+                stored = MIN(stored + 1, capacity);
+            }
+            offset = end + 2;
         }
-        tokenIndex += 1;
     }
 
-    const int cutoff = cursor.y - self.height + 1;
-    info.tokenCount = -1;
-    for (int j = CTVectorCount(&wrappedLineInfos) - 1; j >= 0; j--) {
-        WrappedLineInfo wli = CTVectorGet(&wrappedLineInfos, j);
-        if (wli.startY <= cutoff && wli.endY >= cutoff) {
-            const int distanceToGrid = VT100GridCoordDistance(VT100GridCoordMake(wli.startX, wli.startY),
-                                                              VT100GridCoordMake(0, cutoff),
-                                                              width);
-            info.tokenCount = wli.tokenIndex;
-            info.characterCount = wli.startOffset + distanceToGrid;
+    info.cursor = cursor;
+    const int firstGridRow = cursor.y - height + 1;
+    for (int i = 0; i < stored; i++) {
+        next = (next == 0) ? capacity - 1 : next - 1;
+        const VT100RowTransition segment = tail[next];
+        if (firstGridRow > segment.start.y && firstGridRow <= segment.endY) {
+            info.tokenCount = segment.tokenIndex;
+            if (firstGridRow == segment.endY && segment.offsetAfterCRLF >= 0) {
+                info.characterCount = segment.offsetAfterCRLF;
+            } else {
+                const int rows = firstGridRow - segment.start.y;
+                info.characterCount = segment.startOffset + (long long)rows * width - segment.start.x;
+            }
             break;
         }
     }
-    CTVectorDestroy(&wrappedLineInfos);
-    info.cursor = cursor;
-    info.lineCount = lineCount;
+    free(tail);
     return info;
 }
 
@@ -325,44 +311,22 @@ typedef struct {
         CTVector(int) *crlfs = token.crlfs;
         AsciiData *asciiData = token.asciiData;
         const int firstOffset = (finishesCursorRow && ti == 0) ? 2 : 0;
+        const int limit = ti == lastTokenIndexToSendToLineBuffer ? info.characterCount : asciiData->length;
+        const int count = CTVectorCount(crlfs);
         int start = firstOffset;
-        const NSInteger count = CTVectorCount(crlfs);
-
-        for (NSInteger i = firstOffset; i < count + 2; i += 2) {
-            const int control = (i < count) ? CTVectorGet(crlfs, i) : asciiData->length;
-            ScreenChars screenChars = {
-                .buffer = asciiData->screenChars->buffer + start,
-                .length = control - start,
-                .rendition = asciiData->screenChars->rendition,
-                .protectedMode = asciiData->screenChars->protectedMode
-            };
-            BOOL stop = (ti == lastTokenIndexToSendToLineBuffer && control > info.characterCount);
-            BOOL stoppedEarly = NO;
-            if (stop) {
-                const int remainder = (control - info.characterCount);
-                screenChars.length -= remainder;
-                stoppedEarly = remainder > 0;
-            }
-            const int eol = (stoppedEarly || i == count) ? EOL_SOFT : EOL_HARD;
-            if (!stop || screenChars.length > 0) {
+        for (int i = firstOffset; i <= count && start < limit; i += 2) {
+            const int control = i < count ? CTVectorGet(crlfs, i) : asciiData->length;
+            const BOOL hard = i < count && control + 2 <= limit;
+            const int length = MIN(control, limit) - start;
+            if (length > 0 || hard) {
                 iTermAppendItem item = {
-                    .buffer = screenChars.buffer,
-                    .length = screenChars.length,
-                    .partial = eol == EOL_SOFT,
+                    .buffer = asciiData->screenChars->buffer + start,
+                    .length = length,
+                    .partial = !hard,
                     .metadata = metadata,
                     .continuation = continuation
                 };
-                // Don't append empty partials. That has no effect.
-                if (!item.partial || item.length > 0) {
-                    DLog(@"Append direct to line buffer %d chars starting with %.*s",
-                         screenChars.length,
-                         MIN(screenChars.length, 40),
-                         asciiData->buffer + start);
-                    CTVectorAppend(&items, item);
-                }
-            }
-            if (stop) {
-                break;
+                CTVectorAppend(&items, item);
             }
             start = control + 2;
         }

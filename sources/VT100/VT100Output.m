@@ -8,7 +8,7 @@
 
 #define MEDIAN(min_, mid_, max_) MAX(MIN(mid_, max_), min_)
 
-// Indexes into _keyStrings.
+// Indices into the immutable terminfo key table.
 typedef enum {
     TERMINFO_KEY_LEFT, TERMINFO_KEY_RIGHT, TERMINFO_KEY_UP, TERMINFO_KEY_DOWN,
     TERMINFO_KEY_HOME, TERMINFO_KEY_END, TERMINFO_KEY_PAGEDOWN,
@@ -77,10 +77,91 @@ typedef enum {
 
 #define STATIC_STRLEN(n)   ((sizeof(n)) - 1)
 
+// The mutation thread replaces this table when TERM changes. Published
+// VT100Output copies can share its bytes while keeping their own input modes.
+@interface VT100TerminfoKeyTable : NSObject
+- (instancetype)initWithTerminfo:(iTermTerminfo *)terminfo;
+- (NSData *)objectAtIndexedSubscript:(NSUInteger)index;
+@end
+
+@implementation VT100TerminfoKeyTable {
+    NSData *_bytes[TERMINFO_KEYS];
+}
+
+- (instancetype)initWithTerminfo:(iTermTerminfo *)terminfo {
+    static const iTermTerminfoString keys[] = {
+        iTermTerminfoString_key_left,
+        iTermTerminfoString_key_right,
+        iTermTerminfoString_key_up,
+        iTermTerminfoString_key_down,
+        iTermTerminfoString_key_home,
+        iTermTerminfoString_key_end,
+        iTermTerminfoString_key_npage,
+        iTermTerminfoString_key_ppage,
+        iTermTerminfoString_key_f0,
+        iTermTerminfoString_key_f1,
+        iTermTerminfoString_key_f2,
+        iTermTerminfoString_key_f3,
+        iTermTerminfoString_key_f4,
+        iTermTerminfoString_key_f5,
+        iTermTerminfoString_key_f6,
+        iTermTerminfoString_key_f7,
+        iTermTerminfoString_key_f8,
+        iTermTerminfoString_key_f9,
+        iTermTerminfoString_key_f10,
+        iTermTerminfoString_key_f11,
+        iTermTerminfoString_key_f12,
+        iTermTerminfoString_key_f13,
+        iTermTerminfoString_key_f14,
+        iTermTerminfoString_key_f15,
+        iTermTerminfoString_key_f16,
+        iTermTerminfoString_key_f17,
+        iTermTerminfoString_key_f18,
+        iTermTerminfoString_key_f19,
+        iTermTerminfoString_key_f20,
+        iTermTerminfoString_key_f21,
+        iTermTerminfoString_key_f22,
+        iTermTerminfoString_key_f23,
+        iTermTerminfoString_key_f24,
+        iTermTerminfoString_key_f25,
+        iTermTerminfoString_key_f26,
+        iTermTerminfoString_key_f27,
+        iTermTerminfoString_key_f28,
+        iTermTerminfoString_key_f29,
+        iTermTerminfoString_key_f30,
+        iTermTerminfoString_key_f31,
+        iTermTerminfoString_key_f32,
+        iTermTerminfoString_key_f33,
+        iTermTerminfoString_key_f34,
+        iTermTerminfoString_key_f35,
+        iTermTerminfoString_key_backspace,
+        iTermTerminfoString_key_btab,
+        iTermTerminfoString_tab,
+        iTermTerminfoString_key_dc,
+        iTermTerminfoString_key_ic,
+        iTermTerminfoString_key_help
+    };
+    self = [super init];
+    if (self) {
+        for (int i = 0; i < TERMINFO_KEYS; i++) {
+            NSString *value = [terminfo stringForKey:keys[i]];
+            const char *bytes = value.UTF8String;
+            if (bytes) {
+                _bytes[i] = [NSData dataWithBytes:bytes length:strlen(bytes)];
+            }
+            DLog(@"Set key string %@ to %@", @(keys[i]), value);
+        }
+    }
+    return self;
+}
+
+- (NSData *)objectAtIndexedSubscript:(NSUInteger)index {
+    return _bytes[index];
+}
+@end
+
 @implementation VT100Output {
-    // Indexed by values in VT100TerminalTerminfoKeys.
-    // Gives strings to send for various special keys.
-    char *_keyStrings[TERMINFO_KEYS];
+    VT100TerminfoKeyTable *_keyTable;
 
     // If $TERM is something normalish then we can do fancier key reporting
     // (e.g., modifier + forwards delete). When false, rely on terminfo's definition.
@@ -99,11 +180,7 @@ typedef enum {
 - (instancetype)initWithOutput:(VT100Output *)source {
     self = [super init];
     if (self) {
-        for (int i = 0; i < TERMINFO_KEYS; i ++) {
-            if (source->_keyStrings[i]) {
-                _keyStrings[i] = strdup(source->_keyStrings[i]);
-            }
-        }
+        _keyTable = source->_keyTable;
         _standard = source->_standard;
         _termType = [source->_termType copy];
         _keypadMode = source->_keypadMode;
@@ -123,14 +200,6 @@ typedef enum {
               @"optionIsMetaForSpecialKeys": @(_optionIsMetaForSpecialKeys),
               @"emulationLevel": @(_emulationLevel)
     };
-}
-
-- (void)dealloc {
-    for (int i = 0; i < TERMINFO_KEYS; i ++) {
-        if (_keyStrings[i]) {
-            free(_keyStrings[i]);
-        }
-    }
 }
 
 + (NSSet<NSString *> *)standardTerminals {
@@ -153,76 +222,7 @@ typedef enum {
     _termType = [term copy];
 
     iTermTerminfo *ti = [iTermTerminfo forTerm:term];
-    if (ti.isValid) {
-        iTermTerminfoString stringKeys[] = {
-            iTermTerminfoString_key_left,
-            iTermTerminfoString_key_right,
-            iTermTerminfoString_key_up,
-            iTermTerminfoString_key_down,
-            iTermTerminfoString_key_home,
-            iTermTerminfoString_key_end,
-            iTermTerminfoString_key_npage,
-            iTermTerminfoString_key_ppage,
-            iTermTerminfoString_key_f0,
-            iTermTerminfoString_key_f1,
-            iTermTerminfoString_key_f2,
-            iTermTerminfoString_key_f3,
-            iTermTerminfoString_key_f4,
-            iTermTerminfoString_key_f5,
-            iTermTerminfoString_key_f6,
-            iTermTerminfoString_key_f7,
-            iTermTerminfoString_key_f8,
-            iTermTerminfoString_key_f9,
-            iTermTerminfoString_key_f10,
-            iTermTerminfoString_key_f11,
-            iTermTerminfoString_key_f12,
-            iTermTerminfoString_key_f13,
-            iTermTerminfoString_key_f14,
-            iTermTerminfoString_key_f15,
-            iTermTerminfoString_key_f16,
-            iTermTerminfoString_key_f17,
-            iTermTerminfoString_key_f18,
-            iTermTerminfoString_key_f19,
-            iTermTerminfoString_key_f20,
-            iTermTerminfoString_key_f21,
-            iTermTerminfoString_key_f22,
-            iTermTerminfoString_key_f23,
-            iTermTerminfoString_key_f24,
-            iTermTerminfoString_key_f25,
-            iTermTerminfoString_key_f26,
-            iTermTerminfoString_key_f27,
-            iTermTerminfoString_key_f28,
-            iTermTerminfoString_key_f29,
-            iTermTerminfoString_key_f30,
-            iTermTerminfoString_key_f31,
-            iTermTerminfoString_key_f32,
-            iTermTerminfoString_key_f33,
-            iTermTerminfoString_key_f34,
-            iTermTerminfoString_key_f35,
-            iTermTerminfoString_key_backspace,
-            iTermTerminfoString_key_btab,
-            iTermTerminfoString_tab,
-            iTermTerminfoString_key_dc,
-            iTermTerminfoString_key_ic,
-            iTermTerminfoString_key_help
-        };
-
-        for (int i = 0; i < TERMINFO_KEYS; i ++) {
-            if (_keyStrings[i]) {
-                free(_keyStrings[i]);
-            }
-            NSString *s = [ti stringForKey:stringKeys[i]];
-            _keyStrings[i] = s ? strdup(s.UTF8String) : NULL;
-            DLog(@"Set key string %@ to %@", @(stringKeys[i]), s);
-        }
-    } else {
-        for (int i = 0; i < TERMINFO_KEYS; i ++) {
-            if (_keyStrings[i]) {
-                free(_keyStrings[i]);
-            }
-            _keyStrings[i] = NULL;
-        }
-    }
+    _keyTable = ti.isValid ? [[VT100TerminfoKeyTable alloc] initWithTerminfo:ti] : nil;
 }
 
 - (NSData *)keyArrowUp:(unsigned int)modflag {
@@ -288,12 +288,7 @@ typedef enum {
 }
 
 - (NSData *)keyInsert {
-    if (_keyStrings[TERMINFO_KEY_INS]) {
-        return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_INS]
-                              length:strlen(_keyStrings[TERMINFO_KEY_INS])];
-    } else {
-        return [NSData dataWithBytes:KEY_INSERT length:STATIC_STRLEN(KEY_INSERT)];
-    }
+    return _keyTable[TERMINFO_KEY_INS] ?: [NSData dataWithBytes:KEY_INSERT length:STATIC_STRLEN(KEY_INSERT)];
 }
 
 - (NSData *)standardDataForKeyWithCode:(int)code flags:(NSEventModifierFlags)flags {
@@ -312,21 +307,11 @@ typedef enum {
     if (standard) {
         return standard;
     }
-    if (_keyStrings[TERMINFO_KEY_DEL]) {
-        return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_DEL]
-                              length:strlen(_keyStrings[TERMINFO_KEY_DEL])];
-    } else {
-        return [NSData dataWithBytes:KEY_DEL length:STATIC_STRLEN(KEY_DEL)];
-    }
+    return _keyTable[TERMINFO_KEY_DEL] ?: [NSData dataWithBytes:KEY_DEL length:STATIC_STRLEN(KEY_DEL)];
 }
 
 - (NSData *)keyBackspace {
-    if (_keyStrings[TERMINFO_KEY_BACKSPACE]) {
-        return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_BACKSPACE]
-                              length:strlen(_keyStrings[TERMINFO_KEY_BACKSPACE])];
-    } else {
-        return [NSData dataWithBytes:KEY_BACKSPACE length:STATIC_STRLEN(KEY_BACKSPACE)];
-    }
+    return _keyTable[TERMINFO_KEY_BACKSPACE] ?: [NSData dataWithBytes:KEY_BACKSPACE length:STATIC_STRLEN(KEY_BACKSPACE)];
 }
 
 - (NSData *)keyPageUp:(unsigned int)modflag {
@@ -334,14 +319,7 @@ typedef enum {
     if (standard) {
         return standard;
     }
-    NSData* theSuffix;
-    if (_keyStrings[TERMINFO_KEY_PAGEUP]) {
-        theSuffix = [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_PAGEUP]
-                                   length:strlen(_keyStrings[TERMINFO_KEY_PAGEUP])];
-    } else {
-        theSuffix = [NSData dataWithBytes:KEY_PAGE_UP
-                                   length:STATIC_STRLEN(KEY_PAGE_UP)];
-    }
+    NSData *theSuffix = _keyTable[TERMINFO_KEY_PAGEUP] ?: [NSData dataWithBytes:KEY_PAGE_UP length:STATIC_STRLEN(KEY_PAGE_UP)];
     NSMutableData* data = [NSMutableData data];
     if (modflag & NSEventModifierFlagOption) {
         char esc = ESC;
@@ -357,14 +335,7 @@ typedef enum {
     if (standard) {
         return standard;
     }
-    NSData* theSuffix;
-    if (_keyStrings[TERMINFO_KEY_PAGEDOWN]) {
-        theSuffix = [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_PAGEDOWN]
-                                   length:strlen(_keyStrings[TERMINFO_KEY_PAGEDOWN])];
-    } else {
-        theSuffix = [NSData dataWithBytes:KEY_PAGE_DOWN
-                                   length:STATIC_STRLEN(KEY_PAGE_DOWN)];
-    }
+    NSData *theSuffix = _keyTable[TERMINFO_KEY_PAGEDOWN] ?: [NSData dataWithBytes:KEY_PAGE_DOWN length:STATIC_STRLEN(KEY_PAGE_DOWN)];
     NSMutableData* data = [NSMutableData data];
     if (modflag & NSEventModifierFlagOption) {
         char esc = ESC;
@@ -639,60 +610,31 @@ typedef enum {
 // http://www.cs.utk.edu/~shuford/terminal/misc_old_terminals_news.txt
 - (NSData *)keyFunction:(int)no modifiers:(NSEventModifierFlags)modifiers {
     DLog(@"keyFunction:%@", @(no));
-    char str[256];
-    int len;
-
     if ([self isLikeXterm]) {
         return [[self xtermKeyFunction:no modifiers:modifiers] dataUsingEncoding:NSISOLatin1StringEncoding];
     }
-
-    if (no <= 5) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            return [self dataForStandardFunctionKeyWithCode:no + 10];
+    if (no >= 0 && no <= 35) {
+        NSData *key = _keyTable[TERMINFO_KEY_F0 + no];
+        if (key) {
+            return key;
         }
-    } else if (no <= 10) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            return [self dataForStandardFunctionKeyWithCode:no + 11];
-        }
-    } else if (no <= 14) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            return [self dataForStandardFunctionKeyWithCode:no + 12];
-        }
-    } else if (no <= 16) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            return [self dataForStandardFunctionKeyWithCode:no + 13];
-        }
-    } else if (no <= 20) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            return [self dataForStandardFunctionKeyWithCode:no + 14];
-        }
-    } else if (no <= 35) {
-        if (_keyStrings[TERMINFO_KEY_F0+no]) {
-            return [NSData dataWithBytes:_keyStrings[TERMINFO_KEY_F0+no]
-                                  length:strlen(_keyStrings[TERMINFO_KEY_F0+no])];
-        } else {
-            str[0] = 0;
-        }
-    } else {
-        str[0] = 0;
     }
-    len = strlen(str);
-    return [NSData dataWithBytes:str length:len];
+    if (no <= 5) {
+        return [self dataForStandardFunctionKeyWithCode:no + 10];
+    }
+    if (no <= 10) {
+        return [self dataForStandardFunctionKeyWithCode:no + 11];
+    }
+    if (no <= 14) {
+        return [self dataForStandardFunctionKeyWithCode:no + 12];
+    }
+    if (no <= 16) {
+        return [self dataForStandardFunctionKeyWithCode:no + 13];
+    }
+    if (no <= 20) {
+        return [self dataForStandardFunctionKeyWithCode:no + 14];
+    }
+    return [NSData data];
 }
 
 - (NSData *)keypadDataForString:(NSString *)keystr modifiers:(NSEventModifierFlags)modifiers {
@@ -1277,10 +1219,10 @@ static int VT100OutputSafeAddInt(int l, int r) {
     NSData* prefix = nil;
     NSData* theSuffix;
     const int mod = [self cursorModifierParamForEventModifierFlags:modflag];
-    if (_keyStrings[terminfo] && mod == 0 && !isCursor && self.keypadMode) {
+    NSData *key = _keyTable[terminfo];
+    if (key && mod == 0 && !isCursor && self.keypadMode) {
         // Application keypad mode.
-        theSuffix = [NSData dataWithBytes:_keyStrings[terminfo]
-                                   length:strlen(_keyStrings[terminfo])];
+        theSuffix = key;
     } else {
         if (mod) {
             NSString *format = [NSString stringWithCString:cursorMod encoding:NSUTF8StringEncoding];

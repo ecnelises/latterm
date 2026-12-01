@@ -112,6 +112,12 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    func testPTYShortLinesThroughput() {
+        measureOutput(line: "x", lines: 32_768) { row in
+            XCTAssertEqual(row.line[0].code, 120)
+        }
+    }
+
     func testPTYFrequentSGRThroughput() {
         let run = "\u{1b}[31mred\u{1b}[32mgreen\u{1b}[0m"
         measureOutput(line: String(repeating: run, count: 10), lines: 1_024) { row in
@@ -147,48 +153,57 @@ class PerformanceTests: XCTestCase {
         }
     }
 
-    func testGang_fastPathPerformance() {
-        // Use a wide, tall screen with plenty of scrollback so we don't hit
-        // edge cases like block drops during the measured loop.
-        let screen = self.screen(width: 120, height: 50)
-
-        // Pre-build tokens: 100 lines of 80-char ASCII + CRLF per gang call.
-        // This simulates a burst of plain text output (e.g. `cat` of a file).
-        let lines = (0..<100).map { i -> String in
-            let ch = Character(UnicodeScalar(65 + (i % 26))!)
-            return String(repeating: ch, count: 80) + "\r\n"
-        }
-        let tokens = lines.map { makeMixedToken($0) }
-
-        measure {
-            // Each iteration sends 100 gang calls of 100 lines each = 10,000 lines.
-            screen.performBlock(joinedThreads: { _, ms, _ in
-                for _ in 0..<100 {
-                    ms.terminalAppendMixedAsciiGang(tokens)
-                }
-            })
+    func testScreenSynchronizationWithUnchangedTerminalModes() {
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+            let terminal = self.screen(width: 120, height: 50)
+            self.startMeasuring()
+            for _ in 0..<256 {
+                terminal.performLightweightBlock(joinedThreads: { state in
+                    _ = terminal.synchronize(withConfig: self.session.configuration,
+                                             expect: nil, checkTriggers: .none,
+                                             resetOverflow: false, mutableState: state)
+                })
+            }
+            self.stopMeasuring()
+            XCTAssertEqual(terminal.terminalOutput?.termType, "xterm")
         }
     }
 
-    func testGang_charAtATimePerformance() {
-        // Same workload but using character-at-a-time appendString/CRLF
-        // (the pre-gang-optimization path). This is the baseline to beat.
-        let screen = self.screen(width: 120, height: 50)
-
-        let lines = (0..<100).map { i -> String in
-            let ch = Character(UnicodeScalar(65 + (i % 26))!)
-            return String(repeating: ch, count: 80)
-        }
-
-        measure {
-            screen.performBlock(joinedThreads: { _, ms, _ in
+    // Both direct append paths write the same 10,000 lines into a fresh
+    // terminal on each sample so accumulated scrollback cannot bias timings.
+    private func measureGang(_ append: (VT100ScreenMutableState) -> Void) {
+        measure(metrics: [XCTClockMetric()], options: sampleOptions) {
+            let terminal = self.screen(width: 120, height: 50)
+            self.startMeasuring()
+            terminal.performBlock(joinedThreads: { _, state, _ in
                 for _ in 0..<100 {
-                    for line in lines {
-                        ms.appendString(atCursor: line)
-                        ms.appendCarriageReturnLineFeed()
-                    }
+                    append(state)
                 }
             })
+            self.stopMeasuring()
+            XCTAssertEqual(terminal.numberOfLines(), 10_001)
+        }
+    }
+
+    private var gangLines: [String] {
+        (0..<100).map { index in
+            let ch = Character(UnicodeScalar(65 + index % 26)!)
+            return String(repeating: ch, count: 80)
+        }
+    }
+
+    func testGang_fastPathPerformance() {
+        let tokens = gangLines.map { makeMixedToken($0 + "\r\n") }
+        measureGang { $0.terminalAppendMixedAsciiGang(tokens) }
+    }
+
+    func testGang_charAtATimePerformance() {
+        let lines = gangLines
+        measureGang { state in
+            for line in lines {
+                state.appendString(atCursor: line)
+                state.appendCarriageReturnLineFeed()
+            }
         }
     }
 }

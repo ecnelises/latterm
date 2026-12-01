@@ -123,17 +123,6 @@ do { \
 #define CTVectorElementsFromIndex(__vector, __index) (__vector)->elements + __index
 
 typedef struct {
-    int tokenIndex;
-    int startOffset;
-    int length;
-    int startX;
-    int startY;
-    int endX;
-    int endY;
-    int hard;
-} WrappedLineInfo;
-
-typedef struct {
     const struct screen_char_t *buffer;
     int length;
     int partial;
@@ -150,7 +139,6 @@ CTVectorDefine(short);
 CTVectorDefine(char);
 CTVectorDefine(NSInteger);
 CTVectorDefine(NSUInteger);
-CTVectorDefine(WrappedLineInfo);
 CTVectorDefine(iTermAppendItem);
 
 #define CTVectorGetData(__v) \

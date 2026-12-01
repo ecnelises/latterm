@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep wrapped output aligned across PTY reads.
+- Execute each queued terminal token only once.
 - Build Open Quickly and its result rows in AppKit.
 - Build Instant Replay controls in AppKit.
 - Refresh full-screen window layout when moving
