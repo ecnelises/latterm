@@ -6,12 +6,10 @@
 //
 
 #import <Cocoa/Cocoa.h>
-// This is for the args to CGSSetWindowBackgroundBlurRadiusFunction, which is used for window-blurring using undocumented APIs.
-#import "CGSInternal/CGSInternal.h"
 #import "iTermCPS.h"
 
-typedef CGError CGSSetWindowBackgroundBlurRadiusFunction(CGSConnectionID cid, CGSWindowID wid, NSUInteger blur);
-CGSSetWindowBackgroundBlurRadiusFunction* GetCGSSetWindowBackgroundBlurRadiusFunction(void);
+// Sets the WindowServer blur radius for this window when supported.
+CGError iTermSetWindowBackgroundBlurRadius(NSInteger windowNumber, NSUInteger radius);
 
 // Fills in its argument with the current process's serial number.
 typedef OSErr CPSGetCurrentProcessFunction(CPSProcessSerNum *);

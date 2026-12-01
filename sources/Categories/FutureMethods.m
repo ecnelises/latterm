@@ -54,15 +54,25 @@ CPSReleaseKeyFocusFunction *GetCPSReleaseKeyFocusFunction(void) {
     return function;
 }
 
-CGSSetWindowBackgroundBlurRadiusFunction* GetCGSSetWindowBackgroundBlurRadiusFunction(void) {
-    static BOOL tried = NO;
-    static CGSSetWindowBackgroundBlurRadiusFunction *function = NULL;
-    if (!tried) {
-        function  = GetFunctionByName(kApplicationServicesFramework,
-                                      "CGSSetWindowBackgroundBlurRadius");
-        tried = YES;
+CGError iTermSetWindowBackgroundBlurRadius(NSInteger windowNumber, NSUInteger radius) {
+    if (windowNumber <= 0 || windowNumber > INT_MAX) {
+        return kCGErrorIllegalArgument;
     }
-    return function;
+    // Both WindowServer identifiers use a 32-bit signed integer.
+    typedef int (*ConnectionForThread)(void);
+    typedef CGError (*SetBlurRadius)(int connection, int windowID, NSUInteger radius);
+    static ConnectionForThread connectionForThread;
+    static SetBlurRadius setBlurRadius;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        connectionForThread = GetFunctionByName(kApplicationServicesFramework, "CGSDefaultConnectionForThread");
+        setBlurRadius = GetFunctionByName(kApplicationServicesFramework, "CGSSetWindowBackgroundBlurRadius");
+    });
+    if (!connectionForThread || !setBlurRadius) {
+        return kCGErrorNotImplemented;
+    }
+    const int connection = connectionForThread();
+    return connection ? setBlurRadius(connection, (int)windowNumber, radius) : kCGErrorCannotComplete;
 }
 
 MTActuatorCreateFromDeviceIDFunction *iTermGetMTActuatorCreateFromDeviceIDFunction(void) {

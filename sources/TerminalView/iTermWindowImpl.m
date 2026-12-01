@@ -11,7 +11,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @implementation THE_CLASS
 {
-    double blurRadius_;
     // Hack for a 10.16 issue. Once you set blur from >0 to 0 then it is broken and will never work again.
     int _minBlur;
     
@@ -233,34 +232,17 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)enableBlur:(double)radius {
-    CGSConnectionID con = CGSDefaultConnectionForThread();
-    if (!con) {
-        return;
+    const NSUInteger effectiveRadius = (NSUInteger)MAX(_minBlur, radius);
+    const CGError status = iTermSetWindowBackgroundBlurRadius(self.windowNumber, effectiveRadius);
+    if (status == kCGErrorSuccess && radius >= 1) {
+        _minBlur = 1;
     }
-    CGSSetWindowBackgroundBlurRadiusFunction* function = GetCGSSetWindowBackgroundBlurRadiusFunction();
-    if (function) {
-        if (radius >= 1) {
-            _minBlur = 1;
-        }
-        DLog(@"enable blur with radius %@ for window %@", @(MAX(_minBlur, radius)), self);
-        function(con, [self windowNumber], (int)MAX(_minBlur, radius));
-    } else {
-        NSLog(@"Couldn't get blur function");
-    }
-    blurRadius_ = radius;
+    DLog(@"Window %@ blur radius %@, status %@", @(self.windowNumber), @(effectiveRadius), @(status));
 }
 
 - (void)disableBlur {
-    CGSConnectionID con = CGSDefaultConnectionForThread();
-    if (!con) {
-        return;
-    }
-
-    CGSSetWindowBackgroundBlurRadiusFunction* function = GetCGSSetWindowBackgroundBlurRadiusFunction();
-    if (function) {
-        DLog(@"disable blur for window %@", self);
-        function(con, [self windowNumber], MAX(_minBlur, 0));
-    }
+    const CGError status = iTermSetWindowBackgroundBlurRadius(self.windowNumber, _minBlur);
+    DLog(@"Disable blur for window %@, status %@", @(self.windowNumber), @(status));
 }
 
 - (nullable id<PTYWindowDelegateProtocol>)ptyDelegate {

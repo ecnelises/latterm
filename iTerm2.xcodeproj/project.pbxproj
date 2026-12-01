@@ -125,22 +125,6 @@
 		1D5FDD5E1208E8F000C46BA3 /* PSMTabBarCell.h in Headers */ = {isa = PBXBuildFile; fileRef = DD02573009CB9398008F320C /* PSMTabBarCell.h */; };
 		1D5FDD5F1208E8F000C46BA3 /* TerminalTabBarView.h in Headers */ = {isa = PBXBuildFile; fileRef = DD02573209CB9398008F320C /* TerminalTabBarView.h */; };
 		1D5FDD601208E8F000C46BA3 /* PSMTabStyle.h in Headers */ = {isa = PBXBuildFile; fileRef = DD02573909CB9398008F320C /* PSMTabStyle.h */; };
-		1D5FDD681208E8F000C46BA3 /* CarbonHelpers.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F620E748404000EC682 /* CarbonHelpers.h */; };
-		1D5FDD691208E8F000C46BA3 /* CGSAccessibility.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F630E748404000EC682 /* CGSAccessibility.h */; };
-		1D5FDD6A1208E8F000C46BA3 /* CGSCIFilter.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F640E748404000EC682 /* CGSCIFilter.h */; };
-		1D5FDD6B1208E8F000C46BA3 /* CGSConnection.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F650E748404000EC682 /* CGSConnection.h */; };
-		1D5FDD6C1208E8F000C46BA3 /* CGSCursor.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F660E748404000EC682 /* CGSCursor.h */; };
-		1D5FDD6D1208E8F000C46BA3 /* CGSDebug.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F670E748404000EC682 /* CGSDebug.h */; };
-		1D5FDD6E1208E8F000C46BA3 /* CGSDisplays.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F680E748404000EC682 /* CGSDisplays.h */; };
-		1D5FDD6F1208E8F000C46BA3 /* CGSHotKeys.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F690E748404000EC682 /* CGSHotKeys.h */; };
-		1D5FDD701208E8F000C46BA3 /* CGSInternal.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6A0E748404000EC682 /* CGSInternal.h */; };
-		1D5FDD711208E8F000C46BA3 /* CGSMisc.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6B0E748404000EC682 /* CGSMisc.h */; };
-		1D5FDD721208E8F000C46BA3 /* CGSNotifications.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6C0E748404000EC682 /* CGSNotifications.h */; };
-		1D5FDD731208E8F000C46BA3 /* CGSRegion.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6D0E748404000EC682 /* CGSRegion.h */; };
-		1D5FDD741208E8F000C46BA3 /* CGSSession.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6E0E748404000EC682 /* CGSSession.h */; };
-		1D5FDD751208E8F000C46BA3 /* CGSTransitions.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F6F0E748404000EC682 /* CGSTransitions.h */; };
-		1D5FDD761208E8F000C46BA3 /* CGSWindow.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F700E748404000EC682 /* CGSWindow.h */; };
-		1D5FDD771208E8F000C46BA3 /* CGSWorkspace.h in Headers */ = {isa = PBXBuildFile; fileRef = F6441F710E748404000EC682 /* CGSWorkspace.h */; };
 		1D5FDD7C1208E91100C46BA3 /* close.png in Resources */ = {isa = PBXBuildFile; fileRef = FB094A16033D58B601F955DB /* close.png */; };
 		1D5FDD7D1208E91100C46BA3 /* config.png in Resources */ = {isa = PBXBuildFile; fileRef = FB754C5F036EFC5301F955DB /* config.png */; };
 		1D5FDD7F1208E91100C46BA3 /* important.png in Resources */ = {isa = PBXBuildFile; fileRef = FBB2EBCD040AC7C201F955DB /* important.png */; };
@@ -301,7 +285,6 @@
 		468686F4D0DE5353B000F5CE /* TmuxSplitGridSize.swift in Sources */ = {isa = PBXBuildFile; fileRef = 616515408D75BED9320940ED /* TmuxSplitGridSize.swift */; };
 		4705C05130977E2C81FD75E8 /* iTermUnicodeNormalization.h in Sources */ = {isa = PBXBuildFile; fileRef = 3335AD96138BA74CC79D25A8 /* iTermUnicodeNormalization.h */; };
 		476EEE1329299E7A667D4E0C /* ProfileSwiftUIForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8082CB184F50E02B2E650C98 /* ProfileSwiftUIForm.swift */; };
-		49A6E4091211CC6000D9AD6F /* Compatability.h in Headers */ = {isa = PBXBuildFile; fileRef = 49A6E4081211CC6000D9AD6F /* Compatability.h */; };
 		4AF8463772DF10EE8CBF52AA /* iTermUntitledWindowStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F6A7F7B143CAE213944783 /* iTermUntitledWindowStateMachine.swift */; };
 		4B6A865D9ED486B6E9F5AB4D /* TmuxHistoryParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ABC0DBB41093558B7314ED3 /* TmuxHistoryParser.swift */; };
 		4C4BE71D1C8948BD8CD672BC /* iTermLayoutCalculator.m in Sources */ = {isa = PBXBuildFile; fileRef = AF19E441FF824539A275D8DA /* iTermLayoutCalculator.m */; };
@@ -3248,7 +3231,6 @@
 		466A750B4A96DE766749C401 /* iTermConfigGenerationTracker.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = iTermConfigGenerationTracker.h; sourceTree = "<group>"; };
 		479FDFE9C0F424FEC10526EC /* iTermCursorSlideAnimator.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = iTermCursorSlideAnimator.m; path = sources/Drawing/iTermCursorSlideAnimator.m; sourceTree = SOURCE_ROOT; };
 		47C7765AF1CE494D7E2A7091 /* PaneFocusFollowsMouse.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PaneFocusFollowsMouse.swift; sourceTree = "<group>"; };
-		49A6E4081211CC6000D9AD6F /* Compatability.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Compatability.h; sourceTree = "<group>"; };
 		4ACD26966C02B9319DD9A9EF /* iTermRemoteDataFileSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermRemoteDataFileSync.swift; sourceTree = "<group>"; };
 		4C2BA956A6AF0CF3230962EB /* ProfileSettingsInspector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileSettingsInspector.swift; sourceTree = "<group>"; };
 		4C6497326253C17BB616E191 /* iTermBackgroundImageRotationManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermBackgroundImageRotationManager.swift; sourceTree = "<group>"; };
@@ -5548,22 +5530,6 @@
 		F5E533B403B2959201A8A066 /* PTYTabView.m */ = {isa = PBXFileReference; fileEncoding = 30; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = PTYTabView.m; sourceTree = "<group>"; tabWidth = 4; };
 		F60AE280C38E4CCB98F7262C /* SessionModeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModeHandler.swift; sourceTree = "<group>"; };
 		F629D4C69CD80D78E2E014C6 /* iTermOpenQuicklyHotKeyProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermOpenQuicklyHotKeyProvider.swift; sourceTree = "<group>"; };
-		F6441F620E748404000EC682 /* CarbonHelpers.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CarbonHelpers.h; sourceTree = "<group>"; };
-		F6441F630E748404000EC682 /* CGSAccessibility.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSAccessibility.h; sourceTree = "<group>"; };
-		F6441F640E748404000EC682 /* CGSCIFilter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSCIFilter.h; sourceTree = "<group>"; };
-		F6441F650E748404000EC682 /* CGSConnection.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSConnection.h; sourceTree = "<group>"; };
-		F6441F660E748404000EC682 /* CGSCursor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSCursor.h; sourceTree = "<group>"; };
-		F6441F670E748404000EC682 /* CGSDebug.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSDebug.h; sourceTree = "<group>"; };
-		F6441F680E748404000EC682 /* CGSDisplays.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSDisplays.h; sourceTree = "<group>"; };
-		F6441F690E748404000EC682 /* CGSHotKeys.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSHotKeys.h; sourceTree = "<group>"; };
-		F6441F6A0E748404000EC682 /* CGSInternal.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSInternal.h; sourceTree = "<group>"; };
-		F6441F6B0E748404000EC682 /* CGSMisc.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSMisc.h; sourceTree = "<group>"; };
-		F6441F6C0E748404000EC682 /* CGSNotifications.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSNotifications.h; sourceTree = "<group>"; };
-		F6441F6D0E748404000EC682 /* CGSRegion.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSRegion.h; sourceTree = "<group>"; };
-		F6441F6E0E748404000EC682 /* CGSSession.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSSession.h; sourceTree = "<group>"; };
-		F6441F6F0E748404000EC682 /* CGSTransitions.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSTransitions.h; sourceTree = "<group>"; };
-		F6441F700E748404000EC682 /* CGSWindow.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSWindow.h; sourceTree = "<group>"; };
-		F6441F710E748404000EC682 /* CGSWorkspace.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CGSWorkspace.h; sourceTree = "<group>"; };
 		F69E788C0AB7AC6D001EC0FF /* iTermNotificationController.m */ = {isa = PBXFileReference; fileEncoding = 30; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; lineEnding = 0; path = iTermNotificationController.m; sourceTree = "<group>"; tabWidth = 4; xcLanguageSpecificationIdentifier = xcode.lang.objc; };
 		F69E78910AB7AC85001EC0FF /* iTermNotificationController.h */ = {isa = PBXFileReference; fileEncoding = 30; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = iTermNotificationController.h; sourceTree = "<group>"; tabWidth = 4; };
 		F98ADE6D889E9911953ECB78 /* iTermGutterPanelWidths.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermGutterPanelWidths.swift; sourceTree = "<group>"; };
@@ -5900,7 +5866,6 @@
 				A6A7A94D214393F1000DA2D4 /* hyper-tab-icons-plus */,
 				A6C1FD4D1FC2A65D006B9A69 /* Licenses.txt */,
 				A65871661D85E6660061CEEE /* LetsMove */,
-				F6441F610E748404000EC682 /* CGSInternal */,
 				0464AB2E006CD2EC7F000001 /* External Frameworks and Libraries */,
 			);
 			name = ThirdParty;
@@ -9766,30 +9731,6 @@
 			path = binaries;
 			sourceTree = "<group>";
 		};
-		F6441F610E748404000EC682 /* CGSInternal */ = {
-			isa = PBXGroup;
-			children = (
-				F6441F620E748404000EC682 /* CarbonHelpers.h */,
-				F6441F630E748404000EC682 /* CGSAccessibility.h */,
-				F6441F640E748404000EC682 /* CGSCIFilter.h */,
-				F6441F650E748404000EC682 /* CGSConnection.h */,
-				F6441F660E748404000EC682 /* CGSCursor.h */,
-				F6441F670E748404000EC682 /* CGSDebug.h */,
-				F6441F680E748404000EC682 /* CGSDisplays.h */,
-				F6441F690E748404000EC682 /* CGSHotKeys.h */,
-				F6441F6A0E748404000EC682 /* CGSInternal.h */,
-				F6441F6B0E748404000EC682 /* CGSMisc.h */,
-				F6441F6C0E748404000EC682 /* CGSNotifications.h */,
-				F6441F6D0E748404000EC682 /* CGSRegion.h */,
-				F6441F6E0E748404000EC682 /* CGSSession.h */,
-				F6441F6F0E748404000EC682 /* CGSTransitions.h */,
-				F6441F700E748404000EC682 /* CGSWindow.h */,
-				F6441F710E748404000EC682 /* CGSWorkspace.h */,
-				49A6E4081211CC6000D9AD6F /* Compatability.h */,
-			);
-			path = CGSInternal;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
@@ -9838,42 +9779,25 @@
 				A647E3A918C353C500450FA1 /* VT100StringParser.h in Headers */,
 				A69B45B8197C60FB00F5444D /* NSImage+iTerm.h in Headers */,
 				A69B459A197319CA00F5444D /* iTermOpenQuicklyTableCellView.h in Headers */,
-				1D5FDD681208E8F000C46BA3 /* CarbonHelpers.h in Headers */,
 				A64FCD58238DE785001D8199 /* iTermFileDescriptorServerShared.h in Headers */,
-				1D5FDD691208E8F000C46BA3 /* CGSAccessibility.h in Headers */,
 				A629C6FE220FFF5E00E7D4AE /* iTermProfilePreferencesTabViewWrapperView.h in Headers */,
-				1D5FDD6A1208E8F000C46BA3 /* CGSCIFilter.h in Headers */,
 				A65B72711B248F1800F947A7 /* iTermOrphanServerAdopter.h in Headers */,
 				A635F1E92507621A008C3038 /* iTermSnippetsEditingViewController.h in Headers */,
-				1D5FDD6B1208E8F000C46BA3 /* CGSConnection.h in Headers */,
 				A60014FB18552BDF00CE38D8 /* iTermNSKeyBindingEmulator.h in Headers */,
 				A6A13AA718C2D45900B241ED /* NSColor+iTerm.h in Headers */,
 				A6E77FA11A2A8A5A009B1CB6 /* NSData+iTerm.h in Headers */,
-				1D5FDD6C1208E8F000C46BA3 /* CGSCursor.h in Headers */,
 				A6057C041878CD30004A60AF /* ProfileTagsView.h in Headers */,
 				1D81F0C0183C3C2D00910838 /* NSView+RecursiveDescription.h in Headers */,
-				1D5FDD6D1208E8F000C46BA3 /* CGSDebug.h in Headers */,
 				A69B45901973193100F5444D /* iTermOpenQuicklyTableView.h in Headers */,
-				1D5FDD6E1208E8F000C46BA3 /* CGSDisplays.h in Headers */,
 				A68A30FA186D150B007F550F /* TransferrableFileMenuItemView.h in Headers */,
 				A63F409F183F3AF5003A6A6D /* VT100LineInfo.h in Headers */,
 				A67F61FD214397CD0093940A /* iTermGraphicSource.h in Headers */,
 				A6E7137A18F1D70E008D94DD /* GeneralPreferencesViewController.h in Headers */,
-				1D5FDD6F1208E8F000C46BA3 /* CGSHotKeys.h in Headers */,
-				1D5FDD701208E8F000C46BA3 /* CGSInternal.h in Headers */,
-				1D5FDD711208E8F000C46BA3 /* CGSMisc.h in Headers */,
-				1D5FDD721208E8F000C46BA3 /* CGSNotifications.h in Headers */,
 				A6A13AA218C2D23300B241ED /* iTermColorMap.h in Headers */,
-				1D5FDD731208E8F000C46BA3 /* CGSRegion.h in Headers */,
-				1D5FDD741208E8F000C46BA3 /* CGSSession.h in Headers */,
-				1D5FDD751208E8F000C46BA3 /* CGSTransitions.h in Headers */,
-				1D5FDD761208E8F000C46BA3 /* CGSWindow.h in Headers */,
-				1D5FDD771208E8F000C46BA3 /* CGSWorkspace.h in Headers */,
 				1DFA7C9A1923EDD900DF1410 /* iTermPasswordManagerWindowController.h in Headers */,
 				1D72439011F416F300BD4924 /* LineBuffer.h in Headers */,
 				874206490564169600CFC3F1 /* iTermApplicationDelegate.h in Headers */,
 				DDF0FD65062916F70080EF74 /* iTermApplication.h in Headers */,
-				49A6E4091211CC6000D9AD6F /* Compatability.h in Headers */,
 				1D6C50A71226EEFB00E0AA3E /* ProfileListView.h in Headers */,
 				1D468BB91B0543E300226083 /* iTermKeyboardNavigatableTableView.h in Headers */,
 				A67F57B71B01A01800B4F135 /* iTermImageInfo.h in Headers */,

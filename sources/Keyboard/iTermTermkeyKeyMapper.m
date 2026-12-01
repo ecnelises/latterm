@@ -7,6 +7,8 @@
 
 #import "iTermTermkeyKeyMapper.h"
 
+#import <Carbon/Carbon.h>
+
 #import "DebugLogging.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermKeyboardHandler.h"

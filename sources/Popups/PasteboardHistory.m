@@ -28,6 +28,8 @@
 
 #include <wctype.h>
 #import "DebugLogging.h"
+
+#import <Carbon/Carbon.h>
 #import "NSDateFormatterExtras.h"
 #import "NSFileManager+iTerm.h"
 #import "NSStringITerm.h"
