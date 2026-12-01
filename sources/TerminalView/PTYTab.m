@@ -2305,7 +2305,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
             NSSize minSize;
             if ([aView isKindOfClass:[NSSplitView class]]) {
                 NSSplitView *splitView = (NSSplitView *)aView;
-                minSize = [self _recursiveMinSize:splitView respectPinning:YES];
+                minSize = [self _minSizeOfView:splitView respectPinning:YES];
             } else {
                 SessionView *sessionView = (SessionView *)aView;
                 minSize = [self _minSessionSize:sessionView respectPinning:YES];
@@ -2581,170 +2581,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     return scrollViewSize;
 }
 
-// Return the size of a tree of splits based on the rows/cols in each session.
-// If any session locked, sets *containsLockOut to YES. A locked session is one
-// whose size is "canonical" when its size differs from that of its siblings.
-- (NSSize)_recursiveSize:(NSSplitView *)node containsLock:(BOOL *)containsLockOut {
-    PtyLog(@"Computing recursive size for node %p", node);
-    NSSize size;
-    size.width = 0;
-    size.height = 0;
-
-    NSSize dividerSize = NSZeroSize;
-    if ([node isVertical]) {
-        dividerSize.width = [node dividerThickness];
-    } else {
-        dividerSize.height = [node dividerThickness];
-    }
-    *containsLockOut = NO;
-
-    BOOL first = YES;
-    BOOL haveFoundLock = NO;
-    // Iterate over each subview and add up the width/height of each plus dividers.
-    // If there is a discrepancy in height/width, prefer the subview that contains
-    // a locked session; else, take the max.
-    for (id subview in [node subviews]) {
-        NSSize subviewSize;
-        if (first) {
-            first = NO;
-        } else {
-            // Add the size of the splitter between this pane and the previous one.
-            size.width += dividerSize.width;
-            size.height += dividerSize.height;
-            PtyLog(@"  add %lf for divider", dividerSize.height);
-        }
-
-        BOOL subviewContainsLock = NO;
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            // Get size of child tree at this subview.
-            subviewSize = [self _recursiveSize:(NSSplitView*)subview containsLock:&subviewContainsLock];
-            PtyLog(@"  add %lf for child split", subviewSize.height);
-        } else {
-            // Get size of session at this subview.
-            SessionView* sessionView = (SessionView*)subview;
-            subviewSize = [self _sessionSize:sessionView];
-            PtyLog(@"  add %lf for session", subviewSize.height);
-            if ([self sessionForSessionView:sessionView] == lockedSession_) {
-                subviewContainsLock = YES;
-            }
-        }
-        if (subviewContainsLock) {
-            *containsLockOut = YES;
-        }
-        if ([node isVertical]) {
-            // Vertical splitters have their subviews arranged horizontally so widths add and
-            // height goes to the tallest.
-            if (size.height == 0) {
-                // Take the cross-grain size of the first subview.
-                size.height = subviewSize.height;
-            } else if ((int)size.height != (int)subviewSize.height) {
-                // There's a discrepancy in cross-grain sizes among subviews.
-                if (subviewContainsLock) {
-                    // Prefer the locked subview.
-                    size.height = subviewSize.height;
-                } else if (!haveFoundLock) {
-                    // This could happen if a session's font changes size.
-                    size.height = MAX(size.height, subviewSize.height);
-                }
-            }
-            size.width += subviewSize.width;
-        } else {
-            // Nonvertical splitters have subviews arranged vertically so heights add and width
-            // goes to the widest.
-            size.height += subviewSize.height;
-            if (size.width == 0) {
-                // Take the cross-grain size of the first subview.
-                size.width = subviewSize.width;
-            } else if ((int)size.width != (int)subviewSize.width) {
-                // There's a discrepancy in cross-grain sizes among subviews.
-                if (subviewContainsLock) {
-                    // Prefer the locked subview.
-                    size.width = subviewSize.width;
-                } else if (!haveFoundLock) {
-                    // This could happen if a session's font changes size.
-                    size.width = MAX(size.width, subviewSize.width);
-                }
-            }
-        }
-        if (subviewContainsLock) {
-            haveFoundLock = YES;
-        }
-    }
-
-    DLog(@"Size is %@", NSStringFromSize(size));
-    return size;
-}
-
-// Return the minimum size of a tree of splits so that no session is smaller than
-// MIN_SESSION_COLUMNS columns by MIN_SESSION_ROWS rows.
-- (NSSize)_recursiveMinSize:(NSSplitView *)node
-             respectPinning:(BOOL)respectPinning {
-    NSSize size;
-    size.width = 0;
-    size.height = 0;
-
-    NSSize dividerSize = NSZeroSize;
-    if ([node isVertical]) {
-        dividerSize.width = [node dividerThickness];
-    } else {
-        dividerSize.height = [node dividerThickness];
-    }
-
-    BOOL first = YES;
-    for (id subview in [node subviews]) {
-        NSSize subviewSize;
-        if (first) {
-            first = NO;
-        } else {
-            // Add the size of the splitter between this pane and the previous one.
-            size.width += dividerSize.width;
-            size.height += dividerSize.height;
-        }
-
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            // Get size of child tree at this subview.
-            subviewSize = [self _recursiveMinSize:(NSSplitView*)subview
-                                   respectPinning:respectPinning];
-        } else {
-            // Get size of session at this subview.
-            SessionView* sessionView = (SessionView*)subview;
-            subviewSize = [self _minSessionSize:sessionView
-                                 respectPinning:respectPinning];
-            if (node.vertical && respectPinning && sessionView.preferredWidth != nil) {
-                subviewSize.width = sessionView.preferredWidth.doubleValue;
-            }
-        }
-        if ([node isVertical]) {
-            // Vertical splitters have their subviews arranged horizontally so widths add and
-            // height goes to the tallest.
-            if (size.height == 0) {
-                // Take the cross-grain size of the first subview.
-                size.height = subviewSize.height;
-            } else if ((int)size.height != (int)subviewSize.height) {
-                size.height = MAX(size.height, subviewSize.height);
-            }
-            size.width += subviewSize.width;
-        } else {
-            // Nonvertical splitters have subviews arranged vertically so heights add and width
-            // goes to the widest.
-            size.height += subviewSize.height;
-            if (size.width == 0) {
-                // Take the cross-grain size of the first subview.
-                size.width = subviewSize.width;
-            } else if ((int)size.width != (int)subviewSize.width) {
-                // There's a discrepancy in cross-grain sizes among subviews.
-                size.width = MAX(size.width, subviewSize.width);
-            }
-        }
-    }
-    return size;
-}
-
 // This returns the content size that would best fit the existing panes. It is the minimum size that
 // fits them without having to resize downwards.
 - (NSSize)size {
-    BOOL ignore;
-    return [self _recursiveSize:root_ containsLock:&ignore];
+    return [TerminalSplitLayout sizeOfView:root_ lockedPane:lockedSession_.view measurePane:^NSSize(SessionView *pane) {
+        return [self _sessionSize:pane];
+    }];
 }
 
 - (void)setReportIdealSizeAsCurrent:(BOOL)v {
@@ -2764,7 +2606,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSSize)minSize {
-    return [self _recursiveMinSize:root_ respectPinning:YES];
+    return [self _minSizeOfView:root_ respectPinning:YES];
 }
 
 - (void)setSize:(NSSize)newSize {
@@ -3020,14 +2862,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSSize)_minSizeOfView:(NSView*)view respectPinning:(BOOL)respectPinning {
-    if ([view isKindOfClass:[SessionView class]]) {
-        SessionView *sessionView = (SessionView*)view;
-        return [self _minSessionSize:sessionView
-                      respectPinning:respectPinning];
-    } else {
-        return [self _recursiveMinSize:(NSSplitView*)view
-                        respectPinning:respectPinning];
-    }
+    return [TerminalSplitLayout sizeOfView:view lockedPane:nil measurePane:^NSSize(SessionView *pane) {
+        return [self _minSessionSize:pane respectPinning:respectPinning];
+    }];
 }
 
 // Blur the window if any session is blurred.
@@ -5200,167 +5037,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     return [self _positionOfDivider:dividerIndex+1 inSplitView:splitView] - dim - [splitView dividerThickness];
 }
 
-- (NSSet*)_ancestorsOfLockedSession {
-    NSMutableSet* result = [NSMutableSet setWithCapacity:1];
-    id current = [[lockedSession_ view  ]superview];
-    while (current != nil) {
-        [result addObject:current];
-        if (current == root_) {
-            break;
-        }
-        current = [current superview];
-    }
-    return result;
-}
-
-// min of unlocked session x = minSize(x)
-// max of unlocked session x = inf
-//
-// min of locked session x = sessionSize of x
-// max of locked session x = sessionSize of x
-//
-// min of splitter with locked session s[x] = wtg: sum(minSize(i) for i != x) + sessionSize(x)
-//                                            atg: sessionSize(x)
-// max of splitter with locked session s[x] = wtg: sum(maxSize(i))
-//                                            atg: sessionSize(x)
-//
-// +--------+
-// |   |    |
-// |   +----+
-// |   |xxxx|
-// +---+----+
-//
-// ** this is a generalizable version of all the above: **
-// min of splitter with locked grandchild s[x1][x2] = wtg: sum(minSize(i) for all i)
-//                                                    atg: max(minSize(i) for all i)
-// max of splitter with locked grandchild s[x1][x2] = wtg: sum(maxSize(i))
-//                                                    atg: min(maxSize(i) for all i)
-
-
-- (void)_recursiveLockedSize:(NSView *)theSubview
-                   ancestors:(NSSet<NSView *> *)ancestors
-                     minSize:(NSSize *)minSize
-                     maxSize:(NSSize *)maxSizeOut
-              respectPinning:(BOOL)respectPinning {
-    if ([theSubview isKindOfClass:[SessionView class]]) {
-        // This must be the locked session. Its min and max size are exactly its ideal size.
-        assert(theSubview == [lockedSession_ view]);
-        NSSize size = [self _sessionSize:(SessionView*)theSubview];
-        *minSize = *maxSizeOut = size;
-    } else {
-        // This is some ancestor of the locked session.
-        NSSplitView* splitView = (NSSplitView*)theSubview;
-        *minSize = NSZeroSize;
-        BOOL isVertical = [splitView isVertical];
-        SetAgainstGrainDim(isVertical, maxSizeOut, INFINITY);
-        SetWithGrainDim(isVertical, maxSizeOut, 0);
-        BOOL first = YES;
-        for (NSView* aView in [splitView subviews]) {
-            NSSize viewMin;
-            NSSize viewMax;
-            if (aView == [lockedSession_ view] || [ancestors containsObject:aView]) {
-                [self _recursiveLockedSize:aView
-                                 ancestors:ancestors
-                                   minSize:&viewMin
-                                   maxSize:&viewMax
-                            respectPinning:respectPinning];
-            } else {
-                viewMin = [self _minSizeOfView:aView respectPinning:respectPinning];
-                viewMax.width = INFINITY;
-                viewMax.height = INFINITY;
-            }
-            double thickness;
-            if (first) {
-                first = NO;
-                thickness = 0;
-            } else {
-                thickness = [splitView dividerThickness];
-            }
-            // minSize.wtg := sum(viewMin)
-            SetWithGrainDim(isVertical,
-                            minSize,
-                            WithGrainDim(isVertical, *minSize) + WithGrainDim(isVertical, viewMin) + thickness);
-            // minSize.atg := MAX(viewMin)
-            SetAgainstGrainDim(isVertical,
-                               minSize,
-                               MAX(AgainstGrainDim(isVertical, *minSize), AgainstGrainDim(isVertical, viewMin)));
-            // maxSizeOut.wtg := sum(viewMax)
-            SetWithGrainDim(isVertical,
-                            maxSizeOut,
-                            WithGrainDim(isVertical, *maxSizeOut) + WithGrainDim(isVertical, viewMax) + thickness);
-            // maxSizeOut.atg := MIN(viewMax)
-            SetAgainstGrainDim(isVertical,
-                               maxSizeOut,
-                               MIN(AgainstGrainDim(isVertical, *maxSizeOut), AgainstGrainDim(isVertical, viewMax)));
-        }
-    }
-}
-
-- (void)_redistributeQuantizationError:(const double)targetSize
-                     currentSumOfSizes:(double)currentSumOfSizes
-                                 sizes:(NSMutableArray *)sizes
-                              minSizes:(NSArray *)minSizes
-                              maxSizes:(NSArray *)maxSizes {
-    ITCriticalError(sizes.count == minSizes.count && sizes.count == maxSizes.count,
-                    @"Mismatch in sizes array. sizes=%@ minSizes=%@ maxSizes=%@ self=%@ root=%@",
-                    sizes, minSizes, maxSizes, self, [root_ iterm_recursiveDescription]);
-    ITCriticalError(sizes.count > 0,
-                    @"Empty sizes array passed to redistributeQuantizationError");
-    assert(sizes.count > 0);
-    assert(minSizes.count > 0);
-    assert(maxSizes.count > 0);
-
-    // In case quantization caused some rounding error, randomly adjust subviews by plus or minus
-    // one pixel.
-    int error = currentSumOfSizes - targetSize;
-    int change;
-    if (error > 0) {
-        change = -1;
-    } else {
-        change = 1;
-    }
-    // First redistribute error while respecting min and max constraints until that is no longer
-    // possible.
-    while (error != 0) {
-        BOOL anyChange = NO;
-        for (int i = 0; i < [sizes count] && error != 0; ++i) {
-            ITCriticalError(sizes.count > 0, @"Size of sizes array changed, is now %@", @(sizes.count));
-            ITCriticalError(sizes.count == minSizes.count && sizes.count == maxSizes.count,
-                            @"Mismatch in sizes array materialized from thin air. i=%@ sizes=%@ minSizes=%@ maxSizes=%@ self=%@",
-                            @(i), sizes, minSizes, maxSizes, self);
-            const double size = [[sizes objectAtIndex:i] doubleValue];
-            const double theMin = [[minSizes objectAtIndex:i] doubleValue];
-            const double theMax = [[maxSizes objectAtIndex:i] doubleValue];
-            const double proposedSize = size + change;
-            if (proposedSize >= theMin && proposedSize <= theMax) {
-                [sizes replaceObjectAtIndex:i withObject:[NSNumber numberWithDouble:proposedSize]];
-                error += change;
-                anyChange = YES;
-            }
-        }
-        if (!anyChange) {
-            break;
-        }
-    }
-
-    // As long as there is still some error left, use 1 for min and disregard max.
-    while (error != 0) {
-        BOOL anyChange = NO;
-        for (int i = 0; i < [sizes count] && error != 0; ++i) {
-            const double size = [[sizes objectAtIndex:i] doubleValue];
-            if (size + change > 0) {
-                [sizes replaceObjectAtIndex:i withObject:[NSNumber numberWithDouble:size + change]];
-                error += change;
-                anyChange = YES;
-            }
-        }
-        if (!anyChange) {
-            XLog(@"Failed to redistribute quantization error. Change=%d, sizes=%@.", change, sizes);
-            return;
-        }
-    }
-}
-
 // Called after a splitter has been resized. This adjusts session sizes appropriately,
 // with special attention paid to the "locked" session, which never resizes.
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -5372,277 +5048,17 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 - (BOOL)resizeSubviewsOfSplitView:(NSSplitView *)splitView
                           oldSize:(NSSize)oldSize
                    respectPinning:(BOOL)respectPinning {
-    // While we'd prefer not to do this if tmuxOriginatedResizeInProgress_>0,
-    // it's necessary to avoid a warning. It should be harmless because after
-    // setting a splitter's size we go back and set each child's size in
-    // -[_recursiveSetSizesInTmuxParseTree:showTitles:bookmark:inTerminal:].
-    if ([[splitView subviews] count] == 0) {
-        // nothing to do!
-        return YES;
-    }
-    if ([splitView frame].size.width == 0) {
-        XLog(@"Warning: splitView:resizeSubviewsWithOldSize: resized to 0 width");
-        return YES;
-    }
-    PtyLog(@"splitView:resizeSubviewsWithOldSize for %p", splitView);
-    BOOL isVertical = [splitView isVertical];
-    NSSet* ancestors = [self _ancestorsOfLockedSession];
-    NSSize minLockedSize = NSZeroSize;
-    NSSize maxLockedSize = NSZeroSize;
-    const double n = [[splitView subviews] count];
-
-    // Find the min, max, and ideal proportionate size for each subview.
-    NSMutableArray* sizes = [NSMutableArray arrayWithCapacity:[[splitView subviews] count]];
-    NSMutableArray* minSizes = [NSMutableArray arrayWithCapacity:[[splitView subviews] count]];
-    NSMutableArray* maxSizes = [NSMutableArray arrayWithCapacity:[[splitView subviews] count]];
-
-    // This is the sum of the with-the-grain sizes excluding dividers that we need to attain.
-    const double targetSize = WithGrainDim(isVertical, [splitView frame].size) - ([splitView dividerThickness] * (n - 1));
-    PtyLog(@"splitView:resizeSubviewsWithOldSize - target size is %lf", targetSize);
-
-    // Add up the existing subview sizes to come up with the previous total size excluding dividers.
-    double oldTotalSize = 0;
-    for (NSView* aSubview in [splitView subviews]) {
-        oldTotalSize += WithGrainDim(isVertical, [aSubview frame].size);
-    }
-    double sizeChangeCoeff = 0;
-    BOOL ignoreConstraints = NO;
-    if (oldTotalSize == 0) {
-        // Nothing to go by. Just set all subviews to the same size.
-        PtyLog(@"splitView:resizeSubviewsWithOldSize: old size was 0");
-        ignoreConstraints = YES;
-    } else {
-        sizeChangeCoeff = targetSize / oldTotalSize;
-        PtyLog(@"splitView:resizeSubviewsWithOldSize. initial coeff=%lf", sizeChangeCoeff);
-    }
-    if (!ignoreConstraints) {
-        // Set the min and max size for each subview. Assign an initial guess to sizes.
-        double currentSumOfSizes = 0;
-        double currentSumOfMinClamped = 0;
-        double currentSumOfMaxClamped = 0;
-        for (NSView* aSubview in [splitView subviews]) {
-            double theMinSize;
-            double theMaxSize;
-            if (aSubview == [lockedSession_ view] || [ancestors containsObject:aSubview]) {
-                [self _recursiveLockedSize:aSubview
-                                 ancestors:ancestors
-                                   minSize:&minLockedSize
-                                   maxSize:&maxLockedSize
-                            respectPinning:respectPinning];
-                theMinSize = WithGrainDim(isVertical, minLockedSize);
-                theMaxSize = WithGrainDim(isVertical, maxLockedSize);
-                PtyLog(@"splitView:resizeSubviewsWithOldSize - this subview is LOCKED");
-            } else {
-                theMaxSize = targetSize;
-                if ([aSubview isKindOfClass:[NSSplitView class]]) {
-                    theMinSize = WithGrainDim(isVertical, [self _recursiveMinSize:(NSSplitView*)aSubview
-                                                                   respectPinning:respectPinning]);
-                } else {
-                    SessionView *sessionView = (SessionView *)aSubview;
-                    theMinSize = WithGrainDim(isVertical, [self _minSessionSize:sessionView
-                                                                 respectPinning:respectPinning]);
-                    if (respectPinning && splitView.vertical && sessionView.preferredWidth != nil) {
-                        theMaxSize = sessionView.preferredWidth.doubleValue;
-                    }
-                }
-                PtyLog(@"splitView:resizeSubviewsWithOldSize - this subview is unlocked");
-            }
-            PtyLog(@"splitView:resizeSubviewsWithOldSize - range of %p is [%lf,%lf]", aSubview, theMinSize, theMaxSize);
-            [minSizes addObject:[NSNumber numberWithDouble:theMinSize]];
-            [maxSizes addObject:[NSNumber numberWithDouble:theMaxSize]];
-            const double initialGuess = sizeChangeCoeff * WithGrainDim(isVertical, [aSubview frame].size);
-            const double size = lround(MIN(MAX(initialGuess, theMinSize), theMaxSize));
-            PtyLog(@"splitView:resizeSubviewsWithOldSize - initial guess of %p is %lf (based on size of %lf), clamped is %lf", aSubview, initialGuess, (double)WithGrainDim(isVertical, [aSubview frame].size), size);
-            [sizes addObject:[NSNumber numberWithDouble:size]];
-            currentSumOfSizes += size;
-            if (size == theMinSize) {
-                currentSumOfMinClamped += size;
-            }
-            if (size == theMaxSize) {
-                currentSumOfMaxClamped += size;
-            }
-        }
-
-        // Refine sizes while we're more than half a pixel away from the target size.
-        const double kEpsilon = 0.5;
-        while (fabs(currentSumOfSizes - targetSize) > kEpsilon) {
-            PtyLog(@"splitView:resizeSubviewsWithOldSize - refining. currentSumOfSizes=%lf vs target %lf", currentSumOfSizes, targetSize);
-            double currentSumOfUnclamped;
-            double desiredNewSizeForUnclamped;
-            if (currentSumOfSizes < targetSize) {
-                currentSumOfUnclamped = currentSumOfSizes - currentSumOfMaxClamped;
-                desiredNewSizeForUnclamped = targetSize - currentSumOfMaxClamped;
-            } else {
-                currentSumOfUnclamped = currentSumOfSizes - currentSumOfMinClamped;
-                desiredNewSizeForUnclamped = targetSize - currentSumOfMinClamped;
-            }
-            if (currentSumOfUnclamped < kEpsilon) {
-                // Not enough unclamped space to make any change.
-                if (respectPinning) {
-                    return NO;
-                }
-                ignoreConstraints = YES;
-                break;
-            }
-            // Set a coefficient that will be applied only to subviews that aren't clamped. If we're
-            // able to resize all currently unclamped subviews by this coefficient then we should
-            // hit exactly the target size.
-            const double coeff = desiredNewSizeForUnclamped / currentSumOfUnclamped;
-            PtyLog(@"splitView:resizeSubviewsWithOldSize - coeff %lf to bring current %lf unclamped size to %lf", coeff, currentSumOfUnclamped, desiredNewSizeForUnclamped);
-
-            // Try to resize every subview by the coefficient. Clamped subviews won't be able to
-            // change.
-            currentSumOfSizes = 0;
-            currentSumOfMinClamped = 0;
-            currentSumOfMaxClamped = 0;
-            BOOL anyChanges = NO;
-            for (int i = 0; i < [sizes count]; ++i) {
-                const double preferredSize = [[sizes objectAtIndex:i] doubleValue] * coeff;
-                const double theMinSize = [[minSizes objectAtIndex:i] doubleValue];
-                const double theMaxSize = [[maxSizes objectAtIndex:i] doubleValue];
-                const double size = lround(MIN(MAX(preferredSize, theMinSize), theMaxSize));
-                if (!anyChanges && size != [[sizes objectAtIndex:i] doubleValue]) {
-                    anyChanges = YES;
-                }
-                PtyLog(@"splitView:resizeSubviewsWithOldSize - change %lf to %lf (would be %lf unclamped)", [[sizes objectAtIndex:i] doubleValue], size, preferredSize);
-                [sizes replaceObjectAtIndex:i withObject:[NSNumber numberWithDouble:size]];
-
-                currentSumOfSizes += size;
-                if (size == theMinSize) {
-                    currentSumOfMinClamped += size;
-                }
-                if (size == theMaxSize) {
-                    currentSumOfMaxClamped += size;
-                }
-            }
-            if (!anyChanges) {
-                PtyLog(@"splitView:resizeSubviewsWithOldSize - nothing changed in this round");
-                if (fabs(currentSumOfSizes - targetSize) > [[splitView subviews] count]) {
-                    XLog(@"No changes! Ignoring constraints!");
-                    if (respectPinning) {
-                        return NO;
-                    }
-                    // I'm not sure this will ever happen, but just in case quantization prevents us
-                    // from converging give up and ignore constraints.
-                    ignoreConstraints = YES;
-                } else {
-                    PtyLog(@"splitView:resizeSubviewsWithOldSize - redistribute quantization error");
-                    SetPinnedDebugLogMessage(@"Current split view for redistribution", @"oldTotalSize=%@ ignoreConstraints=%@ splitView.recursiveDescription=%@", @(oldTotalSize), @(ignoreConstraints), [splitView iterm_recursiveDescription]);
-                    [self _redistributeQuantizationError:targetSize
-                                       currentSumOfSizes:currentSumOfSizes
-                                                   sizes:sizes
-                                                minSizes:minSizes
-                                                maxSizes:maxSizes];
-                    SetPinnedDebugLogMessage(@"Current split view for redistribution", nil);
-                }
-                break;
-            }
-        }
-    }
-
-    if (ignoreConstraints) {
-        PtyLog(@"splitView:resizeSubviewsWithOldSize - ignoring constraints");
-        // Not all the constraints could be satisfied. Set every subview to its ideal size and hope
-        // for the best.
-        double currentSumOfSizes = 0;
-        if (sizeChangeCoeff == 0) {
-            // Original size was 0 so make all subviews equal.
-            const int numSubviews = [[splitView subviews] count];
-            for (int subviewNumber = 0; subviewNumber < numSubviews; subviewNumber++) {
-                const double size = lround(targetSize / n);
-                currentSumOfSizes += size;
-                [sizes addObject:[NSNumber numberWithDouble:size]];
-                [minSizes addObject:@(MAX(0, size - 1))];
-                [maxSizes addObject:@(MIN(targetSize, size + 1))];
-            }
-        } else {
-            // Resize everything proportionately.
-            for (int i = 0; i < [sizes count]; ++i) {
-                NSView* aSubview = [[splitView subviews] objectAtIndex:i];
-                const double size = lround(sizeChangeCoeff * WithGrainDim(isVertical, [aSubview frame].size));
-                currentSumOfSizes += size;
-                [sizes replaceObjectAtIndex:i withObject:[NSNumber numberWithDouble:size]];
-            }
-        }
-
-        SetPinnedDebugLogMessage(@"Current split view for redistribution", @"oldTotalSize=%@ ignoreConstraints=%@ splitView.recursiveDescription=%@", @(oldTotalSize), @(ignoreConstraints), [splitView iterm_recursiveDescription]);
-        [self _redistributeQuantizationError:targetSize
-                           currentSumOfSizes:currentSumOfSizes
-                                       sizes:sizes
-                                    minSizes:minSizes
-                                    maxSizes:maxSizes];
-        SetPinnedDebugLogMessage(@"Current split view for redistribution", nil);
-    }
-
-    // If all subviews are leaf nodes, redistribute extra pixels among the subviews
-    // so that as few as possible of them has extra space "with the grain".
-    BOOL allSubviewsAreLeafNodes = YES;
-    for (id aSubview in [splitView subviews]) {
-        if (![aSubview isKindOfClass:[SessionView class]]) {
-            allSubviewsAreLeafNodes = NO;
-            break;
-        }
-    }
-    if (allSubviewsAreLeafNodes) {
-        // index -> overage
-        NSMutableDictionary *over = [NSMutableDictionary dictionary];
-        // index -> underage
-        NSMutableDictionary *under = [NSMutableDictionary dictionary];
-        for (int i = 0; i < sizes.count; i++) {
-            NSSize size;
-            SetWithGrainDim(isVertical, &size, [[sizes objectAtIndex:i] doubleValue]);
-            SessionView *sessionView = (SessionView *) [[splitView subviews] objectAtIndex:i];
-            PTYSession *aSession = [self sessionForSessionView:sessionView];
-            int ou = [aSession overUnder:WithGrainDim(isVertical, size) inVerticalDimension:!isVertical];
-            if (ou > 0) {
-                [over setObject:[NSNumber numberWithInt:ou] forKey:[NSNumber numberWithInt:i]];
-            } else if (ou < 0) {
-                [under setObject:[NSNumber numberWithInt:-ou] forKey:[NSNumber numberWithInt:i]];
-            }
-        }
-
-        // Get indices of subviews with extra/lacking pixels
-        NSMutableArray *overKeys = [NSMutableArray arrayWithArray:[[over allKeys] sortedArrayUsingSelector:@selector(compare:)]];
-        NSMutableArray *underKeys = [NSMutableArray arrayWithArray:[[under allKeys] sortedArrayUsingSelector:@selector(compare:)]];
-        while (overKeys.count && underKeys.count) {
-            // Pick the last over and under values and cancel the out as much as possible.
-            int mostOverIndex = [[overKeys lastObject] intValue];
-            int mostOverValue = [[over objectForKey:[overKeys lastObject]] intValue];
-            int mostUnderIndex = [[underKeys lastObject] intValue];
-            int mostUnderValue = [[under objectForKey:[underKeys lastObject]] intValue];
-
-            int currentValue = MIN(mostOverValue, mostUnderValue);
-            mostOverValue -= currentValue;
-            mostUnderValue -= currentValue;
-            double overSize = [[sizes objectAtIndex:mostOverIndex] doubleValue];
-            double underSize = [[sizes objectAtIndex:mostUnderIndex] doubleValue];
-            [sizes replaceObjectAtIndex:mostOverIndex withObject:[NSNumber numberWithDouble:overSize - currentValue]];
-            [sizes replaceObjectAtIndex:mostUnderIndex withObject:[NSNumber numberWithDouble:underSize + currentValue]];
-            if (!mostOverValue) {
-                [overKeys removeObject:[NSNumber numberWithInt:mostOverIndex]];
-            }
-            if (!mostUnderValue) {
-                [underKeys removeObject:[NSNumber numberWithInt:mostUnderIndex]];
-            }
-            [over setObject:[NSNumber numberWithInt:mostOverValue] forKey:[NSNumber numberWithInt:mostOverIndex]];
-            [under setObject:[NSNumber numberWithInt:mostUnderValue] forKey:[NSNumber numberWithInt:mostUnderIndex]];
-        }
-    }
-
-    NSRect frame = NSZeroRect;
-    SetAgainstGrainDim(isVertical, &frame.size, AgainstGrainDim(isVertical, [splitView frame].size));
-    DLog(@"Target: %@\nBefore:\n%@\nSizes:\n%@", NSStringFromSize(splitView.frame.size), splitView.subviews, sizes);
-    for (int i = 0; i < [sizes count]; ++i) {
-        SetWithGrainDim(isVertical, &frame.size, [[sizes objectAtIndex:i] doubleValue]);
-        [[[splitView subviews] objectAtIndex:i] setFrame:frame];
-        if (isVertical) {
-            frame.origin.x += frame.size.width + [splitView dividerThickness];
-        } else {
-            frame.origin.y += frame.size.height + [splitView dividerThickness];
-        }
-    }
-    DLog(@"After:\n%@", splitView.subviews);
-    return YES;
+    const BOOL vertical = splitView.isVertical;
+    return [TerminalSplitLayout resizeSplitView:splitView
+                                     lockedPane:lockedSession_.view
+                                 respectPinning:respectPinning
+                                    minimumSize:^NSSize(SessionView *pane) {
+        return [self _minSessionSize:pane respectPinning:respectPinning];
+    } idealSize:^NSSize(SessionView *pane) {
+        return [self _sessionSize:pane];
+    } cellRemainder:^NSInteger(SessionView *pane, CGFloat size) {
+        return [[self sessionForSessionView:pane] overUnder:(int)size inVerticalDimension:!vertical];
+    }];
 }
 
 - (void)splitViewWillResizeSubviews:(NSNotification *)notification {
@@ -5920,7 +5336,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 // Note this is a notification handler
 - (void)updateUseMetal {
     DLog(@"begin");
-    const BOOL resizing = self.realParentWindow.windowIsResizing;
     const BOOL powerOK = [[iTermPowerManager sharedInstance] metalAllowed];
     __block iTermMetalUnavailableReason sessionReason = iTermMetalUnavailableReasonNone;
     NSArray<PTYSession *> *nonHiddenSessions = [self.sessions filteredArrayUsingBlock:^BOOL(PTYSession *session) {
@@ -5951,7 +5366,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     // is hard there. Plain tab drags can stay on Metal.
     if (_isDraggingSplitInTmuxTab) {
         _metalUnavailableReason = iTermMetalUnavailableReasonSplitPaneBeingDragged;
-    } else if (resizing) {
+    } else if (self.realParentWindow.windowIsAnimatingSize) {
         _metalUnavailableReason = iTermMetalUnavailableReasonWindowResizing;
     } else if (!powerOK) {
         _metalUnavailableReason = iTermMetalUnavailableReasonDisconnectedFromPower;
@@ -5971,18 +5386,12 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         _metalUnavailableReason = iTermMetalUnavailableReasonNone;
         allowed = YES;
     }
-    const BOOL ONLY_KEY_WINDOWS_USE_METAL = NO;
-    const BOOL isKey = [[[self realParentWindow] window] isKeyWindow];
-    const BOOL satisfiesKeyRequirement = (isKey || !ONLY_KEY_WINDOWS_USE_METAL);
-    if (!satisfiesKeyRequirement) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonNoFocus;
-    }
     const BOOL foregroundTab = [self isForegroundTab];
     if (!foregroundTab) {
         _metalUnavailableReason = iTermMetalUnavailableReasonTabInactive;
     }
     BOOL useMetal = NO;
-    if (allowed && satisfiesKeyRequirement && foregroundTab) {
+    if (allowed && foregroundTab) {
         useMetal = [nonHiddenSessions allWithBlock:^BOOL(PTYSession *session) {
             return [session willEnableMetal];
         }];

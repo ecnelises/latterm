@@ -15,6 +15,7 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep Metal active during live window resizing.
 - Build autocomplete and clipboard history popups
   with native AppKit controls.
 - Save a scroll position only once per request.

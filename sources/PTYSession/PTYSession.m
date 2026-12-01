@@ -16894,10 +16894,6 @@ static const NSTimeInterval PTYSessionFocusReportBellSquelchTimeIntervalThreshol
     [_swiftState.metalCoordinator drawFrameAndRemoveTemporarilyDisablementOfMetalForToken:token];
 }
 
-- (void)sessionViewNeedsMetalFrameUpdate {
-    [_swiftState.metalCoordinator sessionViewNeedsMetalFrameUpdate];
-}
-
 - (void)sessionViewRecreateMetalView {
     [_swiftState.metalCoordinator sessionViewRecreateMetalView];
 }

@@ -158,7 +158,6 @@ extern NSNotificationName const iTermSessionDidChangeTabNotification;
 - (void)sessionViewUserScrollDidChange:(BOOL)userScroll;
 
 - (void)sessionViewDidChangeHoverURLVisible:(BOOL)visible;
-- (void)sessionViewNeedsMetalFrameUpdate;
 
 // Please stop using metal and then start again.
 - (void)sessionViewRecreateMetalView;
@@ -323,7 +322,6 @@ typedef NS_ENUM(NSUInteger, iTermSessionViewFindDriver) {
 
 - (BOOL)setHoverURL:(nullable NSString *)url anchorFrame:(NSRect)anchorFrame;
 - (BOOL)hasHoverURL;
-- (void)reallyUpdateMetalViewFrame;
 - (void)invalidateStatusBar;
 - (void)updateFindDriver;
 - (void)takeStatusBarViewFrom:(SessionView *)donor;

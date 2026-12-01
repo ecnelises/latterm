@@ -186,7 +186,6 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
     private var metalContext: CGContext?
     private var metalContextDoubleWidth: CGContext?
     private var errorCreatingMetalContext = false
-    private var metalFrameChangePending = false
     private var metalDeviceChanging = false
     private var disablementTracker = PTYSessionMetalDisablementTracker()
 
@@ -524,32 +523,6 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
             if !self.disablementTracker.isDisabled && self.useMetal {
                 self.reallyShowMetalViewImmediately()
             }
-        }
-    }
-
-    @objc
-    func sessionViewNeedsMetalFrameUpdate() {
-        guard let session else {
-            return
-        }
-        DLog("sessionViewNeedsMetalFrameUpdate \(session)")
-        if metalFrameChangePending {
-            DLog("sessionViewNeedsMetalFrameUpdate frame change pending, return")
-            return
-        }
-
-        metalFrameChangePending = true
-        let token = temporarilyDisableMetal()
-        session.textview?.requestDelegateRedraw()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let session = self.session else {
-                return
-            }
-            DLog("sessionViewNeedsMetalFrameUpdate \(session) in dispatch_async")
-            self.metalFrameChangePending = false
-            session.view?.reallyUpdateMetalViewFrame()
-            DLog("sessionViewNeedsMetalFrameUpdate will draw frame and remove disablement")
-            self.drawFrameAndRemoveTemporarilyDisablementOfMetal(forToken: token)
         }
     }
 

@@ -16,6 +16,8 @@ public class iTermMTKView: iTermMetalView {
         if iTermAdvancedSettingsModel.hdrCursor() {
             colorPixelFormat = .bgra8Unorm
         }
+        // Anchor the previous drawable at its native scale until the resized frame is ready.
+        layerContentsPlacement = .topLeft
         // Timer is scheduled in viewDidMoveToWindow; a detached view shouldn't wake up.
     }
     

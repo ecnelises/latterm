@@ -1152,11 +1152,8 @@ ITERM_WEAKLY_REFERENCEABLE
     return _contentView.shouldShowToolbelt;
 }
 
-- (BOOL)windowIsResizing {
-    const BOOL result = togglingFullScreen_ || liveResize_ || togglingLionFullScreen_ || exitingLionFullscreen_ || zooming_;
-    DLog(@"togglingFullScreen=%@ liveResize=%@ togglingLionFullscreen=%@ exitingLionFullscreen=%@ zooming=%@ DISPOSITION=%@ self=%@",
-         @(togglingFullScreen_), @(liveResize_), @(togglingLionFullScreen_), @(exitingLionFullscreen_), @(zooming_), @(result), self);
-    return result;
+- (BOOL)windowIsAnimatingSize {
+    return togglingFullScreen_ || togglingLionFullScreen_ || exitingLionFullscreen_ || zooming_;
 }
 
 - (void)hideToolbelt {

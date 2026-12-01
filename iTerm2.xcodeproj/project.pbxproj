@@ -2654,6 +2654,7 @@
 		DB88A796F01B46C5AFC4E203 /* CopyModeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8231AC4FB991474C92EAF237 /* CopyModeHandler.swift */; };
 		DCE63F57A37160221DC5B939 /* iTermScreenshotPreviewOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6718DDCFD2CA382391CDFD /* iTermScreenshotPreviewOverlay.swift */; };
 		DDF0FD65062916F70080EF74 /* iTermApplication.h in Headers */ = {isa = PBXBuildFile; fileRef = DDF0FD63062916F70080EF74 /* iTermApplication.h */; };
+		DE1902C7B8E0408B2FC9DF13 /* TerminalSplitLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = D24829972B14014EC5C7278C /* TerminalSplitLayout.swift */; };
 		E2041BEAB8B81259BB39AAE7 /* PaneFocusFollowsMouseAppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37EA686D04D91E04E8E4B966 /* PaneFocusFollowsMouseAppEnvironment.swift */; };
 		E2DFAD8D76A3655948CB3F37 /* iTermModalSheetRunner.m in Sources */ = {isa = PBXBuildFile; fileRef = E9B6267AF6FAE7F906B1DBF9 /* iTermModalSheetRunner.m */; };
 		E4BE6F9594BF6756F85076DB /* iTermCursorBlinkFadeCurveIcon.h in Sources */ = {isa = PBXBuildFile; fileRef = 11FDA9247035DE0FCCE7D23D /* iTermCursorBlinkFadeCurveIcon.h */; };
@@ -5461,6 +5462,7 @@
 		D1F0C4D86ED1181AF4DA5A4F /* CodeReviewPromptStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CodeReviewPromptStore.swift; sourceTree = "<group>"; };
 		D2070DBCB1294064A7B3AE89 /* RowOutputCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowOutputCache.swift; sourceTree = "<group>"; };
 		D23021037C8B47CC81980D14 /* ColorVectorCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorVectorCache.swift; sourceTree = "<group>"; };
+		D24829972B14014EC5C7278C /* TerminalSplitLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalSplitLayout.swift; sourceTree = "<group>"; };
 		D342D1911BA289922A7CEBDA /* SettingsSidebarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsSidebarView.swift; sourceTree = "<group>"; };
 		D3CE2D4C1A00936F0098ED99 /* PSMDarkTabStyle.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PSMDarkTabStyle.h; sourceTree = "<group>"; };
 		D3CE2D4D1A00936F0098ED99 /* PSMDarkTabStyle.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = PSMDarkTabStyle.m; sourceTree = "<group>"; };
@@ -8654,6 +8656,7 @@
 				FB4CE4B29D1BD3171770F471 /* PseudoTerminalRestorer.swift */,
 				89E48F7F1148F6B2E69F8F8F /* MovePaneController.swift */,
 				1FF1CA7CEC966AEEEABAB48A /* SplitSelectionView.swift */,
+				D24829972B14014EC5C7278C /* TerminalSplitLayout.swift */,
 			);
 			path = TerminalView;
 			sourceTree = "<group>";
@@ -12868,6 +12871,7 @@
 				0EC9D8F9A567400B71C5483E /* PTYSessionBookmarks.swift in Sources */,
 				8BE30D333281B9F6341A54A2 /* PTYSessionCommandSelection.swift in Sources */,
 				37CE392DCF52A9965259F8D8 /* PTYSessionMarkNavigation.swift in Sources */,
+				DE1902C7B8E0408B2FC9DF13 /* TerminalSplitLayout.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

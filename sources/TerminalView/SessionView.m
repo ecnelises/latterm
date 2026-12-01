@@ -1217,19 +1217,10 @@ NSString *const SessionViewWasSelectedForInspectionNotification = @"SessionViewW
 }
 
 - (void)updateMetalViewFrame {
-    DLog(@"update metalView frame");
-    // The metal view looks awful while resizing because it insists on scaling
-    // its contents. Just switch off the metal renderer until it catches up.
-    [_delegate sessionViewNeedsMetalFrameUpdate];
-}
-
-- (void)reallyUpdateMetalViewFrame {
+    // Setting the view's size updates the drawable and notifies its driver. AppKit
+    // coalesces frame requests while a divider or window edge is being dragged.
     _metalView.frame = self.bounds;
-    [_driver metalView:_metalView drawableSizeWillChange:_metalView.drawableSize];
-}
-
-- (NSRect)frameByInsettingForMetal:(NSRect)frame {
-    return frame;
+    _metalView.needsDisplay = YES;
 }
 
 - (void)setDelegate:(id<iTermSessionViewDelegate>)delegate {

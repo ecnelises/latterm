@@ -105,7 +105,7 @@
 // Is the toolbelt visible for this window?
 @property(nonatomic, readonly) BOOL shouldShowToolbelt;
 @property(nonatomic, readonly) NSArray *tabs;
-@property(nonatomic, readonly) BOOL windowIsResizing;
+@property(nonatomic, readonly) BOOL windowIsAnimatingSize;
 @property(nonatomic, readonly) BOOL closing;
 // When YES, the window’s layout is frozen (no adding/closing/reordering/moving
 // of tabs or panes). See -[PseudoTerminal toggleLayoutLocked:].
