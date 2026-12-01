@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Build Instant Replay controls in AppKit.
+- Refresh full-screen window layout when moving
+  between displays with different safe areas.
 - Preserve links in split and trimmed scrollback.
 - Keep Metal active in six or more panes and
   while dragging tmux dividers.

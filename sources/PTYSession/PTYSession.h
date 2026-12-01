@@ -605,7 +605,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)clearTabStatus;
 
 // Commands issued, directories entered, and hosts connected to during this session.
-@property(nonatomic, readonly) NSMutableArray<NSString *> *commands;  // of NSString
+@property(nonatomic, readonly) NSArray<NSString *> *commands;
 @property(nonatomic, readonly) NSMutableArray<NSString *> *directories;  // of NSString
 @property(nonatomic, readonly) NSMutableArray<id<VT100RemoteHostReading>> *hosts;  // of VT100RemoteHost
 
@@ -1288,7 +1288,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)openAddTriggerViewControllerWithText:(NSString *)text;
 - (void)openTriggersViewController;
 - (void)closeTriggerWindowController;
-- (void)enableSessionNameTitleComponentIfPossible;
 - (void)didUpdateCurrentDirectory:(NSString *)newPath;
 - (int)screenWindowIndex;
 - (int)screenTabIndex;

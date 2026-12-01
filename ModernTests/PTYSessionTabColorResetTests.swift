@@ -83,6 +83,45 @@ final class PTYSessionTabColorResetTests: XCTestCase {
         session.screenSetTabColorBlueComponent(to: blue)
     }
 
+    func testRepeatedForegroundOverridesRestoreTheEditedSessionColor() {
+        let key = KEY_FOREGROUND_COLOR
+        let lightKey = key + COLORS_LIGHT_MODE_SUFFIX
+        let darkKey = key + COLORS_DARK_MODE_SUFFIX
+        let original = green.dictionaryValue
+        let session = makeSession(profile: [key: original])
+
+        XCTAssertFalse(session.screenSetColor(.red, profileKey: darkKey))
+        XCTAssertFalse(session.screenSetColor(.blue, profileKey: lightKey))
+        XCTAssertNotNil(profile(of: session)[lightKey])
+        let edited = NSColor.orange.dictionaryValue
+        session.setSessionSpecificProfileValues([darkKey: edited])
+        _ = session.screenResetColor(withColorMapKey: kColorMapForeground, profileKey: key, dark: false)
+
+        let after = profile(of: session)
+        XCTAssertEqual(after[key] as? NSDictionary, original as NSDictionary)
+        XCTAssertEqual(after[darkKey] as? NSDictionary, edited as NSDictionary)
+        XCTAssertNil(after[lightKey])
+    }
+
+    func testSavedColorsShareTheFirstOverrideBaseline() {
+        let key = KEY_FOREGROUND_COLOR
+        let slot = SavedColorsSlot(text: .blue, background: .black, selectionText: .white,
+                                   selectionBackground: .red) { _ in .green }
+        let original = green.dictionaryValue
+        let session = makeSession(profile: [key: original, KEY_MATCH_COLOR: original])
+
+        XCTAssertFalse(session.screenSetColor(.red, profileKey: key))
+        session.screenRestoreColors(from: slot)
+        XCTAssertEqual(profile(of: session)[key] as? NSDictionary, slot.text.dictionaryValue as NSDictionary)
+        _ = session.screenResetColor(withColorMapKey: kColorMapForeground, profileKey: key, dark: true)
+
+        let after = profile(of: session)
+        XCTAssertEqual(after[key] as? NSDictionary, original as NSDictionary)
+        XCTAssertNil(after[key + COLORS_LIGHT_MODE_SUFFIX])
+        XCTAssertNil(after[key + COLORS_DARK_MODE_SUFFIX])
+        XCTAssertEqual(after[KEY_MATCH_COLOR] as? NSDictionary, original as NSDictionary)
+    }
+
     func testResetRestoresBaseTabColorAndRemovesInventedVariants() {
         let session = makeSession(profile: baseOnlyTabColorProfile())
 

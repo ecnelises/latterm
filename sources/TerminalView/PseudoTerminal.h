@@ -5,7 +5,6 @@
 #import "ITAddressBookMgr.h"
 #import "iTermBroadcastInputHelper.h"
 #import "iTermController.h"
-#import "iTermInstantReplayWindowController.h"
 #import "iTermPresentationController.h"
 #import "iTermPopupWindowController.h"
 #import "iTermToolbeltView.h"
@@ -51,7 +50,6 @@ extern NSString *const iTermDidCreateTerminalWindowNotification;
 @protocol PSMPUAFontProvider;
 
 @interface PseudoTerminal : NSWindowController <
-  iTermInstantReplayDelegate,
   iTermPresentationControllerManagedWindowController,
   iTermWeaklyReferenceable,
   iTermWindowController,

@@ -20,6 +20,8 @@
 @class PTYSessionPublishRequest;
 
 @interface PTYSession () <
+PTYSessionBellOutput,
+PTYSessionKeyBindingResponder,
 iTermHotKeyNavigableSession,
 iTermImmutableColorMapDelegate,
 iTermObject,
@@ -62,14 +64,13 @@ iTermTmuxControllerSession> {
 @property(nonatomic, copy) NSDictionary *substitutions;
 @property(nonatomic, copy) NSString *guid;
 @property(nonatomic, copy) NSString *stableID;
-@property(nonatomic, copy) NSString *lastCommand;
 @property(nonatomic, retain) iTermExpectation *pasteBracketingOopsieExpectation;
 // Reference count for pending bracketed paste first-chunk writes. When > 0,
 // subsequent writes are queued in _dataQueue to prevent out-of-order delivery.
 @property(nonatomic, assign) NSInteger bracketedPastePending;
 @property(nonatomic, copy) NSString *cookie;
-@property(nonatomic, strong) NSDate *lastNonFocusReportingWrite;
-@property(nonatomic, strong) NSDate *lastFocusReportDate;
+@property(nonatomic, copy, nullable) NSDate *lastNonFocusReportingWrite;
+@property(nonatomic, copy, nullable) NSDate *lastFocusReportDate;
 @property(nonatomic) NSStringEncoding encoding;
 
 - (void)sendDataQueue;

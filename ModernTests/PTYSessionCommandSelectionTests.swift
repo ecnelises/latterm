@@ -2,6 +2,57 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionCommandSelectionTests: XCTestCase {
+    func testCommandHistoryAndVariablePublicationRespectThePauseBoundary() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let range = VT100GridAbsCoordRangeMake(0, 0, 4, 0)
+        func execute(_ text: String?, paused: Bool) {
+            session.screenDidExecuteCommand(text, absRange: range, onHost: nil, inDirectory: nil, mark: nil,
+                                            keyReportingFlags: [], paused: paused)
+        }
+        execute("  ls  ", paused: true)
+        XCTAssertEqual(session.commands, ["ls"])
+        XCTAssertEqual(session.genericScope.value(forVariableName: iTermVariableKeySessionLastCommand) as? String,
+                       "  ls  ")
+        execute("pwd", paused: false)
+        XCTAssertEqual(session.commands, ["ls", "pwd"])
+        XCTAssertEqual(session.genericScope.value(forVariableName: iTermVariableKeySessionLastCommand) as? String,
+                       "  ls  ")
+
+        let delivered = expectation(description: "last command updated after the side effect")
+        DispatchQueue.main.async {
+            XCTAssertEqual(session.genericScope.value(forVariableName: iTermVariableKeySessionLastCommand) as? String,
+                           "pwd")
+            delivered.fulfill()
+        }
+        wait(for: [delivered], timeout: 5)
+        execute(nil, paused: true)
+        XCTAssertEqual(session.commands, ["ls", "pwd"])
+        XCTAssertNil(session.genericScope.value(forVariableName: iTermVariableKeySessionLastCommand))
+    }
+
+    func testCommandAbortPublishesOutputRangeWithoutAnExitStatus() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let mark = VT100ScreenMark()
+        let delivered = expectation(description: "command abort published")
+        var callReturned = false
+        let token = NotificationCenter.default.addObserver(forName: .PTYCommandDidExit, object: nil, queue: nil) { note in
+            guard note.object as? String == session.guid else { return }
+            XCTAssertTrue(callReturned)
+            XCTAssertEqual(note.userInfo?[PTYCommandDidExitUserInfoKeyCommand] as? String, "broken")
+            XCTAssertEqual(note.userInfo?[PTYCommandDidExitUserInfoKeyStartLine] as? Int, 2)
+            XCTAssertEqual(note.userInfo?[PTYCommandDidExitUserInfoKeyLineCount] as? Int, 3)
+            XCTAssertTrue(note.userInfo?[PTYCommandDidExitUserInfoKeyDataSource] as? VT100Screen === session.screen)
+            XCTAssertEqual(note.userInfo?[PTYCommandDidExitUserInfoKeyURL] as? URL, session.promptMarkURL(mark: mark))
+            XCTAssertNil(note.userInfo?[PTYCommandDidExitUserInfoKeyExitCode])
+            delivered.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        session.screenCommandDidAbort(onLine: 0, outputRange: VT100GridCoordRangeMake(0, 2, 2, 4),
+                                      command: "broken", mark: mark)
+        callReturned = true
+        wait(for: [delivered], timeout: 5)
+    }
+
     func testPromptSelectionTrimsCommandAndRejectsClicksInPromptOrMargin() {
         let harness = TerminalTestHarness(width: 20, height: 4)
         let selection = PTYSessionCommandSelection(screen: harness.screen)

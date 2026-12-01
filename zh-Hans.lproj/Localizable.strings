@@ -2671,3 +2671,11 @@
 "Problem Exporting Config File" = "导出配置文件时出现问题";
 "Problem Reloading Config File" = "重载配置文件时出现问题";
 "Write Automatic Profile Switching debug logs" = "记录自动方案切换调试日志";
+
+/* Instant Replay controls */
+"Instant Replay Control" = "即时回放控制";
+"Replay position" = "回放位置";
+"Live View" = "实时视图";
+"Now" = "现在";
+"Set Start" = "设定起点";
+"Set End" = "设定终点";

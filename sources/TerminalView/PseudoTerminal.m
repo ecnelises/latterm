@@ -76,7 +76,6 @@
 #import "iTermHotKeyController.h"
 #import "iTermHotKeyMigrationHelper.h"
 #import "iTermImageView.h"
-#import "iTermInstantReplayWindowController.h"
 #import "iTermKeyMappings.h"
 #import "iTermMenuBarObserver.h"
 #import "iTermMetalDriver.h"
@@ -183,19 +182,6 @@ NSString *const TERMINAL_ARRANGEMENT_MINIATURIZED = @"miniaturized";
 NSString *const TERMINAL_ARRANGEMENT_SIZE_LOCKED = @"Size Locked";
 NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED = @"Layout Locked";
 
-static void iTermPercentageSanitize(iTermPercentage *percentage) {
-    if (percentage->width >= 0) {
-        if (percentage->width <= 0 || percentage->width > 100) {
-            percentage->width = 100;
-        }
-    }
-    if (percentage->height >= 0) {
-        if (percentage->height <= 0 || percentage->height > 100) {
-            percentage->height = 100;
-        }
-    }
-}
-
 typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
     // Allow adding a tab to make this window current, revealing it.
     iTermSuppressMakeCurrentTerminalNone = 0,
@@ -246,8 +232,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
 @implementation PseudoTerminal {
     ////////////////////////////////////////////////////////////////////////////
-    // Instant Replay
-    iTermInstantReplayWindowController *_instantReplayWindowController;
+    TerminalInstantReplay *_instantReplay;
 
     // This is either 0 or 1. If 1, then a tab item is in the process of being
     // added and the tabBarControl will be shown if it is added successfully
@@ -394,11 +379,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // The frame is modified by this amount when it is safe to do so.
     CGFloat _widthAdjustment;
 
-    NSSize _previousScreenSize;
-    CGFloat _previousScreenScaleFactor;
-    int _previousScreenNumber;
-    CGFloat _previousScreenSafeAreaTop;
-    BOOL _pendingFullScreenDisplayRefresh;
+    TerminalWindowDisplayLayout *_displayLayout;
 
     NSTimeInterval _creationTime;
 
@@ -441,6 +422,8 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     if (self) {
         _automaticallySelectNewTabs = YES;
         _automaticallyOrderFrontNewTabs = YES;
+        _instantReplay = [[TerminalInstantReplay alloc] initWithTerminal:self];
+        _displayLayout = [[TerminalWindowDisplayLayout alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -582,7 +565,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     screenNumber = [PseudoTerminal screenNumberForPreferredScreenNumber:screenNumber
                                                              windowType:windowType
                                                           defaultScreen:[[self window] screen]];
-    iTermPercentageSanitize(&percentage);
+    percentage = [WindowArrangementGeometry sanitized:percentage];
     _percentage = percentage;
     if (windowType == WINDOW_TYPE_NORMAL) {
         // If you create a window with a minimize button and the menu bar is hidden then the
@@ -1017,7 +1000,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _deallocing = YES;
     [_contentView shutdown];
 
-    [self closeInstantReplayWindow];
+    [_instantReplay close];
     doNotSetRestorableState_ = YES;
     _wellFormed = NO;
 
@@ -2836,210 +2819,17 @@ ITERM_WEAKLY_REFERENCEABLE
     return tab.isBroadcasting;
 }
 
-+ (iTermPercentage)percentageFromObject:(id)obj windowType:(iTermWindowType)windowType {
-    iTermPercentage percentage = { .width = -1, .height = -1 };
-    if (!obj) {
-        percentage = (iTermPercentage){ .width = -1, .height = -1 };
-    } else {
-        NSNumber *number = [NSNumber castFrom:obj];
-        NSArray *array = [NSArray castFrom:obj];
-        if (number) {
-            percentage = (iTermPercentage){ .width = -1, .height = -1 };
-            switch ((iTermWindowType)windowType) {
-                case WINDOW_TYPE_NORMAL:
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_NO_TITLE_BAR:
-                case WINDOW_TYPE_ACCESSORY:
-                    break;
-
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                    percentage.width = number.doubleValue;
-                    break;
-
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                    percentage.height = number.doubleValue;
-                    break;
-            }
-        } else if (array.count >= 2) {
-            percentage.width = [array[0] doubleValue];
-            percentage.height = [array[1] doubleValue];
-        }
-    }
-    iTermPercentageSanitize(&percentage);
-    return percentage;
-}
-+ (iTermWindowType)_windowTypeForArrangement:(NSDictionary*)arrangement
-                                  percentage:(out iTermPercentage *)percentage {
-    int windowType;
-    if ([arrangement objectForKey:TERMINAL_ARRANGEMENT_WINDOW_TYPE]) {
-        windowType = iTermThemedWindowType([[arrangement objectForKey:TERMINAL_ARRANGEMENT_WINDOW_TYPE] intValue]);
-    } else {
-        if ([arrangement objectForKey:TERMINAL_ARRANGEMENT_FULLSCREEN] &&
-            [[arrangement objectForKey:TERMINAL_ARRANGEMENT_FULLSCREEN] boolValue]) {
-            windowType = WINDOW_TYPE_TRADITIONAL_FULL_SCREEN;
-        } else if ([[arrangement objectForKey:TERMINAL_ARRANGEMENT_LION_FULLSCREEN] boolValue]) {
-            windowType = WINDOW_TYPE_LION_FULL_SCREEN;
-        } else {
-            windowType = iTermWindowDefaultType();
-        }
-    }
-    id obj = arrangement[TERMINAL_ARRANGEMENT_WINDOW_TYPE_PERCENTAGE];
-    *percentage = [self percentageFromObject:obj windowType:(iTermWindowType)windowType];
-    return windowType;
-}
-
-+ (int)_screenIndexForArrangement:(NSDictionary*)arrangement {
-    return [[arrangement objectForKey:TERMINAL_ARRANGEMENT_SCREEN_INDEX] intValue];
-}
-
 + (void)drawArrangementPreview:(NSDictionary*)terminalArrangement
                   screenFrames:(NSArray *)frames
                           dark:(BOOL)dark {
-    iTermPercentage percentage = { .width = -1, .height = -1 };
-    int windowType = [PseudoTerminal _windowTypeForArrangement:terminalArrangement percentage:&percentage];
-    int screenIndex = [PseudoTerminal _screenIndexForArrangement:terminalArrangement];
-    if (screenIndex < 0 || screenIndex >= [[NSScreen screens] count]) {
-        screenIndex = 0;
+    WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:terminalArrangement];
+    NSArray<NSScreen *> *screens = NSScreen.screens;
+    const NSInteger count = MIN(screens.count, frames.count);
+    if (count == 0) {
+        return;
     }
-    NSRect virtualScreenFrame = [[frames objectAtIndex:screenIndex] rectValue];
-    NSRect screenFrame = [[[NSScreen screens] objectAtIndex:screenIndex] frame];
-    double xScale = virtualScreenFrame.size.width / screenFrame.size.width;
-    double yScale = virtualScreenFrame.size.height / screenFrame.size.height;
-    double xOrigin = virtualScreenFrame.origin.x;
-    double yOrigin = virtualScreenFrame.origin.y;
-
-    NSRect rect = NSZeroRect;
-    switch (iTermThemedWindowType(windowType)) {
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_MAXIMIZED:
-            rect = virtualScreenFrame;
-            break;
-
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_NORMAL:
-            rect.origin.x = xOrigin + xScale * ([[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_X_ORIGIN] doubleValue] - screenFrame.origin.x);
-            double h = [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            double y = [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_Y_ORIGIN] doubleValue] - screenFrame.origin.y;
-            // y is distance from bottom of screen to bottom of window
-            y += h;
-            // y is distance from bottom of screen to top of window
-            y = screenFrame.size.height - y;
-            // y is distance from top of screen to top of window
-            rect.origin.y = yOrigin + yScale * y;
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.size.height = yScale * h;
-            break;
-
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-            rect.origin.y = yOrigin;
-            if (percentage.width >= 0) {
-                rect.size.width = virtualScreenFrame.size.width * percentage.width / 100;
-            } else {
-                rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            }
-            rect.origin.x = xOrigin + (virtualScreenFrame.size.width - rect.size.width)/ 2;
-            if (percentage.height >= 0) {
-                rect.size.height = virtualScreenFrame.size.height * percentage.height / 100;
-            } else {
-                rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            }
-            break;
-
-        case WINDOW_TYPE_TOP_CELLS:
-            rect.origin.x = xOrigin;
-            rect.origin.y = yOrigin;
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            break;
-
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            if (percentage.width >= 0) {
-                rect.size.width = virtualScreenFrame.size.width * percentage.width / 100;
-            } else {
-                rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            }
-            rect.origin.x = xOrigin + (virtualScreenFrame.size.width - rect.size.width) / 2;
-            if (percentage.height >= 0) {
-                rect.size.height = virtualScreenFrame.size.height * percentage.height / 100;
-            } else {
-                rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            }
-            rect.origin.y = virtualScreenFrame.size.height - rect.size.height;
-            break;
-
-        case WINDOW_TYPE_CENTERED:
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            rect.origin.x = virtualScreenFrame.origin.x + (virtualScreenFrame.size.width - rect.size.width) / 2;
-            rect.origin.y = virtualScreenFrame.origin.y + (virtualScreenFrame.size.height - rect.size.height) / 2;
-            break;
-
-        case WINDOW_TYPE_BOTTOM_CELLS:
-            rect.origin.x = xOrigin;
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            rect.origin.y = virtualScreenFrame.size.height - rect.size.height;
-            break;
-
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-            rect.origin.x = xOrigin;
-            if (percentage.width >= 0) {
-                rect.size.width = virtualScreenFrame.size.width * percentage.width / 100;
-            } else {
-                rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            }
-            if (percentage.height >= 0) {
-                rect.size.height = virtualScreenFrame.size.height * percentage.height / 100;
-            } else {
-                rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            }
-            rect.origin.y = yOrigin + (virtualScreenFrame.size.height - rect.size.height) / 2;
-            break;
-
-        case WINDOW_TYPE_LEFT_CELLS:
-            rect.origin.x = xOrigin;
-            rect.origin.y = yOrigin;
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            break;
-
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            if (percentage.width >= 0) {
-                rect.size.width = virtualScreenFrame.size.width * percentage.width / 100;
-            } else {
-                rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            }
-            rect.origin.x = virtualScreenFrame.size.width - rect.size.width;
-            if (percentage.height >= 0) {
-                rect.size.height = virtualScreenFrame.size.height * percentage.height / 100;
-            } else {
-                rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            }
-            rect.origin.y = yOrigin + (virtualScreenFrame.size.height - rect.size.height) / 2;
-            break;
-
-        case WINDOW_TYPE_RIGHT_CELLS:
-            rect.size.width = xScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-            rect.origin.x = virtualScreenFrame.size.width - rect.size.width;
-            rect.origin.y = yOrigin;
-            rect.size.height = yScale * [[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-            break;
-    }
+    const NSInteger index = geometry.screenIndex >= 0 && geometry.screenIndex < count ? geometry.screenIndex : 0;
+    NSRect rect = [geometry previewFrameForScreen:screens[index].frame inRect:[frames[index] rectValue]];
 
     [[NSColor blackColor] set];
     NSRectFill(rect);
@@ -3047,13 +2837,17 @@ ITERM_WEAKLY_REFERENCEABLE
     NSFrameRect(rect);
     NSRect windowRect = rect;
 
-    int N = [(NSDictionary *)[terminalArrangement objectForKey:TERMINAL_ARRANGEMENT_TABS] count];
+    NSArray *tabs = [NSArray castFrom:terminalArrangement[TERMINAL_ARRANGEMENT_TABS]];
+    NSInteger tabCount = tabs.count;
+    if (!tabCount) {
+        return;
+    }
     [[NSColor controlAccentColor] set];
     NSRect tabsRect = NSMakeRect(rect.origin.x + 1,
                                  rect.origin.y,
                                  rect.size.width - 2,
                                  10);
-    NSSize step = NSMakeSize(MIN(20, floor((rect.size.width - 2) / N)), 6);
+    NSSize step = NSMakeSize(MIN(20, floor((rect.size.width - 2) / tabCount)), 6);
     NSSize tabSize = NSZeroSize;
     const CGFloat kLeftTabPreviewWidth = 20;
     switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
@@ -3084,7 +2878,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                 tabsRect.origin.y + 1,
                                 tabSize.width,
                                 tabSize.height);
-    for (int i = 0; i < N; i++) {
+    for (NSInteger i = 0; i < tabCount; i++) {
         if (NSMaxY(tabRect) > NSMaxY(rect) ||
             NSMaxX(tabRect) > NSMaxX(rect)) {
             break;
@@ -3094,7 +2888,7 @@ ITERM_WEAKLY_REFERENCEABLE
         tabRect.origin.y += step.height;
     }
 
-    NSDictionary* tabArrangement = terminalArrangement[TERMINAL_ARRANGEMENT_TABS][0];
+    NSDictionary *tabArrangement = tabs.firstObject;
     NSRect contentRect = NSMakeRect(rect.origin.x + 1,
                                     rect.origin.y,
                                     rect.size.width - 2,
@@ -3171,8 +2965,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 + (BOOL)arrangementIsLionFullScreen:(NSDictionary *)arrangement {
-    iTermPercentage dummy = { .width=-1, .height=-1 };
-    return [PseudoTerminal _windowTypeForArrangement:arrangement percentage:&dummy] == WINDOW_TYPE_LION_FULL_SCREEN;
+    return [WindowArrangementGeometry windowTypeInArrangement:arrangement] == WINDOW_TYPE_LION_FULL_SCREEN;
 }
 
 + (BOOL)shouldRestoreHotKeyWindowWithGUID:(NSString *)guid {
@@ -3217,11 +3010,7 @@ ITERM_WEAKLY_REFERENCEABLE
         }
     }
 
-    PseudoTerminal* term;
-    iTermPercentage percentage = { .width=-1, .height=-1 };
-    iTermWindowType windowType = iTermThemedWindowType([PseudoTerminal _windowTypeForArrangement:arrangement
-                                                                                      percentage:&percentage]);
-    int screenIndex = [PseudoTerminal _screenIndexForArrangement:arrangement];
+    WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:arrangement];
     iTermProfileHotKey *profileHotKey = [[iTermHotKeyController sharedInstance] profileHotKeyForGUID:guid];
     iTermHotkeyWindowType hotkeyWindowType = iTermHotkeyWindowTypeNone;
     if (isHotkeyWindow) {
@@ -3230,104 +3019,32 @@ ITERM_WEAKLY_REFERENCEABLE
         }
         hotkeyWindowType = profileHotKey.hotkeyWindowType;
     }
-    if (windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN) {
-        id percentageObj = arrangement[TERMINAL_ARRANGEMENT_WINDOW_TYPE_PERCENTAGE];
-        iTermWindowType savedWindowType = (iTermWindowType)[arrangement[TERMINAL_ARRANGEMENT_SAVED_WINDOW_TYPE] intValue];
-        iTermPercentage percentage = [PseudoTerminal percentageFromObject:percentageObj
-                                                               windowType:savedWindowType];
-        term = [[PseudoTerminal alloc] initWithSmartLayout:NO
-                                                 windowType:WINDOW_TYPE_TRADITIONAL_FULL_SCREEN
-                                            savedWindowType:savedWindowType
-                                                 percentage:percentage
-                                                     screen:screenIndex
-                                           hotkeyWindowType:hotkeyWindowType
-                                                    profile:arrangement[TERMINAL_ARRANGEMENT_INITIAL_PROFILE]];
-
-        NSRect rect;
-        rect.origin.x = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_OLD_X_ORIGIN] doubleValue];
-        rect.origin.y = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_OLD_Y_ORIGIN] doubleValue];
-        rect.size.width = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_OLD_WIDTH] doubleValue];
-        rect.size.height = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_OLD_HEIGHT] doubleValue];
-        term->oldFrame_ = rect;
+    PseudoTerminal *term = [[PseudoTerminal alloc] initWithSmartLayout:NO
+                                                            windowType:geometry.windowType
+                                                       savedWindowType:geometry.savedWindowType
+                                                            percentage:geometry.percentage
+                                                                screen:geometry.screenIndex
+                                                      hotkeyWindowType:hotkeyWindowType
+                                                               profile:arrangement[TERMINAL_ARRANGEMENT_INITIAL_PROFILE]];
+    if (!term) {
+        return nil;
+    }
+    if (geometry.windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN) {
+        term->oldFrame_ = geometry.oldFrame;
         term->useTransparency_ =
             ![iTermPreferences boolForKey:kPreferenceKeyDisableFullscreenTransparencyByDefault];
         term->oldUseTransparency_ = YES;
         term->restoreUseTransparency_ = YES;
-    } else if (windowType == WINDOW_TYPE_LION_FULL_SCREEN) {
-        const iTermWindowType savedWindowType = [arrangement[TERMINAL_ARRANGEMENT_SAVED_WINDOW_TYPE] intValue];
-        id percentageObj = arrangement[TERMINAL_ARRANGEMENT_WINDOW_TYPE_PERCENTAGE];
-        iTermPercentage percentage = [PseudoTerminal percentageFromObject:percentageObj
-                                                               windowType:savedWindowType];
-        term = [[PseudoTerminal alloc] initWithSmartLayout:NO
-                                                 windowType:WINDOW_TYPE_LION_FULL_SCREEN
-                                            savedWindowType:savedWindowType
-                                                 percentage:percentage
-                                                     screen:screenIndex
-                                           hotkeyWindowType:hotkeyWindowType
-                                                    profile:arrangement[TERMINAL_ARRANGEMENT_INITIAL_PROFILE]];
+    } else if (geometry.windowType == WINDOW_TYPE_LION_FULL_SCREEN) {
         if (!restoring) {
             [term delayedEnterFullscreen];
         }
     } else {
-        // Support legacy edge-spanning flag by adjusting the
-        // window type.
-        if ([arrangement[TERMINAL_ARRANGEMENT_EDGE_SPANNING_OFF] boolValue]) {
-            switch (windowType) {
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                    windowType = WINDOW_TYPE_TOP_CELLS;
-                    break;
-
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                    windowType = WINDOW_TYPE_BOTTOM_CELLS;
-                    break;
-
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                    windowType = WINDOW_TYPE_LEFT_CELLS;
-                    break;
-
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                    windowType = WINDOW_TYPE_RIGHT_CELLS;
-                    break;
-
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_NORMAL:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_NO_TITLE_BAR:
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_ACCESSORY:
-                    break;
-            }
-        }
-        term = [[PseudoTerminal alloc] initWithSmartLayout:NO
-                                                 windowType:windowType
-                                            savedWindowType:windowType
-                                                 percentage:percentage
-                                                     screen:screenIndex
-                                           hotkeyWindowType:hotkeyWindowType
-                                                    profile:arrangement[TERMINAL_ARRANGEMENT_INITIAL_PROFILE]];
         if ([arrangement[TERMINAL_ARRANGEMENT_MINIATURIZED] boolValue]) {
             term->_suppressMakeCurrentTerminal |= iTermSuppressMakeCurrentTerminalMiniaturized;
             [term.window miniaturize:nil];
         }
-        NSRect rect;
-        rect.origin.x = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_X_ORIGIN] doubleValue];
-        rect.origin.y = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_Y_ORIGIN] doubleValue];
-        // TODO: for window type top, set width to screen width.
-        const NSSize originalSize = term.window.frame.size;
-        rect.size.width = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-        rect.size.height = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-        if (rect.size.width <= 0 || rect.size.height <= 0) {
-            // In version 3.6.0 some people started getting 0x0 windows in arrangements.
-            // I'm not sure why but at least we can repair them to be visible. Issue 12505.
-            rect.size = originalSize;
-        }
+        NSRect rect = [geometry frameWithFallbackSize:term.window.frame.size];
         RLog(@"Initialize nonfullscreen window to saved frame %@", NSStringFromRect(rect));
         rect = [self sanitizedWindowFrame:rect];
         [[term window] setFrame:rect display:NO];
@@ -3723,22 +3440,9 @@ ITERM_WEAKLY_REFERENCEABLE
    largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider {
     PtyLog(@"Restore arrangement: %@", arrangement);
     [_windowSizeHelper willLoadArrangement:arrangement];
-    iTermPercentage percentage = { .width = -1, .height = -1 };
-    iTermWindowType windowType = iTermThemedWindowType([PseudoTerminal _windowTypeForArrangement:arrangement
-                                                                                      percentage:&percentage]);
-    NSRect rect;
-    rect.origin.x = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_X_ORIGIN] doubleValue];
-    rect.origin.y = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_Y_ORIGIN] doubleValue];
-
-    NSSize proposedSize;
-    proposedSize.width = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_WIDTH] doubleValue];
-    proposedSize.height = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_HEIGHT] doubleValue];
-    if (proposedSize.width > 0 && proposedSize.height > 0) {
-        rect.size.width = proposedSize.width;
-        rect.size.height = proposedSize.height;
-    } else {
-        rect.size = self.window.frame.size;
-    }
+    WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:arrangement];
+    const iTermWindowType windowType = geometry.windowType;
+    NSRect rect = [geometry frameWithFallbackSize:self.window.frame.size];
 
     // TODO: The anchored screen isn't always respected, e.g., if the screen's origin/size changes
     // then rect might not lie inside it.
@@ -3971,275 +3675,76 @@ ITERM_WEAKLY_REFERENCEABLE
     return [self arrangementWithTabs:tabs includingContents:includeContents];
 }
 
-- (Profile *)expurgatedInitialProfile {
-    return [PseudoTerminal expurgatedInitialProfile:_initialProfile];
-}
-
 - (NSDictionary *)arrangementWithTabs:(NSArray<PTYTab *> *)tabs
                     includingContents:(BOOL)includeContents {
-    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:7];
-    iTermMutableDictionaryEncoderAdapter *adapter =
-        [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:result];
-    const BOOL commit =
-        [self populateArrangementWithTabs:tabs
-                        includingContents:includeContents
-                                  encoder:adapter];
-    if (!commit) {
+    iTermMutableDictionaryEncoderAdapter *adapter = [iTermMutableDictionaryEncoderAdapter encoder];
+    if (![self populateArrangementWithTabs:tabs includingContents:includeContents encoder:adapter]) {
         return nil;
     }
-    return result;
+    return adapter.mutableDictionary;
 }
 
-// Creates an archive
 - (NSDictionary *)arrangementWithSession:(PTYSession *)session {
-    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:7];
-    iTermMutableDictionaryEncoderAdapter *adapter =
-        [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:result];
-    const BOOL commit =
-    [self populateArrangementWithSession:session
-                                  encoder:adapter];
-    if (!commit) {
+    iTermMutableDictionaryEncoderAdapter *adapter = [iTermMutableDictionaryEncoderAdapter encoder];
+    if (![WindowArrangementEncoder encodeArchiveOf:session inEncoder:adapter]) {
         return nil;
     }
-    return result;
+    [self encodeWindowMetadata:adapter];
+    return adapter.mutableDictionary;
 }
 
 + (NSDictionary *)arrangementWithSession:(PTYSession *)session {
-    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:7];
-    iTermMutableDictionaryEncoderAdapter *adapter =
-        [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:result];
-    const BOOL commit =
-    [self populateArrangementWithSession:session
-                                  encoder:adapter];
-    if (!commit) {
-        return nil;
-    }
-    return result;
-}
-
-+ (BOOL)populateArrangementWithSession:(PTYSession *)session
-                               encoder:(id<iTermEncoderAdapter>)result {
-    return [PseudoTerminal populateArrangementWith:[iTermOr second:session]
-                                 includingContents:YES
-                                           encoder:result
-                                      terminalGuid:[[NSUUID UUID] UUIDString]
-                                              rect:NSMakeRect(0, 0, 0, 0)
-                                   useTransparency:YES
-                                shouldShowToolbelt:NO
-                               toolbeltProportions:nil
-                           toolbeltRestorableState:nil
-                         windowTitleOverrideFormat:nil
-                  hidingToolbeltShouldResizeWindow:NO
-                                     anyFullScreen:NO
-                                    lionFullScreen:NO
-                                          oldFrame:NSMakeRect(0, 0, 0, 0)
-                                        windowType:WINDOW_TYPE_NORMAL
-                                   savedWindowType:WINDOW_TYPE_NORMAL
-                                        percentage:(iTermPercentage){ .width = -1, .height = -1 }
-                                    initialProfile:session.profile
-                                    isHotKeyWindow:NO
-                                  hotkeyWindowType:iTermHotkeyWindowTypeNone
-                                       screenIndex:0
-                      screenNumberFromFirstProfile:0
-                                  windowSizeHelper:nil
-                                  hideAfterOpening:NO
-                                  selectedTabIndex:0
-                                               tab:nil
-                                       profileGuid:nil
-                                       isMaximized:NO];
-}
-
-- (BOOL)populateArrangementWithSession:(PTYSession *)session
-                               encoder:(id<iTermEncoderAdapter>)result {
-    return [self populateArrangementWith:[iTermOr second:session]
-                       includingContents:YES
-                                 encoder:result];
+    return [WindowArrangementEncoder standaloneArchiveOf:session scrollerWidth:iTermScrollbarWidth()];
 }
 
 - (BOOL)populateArrangementWithTabs:(NSArray<PTYTab *> *)tabs
                   includingContents:(BOOL)includeContents
                             encoder:(id<iTermEncoderAdapter>)result {
-    return [self populateArrangementWith:[iTermOr first:tabs]
-                       includingContents:includeContents
-                                 encoder:result];
-}
-
-- (BOOL)populateArrangementWith:(iTermOr<NSArray<PTYTab *> *, PTYSession *> *)tabsOrSession
-              includingContents:(BOOL)includeContents
-                        encoder:(id<iTermEncoderAdapter>)result {
-    NSRect rect = [[self window] frame];
-
-    return [PseudoTerminal populateArrangementWith:tabsOrSession
-                                 includingContents:includeContents
-                                           encoder:result
-                                      terminalGuid:self.terminalGuid
-                                              rect:rect
-                                   useTransparency:useTransparency_
-                                shouldShowToolbelt:_contentView.shouldShowToolbelt
-                               toolbeltProportions:_contentView.toolbelt.proportions
-                           toolbeltRestorableState:_contentView.toolbelt.restorableState
-                         windowTitleOverrideFormat:self.scope.windowTitleOverrideFormat
-                  hidingToolbeltShouldResizeWindow:hidingToolbeltShouldResizeWindow_
-                                     anyFullScreen:[self anyFullScreen]
-                                    lionFullScreen:[self lionFullScreen]
-                                          oldFrame:oldFrame_
-                                        windowType:self.windowType
-                                   savedWindowType:self.savedWindowType
-                                        percentage:_percentage
-                                    initialProfile:[self expurgatedInitialProfile]
-                                    isHotKeyWindow:self.isHotKeyWindow
-                                  hotkeyWindowType:_hotkeyWindowType
-                                       screenIndex:[[NSScreen screens] indexOfObjectIdenticalTo:[[self window] screen]]
-                      screenNumberFromFirstProfile:_windowPositioner.screenNumberFromFirstProfile
-                                  windowSizeHelper:_windowSizeHelper
-                                  hideAfterOpening:hideAfterOpening_
-                                  selectedTabIndex:[_contentView.tabView indexOfTabViewItem:[_contentView.tabView selectedTabViewItem]]
-                                               tab:nil
-                                       profileGuid:[[[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] profile] objectForKey:KEY_GUID]
-                                       isMaximized:[self isMaximized]];
-}
-
-+ (BOOL)populateArrangementWith:(iTermOr<NSArray<PTYTab *> *, PTYSession *> *)tabsOrSession
-              includingContents:(BOOL)includeContents
-                        encoder:(id<iTermEncoderAdapter>)result
-                   terminalGuid:(NSString *)terminalGuid
-                           rect:(NSRect)rect
-                useTransparency:(BOOL)useTransparency
-             shouldShowToolbelt:(BOOL)shouldShowToolbelt
-            toolbeltProportions:(NSDictionary *)proportions
-        toolbeltRestorableState:(NSDictionary *)toolbeltRestorableState
-      windowTitleOverrideFormat:(NSString *)windowTitleOverrideFormat
-hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
-                  anyFullScreen:(BOOL)anyFullScreen
-                 lionFullScreen:(BOOL)lionFullScreen
-                       oldFrame:(NSRect)oldFrame
-                     windowType:(iTermWindowType)windowType
-                savedWindowType:(iTermWindowType)savedWindowType
-                     percentage:(iTermPercentage)percentage
-                 initialProfile:(Profile *)initialProfile
-                 isHotKeyWindow:(BOOL)isHotKeyWindow
-               hotkeyWindowType:(iTermHotkeyWindowType)hotkeyWindowType
-                    screenIndex:(NSUInteger)screenIndex
-  screenNumberFromFirstProfile:(int)screenNumberFromFirstProfile
-               windowSizeHelper:(iTermTerminalWindowSizeHelper *)windowSizeHelper
-               hideAfterOpening:(BOOL)hideAfterOpening
-               selectedTabIndex:(NSUInteger)selectedTabIndex
-                            tab:(PTYTab *)tab  // when saving a single session, set to enclosing tab if possible
-                    profileGuid:(NSString *)profileGuid
-                    isMaximized:(BOOL)isMaximized {
-    [result setObject:terminalGuid forKey:TERMINAL_GUID];
-
-    // Save window frame
-    result[TERMINAL_ARRANGEMENT_X_ORIGIN] = @(rect.origin.x);
-    result[TERMINAL_ARRANGEMENT_Y_ORIGIN] = @(rect.origin.y);
-    result[TERMINAL_ARRANGEMENT_WIDTH] = @(rect.size.width);
-    result[TERMINAL_ARRANGEMENT_HEIGHT] = @(rect.size.height);
-
-    result[TERMINAL_ARRANGEMENT_USE_TRANSPARENCY] = @(useTransparency);
-
-    RLog(@"While creating arrangement for %@ save frame of %@", self, NSStringFromRect(rect));
-    DLog(@"%@", [NSThread callStackSymbols]);
-    result[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] = @(shouldShowToolbelt);
-    if (proportions) {
-        result[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS] = proportions;
-    }
-    result[TERMINAL_ARRANGEMENT_TOOLBELT] = toolbeltRestorableState;
-
-    if (windowTitleOverrideFormat) {
-        result[TERMINAL_ARRANGEMENT_TITLE_OVERRIDE] = windowTitleOverrideFormat;
-    }
-    result[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] =
-            @(hidingToolbeltShouldResizeWindow);
-
-    if (anyFullScreen) {
-        // Save old window frame
-        result[TERMINAL_ARRANGEMENT_OLD_X_ORIGIN] = @(oldFrame.origin.x);
-        result[TERMINAL_ARRANGEMENT_OLD_Y_ORIGIN] = @(oldFrame.origin.y);
-        result[TERMINAL_ARRANGEMENT_OLD_WIDTH] = @(oldFrame.size.width);
-        result[TERMINAL_ARRANGEMENT_OLD_HEIGHT] = @(oldFrame.size.height);
-    }
-
-    result[TERMINAL_ARRANGEMENT_WINDOW_TYPE] = @(lionFullScreen ? WINDOW_TYPE_LION_FULL_SCREEN : windowType);
-    result[TERMINAL_ARRANGEMENT_WINDOW_TYPE_PERCENTAGE] = @[ @(percentage.width),
-                                                             @(percentage.height) ];
-    result[TERMINAL_ARRANGEMENT_SAVED_WINDOW_TYPE] = @(savedWindowType);
-    result[TERMINAL_ARRANGEMENT_INITIAL_PROFILE] = initialProfile;
-    if (hotkeyWindowType == iTermHotkeyWindowTypeNone) {
-        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @(screenIndex);
-    } else {
-        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @(screenNumberFromFirstProfile);
-    }
-    [windowSizeHelper populateInArrangement:result];
-
-    // Save tabs.
-    __block BOOL fail = NO;
-    [tabsOrSession whenFirst:^(NSArray<PTYTab *> *tabs) {
-        if ([tabs count] == 0) {
-            fail = YES;
-            return;
-        }
-        [result encodeArrayWithKey:TERMINAL_ARRANGEMENT_TABS
-                       identifiers:[tabs mapWithBlock:^id(PTYTab *tab) { return tab.stringUniqueIdentifier; }]
-                        generation:iTermGenerationAlwaysEncode
-                             block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder,
-                                         NSInteger index,
-                                         NSString * _Nonnull identifier,
-                                         BOOL *stop) {
-            return [tabs[index] encodeWithContents:includeContents
-                                           encoder:encoder];
-        }];
-        // Save index of selected tab.
-        result[TERMINAL_ARRANGEMENT_SELECTED_TAB_INDEX] = @(selectedTabIndex);
-        result[TERMINAL_ARRANGEMENT_HIDE_AFTER_OPENING] = @(hideAfterOpening);
-        result[TERMINAL_ARRANGEMENT_IS_HOTKEY_WINDOW] = @(isHotKeyWindow);
-    } second:^(PTYSession *session) {
-        NSString *tabGuid = [[NSUUID UUID] UUIDString];
-        NSDictionary *options = @{
-            PTYTabArrangementOptionsOnlySessionID: session.guid,
-            PTYTabArrangementOptionsReplacementProfile: session.profile,
-            PTYTabArrangementOptionsReplacementSaveProgram: @NO,
-            PTYSessionArrangementOptionsUnlimitedHistory: @YES,   // because this is the code path for archives
-            PTYSessionArrangementOptionsArchive: @YES
-        };
-        [result encodeArrayWithKey:TERMINAL_ARRANGEMENT_TABS
-                       identifiers:@[ tabGuid ]
-                        generation:iTermGenerationAlwaysEncode
-                             block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder,
-                                         NSInteger index,
-                                         NSString * _Nonnull identifier,
-                                         BOOL *stop) {
-            if (tab) {
-                return [tab encodeWithContents:YES constructIdMap:NO encoder:encoder options:options];
-            }
-            return [PTYTab encodeStandaloneArchiveForSession:session
-                                                     tabGUID:tabGuid
-                                                     encoder:encoder
-                                                     options:options];
-        }];
-        result[TERMINAL_ARRANGEMENT_SELECTED_TAB_INDEX] = @0;
-        result[TERMINAL_ARRANGEMENT_HIDE_AFTER_OPENING] = @NO;
-        result[TERMINAL_ARRANGEMENT_IS_HOTKEY_WINDOW] = @NO;
-        result[TERMINAL_ARRANGEMENT_ARCHIVE] = @{
-            @"columns": @(session.screen.width),
-            @"rows": @(session.screen.height),
-        };
-    }];
-    if (fail) {
+    if (![WindowArrangementEncoder encodeTabs:tabs
+                                     selected:self.currentTab
+                            includingContents:includeContents
+                             hideAfterOpening:hideAfterOpening_
+                                       hotkey:self.isHotKeyWindow
+                                    inEncoder:result]) {
         return NO;
     }
-    if (profileGuid) {
-        result[TERMINAL_ARRANGEMENT_PROFILE_GUID] = profileGuid;
-    }
-
-    const CGFloat scrollerWidth = iTermScrollbarWidth();
-    if (!isMaximized) {
-        result[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] = @(scrollerWidth);
-        RLog(@"Save scroller width of %@", @(scrollerWidth));
-    } else {
-        RLog(@"Window is maximized so don't save scroller width.");
-    }
-
+    [self encodeWindowMetadata:result];
     return YES;
+}
+
+- (void)encodeWindowMetadata:(id<iTermEncoderAdapter>)result {
+    const NSRect rect = self.window.frame;
+    RLog(@"While creating arrangement for %@ save frame of %@", self, NSStringFromRect(rect));
+    DLog(@"%@", [NSThread callStackSymbols]);
+    [WindowArrangementGeometry encodeFrame:rect
+                                  oldFrame:oldFrame_
+                                fullscreen:self.anyFullScreen
+                                windowType:self.lionFullScreen ? WINDOW_TYPE_LION_FULL_SCREEN : self.windowType
+                           savedWindowType:self.savedWindowType
+                                percentage:_percentage
+                                 inEncoder:result];
+
+    result[TERMINAL_GUID] = self.terminalGuid;
+    result[TERMINAL_ARRANGEMENT_USE_TRANSPARENCY] = @(useTransparency_);
+    result[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] = @(_contentView.shouldShowToolbelt);
+    result[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS] = _contentView.toolbelt.proportions;
+    result[TERMINAL_ARRANGEMENT_TOOLBELT] = _contentView.toolbelt.restorableState;
+    result[TERMINAL_ARRANGEMENT_TITLE_OVERRIDE] = self.scope.windowTitleOverrideFormat;
+    result[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] = @(hidingToolbeltShouldResizeWindow_);
+    result[TERMINAL_ARRANGEMENT_INITIAL_PROFILE] = _initialProfile;
+    if (_hotkeyWindowType == iTermHotkeyWindowTypeNone) {
+        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @([NSScreen.screens indexOfObjectIdenticalTo:self.window.screen]);
+    } else {
+        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @(_windowPositioner.screenNumberFromFirstProfile);
+    }
+    [_windowSizeHelper populateInArrangement:result];
+    iTermProfileHotKey *hotkey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
+    result[TERMINAL_ARRANGEMENT_PROFILE_GUID] = hotkey.profile[KEY_GUID];
+    if (!self.isMaximized) {
+        const CGFloat width = iTermScrollbarWidth();
+        result[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] = @(width);
+        RLog(@"Save scroller width of %@", @(width));
+    }
 }
 
 - (BOOL)isMaximized {
@@ -4400,12 +3905,6 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
     return YES;
 }
 
-- (void)closeInstantReplayWindow {
-    [_instantReplayWindowController close];
-    _instantReplayWindowController.delegate = nil;
-    _instantReplayWindowController = nil;
-}
-
 - (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)client {
     if (!_fieldEditor) {
         _fieldEditor = [[iTermTextView alloc] init];
@@ -4438,9 +3937,9 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
 
     // Save frame position for last window
     if ([[[iTermController sharedInstance] terminals] count] == 1) {
-        if (_instantReplayWindowController) {
+        if (_instantReplay.isVisible) {
             // We don't want the IR window to survive us, nor be saved in the restorable state.
-            [self closeInstantReplayWindow];
+            [_instantReplay close];
         }
     }
     [_windowPositioner saveFrame];
@@ -4900,21 +4399,7 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
         _backingScaleFactor = self.window.backingScaleFactor;
         [self.currentTab bounceMetal];
     }
-    if (self.lionFullScreen || self.fullScreen) {
-        NSScreen *screen = self.window.screen;
-        const int screenNumber = self.ptyWindow.screenNumber;
-        const NSSize screenSize = screen.frame.size;
-        const CGFloat scaleFactor = screen.backingScaleFactor;
-        const CGFloat safeAreaTop = screen.safeAreaInsets.top;
-        const BOOL metricsChanged = (screenNumber != _previousScreenNumber ||
-                                     !NSEqualSizes(screenSize, _previousScreenSize) ||
-                                     scaleFactor != _previousScreenScaleFactor ||
-                                     safeAreaTop != _previousScreenSafeAreaTop);
-        if (metricsChanged || (self.lionFullScreen && _contentView.tabBarControlOnLoan)) {
-            [self recordCurrentScreenMetrics];
-            [self scheduleFullScreenLayoutRefreshAfterDisplayChangeIfNeeded];
-        }
-    }
+    [_displayLayout displayParametersChanged];
     if ([iTermAdvancedSettingsModel chaseAnchoredScreen]) {
         const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
         if (_windowPositioner.isAnchoredToScreen && anchoredScreenNumber >= 0 && anchoredScreenNumber < NSScreen.screens.count) {
@@ -5666,34 +5151,10 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
         [session.textview requestDelegateRedraw];
         [session didChangeScreen:self.window.backingScaleFactor];
     }
-    NSScreen *screen = self.window.screen;
-    const int screenNumber = self.ptyWindow.screenNumber;
-    const NSSize screenSize = screen.frame.size;
-    const CGFloat scaleFactor = screen.backingScaleFactor;
-    const CGFloat safeAreaTop = screen.safeAreaInsets.top;
-    const BOOL screenGeometryChanged = (!NSEqualSizes(screenSize, _previousScreenSize) ||
-                                        scaleFactor != _previousScreenScaleFactor);
-    const BOOL displayChanged = ((_previousScreenNumber != 0 && screenNumber != _previousScreenNumber) ||
-                                 screenGeometryChanged ||
-                                 safeAreaTop != _previousScreenSafeAreaTop);
-    _previousScreenNumber = screenNumber;
-    _previousScreenSafeAreaTop = safeAreaTop;
-    if (screenGeometryChanged) {
-        RLog(@"Screen changed size %@->%@ scale %@->%@ so bounce metal",
-             NSStringFromSize(_previousScreenSize),
-             NSStringFromSize(screenSize),
-             @(_previousScreenScaleFactor),
-             @(scaleFactor));
-        _previousScreenSize = screenSize;
-        _previousScreenScaleFactor = scaleFactor;
-        // Fixes gray screen after resolution change (issue 9515). But do it only if the resolution
-        // changes because some poor souls have constant screen invalidations (issue 9685).
+    if ([_displayLayout windowChangedDisplay]) {
         for (PTYTab *tab in self.tabs) {
             [tab bounceMetal];
         }
-    }
-    if (displayChanged) {
-        [self scheduleFullScreenLayoutRefreshAfterDisplayChangeIfNeeded];
     }
     [self.contentView enumerateHierarchy:^(NSView *view) {
         if ([view respondsToSelector:@selector(enclosingWindowDidMoveToScreen:)]) {
@@ -5704,48 +5165,34 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
 }
 
 - (void)recordCurrentScreenMetrics {
-    NSScreen *screen = self.window.screen;
-    _previousScreenNumber = self.ptyWindow.screenNumber;
-    _previousScreenSize = screen ? screen.frame.size : NSZeroSize;
-    _previousScreenScaleFactor = screen ? screen.backingScaleFactor : 0;
-    _previousScreenSafeAreaTop = screen ? screen.safeAreaInsets.top : 0;
+    [_displayLayout recordCurrentDisplay];
 }
 
-- (void)scheduleFullScreenLayoutRefreshAfterDisplayChangeIfNeeded {
-    if ((!self.lionFullScreen && !self.fullScreen) ||
-        togglingLionFullScreen_ ||
-        exitingLionFullscreen_ ||
-        togglingFullScreen_ ||
-        _pendingFullScreenDisplayRefresh) {
-        return;
-    }
-    _pendingFullScreenDisplayRefresh = YES;
-    __weak __typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf performFullScreenLayoutRefreshAfterDisplayChange];
-    });
+- (BOOL)changingFullscreenLayout {
+    return togglingLionFullScreen_ || exitingLionFullscreen_ || togglingFullScreen_;
 }
 
-- (void)performFullScreenLayoutRefreshAfterDisplayChange {
-    _pendingFullScreenDisplayRefresh = NO;
-    if (togglingLionFullScreen_ || exitingLionFullscreen_ || togglingFullScreen_) {
-        return;
-    }
-    if (self.lionFullScreen) {
+- (BOOL)hasLoanedTabBar {
+    return self.contentView.tabBarControlOnLoan;
+}
+
+- (void)refreshContentLayoutInNativeFullscreen:(BOOL)native {
+    if (native) {
         [self updateTitlebarSeparatorStyle];
         [self updateTabBarControlIsTitlebarAccessory];
         if (_titlebarAccessoryNanny.viewControllers.count > 0) {
             [_titlebarAccessoryNanny forceReaddAll];
             [self updateTabBarControlIsTitlebarAccessory];
         }
-        [self.contentView layoutSubviews];
+    }
+    [self.contentView layoutSubviews];
+    if (native) {
         [self.contentView.tabBarControl setNeedsUpdate:YES];
         [self.contentView.tabBarControl setNeedsDisplay:YES];
-        [self fitTabsToWindow];
+    }
+    [self fitTabsToWindow];
+    if (native) {
         [self updateTabColors];
-    } else if (self.fullScreen) {
-        [self.contentView layoutSubviews];
-        [self fitTabsToWindow];
     }
 }
 
@@ -6898,7 +6345,7 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
         [self disableBlur];
     }
 
-    [_instantReplayWindowController updateInstantReplayView];
+    [_instantReplay refresh];
     // Post notifications
     [[NSNotificationCenter defaultCenter] postNotificationName:iTermSessionBecameKey
                                                         object:[[tabViewItem identifier] activeSession]];
@@ -7038,14 +6485,8 @@ hidingToolbeltShouldResizeWindow:(BOOL)hidingToolbeltShouldResizeWindow
     }
 }
 
-- (void)showOrHideInstantReplayBar
-{
-    PTYSession* aSession = [self currentSession];
-    if ([aSession liveSession] && aSession.dvr) {
-        [self setInstantReplayBarVisible:YES];
-    } else {
-        [self setInstantReplayBarVisible:NO];
-    }
+- (void)showOrHideInstantReplayBar {
+    [_instantReplay synchronizeVisibility];
 }
 
 - (void)saveAffinitiesAndOriginsForController:(TmuxController *)tmuxController
@@ -8405,47 +7846,7 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
     _openingPopupWindow = NO;
 }
 
-#pragma mark - iTermInstantReplayDelegate
-
-- (long long)instantReplayCurrentTimestamp {
-    DVR* dvr = [[self currentSession] dvr];
-    DVRDecoder* decoder = nil;
-
-    if (dvr) {
-        decoder = [[self currentSession] dvrDecoder];
-        return [decoder timestamp];
-    }
-    return -1;
-}
-
-- (long long)instantReplayFirstTimestamp {
-    DVR* dvr = [[self currentSession] dvr];
-
-    if (dvr) {
-        return [dvr firstTimeStamp];
-    } else {
-        return -1;
-    }
-}
-
-- (long long)instantReplayLastTimestamp {
-    DVR* dvr = [[self currentSession] dvr];
-
-    if (dvr) {
-        return [dvr lastTimeStamp];
-    } else {
-        return -1;
-    }
-}
-
-- (long long)instantReplayTimestampAfter:(long long)timestamp {
-    DVR* dvr = [[self currentSession] dvr];
-    return [dvr firstTimestampAfter:timestamp];
-}
-
-- (void)instantReplayExportFrom:(long long)start to:(long long)end {
-    [iTermRecordingCodec exportRecording:self.currentSession.liveSession from:start to:end window:self.window];
-}
+#pragma mark - Instant replay and synthetic sessions
 
 - (void)replaceSyntheticActiveSessionWithLiveSessionIfNeeded {
     [self replaceSyntheticSessionWithLiveSessionIfNeeded:self.currentSession];
@@ -8462,76 +7863,21 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
     }
 }
 
-- (void)instantReplaySeekTo:(float)position {
-    if (![[self currentSession] liveSession]) {
-        [self replaySession:[self currentSession]];
-    }
-    [[self currentSession] irSeekToAtLeast:[self timestampForFraction:position]];
+- (void)irAdvance:(int)direction {
+    [_instantReplay advance:direction];
 }
 
-- (void)instantReplayStep:(int)direction {
-    [self irAdvance:direction];
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
+- (BOOL)inInstantReplay {
+    return _instantReplay.isVisible;
 }
 
-- (void)irAdvance:(int)dir {
-    if (![[self currentSession] liveSession]) {
-        if (dir > 0) {
-            // Can't go forward in time from live view (though that would be nice!)
-            RLog(@"Beep: no time travel allowed");
-            NSBeep();
-            return;
-        }
-        [self replaySession:[self currentSession]];
-    }
-    [[self currentSession] irAdvance:dir];
-}
-
-- (BOOL)inInstantReplay
-{
-    return _instantReplayWindowController != nil;
-}
-
-- (NSPoint)originForAccessoryOfSize:(NSSize)size {
-    NSPoint p;
-    NSRect screenRect = self.window.screen.visibleFrame;
-    NSRect windowRect = self.window.frame;
-
-    p.x = windowRect.origin.x + round((windowRect.size.width - size.width) / 2);
-    if (screenRect.origin.y + size.height < windowRect.origin.y) {
-        // Is there space below?
-        p.y = windowRect.origin.y - size.height;
-    } else if (screenRect.origin.y + screenRect.size.height >
-               windowRect.origin.y + windowRect.size.height + size.height) {
-        // Is there space above?
-        p.y = windowRect.origin.y + windowRect.size.height;
-    } else {
-        p.y = [_contentView.tabView convertRect:NSMakeRect(0, 0, 0, 0) toView:nil].origin.y - size.height;
-    }
-    return p;
-}
-
-// Toggle instant replay bar.
-- (void)showHideInstantReplay
-{
-    BOOL hide = [self inInstantReplay];
-    if (hide) {
-        [self closeInstantReplayWindow];
-    } else {
-        _instantReplayWindowController = [[iTermInstantReplayWindowController alloc] init];
-        NSPoint origin =
-            [self originForAccessoryOfSize:_instantReplayWindowController.window.frame.size];
-        [_instantReplayWindowController.window setFrameOrigin:origin];
-        _instantReplayWindowController.delegate = self;
-        [_instantReplayWindowController.window orderFront:nil];
-        [_instantReplayWindowController updateInstantReplayView];
-    }
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
+- (void)showHideInstantReplay {
+    [_instantReplay setVisible:!_instantReplay.isVisible];
 }
 
 - (BOOL)closeInstantReplay:(id)sender orTerminateSession:(BOOL)orTerminateSession {
     if (!self.currentSession.liveSession.screen.dvr.readOnly) {
-        [self closeInstantReplayWindow];
+        [_instantReplay close];
         return YES;
     } else if (orTerminateSession) {
         [self closeInstantReplay:self orTerminateSession:NO];
@@ -8590,25 +7936,8 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
     return newSession;
 }
 
-- (void)replaySession:(PTYSession *)oldSession {
-    if ([[[oldSession screen] dvr] lastTimeStamp] == 0) {
-        // Nothing recorded (not enough memory for one frame, perhaps?).
-        return;
-    }
-
-    PTYSession *newSession = [self syntheticSessionForSession:oldSession];
-
-    // Snapshot the window frame before -setDvrInSession: shrinks it. Replay drops the
-    // live session's chrome (peer-mode toolbar, gutter panels), so fitting the window
-    // to the chrome-less synthetic makes it shorter. -showLiveSession:inPlaceOf:
-    // restores this exact frame on exit. This runs once per replay: -irAdvance: only
-    // calls -replaySession: when the current session has no liveSession yet.
-    newSession.savedWindowFrameForInstantReplay = [NSValue valueWithRect:self.window.frame];
-
-    [[self tabForSession:oldSession] setDvrInSession:newSession];
-    if (![self inInstantReplay]) {
-        [self showHideInstantReplay];
-    }
+- (void)replaySession:(PTYSession *)session {
+    [_instantReplay begin:session];
 }
 
 - (void)turnOnMetalCaptureInInfoPlist {
@@ -8722,7 +8051,7 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 - (void)showLiveSession:(PTYSession *)liveSession inPlaceOf:(PTYSession *)syntheticSession {
     RLog(@"showLiveSession:%@ inPlaceOf:%@", liveSession, syntheticSession);
     PTYTab *theTab = [self tabForSession:syntheticSession];
-    [_instantReplayWindowController updateInstantReplayView];
+    [_instantReplay refresh];
 
     // Instant replay shrank the window on entry because the synthetic session drops the
     // live session's chrome (peer-mode toolbar, gutter panels), and fitting the window
@@ -8786,16 +8115,13 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 }
 
 - (IBAction)irPrev:(id)sender {
-    [self irAdvance:-1];
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
-    [_instantReplayWindowController updateInstantReplayView];
+    [_instantReplay step:-1];
+    [_instantReplay refresh];
 }
 
-- (IBAction)irNext:(id)sender
-{
-    [self irAdvance:1];
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
-    [_instantReplayWindowController updateInstantReplayView];
+- (IBAction)irNext:(id)sender {
+    [_instantReplay step:1];
+    [_instantReplay refresh];
 }
 
 - (void)_openSplitSheetForVertical:(BOOL)vertical
@@ -10746,14 +10072,6 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
                     display:YES];
 }
 
-// Show or hide instant replay bar.
-- (void)setInstantReplayBarVisible:(BOOL)visible
-{
-    if ([self inInstantReplay] != visible) {
-        [self showHideInstantReplay];
-    }
-}
-
 - (BOOL)enteringLionFullscreen {
     return togglingLionFullScreen_;
 }
@@ -11068,7 +10386,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 - (void)copySettingsFrom:(PseudoTerminal*)other
 {
     if ([other inInstantReplay]) {
-        [other closeInstantReplayWindow];
+        [other->_instantReplay close];
         [self showHideInstantReplay];
     }
 }
@@ -12179,15 +11497,6 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     [self updateTouchBarIfNeeded:NO];
     [[_contentView.toolbelt snippetsView] currentSessionDidChange];
     [[NSNotificationCenter defaultCenter] postNotificationName:iTermSnippetsTagsDidChange object:nil];
-}
-
-// Return the timestamp for a slider position in [0, 1] for the current session.
-- (long long)timestampForFraction:(float)f
-{
-    DVR* dvr = [[self currentSession] dvr];
-    long long range = [dvr lastTimeStamp] - [dvr firstTimeStamp];
-    long long offset = range * f;
-    return [dvr firstTimeStamp] + offset;
 }
 
 - (NSArray<PTYSession *> *)allSessions {

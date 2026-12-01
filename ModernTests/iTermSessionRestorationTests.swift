@@ -15,6 +15,117 @@ import XCTest
 
 final class iTermSessionRestorationTests: XCTestCase {
 
+    func testSavedProgramRoundTripsCustomShellAndForcesWorkingDirectoryWithContents() throws {
+        let customShell = "/bin/zsh"
+        let command = try XCTUnwrap(ITAddressBookMgr.shellLauncherCommand(withCustomShell: customShell))
+        let encoded = try XCTUnwrap(PTYSessionArrangementProgram.encode(command: command, customShell: customShell))
+        XCTAssertEqual(encoded, [kProgramType: kProgramTypeCustomShell, kCustomShell: customShell])
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_PROGRAM: encoded, SESSION_ARRANGEMENT_ENVIRONMENT: ["TEST": "1"],
+                                     SESSION_ARRANGEMENT_IS_UTF_8: false, SESSION_ARRANGEMENT_SUBSTITUTIONS: ["name": "pane"]]
+        let program = PTYSessionArrangementProgram(arrangement: archive)
+        XCTAssertTrue(program.complete)
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let request = program.request(for: session, type: .paneObject, oldCWD: "/tmp", hasContents: true,
+                                      arrangementName: "saved") { _, _ in }
+        XCTAssertEqual(request.command, command)
+        XCTAssertEqual(request.customShell, customShell)
+        XCTAssertEqual(request.environment?["TEST"] as? String, "1")
+        XCTAssertEqual(request.substitutions?["name"] as? String, "pane")
+        XCTAssertFalse(request.isUTF8)
+        XCTAssertTrue(request.forceUseOldCWD)
+        XCTAssertEqual(request.arrangementName, "saved")
+        XCTAssertTrue(request.fromArrangement)
+    }
+
+    func testPartialLegacyProgramFallsBackToProfileForRelaunch() throws {
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_PROGRAM: [kProgramType: kProgramTypeCommand,
+                                                                    kProgramCommand: "saved-command"],
+                                     SESSION_ARRANGEMENT_ENVIRONMENT: ["OLD": "1"],
+                                     SESSION_ARRANGEMENT_IS_UTF_8: true]
+        let program = PTYSessionArrangementProgram(arrangement: archive)
+        XCTAssertFalse(program.complete)
+        XCTAssertEqual(program.command, "saved-command")
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let request = program.request(for: session, type: .paneObject, oldCWD: "/tmp", hasContents: false,
+                                      arrangementName: nil) { _, _ in }
+        XCTAssertNil(request.command)
+        XCTAssertTrue(request.environment?.isEmpty == true)
+        XCTAssertNil(request.substitutions)
+        XCTAssertEqual(request.oldCWD, "/tmp")
+        XCTAssertFalse(request.forceUseOldCWD)
+    }
+
+    func testLocaleRepairUpdatesOnlySharedProfileWhenArrangementUsesItsGuid() {
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_BOOKMARK: [KEY_GUID: "shared"]]
+        var changed = [String]()
+        let repaired = PTYSessionArrangementProfile.repair(arrangement: archive, locale: "en_US.UTF-8",
+            lookup: { $0 == "shared" ? [KEY_NAME: "underlying"] : nil }, defaultProfile: { nil },
+            updateShared: { if let name = $0[KEY_NAME] as? String { changed.append(name) } },
+            updateSession: { _ in XCTFail("Unexpected session profile write") })
+        XCTAssertTrue(repaired === archive)
+        XCTAssertEqual(changed, ["underlying"])
+    }
+
+    func testLocaleRepairOfDivorcedPaneRetainsBothOverrideKeys() throws {
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_BOOKMARK: [KEY_GUID: "pane", KEY_ORIGINAL_GUID: "shared"],
+                                     SESSION_ARRANGEMENT_OVERRIDDEN_FIELDS: [KEY_NAME, KEY_CUSTOM_LOCALE]]
+        var updatedSession = false
+        let repaired = PTYSessionArrangementProfile.repair(arrangement: archive, locale: nil,
+            lookup: { $0 == "shared" ? [KEY_CUSTOM_LOCALE: "previous"] : nil }, defaultProfile: { nil },
+            updateShared: { _ in XCTFail("Unexpected shared profile write") }, updateSession: { _ in updatedSession = true })
+        let profile = try XCTUnwrap(repaired[SESSION_ARRANGEMENT_BOOKMARK] as? [String: Any])
+        XCTAssertEqual(profile[KEY_CUSTOM_LOCALE] as? String, "previous")
+        XCTAssertEqual(profile[KEY_SET_LOCALE_VARS] as? UInt, iTermSetLocalVarsMode.minimal.rawValue)
+        let fields = try XCTUnwrap(repaired[SESSION_ARRANGEMENT_OVERRIDDEN_FIELDS] as? [String])
+        XCTAssertEqual(Set(fields), [KEY_NAME, KEY_CUSTOM_LOCALE, KEY_SET_LOCALE_VARS])
+        XCTAssertTrue(updatedSession)
+    }
+
+    func testRestoredDivorcedProfileInheritsEditsWhilePreservingOverridesAndRemovals() throws {
+        let underlying = [KEY_GUID: "shared", KEY_NAME: "new name", KEY_NORMAL_FONT: "new font",
+                          KEY_NON_ASCII_FONT: "remove me"]
+        let saved = [KEY_GUID: "pane", KEY_ORIGINAL_GUID: "shared", KEY_NAME: "old name", KEY_NORMAL_FONT: "local font"]
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_BOOKMARK: saved,
+                                     SESSION_ARRANGEMENT_OVERRIDDEN_FIELDS: [KEY_NORMAL_FONT, KEY_NON_ASCII_FONT]]
+        let result = PTYSessionArrangementProfile(arrangement: archive, dark: false,
+                                                  lookup: { $0 == "shared" ? underlying : nil },
+                                                  defaultProfile: { nil })
+        let profile = try XCTUnwrap(result.profile)
+        XCTAssertTrue(result.needsDivorce)
+        XCTAssertFalse(result.missingProfile)
+        XCTAssertNotEqual(profile[KEY_GUID] as? String, "pane")
+        XCTAssertEqual(profile[KEY_ORIGINAL_GUID] as? String, "shared")
+        XCTAssertEqual(profile[KEY_NAME] as? String, "new name")
+        XCTAssertEqual(profile[KEY_NORMAL_FONT] as? String, "local font")
+        XCTAssertNil(profile[KEY_NON_ASCII_FONT])
+    }
+
+    func testLegacyDivorcedArrangementRetainsItsSavedSettings() throws {
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_BOOKMARK: [KEY_GUID: "pane", KEY_ORIGINAL_GUID: "shared",
+                                                                    KEY_NAME: "saved name"]]
+        let result = PTYSessionArrangementProfile(arrangement: archive, dark: false,
+                                                  lookup: { $0 == "shared" ? [KEY_NAME: "current name"] : nil },
+                                                  defaultProfile: { nil })
+        XCTAssertEqual(result.profile?[KEY_NAME] as? String, "saved name")
+        XCTAssertTrue(result.needsDivorce)
+        XCTAssertFalse(result.missingProfile)
+    }
+
+    func testRestoredTmuxTabColorCanDisableASharedProfileColorWithoutEditingTheSharedProfile() throws {
+        let underlying: [String: Any] = [KEY_GUID: "shared", KEY_USE_TAB_COLOR: true]
+        let archive: NSDictionary = [SESSION_ARRANGEMENT_BOOKMARK: [KEY_GUID: "shared"],
+                                     SESSION_ARRANGEMENT_TMUX_PANE: 0,
+                                     SESSION_ARRANGEMENT_TMUX_TAB_COLOR: "none",
+                                     SESSION_ARRANGEMENT_OVERRIDDEN_FIELDS: []]
+        let result = PTYSessionArrangementProfile(arrangement: archive, dark: true,
+                                                  lookup: { $0 == "shared" ? underlying : nil },
+                                                  defaultProfile: { nil })
+        XCTAssertTrue(result.needsDivorce)
+        XCTAssertEqual(result.profile?[KEY_USE_TAB_COLOR] as? Bool, false)
+        XCTAssertEqual(result.profile?[KEY_ORIGINAL_GUID] as? String, "shared")
+        XCTAssertEqual(underlying[KEY_USE_TAB_COLOR] as? Bool, true)
+    }
+
     @MainActor
     func testUndoTerminationReattachesTheOriginalViewAndSession() throws {
         let fixture = TerminalWindowTestFixture()

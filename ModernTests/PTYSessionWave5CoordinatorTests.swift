@@ -53,6 +53,66 @@ final class PTYSessionWave5CoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.announcement(withIdentifier: "id.one"))
     }
 
+    private final class BellOutput: NSObject, PTYSessionBellOutput {
+        var lastFocusReportDate: Date?
+        var lastNonFocusReportingWrite: Date?
+        var suppressed = false
+
+        func setSuppressAllOutput(_ suppress: Bool) { suppressed = suppress }
+        func offerToTurnOffFocusReporting(_ terminal: VT100Terminal?) {}
+    }
+
+    func testVisibleBellOfferSuppressesOutputAndDrainsQueuedBellsOnResume() {
+        let suite = "test.bell." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var offers = [iTermAnnouncementViewController]()
+        let announcements = PTYSessionAnnouncementCoordinator(session: nil) { offers.append($0) }
+        let output = BellOutput()
+        var now: TimeInterval = 100
+        let bell = PTYSessionBell(output: output, announcements: announcements, defaults: defaults) { now }
+
+        for _ in 0..<250 {
+            XCTAssertFalse(bell.shouldIgnore(audible: false, visible: true))
+            now += 0.012
+        }
+        XCTAssertEqual(offers.count, 1)
+        offers.first?.completion?(0)
+        XCTAssertTrue(output.suppressed)
+        bell.didResumeOutput()
+        now += 4.9
+        XCTAssertTrue(bell.shouldIgnore(audible: true, visible: false))
+        now += 0.2
+        XCTAssertFalse(bell.shouldIgnore(audible: true, visible: false))
+    }
+
+    func testRapidBellsRespectAutomaticSilencingAndRecoverAfterSixtySeconds() {
+        let suite = "test.bell." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "NoSyncSilenceAnnoyingBellAutomatically")
+        let announcements = PTYSessionAnnouncementCoordinator(session: nil) { _ in XCTFail("Unexpected bell offer") }
+        let output = BellOutput()
+        var now: TimeInterval = 100
+        let bell = PTYSessionBell(output: output, announcements: announcements, defaults: defaults) { now }
+
+        // Multiple BELs in the same sample count as one observation.
+        for _ in 0..<250 { XCTAssertFalse(bell.shouldIgnore(audible: true, visible: false)) }
+        var silenced = false
+        for _ in 0..<250 {
+            now += 0.012
+            if bell.shouldIgnore(audible: true, visible: false) {
+                silenced = true
+                break
+            }
+        }
+        XCTAssertTrue(silenced)
+        now += 59
+        XCTAssertTrue(bell.shouldIgnore(audible: true, visible: false))
+        now += 1
+        XCTAssertFalse(bell.shouldIgnore(audible: true, visible: false))
+    }
+
     func testFilterPolicySkipAndRefineDecisions() {
         XCTAssertFalse(PTYSessionFilterPolicy.shouldSkipUpdate(
             newFilter: "err",

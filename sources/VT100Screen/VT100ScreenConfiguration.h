@@ -19,7 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Shell integration: if a command ends without a terminal newline, should we inject one prior to the prompt?
 @property (nonatomic, readonly) BOOL shouldPlacePromptAtFirstColumn;
-@property (nonatomic, copy, readonly) NSString *sessionGuid;
+@property (nonatomic, copy, readonly, nullable) NSString *sessionGuid;
 @property (nonatomic, readonly) BOOL treatAmbiguousCharsAsDoubleWidth;
 @property (nonatomic, readonly) NSInteger unicodeVersion;
 @property (nonatomic, readonly) BOOL enableTriggersInInteractiveApps;
@@ -34,10 +34,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Is terminal-initiated printing allowed?
 @property (nonatomic, readonly) BOOL printingAllowed;
 @property (nonatomic, readonly) VT100GridSize theoreticalGridSize;
-@property (nonatomic, readonly) NSString *iconTitle;
-@property (nonatomic, readonly) NSString *windowTitle;
+@property (nonatomic, readonly, nullable) NSString *iconTitle;
+@property (nonatomic, readonly, nullable) NSString *windowTitle;
 @property (nonatomic, readonly) BOOL clearScrollbackAllowed;
-@property (nonatomic, readonly) NSString *profileName;
+@property (nonatomic, readonly, nullable) NSString *profileName;
 @property (nonatomic, readonly) NSSize cellSize;
 @property (nonatomic, readonly) CGFloat backingScaleFactor;
 @property (nonatomic, readonly) int maximumTheoreticalImageDimension;
@@ -93,7 +93,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface VT100MutableScreenConfiguration : VT100ScreenConfiguration
 
 @property (nonatomic, readwrite) BOOL shouldPlacePromptAtFirstColumn;
-@property (nonatomic, copy, readwrite) NSString *sessionGuid;
+@property (nonatomic, copy, readwrite, nullable) NSString *sessionGuid;
 @property (nonatomic, readwrite) BOOL treatAmbiguousCharsAsDoubleWidth;
 @property (nonatomic, readwrite) NSInteger unicodeVersion;
 @property (nonatomic, readwrite) BOOL enableTriggersInInteractiveApps;
@@ -105,10 +105,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readwrite) BOOL miniaturized;
 @property (nonatomic, readwrite) NSRect windowFrame;
 @property (nonatomic, readwrite) VT100GridSize theoreticalGridSize;
-@property (nonatomic, copy, readwrite) NSString *iconTitle;
-@property (nonatomic, copy, readwrite) NSString *windowTitle;
+@property (nonatomic, copy, readwrite, nullable) NSString *iconTitle;
+@property (nonatomic, copy, readwrite, nullable) NSString *windowTitle;
 @property (nonatomic, readwrite) BOOL clearScrollbackAllowed;
-@property (nonatomic, copy, readwrite) NSString *profileName;
+@property (nonatomic, copy, readwrite, nullable) NSString *profileName;
 @property (nonatomic, readwrite) NSSize cellSize;
 @property (nonatomic, readwrite) CGFloat backingScaleFactor;
 @property (nonatomic, readwrite) int maximumTheoreticalImageDimension;
@@ -126,7 +126,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readwrite) int maxScrollbackLines;
 @property (nonatomic, readwrite) BOOL loggingEnabled;
 @property (nonatomic, copy, readwrite) NSDictionary<NSString *, id> *terminfoValues;
-@property (nonatomic, copy) NSDictionary *terminalValuesDigest;  // Used to tell if terminfoValues needs to be updated.
+@property (nonatomic, copy, nullable) NSDictionary *terminalValuesDigest;  // Used to tell if terminfoValues needs to be updated.
 @property (nonatomic, readwrite) BOOL alertOnNextMark;
 @property (nonatomic, readwrite) double dimmingAmount;
 @property (nonatomic, readwrite) BOOL publishing;

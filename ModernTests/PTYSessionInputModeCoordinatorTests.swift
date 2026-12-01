@@ -1,7 +1,70 @@
 import XCTest
 @testable import iTerm2SharedARC
 
+private final class KeyBindingRecordingSession: PTYSession {
+    var sentText = [String]()
+    var sentBytes = [Data]()
+    var gateway = false
+    var closed = false
+
+    override var isTmuxGateway: Bool { gateway }
+    override var exited: Bool { closed }
+    override func writeTask(_ string: String) { sentText.append(string) }
+    override func writeLatin1EncodedData(_ data: Data, broadcastAllowed: Bool, reporting: Bool) {
+        XCTAssertTrue(broadcastAllowed)
+        XCTAssertFalse(reporting)
+        sentBytes.append(data)
+    }
+}
+
 final class PTYSessionInputModeCoordinatorTests: XCTestCase {
+    func testSessionActionsSendTextAndRawBackspaceOnlyToALivePane() throws {
+        let session = try XCTUnwrap(KeyBindingRecordingSession(synthetic: true))
+        let text = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "abc",
+                                                                  escaping: .none, applyMode: .currentSession))
+        let backspace = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_SEND_C_QM_BACKSPACE, parameter: "",
+                                                                       escaping: .none, applyMode: .currentSession))
+        session.perform(text, event: nil)
+        session.perform(backspace, event: nil)
+        session.gateway = true
+        session.perform(text, event: nil)
+        session.perform(backspace, event: nil)
+        session.gateway = false
+        session.closed = true
+        session.perform(text, event: nil)
+        session.perform(backspace, event: nil)
+        XCTAssertEqual(session.sentText, ["abc"])
+        XCTAssertEqual(session.sentBytes, [Data([0x7f])])
+    }
+
+    func testKeyBindingsResolveFocusAndBroadcastFallbackBeforeDispatch() throws {
+        let focused = try XCTUnwrap(PTYSession(synthetic: true))
+        for mode: iTermActionApplyMode in [.currentSession, .broadcasting] {
+            let action = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "x",
+                                                                        escaping: .none, applyMode: mode))
+            var received = [PTYSession]()
+            XCTAssertTrue(PTYSessionKeyBindings.perform(action, focused: focused, event: nil) { target, binding, event in
+                received.append(target)
+                XCTAssertTrue(binding === action)
+                XCTAssertNil(event)
+            })
+            XCTAssertEqual(received, [focused])
+            XCTAssertFalse(PTYSessionKeyBindings.perform(action, focused: nil, event: nil) { _, _, _ in
+                XCTFail("A text action with no target must go back to the responder chain")
+            })
+        }
+    }
+
+    func testGlobalIgnoreConsumesTheKeyAndBypassAllowsCocoaToHandleIt() throws {
+        for (key, handled): (KEY_ACTION, Bool) in [(.ACTION_IGNORE, true), (.ACTION_BYPASS, false)] {
+            let action = try XCTUnwrap(iTermKeyBindingAction.withAction(key, parameter: "",
+                                                                        escaping: .none, applyMode: .currentSession))
+            XCTAssertEqual(PTYSessionKeyBindings.perform(action, focused: nil, event: nil) { _, _, _ in
+                XCTFail("A global action must not dispatch to a session")
+            }, handled)
+        }
+    }
+
     func testOnlyUnmodifiedEscapeExitsZoom() throws {
         let session = try XCTUnwrap(PTYSession(synthetic: true))
         let coordinator = session.swiftState.inputModeCoordinator

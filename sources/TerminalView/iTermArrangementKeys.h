@@ -30,7 +30,15 @@ extern NSString *const TAB_GUID;
 
 // Session arrangement keys (defined in PTYSession.m).
 extern NSString *const SESSION_ARRANGEMENT_BOOKMARK;
+extern NSString *const SESSION_ARRANGEMENT_TMUX_TAB_COLOR;
+extern NSString *const SESSION_ARRANGEMENT_FONT_OVERRIDES;
+extern NSString *const SESSION_ARRANGEMENT_KEYBOARD_MAP_OVERRIDES;
+extern NSString *const SESSION_ARRANGEMENT_OVERRIDDEN_FIELDS;
+extern NSString *const iTermTmuxTabColorNone;
 extern NSString *const SESSION_ARRANGEMENT_PROGRAM;
+extern NSString *const SESSION_ARRANGEMENT_ENVIRONMENT;
+extern NSString *const SESSION_ARRANGEMENT_IS_UTF_8;
+extern NSString *const SESSION_ARRANGEMENT_SUBSTITUTIONS;
 extern NSString *const SESSION_ARRANGEMENT_SERVER_DICT;
 extern NSString *const SESSION_ARRANGEMENT_TMUX_PANE;
 extern NSString *const SESSION_ARRANGEMENT_GUID;
@@ -42,6 +50,7 @@ extern NSString *const SESSION_ARRANGEMENT_WORKING_DIRECTORY;
 // Keys inside the SESSION_ARRANGEMENT_PROGRAM dictionary.
 extern NSString *const kProgramType;
 extern NSString *const kProgramCommand;
+extern NSString *const kCustomShell;
 extern NSString *const kProgramTypeCommand;
 extern NSString *const kProgramTypeShellLauncher;
 extern NSString *const kProgramTypeCustomShell;

@@ -48,6 +48,39 @@ final class EventTriggerEvaluatorNotificationTests: XCTestCase {
 
     // MARK: - Tests
 
+    @MainActor
+    func testSessionDeliversDecodedTriggerBeforeCheckingPresentation() throws {
+        loadNotificationTrigger()
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let fields = ["title=" + "Build".base64Encoded, "subtitle=" + "Details".base64Encoded,
+                      "message=" + "One warning".base64Encoded]
+        var checked = false
+        session.handleTerminalNotification(fields.joined(separator: ";"), rich: true, triggers: evaluator) {
+            XCTAssertEqual(self.firedCaptures, [["Build", "One warning", "Details"]])
+            checked = true
+            return false
+        }
+        XCTAssertTrue(checked)
+    }
+
+    func testRichNotificationPreservesLastValuesAndTrimsOnlyImageSuffix() {
+        let input = ["message=" + "First".base64Encoded, "message=" + "最终".base64Encoded,
+                     "title=" + "Title".base64Encoded, "title=", "image=" + " /tmp/icon  ".base64Encoded]
+        let payload = TerminalNotificationPayload(message: input.joined(separator: ";"), rich: true)
+        var didPost = false
+        payload.deliver(trigger: nil, shouldPost: { true }) { posted in
+            guard case let .rich(title, message, subtitle, image) = posted else {
+                return XCTFail("Expected a rich notification")
+            }
+            XCTAssertEqual(title, "")
+            XCTAssertEqual(message, "最终")
+            XCTAssertNil(subtitle)
+            XCTAssertEqual(image, " /tmp/icon")
+            didPost = true
+        }
+        XCTAssertTrue(didPost)
+    }
+
     func testFiresForPlainMessage() {
         loadNotificationTrigger()
         evaluator.notificationPosted(messages: ["Hello world"])
