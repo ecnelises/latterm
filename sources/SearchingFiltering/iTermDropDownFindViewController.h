@@ -31,6 +31,7 @@
 #import "iTermFindViewController.h"
 
 @interface iTermDropDownFindViewController : NSViewController <iTermFilterViewController, iTermFindViewController, NSTextFieldDelegate>
+- (instancetype)initWithClassicStyle:(BOOL)classicStyle;
 - (NSSize)desiredSize;
 - (void)layoutSubviews;
 @end

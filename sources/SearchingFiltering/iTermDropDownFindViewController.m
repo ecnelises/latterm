@@ -30,7 +30,7 @@
 #import "DebugLogging.h"
 #import "FindView.h"
 #import "iTerm.h"
-#import "iTermAdvancedSettingsModel.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermApplication.h"
 #import "iTermFindDriver.h"
 #import "iTermFindDriver+Internal.h"
@@ -51,28 +51,152 @@ static const CGFloat kFilterHeight = 30;
 @end
 
 @implementation iTermDropDownFindViewController {
-    IBOutlet iTermFocusReportingSearchField *findBarTextField_;
-    IBOutlet NSSearchField *_filterField;
-    IBOutlet NSView *_filterWrapper;
-    IBOutlet NSView *_searchWrapper;
+    iTermFocusReportingSearchField *findBarTextField_;
+    NSSearchField *_filterField;
+    NSView *_filterWrapper;
+    NSView *_searchWrapper;
 
     // Fades out the progress indicator.
     NSTimer *_animationTimer;
     NSTimer *_filterAnimationTimer;
 
     NSRect fullFrame_;
-    CGFloat _baseHeight;
+    BOOL _classicStyle;
     NSSize _offset;
 }
 
 @synthesize driver;
 
-- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
-    self = [super initWithNibName:nibNameOrNil bundle:nibBundleOrNil];
+- (instancetype)initWithClassicStyle:(BOOL)classicStyle {
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
-        [findBarTextField_ setDelegate:self];
+        _classicStyle = classicStyle;
     }
     return self;
+}
+
+- (NSMenuItem *)itemWithTitle:(NSString *)title tag:(NSInteger)tag action:(SEL)action {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+    item.target = self;
+    item.tag = tag;
+    return item;
+}
+
+- (NSMenu *)menuForFilter:(BOOL)filter {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    SEL action = filter ? @selector(changeFilterMode:) : @selector(changeMode:);
+    if (!filter && !_classicStyle) {
+        [menu addItem:[self itemWithTitle:NSLocalizedString(@"Filter", @"Find bar") tag:6 action:@selector(toggleFilter:)]];
+        [menu addItem:NSMenuItem.separatorItem];
+    }
+    [menu addItem:[self itemWithTitle:NSLocalizedString(@"Smart Case Substring", @"Find mode")
+                    tag:iTermFindModeSmartCaseSensitivity action:action]];
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *sensitive = [self itemWithTitle:NSLocalizedString(@"Case-Sensitive Substring", @"Find mode")
+                                            tag:iTermFindModeCaseSensitiveSubstring action:action];
+    NSMenuItem *insensitive = [self itemWithTitle:NSLocalizedString(@"Case-Insensitive Substring", @"Find mode")
+                                              tag:iTermFindModeCaseInsensitiveSubstring action:action];
+    [menu addItem:filter ? insensitive : sensitive];
+    [menu addItem:filter ? sensitive : insensitive];
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItem:[self itemWithTitle:NSLocalizedString(@"Case-Sensitive Regex", @"Find mode")
+                    tag:iTermFindModeCaseSensitiveRegex action:action]];
+    [menu addItem:[self itemWithTitle:NSLocalizedString(@"Case-Insensitive Regex", @"Find mode")
+                    tag:iTermFindModeCaseInsensitiveRegex action:action]];
+    if (!filter) {
+        [menu addItem:NSMenuItem.separatorItem];
+        [menu addItem:[self itemWithTitle:NSLocalizedString(@"Erase Search History", @"Find bar")
+                        tag:5 action:@selector(eraseSearchHistory:)]];
+    }
+    return menu;
+}
+
+- (void)configureField:(NSSearchField *)field cell:(iTermSearchFieldCell *)cell filter:(BOOL)filter {
+    field.cell = cell;
+    field.delegate = self;
+    field.focusRingType = NSFocusRingTypeNone;
+    field.wantsLayer = YES;
+    field.automaticTextCompletionEnabled = NO;
+    field.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    field.controlSize = _classicStyle ? NSControlSizeSmall : NSControlSizeRegular;
+    field.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:field.controlSize]];
+    field.editable = YES;
+    field.selectable = YES;
+    cell.scrollable = YES;
+    cell.usesSingleLineMode = YES;
+    field.searchMenuTemplate = [self menuForFilter:filter];
+    field.accessibilityLabel = filter ? NSLocalizedString(@"Filter", @"Find bar") : NSLocalizedString(@"Search", @"Find bar");
+}
+
+- (NSButton *)buttonWithImage:(NSImage *)image label:(NSString *)label action:(SEL)action frame:(NSRect)frame {
+    NSButton *button = [NSButton buttonWithImage:image target:self action:action];
+    button.frame = frame;
+    button.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    button.bordered = NO;
+    button.imagePosition = NSImageOnly;
+    button.accessibilityLabel = label;
+    return button;
+}
+
+- (void)loadView {
+    NSView *root;
+    NSRect fieldFrame;
+    NSString *previous = NSLocalizedString(@"Find Previous", @"Find bar");
+    NSString *next = NSLocalizedString(@"Find Next", @"Find bar");
+    NSImage *left = [NSImage imageNamed:NSImageNameGoLeftTemplate];
+    NSImage *right = [NSImage imageNamed:NSImageNameGoRightTemplate];
+    if (_classicStyle) {
+        root = [[FindView alloc] initWithFrame:NSMakeRect(0, 0, 288, 28)];
+        NSSegmentedControl *arrows = [NSSegmentedControl segmentedControlWithImages:@[ left, right ]
+                                                                        trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                              target:self action:@selector(searchNextPrev:)];
+        arrows.segmentStyle = NSSegmentStyleRounded;
+        arrows.controlSize = NSControlSizeSmall;
+        arrows.frame = NSMakeRect(219, 4, 44, 20);
+        arrows.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+        [arrows setWidth:19 forSegment:0];
+        [arrows setWidth:18 forSegment:1];
+        [arrows setToolTip:previous forSegment:0];
+        [arrows setToolTip:next forSegment:1];
+        [root addSubview:arrows];
+        fieldFrame = NSMakeRect(8, 4, 206, 19);
+    } else {
+        root = [[MinimalFindView alloc] initWithFrame:NSMakeRect(0, 0, 380, 71)];
+        _searchWrapper = [[NSView alloc] initWithFrame:NSMakeRect(16, 39, 328, 22)];
+        _filterWrapper = [[NSView alloc] initWithFrame:NSMakeRect(16, 10, 328, 22)];
+        _searchWrapper.autoresizingMask = _filterWrapper.autoresizingMask = NSViewWidthSizable;
+        [root addSubview:_searchWrapper];
+        [root addSubview:_filterWrapper];
+        [_searchWrapper addSubview:[self buttonWithImage:left label:previous action:@selector(searchPrevious:)
+                                                   frame:NSMakeRect(286, 0, 21, 21)]];
+        [_searchWrapper addSubview:[self buttonWithImage:right label:next action:@selector(searchNext:)
+                                                   frame:NSMakeRect(307, 0, 21, 21)]];
+        fieldFrame = NSMakeRect(0, 0, 278, 22);
+        _filterField = [[iTermFilterTextField alloc] initWithFrame:fieldFrame];
+        [self configureField:_filterField cell:[[iTermMinimalFilterFieldCell alloc] initTextCell:@""] filter:YES];
+        _filterField.placeholderString = NSLocalizedString(@"Filter", @"Find bar");
+        [_filterWrapper addSubview:_filterField];
+    }
+    root.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    findBarTextField_ = [[iTermFocusReportingSearchField alloc] initWithFrame:fieldFrame];
+    Class cellClass = _classicStyle ? iTermSearchFieldCell.class : iTermMinimalSearchFieldCell.class;
+    [self configureField:findBarTextField_ cell:[[cellClass alloc] initTextCell:@""] filter:NO];
+    [(_searchWrapper ?: root) addSubview:findBarTextField_];
+
+    NSRect closeFrame = _classicStyle ? NSMakeRect(261, 3, 24, 23) : NSMakeRect(343, 38, 24, 23);
+    NSButton *close = [self buttonWithImage:[NSImage imageNamed:@"TabClose_Front"] label:NSLocalizedString(@"Close", @"Find bar")
+                                     action:@selector(closeFindView:) frame:closeFrame];
+    close.alternateImage = [NSImage imageNamed:@"TabClose_Front_Pressed"];
+    close.keyEquivalent = @"\e";
+    [root addSubview:close];
+    if (!_classicStyle) {
+        close.image = [close.image copy];
+        close.alternateImage = [close.alternateImage copy];
+        close.image.template = YES;
+        close.alternateImage.template = YES;
+        ((MinimalFindView *)root).closeButton = close;
+    }
+    self.view = root;
 }
 
 - (void)dealloc {
@@ -81,7 +205,7 @@ static const CGFloat kFilterHeight = 30;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    if ([iTermAdvancedSettingsModel useOldStyleDropDownViews]) {
+    if (_classicStyle) {
         return;
     }
 
@@ -101,7 +225,7 @@ static const CGFloat kFilterHeight = 30;
 
 - (BOOL)filterIsVisible {
     [self view];
-    return !_filterWrapper.isHidden;
+    return _filterWrapper && !_filterWrapper.isHidden;
 }
 
 - (void)setFilterHidden:(BOOL)filterHidden {
@@ -118,14 +242,18 @@ static const CGFloat kFilterHeight = 30;
 }
 
 - (NSSize)desiredSize {
-    CGFloat height = _baseHeight + 18;
-    if (!self.filterIsVisible) {
-        height -= kFilterHeight;
+    [self view];
+    CGFloat height = _classicStyle ? 46 : 59;
+    if (self.filterIsVisible) {
+        height += kFilterHeight;
     }
     return NSMakeSize(NSWidth(self.view.bounds), height);
 }
 
 - (void)layoutSubviews {
+    if (_classicStyle) {
+        return;
+    }
     CGFloat y = 19;
     if (!_filterWrapper.isHidden) {
         NSRect rect = _filterWrapper.frame;
@@ -300,11 +428,6 @@ static const CGFloat kFilterHeight = 30;
 }
 
 #pragma mark - NSViewController
-
-- (void)awakeFromNib {
-    _baseHeight = NSHeight(self.view.bounds);
-    [super awakeFromNib];
-}
 
 - (BOOL)validateUserInterfaceItem:(NSMenuItem *)item {
     if (item.action == @selector(toggleFilter:)) {

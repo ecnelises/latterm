@@ -1033,8 +1033,6 @@
 		A62A7A642F9883B7007CAA0B /* iTermMetalGlyphKey.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7A612F9883B7007CAA0B /* iTermMetalGlyphKey.h */; };
 		A62A7A652F9883B7007CAA0B /* iTermMetalClipView.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7A5F2F9883B7007CAA0B /* iTermMetalClipView.h */; };
 		A62A7A6A2F988829007CAA0B /* iTermPasswordManager.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */; };
-		A62A7A742F988932007CAA0B /* FindView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A722F988932007CAA0B /* FindView.xib */; };
-		A62A7A752F988932007CAA0B /* MinimalFindView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A732F988932007CAA0B /* MinimalFindView.xib */; };
 		A62A7A8C2F988A5F007CAA0B /* iTermsStatusBarComposerViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A852F988A5F007CAA0B /* iTermsStatusBarComposerViewController.xib */; };
 		A62A7A8D2F988A5F007CAA0B /* iTermMiniSearchFieldViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A842F988A5F007CAA0B /* iTermMiniSearchFieldViewController.xib */; };
 		A62A7A8E2F988A5F007CAA0B /* iTermStatusBarLargeComposerViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A862F988A5F007CAA0B /* iTermStatusBarLargeComposerViewController.xib */; };
@@ -3964,8 +3962,6 @@
 		A62A7A602F9883B7007CAA0B /* iTermMetalClipView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermMetalClipView.m; sourceTree = "<group>"; };
 		A62A7A612F9883B7007CAA0B /* iTermMetalGlyphKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMetalGlyphKey.h; sourceTree = "<group>"; };
 		A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermPasswordManager.xib; sourceTree = "<group>"; };
-		A62A7A722F988932007CAA0B /* FindView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = FindView.xib; sourceTree = "<group>"; };
-		A62A7A732F988932007CAA0B /* MinimalFindView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MinimalFindView.xib; sourceTree = "<group>"; };
 		A62A7A842F988A5F007CAA0B /* iTermMiniSearchFieldViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermMiniSearchFieldViewController.xib; sourceTree = "<group>"; };
 		A62A7A852F988A5F007CAA0B /* iTermsStatusBarComposerViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermsStatusBarComposerViewController.xib; sourceTree = "<group>"; };
 		A62A7A862F988A5F007CAA0B /* iTermStatusBarLargeComposerViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermStatusBarLargeComposerViewController.xib; sourceTree = "<group>"; };
@@ -7380,7 +7376,6 @@
 				A6D1C41D2861430D00B68526 /* FindIndicatorWindow.swift */,
 				1D237D26131D8741004DD60C /* FindView.h */,
 				1D237D27131D8741004DD60C /* FindView.m */,
-				A62A7A722F988932007CAA0B /* FindView.xib */,
 				1D237D92131D8D66004DD60C /* iTermDropDownFindViewController.h */,
 				1D237D93131D8D66004DD60C /* iTermDropDownFindViewController.m */,
 				A631FC8F20EDDBC600EB824F /* iTermFindDriver.h */,
@@ -7399,7 +7394,6 @@
 				A6A802DF226AD0D200BC70DC /* iTermSearchHistory.m */,
 				A63F40A7183F3CED003A6A6D /* LineBufferHelpers.h */,
 				A63F40A8183F3CED003A6A6D /* LineBufferHelpers.m */,
-				A62A7A732F988932007CAA0B /* MinimalFindView.xib */,
 				A65AEDEC2CC1B620007F4A11 /* SearchEngine.swift */,
 				1DC393C317B59B08000EE0F2 /* SearchResult.h */,
 				1DC393C417B59B08000EE0F2 /* SearchResult.m */,
@@ -11179,8 +11173,6 @@
 				A6F7A70A213CB143004DE961 /* StatusBarIconNetwork.png in Resources */,
 				A6E7AEAC214394F600DE9F3B /* graphic_database.png in Resources */,
 				A67F61BE214395C60093940A /* graphic_ruby@2x.png in Resources */,
-				A62A7A742F988932007CAA0B /* FindView.xib in Resources */,
-				A62A7A752F988932007CAA0B /* MinimalFindView.xib in Resources */,
 				1D48B28D165F3669000046EE /* TabClose_Front.png in Resources */,
 				A67F61B0214395B70093940A /* graphic_php.png in Resources */,
 				A6E7AE95214394DD00DE9F3B /* graphic_coffee@2x.png in Resources */,

@@ -35,7 +35,7 @@
 @end
 
 @interface MinimalFindView : NSView
-@property (nonatomic, strong) IBOutlet NSButton *closeButton;
-@property (nonatomic, weak) IBOutlet id<MinimalFindViewDelegate> delegate;
+@property (nonatomic, strong) NSButton *closeButton;
+@property (nonatomic, weak) id<MinimalFindViewDelegate> delegate;
 @end
 

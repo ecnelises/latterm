@@ -78,9 +78,11 @@
     NSVisualEffectView *_vev;
 }
 
-- (void)awakeFromNib {
-    _closeButton.image.template = YES;
-    _closeButton.alternateImage.template = YES;
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) {
+        return nil;
+    }
     _vev = [[NSVisualEffectView alloc] initWithFrame:NSInsetRect(self.bounds, 9, 9)];
     _vev.wantsLayer = YES;
     _vev.blendingMode = NSVisualEffectBlendingModeWithinWindow;
@@ -89,7 +91,8 @@
     _vev.layer.cornerRadius = 6;
     _vev.layer.borderColor = [[NSColor grayColor] CGColor];
     _vev.layer.borderWidth = 1;
-    [self addSubview:_vev positioned:NSWindowBelow relativeTo:self.subviews.firstObject];
+    [self addSubview:_vev];
+    return self;
 }
 
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {

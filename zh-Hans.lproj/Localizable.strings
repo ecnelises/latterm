@@ -1808,6 +1808,13 @@
 "Find URLs" = "查找网址";
 "Find All Smart Selection Matches" = "查找所有智能选择匹配项";
 "Pick Result to Open" = "选择要打开的结果";
+/* Terminal search and filter modes */
+"Smart Case Substring" = "智能区分大小写的子串";
+"Case-Sensitive Substring" = "区分大小写的子串";
+"Case-Insensitive Substring" = "忽略大小写的子串";
+"Case-Sensitive Regex" = "区分大小写的正则表达式";
+"Case-Insensitive Regex" = "忽略大小写的正则表达式";
+"Erase Search History" = "清除搜索历史";
 "Filter" = "筛选";
 "Next Mark" = "下一个标记";
 "Previous Mark" = "上一个标记";

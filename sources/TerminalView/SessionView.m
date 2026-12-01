@@ -508,16 +508,8 @@ NSString *const SessionViewWasSelectedForInspectionNotification = @"SessionViewW
 }
 
 - (iTermDropDownFindViewController *)newDropDownFindView {
-    NSString *nibName;
-    if ([iTermAdvancedSettingsModel useOldStyleDropDownViews]) {
-        nibName = @"FindView";
-    } else {
-        nibName = @"MinimalFindView";
-    }
-
     iTermDropDownFindViewController *dropDownViewController =
-        [[iTermDropDownFindViewController alloc] initWithNibName:nibName
-                                                          bundle:[NSBundle bundleForClass:self.class]];
+        [[iTermDropDownFindViewController alloc] initWithClassicStyle:[iTermAdvancedSettingsModel useOldStyleDropDownViews]];
     [[dropDownViewController view] setHidden:YES];
     [super addSubview:dropDownViewController.view];
     [self updateDropDownFrame:dropDownViewController];
