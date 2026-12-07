@@ -59,6 +59,9 @@ final class SettingsTabView: NSTabView {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        // layout() positions every section. AppKit may restore a tab item's
+        // sizing mask and collapse its hit area when the document shrinks.
+        document.autoresizesSubviews = false
         scrollView.documentView = document
         scrollView.setAccessibilityIdentifier("SettingsSections")
         addSubview(scrollView)

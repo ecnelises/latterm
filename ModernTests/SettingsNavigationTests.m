@@ -3,6 +3,7 @@
 #import "ITAddressBookMgr.h"
 #import "ProfilePreferencesViewController.h"
 #import "iTermSizeRememberingView.h"
+#import "iTermPreferences.h"
 #import "iTermPreferencesSearch.h"
 #import "iTermPreferencesSearchEngineResultsWindowController.h"
 #import "iTermUserDefaults.h"
@@ -717,6 +718,39 @@
     } @finally {
         [tabs selectTabViewItem:originalSelection];
         [window setFrame:originalFrame display:NO];
+        [panel close];
+    }
+}
+
+- (void)testAppearancePopupsReceiveMouseHitsAfterDisplay {
+    PreferencePanel *panel = [PreferencePanel sharedInstance];
+    NSWindow *window = panel.window;
+    id appearance = [panel valueForKey:@"_appearancePreferencesViewController"];
+    id savedTheme = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabStyle];
+    @try {
+        [window makeKeyAndOrderFront:nil];
+        [panel showAppearanceTabView:nil];
+        [window.contentView layoutSubtreeIfNeeded];
+        [window displayIfNeeded];
+        XCTestExpectation *displayed = [self expectationWithDescription:@"Settings window displayed"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [displayed fulfill]; });
+        [self waitForExpectations:@[displayed] timeout:5];
+        for (NSString *key in @[@"_tabStyle", @"_tabPosition", @"_statusBarPosition"]) {
+            NSPopUpButton *popup = [appearance valueForKey:key];
+            NSView *root = window.contentView;
+            NSPoint center = NSMakePoint(NSMidX(popup.bounds), NSMidY(popup.bounds));
+            NSView *hit = [root hitTest:[popup convertPoint:center toView:root.superview]];
+            XCTAssertEqual(popup.window, window, @"%@", key);
+            XCTAssertTrue(hit == popup || [hit isDescendantOf:popup], @"%@ hit %@", key, hit);
+        }
+        NSPopUpButton *theme = [appearance valueForKey:@"_tabStyle"];
+        NSInteger next = theme.indexOfSelectedItem == 0 ? 1 : 0;
+        NSMenuItem *choice = [theme itemAtIndex:next];
+        [theme.menu performActionForItemAtIndex:next];
+        XCTAssertEqual(theme.selectedItem, choice);
+        XCTAssertEqual([iTermPreferences intForKey:kPreferenceKeyTabStyle], choice.tag);
+    } @finally {
+        [iTermPreferences setObject:savedTheme forKey:kPreferenceKeyTabStyle];
         [panel close];
     }
 }
