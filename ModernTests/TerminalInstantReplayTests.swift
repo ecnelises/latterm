@@ -238,4 +238,39 @@ final class TerminalInstantReplayTests: XCTestCase {
         XCTAssertEqual(fixture.window.frame, frame)
         XCTAssertTrue(fixture.window.firstResponder === live.mainResponder)
     }
+
+    func testV1ByteRunsAndLineRunsBothReplayWithoutMetadata() throws {
+        // Early v1 writers compared bytes within each line. Later v1 writers
+        // emitted a single same/different run for the whole line.
+        let stride = 2 * MemoryLayout<screen_char_t>.stride
+        let byteRuns = iTermTLVEncoder()
+        byteRuns.encode(true)
+        byteRuns.encodeData(Data([65]))
+        byteRuns.encode(false)
+        byteRuns.encode(Int32(stride - 1))
+        let rowRun = iTermTLVEncoder()
+        rowRun.encode(true)
+        rowRun.encodeData(Data([66]) + Data(count: stride - 1))
+        let frames = [Data(count: stride), byteRuns.data, rowRun.data]
+        var store = Data()
+        var index: [Int: [String: Any]] = [:]
+        for (i, bytes) in frames.enumerated() {
+            index[i] = ["position": store.count, "frameLength": bytes.count,
+                        "info": ["width": 1, "height": 1, "frameType": i == 0 ? 0 : 1, "timestamp": i + 1]]
+            store.append(bytes)
+        }
+        let buffer: [String: Any] = ["store": store, "index": index, "firstKey": 0, "nextKey": frames.count,
+                                     "begin": 0, "end": store.count]
+        let dvr = try XCTUnwrap(DVR(bufferCapacity: 4096))
+        XCTAssertTrue(dvr.load(["version": 1, "capacity": store.count, "buffer": buffer]))
+        let decoder = try XCTUnwrap(dvr.getDecoder())
+        defer { dvr.release(decoder) }
+        XCTAssertTrue(decoder.seek(2))
+        XCTAssertEqual(decoder.frame?.cells.first, 65)
+        XCTAssertTrue(decoder.next())
+        XCTAssertEqual(decoder.frame?.cells.first, 66)
+        XCTAssertTrue(decoder.prev())
+        XCTAssertEqual(decoder.frame?.cells.first, 65)
+        XCTAssertTrue(decoder.frame?.metadata.first?.isEmpty == true)
+    }
 }

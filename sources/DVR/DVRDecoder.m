@@ -94,7 +94,8 @@
 }
 
 // Key frames store all cells, followed by length-prefixed per-row metadata.
-// Diffs store one tagged run per row, then one tagged metadata run per row.
+// Early v1 diffs split rows into byte runs. Later writers use a single run
+// per screen row and optionally a second section of metadata runs.
 // Unchanged runs keep the last value. A metadata run may change size.
 typedef struct {
     const uint8_t *bytes;
@@ -130,36 +131,51 @@ static BOOL DVRReadMetadata(DVRFrameReader *reader, int height, NSMutableArray<N
     return reader->remaining == 0;
 }
 
-static BOOL DVRApplyDiff(DVRFrameReader reader, NSUInteger stride, NSMutableData *cells, NSMutableArray<NSArray *> *rows) {
-    for (NSUInteger i = 0; i < rows.count * 2; i++) {
-        if (!reader.remaining) {
-            // Legacy diffs can end after the last screen row.
-            return i == rows.count;
-        }
-        const uint8_t tag = *reader.bytes++;
-        reader.remaining--;
+static BOOL DVRReadRun(DVRFrameReader *reader, BOOL *changed, int *length) {
+    if (!reader->remaining) {
+        return NO;
+    }
+    const uint8_t tag = *reader->bytes++;
+    reader->remaining--;
+    if ((tag != kSameSequence && tag != kDiffSequence) || !DVRReadLength(reader, length)) {
+        return NO;
+    }
+    *changed = tag == kDiffSequence;
+    return !*changed || *length <= reader->remaining;
+}
+
+static BOOL DVRApplyDiff(DVRFrameReader reader, NSUInteger stride, BOOL legacy,
+                         NSMutableData *cells, NSMutableArray<NSArray *> *rows) {
+    NSUInteger offset = 0;
+    while (offset < cells.length) {
+        BOOL changed;
         int length;
-        const BOOL metadata = i >= rows.count;
-        if (!DVRReadLength(&reader, &length) || (!metadata && length != stride)) {
+        if (!DVRReadRun(&reader, &changed, &length) || !length ||
+            length > cells.length - offset || (!legacy && length != stride)) {
             return NO;
         }
-        if (tag == kSameSequence) {
-            if (metadata && length != 0) {
-                return NO;
-            }
-            continue;
+        if (changed) {
+            memcpy((uint8_t *)cells.mutableBytes + offset, reader.bytes, length);
+            reader.bytes += length;
+            reader.remaining -= length;
         }
-        if (tag != kDiffSequence || length > reader.remaining) {
+        offset += length;
+    }
+    if (!reader.remaining) {
+        return legacy;
+    }
+    for (NSUInteger row = 0; row < rows.count; row++) {
+        BOOL changed;
+        int length;
+        if (!DVRReadRun(&reader, &changed, &length) || (!changed && length)) {
             return NO;
         }
-        if (metadata) {
+        if (changed) {
             NSData *data = [NSData dataWithBytes:reader.bytes length:length];
-            rows[i - rows.count] = iTermMetadataArrayFromData(data) ?: @[];
-        } else {
-            memcpy((uint8_t *)cells.mutableBytes + i * stride, reader.bytes, stride);
+            rows[row] = iTermMetadataArrayFromData(data) ?: @[];
+            reader.bytes += length;
+            reader.remaining -= length;
         }
-        reader.bytes += length;
-        reader.remaining -= length;
     }
     return reader.remaining == 0;
 }
@@ -215,7 +231,7 @@ static BOOL DVRApplyDiff(DVRFrameReader reader, NSUInteger stride, NSMutableData
             return NO;
         }
         DVRFrameReader diff = { [buffer_ blockForKey:i], entry->frameLength };
-        if (!DVRApplyDiff(diff, stride, cells, rows)) {
+        if (!DVRApplyDiff(diff, stride, self.migrateFromVersion == 1, cells, rows)) {
             return NO;
         }
     }
