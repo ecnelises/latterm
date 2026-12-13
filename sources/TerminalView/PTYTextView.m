@@ -68,7 +68,6 @@
 #import "iTermMetalDisabling.h"
 #import "iTermMouseCursor.h"
 #import "iTermPreferences.h"
-#import "iTermPrintAccessoryViewController.h"
 #import "iTermQuickLookController.h"
 #import "iTermScrollAccumulator.h"
 #import "iTermSecureKeyboardEntryController.h"
@@ -4224,10 +4223,6 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 
 #pragma mark - Content
 
-- (NSAttributedString *)attributedContent {
-    return [self contentWithAttributes:YES timestamps:NO];
-}
-
 - (NSString *)content {
     return [self contentWithAttributes:NO timestamps:NO];
 }
@@ -4240,12 +4235,13 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 }
 
 - (id)contentWithAttributes:(BOOL)attributes timestamps:(BOOL)timestamps {
+    const VT100GridCoordRange range = VT100GridCoordRangeMake(0, 0, [_dataSource width], [_dataSource numberOfLines] - 1);
+    return [self contentInRange:range attributes:attributes timestamps:timestamps];
+}
+
+- (id)contentInRange:(VT100GridCoordRange)theRange attributes:(BOOL)attributes timestamps:(BOOL)timestamps {
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:_dataSource];
     extractor.addTimestamps = timestamps;
-    VT100GridCoordRange theRange = VT100GridCoordRangeMake(0,
-                                                           0,
-                                                           [_dataSource width],
-                                                           [_dataSource numberOfLines] - 1);
     NSDictionary *(^attributeProvider)(screen_char_t, iTermExternalAttribute *, const iTermImmutableMetadata *) = nil;
     if (attributes) {
         attributeProvider = [self attributeProviderUsingProcessedColors:NO elideDefaultBackgroundColor:NO];
@@ -5015,95 +5011,30 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 #pragma mark - Printing
 
 - (void)print:(id)sender {
-    NSRect visibleRect;
-    int lineOffset, numLines;
-    int type = sender ? [sender tag] : 0;
-    iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:_dataSource];
-
-    switch (type) {
-        case 0: { // visible range
-            visibleRect = [[self enclosingScrollView] documentVisibleRect];
-            // Starting from which line?
-            lineOffset = visibleRect.origin.y / _lineHeight;
-            // How many lines do we need to draw?
-            numLines = visibleRect.size.height / _lineHeight;
-            VT100GridCoordRange coordRange = VT100GridCoordRangeMake(0,
-                                                                     lineOffset,
-                                                                     [_dataSource width],
-                                                                     lineOffset + numLines - 1);
-            [self printContent:[extractor contentInRange:VT100GridWindowedRangeMake(coordRange, 0, 0)
-                                       attributeProvider:^NSDictionary *(screen_char_t theChar, iTermExternalAttribute *ea, const iTermImmutableMetadata *metadata) {
-                return [self charAttributes:theChar externalAttributes:ea metadata:metadata processed:NO elideDefaultBackgroundColor:NO];
-            }
-                                              nullPolicy:kiTermTextExtractorNullPolicyTreatAsSpace
-                                                     pad:NO
-                                      includeLastNewline:YES
-                                  trimTrailingWhitespace:NO
-                                            cappedAtSize:-1
-                                            truncateTail:YES
-                                       continuationChars:nil
-                                                  coords:nil
-                                       deduplicateDECDHL:YES]];
+    switch ([sender tag]) {
+        case 0: {
+            const NSRect visible = self.enclosingScrollView.documentVisibleRect;
+            const int first = NSMinY(visible) / _lineHeight;
+            const int count = NSHeight(visible) / _lineHeight;
+            const VT100GridCoordRange range = VT100GridCoordRangeMake(0, first, [_dataSource width], first + count - 1);
+            [self printContent:[self contentInRange:range attributes:YES timestamps:NO]];
             break;
         }
-        case 1: // text selection
+        case 1:
             [self printContent:[self selectedAttributedTextWithPad:NO]];
             break;
-        case 2: // entire buffer
-            [self printContent:[self attributedContent]];
+        case 2:
+            [self printContent:[self contentWithAttributes:YES timestamps:NO]];
             break;
     }
 }
 
 - (void)printContent:(id)content {
-    NSPrintInfo *printInfo = [NSPrintInfo sharedPrintInfo];
-    [printInfo setHorizontalPagination:NSPrintingPaginationModeFit];
-    [printInfo setVerticalPagination:NSPrintingPaginationModeAutomatic];
-    [printInfo setVerticallyCentered:NO];
-
-    // Create a temporary view with the contents, change to black on white, and
-    // print it.
-    NSRect frame = [[self enclosingScrollView] documentVisibleRect];
-    NSTextView *tempView =
-        [[NSTextView alloc] initWithFrame:frame];
-
-    iTermPrintAccessoryViewController *accessory = nil;
-    NSAttributedString *attributedString;
-    if ([content isKindOfClass:[NSAttributedString class]]) {
-        attributedString = content;
-        accessory = [[iTermPrintAccessoryViewController alloc] initWithNibName:@"iTermPrintAccessoryViewController"
-                                                                         bundle:[NSBundle bundleForClass:self.class]];
-        __weak iTermPrintAccessoryViewController *weakAccessory = accessory;
-        accessory.userDidChangeSetting = ^() {
-            NSAttributedString *theAttributedString = nil;
-            if (weakAccessory.blackAndWhite) {
-                theAttributedString = [attributedString attributedStringByRemovingColor];
-            } else {
-                theAttributedString = attributedString;
-            }
-            [[tempView textStorage] setAttributedString:theAttributedString];
-        };
-    } else {
-        NSDictionary *attributes =
-            @{ NSBackgroundColorAttributeName: [NSColor textBackgroundColor],
-               NSForegroundColorAttributeName: [NSColor textColor],
-               NSFontAttributeName: _fontTable.asciiFont.font ?: [NSFont userFixedPitchFontOfSize:0] };
-        attributedString = [[NSAttributedString alloc] initWithString:content
-                                                            attributes:attributes];
+    if (content) {
+        [TerminalPrintJob runWithContent:content
+                                   frame:self.enclosingScrollView.documentVisibleRect
+                                    font:_fontTable.asciiFont.font];
     }
-    [[tempView textStorage] setAttributedString:attributedString];
-
-    // Now print the temporary view.
-    NSPrintOperation *operation = [NSPrintOperation printOperationWithView:tempView printInfo:printInfo];
-    if (accessory) {
-        operation.printPanel.options = (NSPrintPanelShowsCopies |
-                                        NSPrintPanelShowsPaperSize |
-                                        NSPrintPanelShowsOrientation |
-                                        NSPrintPanelShowsScaling |
-                                        NSPrintPanelShowsPreview);
-        [operation.printPanel addAccessoryController:accessory];
-    }
-    [operation runOperation];
 }
 
 #pragma mark - NSTextInputClient
