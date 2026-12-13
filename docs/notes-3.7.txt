@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Avoid a stall loading system locales while
+  many window animations are active.
 - Refresh tab progress in one pass and create
   inline indicators only when needed.
 - Preserve right-side tabs when importing or

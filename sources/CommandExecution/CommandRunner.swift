@@ -164,7 +164,12 @@ class iTermCommandRunner: NSObject, CommandRunnerProtocol {
     }
 
     @objc func blockingRun() -> Int32 {
-        callbackQueue = DispatchQueue.global(qos: .default)
+        // The caller may be blocking the main thread while the shared
+        // concurrent queue is saturated with AppKit work. Give output
+        // acknowledgements and completion their own serial queue, separate
+        // from readingQueue, which waits for each acknowledgement.
+        callbackQueue = DispatchQueue(label: "com.iterm2.crun-blocking-callback",
+                                      qos: Thread.isMainThread ? .userInteractive : .userInitiated)
         let group = DispatchGroup()
         group.enter()
         var exitCode: Int32 = -1

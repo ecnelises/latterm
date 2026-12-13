@@ -18,6 +18,35 @@ final class CommandExecutionTests: XCTestCase {
         XCTAssertFalse(runner.truncated)
     }
 
+    func testBlockingRunDrainsMultipleChunksBeforeReturningOnMainThread() {
+        let runner = iTermBufferedCommandRunner(command: "/bin/sh",
+                                                withArguments: ["-c", "/usr/bin/head -c 262144 /dev/zero; exit 7"],
+                                                path: "/")
+        // Exclude test-host instrumentation from the combined stdout/stderr stream.
+        runner.environment = ["PATH": "/usr/bin:/bin"]
+        runner.maximumOutputSize = 1024
+        var byteCount = 0
+        var chunks = 0
+        runner.outputHandler = { data, handled in
+            XCTAssertFalse(Thread.isMainThread)
+            byteCount += data?.count ?? 0
+            chunks += 1
+            handled()
+        }
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertEqual(runner.blockingRun(), 7)
+        XCTAssertGreaterThan(chunks, 1)
+        XCTAssertEqual(byteCount, 262144)
+        XCTAssertEqual(runner.output, Data(count: 1024))
+        XCTAssertTrue(runner.truncated)
+    }
+
+    func testBlockingRunReturnsFailureForMissingBinary() {
+        let runner = iTermBufferedCommandRunner(command: "/nonexistent/binary/path", withArguments: [], path: "/")
+        XCTAssertEqual(runner.blockingRun(), -1)
+        XCTAssertNil(runner.output)
+    }
+
     func testBufferedCommandRunnerTruncatesWhenExceedingMaximumSize() {
         let runner = iTermBufferedCommandRunner(command: "/bin/sh",
                                                 withArguments: ["-c", "printf '0123456789abcdef'"],
