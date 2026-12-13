@@ -4,6 +4,7 @@
 //
 //  Created by George Nachman on 6/4/25.
 //
+import QuickLookUI
 import UniformTypeIdentifiers
 
 protocol SSHFilePanelFileListDelegate: AnyObject {
@@ -14,7 +15,7 @@ protocol SSHFilePanelFileListDelegate: AnyObject {
                           completionHandler: @escaping (Error?) -> Void)
     func sshFilePanelSelectionDidChange()
     func sshFilePanelItemIsSelectable(file: SSHFilePanelFileList.FileNode) -> Bool
-    func sshFilePanelListURLPromise(for remoteFile: RemoteFile) -> iTermRenegablePromise<NSURL>?
+    @MainActor func previewSource(for node: SSHFilePanelFileList.FileNode) -> SSHFilePreview.Source?
     func sshFilePanelListShouldShowHiddenFiles() -> Bool
 }
 
@@ -158,7 +159,7 @@ class SSHFilePanelFileList: NSScrollView {
             fileOutlineView.allowsMultipleSelection = allowsMultipleSelection
         }
     }
-    private var pendingQuickViewPromises = [iTermRenegablePromise<NSURL>]()
+    private var preview: SSHFilePreview?
 
     init() {
         fileOutlineView = SSHFilePanelFileListOutlineView()
@@ -242,9 +243,6 @@ class SSHFilePanelFileList: NSScrollView {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
-        for promise in pendingQuickViewPromises {
-            promise.renege()
-        }
     }
 
     var selectedFiles: [FileNode] {
@@ -274,38 +272,53 @@ class SSHFilePanelFileList: NSScrollView {
     }
 
     private func showQuickLook() -> Bool {
-        let promises = fileOutlineView.selectedRowIndexes.compactMap { i -> iTermRenegablePromise<NSURL>? in
-            guard let node = fileOutlineView.item(atRow: i) as? FileNode else {
-                return nil
+        guard let window, let delegate else { return false }
+        let sources = selectedFiles.filter { !$0.isDirectory }.compactMap { delegate.previewSource(for: $0) }
+        guard !sources.isEmpty else { return false }
+        cancelPreview()
+        let request = SSHFilePreview()
+        preview = request
+        let rect = SSHFilePreview.sourceFrame(for: fileOutlineView)
+        Task { [weak self, weak window, request] in
+            await request.load(sources, from: rect)
+            guard let self, self.preview === request else { return }
+            guard let window, self.window === window, window.isKeyWindow,
+                  window.firstResponder === self.fileOutlineView,
+                  let controller = request.controller else {
+                self.cancelPreview()
+                return
             }
-            guard node.isDirectory == false else {
-                return nil
+            controller.onDetach = { [weak self, weak request] in
+                guard let self, self.preview === request else { return }
+                self.preview = nil
             }
-            return delegate?.sshFilePanelListURLPromise(for: node.file)
-        }
-        if promises.isEmpty {
-            return false
-        }
-        pendingQuickViewPromises.append(contentsOf: promises)
-        var remaining = promises.count
-        var urls = Array<URL?>(repeating: nil, count: promises.count)
-        for (i, promise) in promises.enumerated() {
-            promise.then { [weak self, weak promise] url in
-                if let promise {
-                    self?.pendingQuickViewPromises.remove(object: promise)
-                }
-                urls[i] = url as URL
-                remaining -= 1
-                if remaining == 0, let self {
-                    let helper = QuickLookHelper()
-                    var sourceRect = helper.sourceFrameOnScreen(for: self.fileOutlineView)
-                    sourceRect.size.width = sourceRect.size.height
-                    helper.showQuickLook(for: urls.compactMap { $0 },
-                                         from: sourceRect)
-                }
-            }
+            controller.show(for: self)
         }
         return true
+    }
+
+    func cancelPreview() {
+        let old = preview
+        preview = nil
+        old?.cancel()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { cancelPreview() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    // The scroll view is already in the outline's responder chain.
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        preview?.controller != nil
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        preview?.controller?.attach(to: panel, owner: self)
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        QuickLookController.endControl(of: panel, owner: self)
     }
 
     func takeFirstResponder() {
@@ -356,6 +369,7 @@ class SSHFilePanelFileList: NSScrollView {
     }
 
     func clear() {
+        cancelPreview()
         rootNodes.removeAll()
         fileOutlineView.reloadData()
     }
@@ -642,6 +656,7 @@ extension SSHFilePanelFileList: NSOutlineViewDelegate {
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
+        cancelPreview()
         delegate?.sshFilePanelSelectionDidChange()
     }
 

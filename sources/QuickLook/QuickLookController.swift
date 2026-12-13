@@ -11,6 +11,7 @@ final class QuickLookController: NSObject, @MainActor QLPreviewPanelDataSource, 
     private let urls: [URL]
     private let sourceRect: NSRect
     private var temporaryFile: URL?
+    var onDetach: (() -> Void)?
 
     @objc(initWithURLs:sourceRect:)
     init?(urls: [URL], sourceRect: NSRect) {
@@ -76,6 +77,9 @@ final class QuickLookController: NSObject, @MainActor QLPreviewPanelDataSource, 
         if panel.delegate as AnyObject? === self { panel.delegate = nil }
         if Self.active === self { Self.active = nil }
         owner = nil
+        let completion = onDetach
+        onDetach = nil
+        completion?()
     }
 
     @objc(updateForWindow:controller:)

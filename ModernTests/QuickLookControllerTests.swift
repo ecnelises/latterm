@@ -64,6 +64,8 @@ final class QuickLookControllerTests: XCTestCase {
     func testEscapeOnlyConsumesKeyDownAndReleasesThePanel() throws {
         let panel = try XCTUnwrap(QLPreviewPanel.shared())
         let preview = try XCTUnwrap(QuickLookController(urls: [first], sourceRect: .zero))
+        var detachCount = 0
+        preview.onDetach = { detachCount += 1 }
         preview.attach(to: panel, owner: self)
         defer { preview.close() }
         func event(_ type: NSEvent.EventType, _ text: String) throws -> NSEvent {
@@ -75,6 +77,8 @@ final class QuickLookControllerTests: XCTestCase {
         XCTAssertFalse(preview.previewPanel(panel, handle: try event(.keyDown, "a")))
         XCTAssertTrue(panel.delegate as AnyObject? === preview)
         XCTAssertTrue(preview.previewPanel(panel, handle: try event(.keyDown, "\u{1b}")))
+        QuickLookController.endControl(of: panel, owner: self)
+        XCTAssertEqual(detachCount, 1)
         XCTAssertNil(panel.delegate)
         XCTAssertNil(panel.dataSource)
     }

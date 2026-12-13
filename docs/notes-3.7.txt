@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Quick Look in the SSH file picker skips
+  failed downloads and keeps same-named files
+  separate. Changing the selection cancels
+  pending previews.
 - Close stale Quick Look previews when
   switching sessions. Remove temporary inline
   images when their previews are released.

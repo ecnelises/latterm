@@ -2271,7 +2271,7 @@
 		A6E2D0F32AC38E6F005C6677 /* TerminalButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E2D0F22AC38E6F005C6677 /* TerminalButton.swift */; };
 		A6E304052DF8E11E0029CAB4 /* ConductorRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E304042DF8E11D0029CAB4 /* ConductorRegistry.swift */; };
 		A6E304432DFB394E0029CAB4 /* Codable+iTerm.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E304422DFB394A0029CAB4 /* Codable+iTerm.swift */; };
-		A6E304672E00C6C90029CAB4 /* QuickLookHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E304662E00C6C70029CAB4 /* QuickLookHelper.swift */; };
+		A6E304672E00C6C90029CAB4 /* SSHFilePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E304662E00C6C70029CAB4 /* SSHFilePreview.swift */; };
 		A6E312622E386342008222DE /* NSObject.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E312612E38633F008222DE /* NSObject.swift */; };
 		A6E312862E388A9B008222DE /* iTermModernSavePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E312852E388A95008222DE /* iTermModernSavePanel.swift */; };
 		A6E312D02E3C1D40008222DE /* iTermTriState.h in Headers */ = {isa = PBXBuildFile; fileRef = A6E312CF2E3C1D3E008222DE /* iTermTriState.h */; };
@@ -5079,7 +5079,7 @@
 		A6E2D0F22AC38E6F005C6677 /* TerminalButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalButton.swift; sourceTree = "<group>"; };
 		A6E304042DF8E11D0029CAB4 /* ConductorRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConductorRegistry.swift; sourceTree = "<group>"; };
 		A6E304422DFB394A0029CAB4 /* Codable+iTerm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Codable+iTerm.swift"; sourceTree = "<group>"; };
-		A6E304662E00C6C70029CAB4 /* QuickLookHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookHelper.swift; sourceTree = "<group>"; };
+		A6E304662E00C6C70029CAB4 /* SSHFilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHFilePreview.swift; sourceTree = "<group>"; };
 		A6E312612E38633F008222DE /* NSObject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSObject.swift; sourceTree = "<group>"; };
 		A6E312852E388A95008222DE /* iTermModernSavePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermModernSavePanel.swift; sourceTree = "<group>"; };
 		A6E312CF2E3C1D3E008222DE /* iTermTriState.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermTriState.h; sourceTree = "<group>"; };
@@ -7386,7 +7386,7 @@
 				A6069F052DF21D9D00EE6CC7 /* LocalhostEndpoint.swift */,
 				A6EC8098282EBFC900493544 /* NSDictionary+Conductor.swift */,
 				A6EC8092282DE42800493544 /* ParsedSSHArguments.swift */,
-				A6E304662E00C6C70029CAB4 /* QuickLookHelper.swift */,
+				A6E304662E00C6C70029CAB4 /* SSHFilePreview.swift */,
 				A603E9FA283EE53C0028B648 /* SecretServer.swift */,
 				A69FF3C82E14678200AFF7A8 /* SSHCommandRunning.swift */,
 				A6069EF92DF015D000EE6CC7 /* SSHEndpoint.swift */,
@@ -12123,7 +12123,7 @@
 				A6D1A3E52C7E994B00FECDF2 /* VT100GridTypes+Swift.swift in Sources */,
 				A63011CD20E851E0008114B7 /* iTermStatusBarSpringComponent.m in Sources */,
 				A6E1881D2A535EBB00416B1A /* ToastWindowController.m in Sources */,
-				A6E304672E00C6C90029CAB4 /* QuickLookHelper.swift in Sources */,
+				A6E304672E00C6C90029CAB4 /* SSHFilePreview.swift in Sources */,
 				A68BE9282DE38802002DD513 /* LinkButton.swift in Sources */,
 				A6E14D7B275AC0E600D0F41C /* PSMProgressIndicator.m in Sources */,
 				5370679F21C9D2780088D0F3 /* SIGCertificate.m in Sources */,

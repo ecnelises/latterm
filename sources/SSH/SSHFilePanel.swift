@@ -1013,6 +1013,7 @@ extension SSHFilePanel {
     }
 
     private func willClose() {
+        fileList.cancelPreview()
         saveWindowState()
         cancelCurrentSearch()
     }
@@ -1195,7 +1196,7 @@ extension SSHFilePanel: NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        saveWindowState()
+        willClose()
 
         // Handle non-modal completion
         if window?.sheetParent == nil && NSApp.modalWindow != window {
@@ -1914,17 +1915,19 @@ extension SSHFilePanel: SSHFilePanelFileListDelegate {
         return showsHiddenFiles
     }
 
-    func sshFilePanelListURLPromise(for remoteFile: RemoteFile) -> iTermRenegablePromise<NSURL>? {
-        guard let currentEndpoint else {
-            return nil
+    func previewSource(for node: SSHFilePanelFileList.FileNode) -> SSHFilePreview.Source? {
+        let path = node.file.absolutePath
+        if node.sshIdentity == .localhost { return .local(URL(fileURLWithPath: path)) }
+        guard let endpoint = endpoint(for: node.sshIdentity) else { return nil }
+        return .remote(name: path.lastPathComponent) { destination, cancellation in
+            let file = try await endpoint.stat(path)
+            try Task.checkCancellation()
+            guard file.kind.isRegularFile else { return }
+            _ = try await endpoint.downloadChunked(remoteFile: file, progress: nil,
+                                                   cancellation: cancellation, destination: destination)
         }
-        return promise(file: SSHFileDescriptor(absolutePath: remoteFile.absolutePath,
-                                               isDirectory: remoteFile.kind.isFolder,
-                                               sshIdentity: currentEndpoint.sshIdentity),
-                       progress: nil,
-                       cancellation: nil)
     }
-    
+
     func sshFilePanelItemIsSelectable(file: SSHFilePanelFileList.FileNode) -> Bool {
         if let isSelectable {
             return isSelectable(file.file)
