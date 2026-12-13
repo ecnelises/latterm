@@ -85,24 +85,22 @@
     free(store_);
 }
 
-- (NSDictionary *)exportedIndex {
+- (NSDictionary *)dictionaryValue {
+    // Preserve physical offsets for older readers, but never serialize free space
+    // or discarded frames left behind when the recording ring wraps.
+    NSMutableData *store = [NSMutableData dataWithLength:capacity_];
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
     for (NSNumber *key in index_) {
         DVRIndexEntry *entry = index_[key];
+        memcpy((char *)store.mutableBytes + entry->position, store_ + entry->position, entry->frameLength);
         dict[key] = entry.dictionaryValue;
     }
-    return dict;
-}
-
-- (NSDictionary *)dictionaryValue {
-    NSDictionary *dict =
-        @{ @"store": [NSData dataWithBytes:store_ length:capacity_],
-           @"index": [self exportedIndex],
-           @"firstKey": @(firstKey_),
-           @"nextKey": @(nextKey_),
-           @"begin": @(begin_),
-           @"end": @(end_) };
-    return [dict dictionaryByRemovingNullValues];
+    return @{ @"store": store,
+              @"index": dict,
+              @"firstKey": @(firstKey_),
+              @"nextKey": @(nextKey_),
+              @"begin": @(begin_),
+              @"end": @(end_) };
 }
 
 - (BOOL)loadFromDictionary:(NSDictionary *)dict
@@ -112,16 +110,21 @@
         return NO;
     }
     memmove(store_, store.bytes, store.length);
-    if (version != 3) {
-        _migrateFromVersion = version;
-    }
+    _migrateFromVersion = version < 3 ? version : 0;
     scratch_ = 0;
 
     NSDictionary *indexDict = dict[@"index"];
+    if (![indexDict isKindOfClass:NSDictionary.class]) {
+        return NO;
+    }
     for (NSNumber *key in indexDict) {
         NSDictionary *value = indexDict[key];
+        if (![key isKindOfClass:NSNumber.class] || ![value isKindOfClass:NSDictionary.class]) {
+            return NO;
+        }
         DVRIndexEntry *entry = [DVRIndexEntry entryFromDictionaryValue:value];
-        if (!entry) {
+        if (!entry || entry->position < 0 || entry->frameLength <= 0 ||
+            entry->position > capacity_ - entry->frameLength) {
             return NO;
         }
         index_[key] = entry;
@@ -129,6 +132,15 @@
 
     firstKey_ = [dict[@"firstKey"] longLongValue];
     nextKey_ = [dict[@"nextKey"] longLongValue];
+    if (firstKey_ < 0 || nextKey_ < firstKey_ || nextKey_ - firstKey_ != index_.count) {
+        return NO;
+    }
+    for (long long key = firstKey_; key < nextKey_; key++) {
+        DVRIndexEntry *entry = index_[@(key)];
+        if (!entry || (key == firstKey_ && entry->info.frameType != DVRFrameTypeKeyFrame)) {
+            return NO;
+        }
+    }
     begin_ = [dict[@"begin"] longLongValue];
     if (begin_ >= store.length || begin_ < 0) {
         begin_ = 0;

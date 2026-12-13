@@ -86,7 +86,6 @@
 #import "iTermProfilesWindowController.h"
 #import "iTermQuickLookController.h"
 #import "iTermRateLimitedUpdate.h"
-#import "iTermRecordingCodec.h"
 #import "iTermRestorableStateController.h"
 #import "iTermRootTerminalView.h"
 #import "iTermScriptFunctionCall.h"

@@ -7,7 +7,6 @@
 #import "iTermTermkeyKeyMapper.h"
 #import "iTermSemanticHistoryPrefsController.h"
 #import "DVRBuffer.h"
-#import "iTermRecordingCodec.h"
 #import "NSHost+iTerm.h"
 #import "NSSavePanel+iTerm.h"
 #import "ObjCExceptions.h"

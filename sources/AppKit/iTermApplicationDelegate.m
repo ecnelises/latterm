@@ -91,7 +91,6 @@
 #import "iTermProfilesMenuController.h"
 #import "iTermProfilesWindowController.h"
 #import "iTermQuickLookController.h"
-#import "iTermRecordingCodec.h"
 #import "iTermRemotePreferences.h"
 #import "iTermRestorableSession.h"
 #import "iTermRestorableStateController.h"

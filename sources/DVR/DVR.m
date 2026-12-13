@@ -172,12 +172,12 @@
     if (!version || ![knownVersions containsObject:version]) {
         return NO;
     }
-    int capacity = [dict[@"capacity"] intValue];
+    int capacity = [NSNumber castFrom:dict[@"capacity"]].intValue;
     if (capacity <= 0) {
         return NO;
     }
-    NSDictionary *bufferDict = dict[@"buffer"];
-    if (!bufferDict) {
+    NSDictionary *bufferDict = [NSDictionary castFrom:dict[@"buffer"]];
+    if ([NSData castFrom:bufferDict[@"store"]].length != capacity) {
         return NO;
     }
 
