@@ -39,7 +39,6 @@
 #import "iTermVariableScope.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "NSArray+iTerm.h"
-#import "NSAttributedString+PSM.h"
 #import "NSData+iTerm.h"
 #import "NSDictionary+iTerm.h"
 #import "NSLocale+iTerm.h"
@@ -2629,7 +2628,7 @@ static TECObjectRef CreateTECConverterForUTF8Variants(TextEncodingVariant varian
     if (![iTermPreferences boolForKey:kPreferenceKeyHTMLTabTitles]) {
         return self;
     }
-    NSAttributedString *attributedString = [NSAttributedString newAttributedStringWithHTML:self attributes:@{}];
+    NSAttributedString *attributedString = [TerminalTitleFormatting renderTitle:self attributes:@{}];
     return attributedString.string;
 }
 

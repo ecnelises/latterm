@@ -11,9 +11,9 @@
 #import "PSMCachedTitle.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermPreferences.h"
-#import "NSAttributedString+PSM.h"
 #import "NSImage+iTerm.h"
 #import "NSTextField+iTerm.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @implementation iTermFakeWindowTitleLabel {
     NSTextField *_scratch;
@@ -37,9 +37,7 @@
 + (NSAttributedString *)attributedStringForWindowTitleLabelWithString:(NSString *)title
                                                            attributes:(NSDictionary *)attributes {
     if ([iTermPreferences boolForKey:kPreferenceKeyHTMLTabTitles]) {
-        return [NSAttributedString newAttributedStringWithHTML:title ?: @""
-                                                    attributes:attributes];
-
+        return [TerminalTitleFormatting renderTitle:title ?: @"" attributes:attributes];
     } else {
         return [[NSAttributedString alloc] initWithString:title ?: @""
                                                attributes:attributes];
@@ -72,7 +70,9 @@
     NSString *amendedTitle = (subtitle.length == 0) ? title : [title stringByAppendingString:@"\n"];
     NSAttributedString *attributedString = [self attributedStringForWindowTitleLabelWithString:amendedTitle
                                                                                     attributes:attributes];
-    attributedString = PSMApplyPUAFonts(attributedString, puaFontProvider, font.pointSize);
+    attributedString = [TerminalTitleFormatting applyPUAFonts:attributedString
+                                                     provider:puaFontProvider
+                                                     fontSize:font.pointSize];
 
     NSMutableAttributedString *result;
     if (icon) {
@@ -94,7 +94,9 @@
                                      textColor:[textColor colorWithAlphaComponent:textColor.alphaComponent * 0.7]];
         NSAttributedString *subtitleAttributedString = [self attributedStringForWindowTitleLabelWithString:subtitle
                                                                                                 attributes:subtitleAttributes];
-        subtitleAttributedString = PSMApplyPUAFonts(subtitleAttributedString, puaFontProvider, subtitleFontSize);
+        subtitleAttributedString = [TerminalTitleFormatting applyPUAFonts:subtitleAttributedString
+                                                                 provider:puaFontProvider
+                                                                 fontSize:subtitleFontSize];
         [result appendAttributedString:subtitleAttributedString];
     }
     return result;

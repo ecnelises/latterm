@@ -7,6 +7,7 @@
 
 #import "PSMMinimalTabStyle.h"
 #import "PSMOverflowPopUpButton.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @implementation NSColor(PSMMinimalTabStyle)
 

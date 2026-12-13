@@ -245,6 +245,7 @@
 		23F147E06A07F14899B113FD /* iTermRightGutterController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1889B7BCB3C9FBBE656FC590 /* iTermRightGutterController.swift */; };
 		24AA7B99D58357DFF0FC3126 /* iTermWorkgroupRestoration.swift in Sources */ = {isa = PBXBuildFile; fileRef = E75A577B8D27C3128D180B27 /* iTermWorkgroupRestoration.swift */; };
 		26BD366BD1D02047E84E5F8D /* iTermWorkgroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A6B1D037AF894E662A0EFC /* iTermWorkgroup.swift */; };
+		2710AB7ED7B8E296E7CF104A /* TerminalTabTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 563F1B6626362A995E079AB5 /* TerminalTabTitle.swift */; };
 		288AF565EC0E92F1C2984414 /* PTYSessionTerminalTitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98281A54AD8912744AA2AA5A /* PTYSessionTerminalTitles.swift */; };
 		29C503BA29752DF6A4DB2A02 /* iTermBlurRowBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19537E68A2ADEB03B3086882 /* iTermBlurRowBuffer.swift */; };
 		2A3E363F42883BE284CD0A16 /* iTermURLActionFactory+Testing.h in Sources */ = {isa = PBXBuildFile; fileRef = BFD6C50CCC81A35FAE0E5568 /* iTermURLActionFactory+Testing.h */; };
@@ -1956,7 +1957,6 @@
 		A6B540FA224838A100D3AD14 /* NSColor+PSM.h in Headers */ = {isa = PBXBuildFile; fileRef = A6B540F8224838A100D3AD14 /* NSColor+PSM.h */; };
 		A6B540FB224838A100D3AD14 /* NSColor+PSM.m in Sources */ = {isa = PBXBuildFile; fileRef = A6B540F9224838A100D3AD14 /* NSColor+PSM.m */; };
 		A6B60CAB245E33C200DBD6A7 /* PSMCachedTitle.h in Headers */ = {isa = PBXBuildFile; fileRef = A6B60CA9245E33C200DBD6A7 /* PSMCachedTitle.h */; };
-		A6B60CAC245E33C200DBD6A7 /* PSMCachedTitle.m in Sources */ = {isa = PBXBuildFile; fileRef = A6B60CAA245E33C200DBD6A7 /* PSMCachedTitle.m */; };
 		A6B6178C287CC16C008A0C54 /* iTermServerDeleter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6178A287CC001008A0C54 /* iTermServerDeleter.swift */; };
 		A6B6C8A02F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6C89F2F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift */; };
 		A6B6C8A22F392BEB006AB7BE /* iTermActivePaneBorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6C8A12F392BEB006AB7BE /* iTermActivePaneBorderView.swift */; };
@@ -2237,8 +2237,6 @@
 		A6DC989A289F2560009D21C0 /* NSFont+iTerm.m in Sources */ = {isa = PBXBuildFile; fileRef = A6A2698218FE48B200437DA9 /* NSFont+iTerm.m */; };
 		A6DC98A128A82608009D21C0 /* Window@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A6DC989F28A82608009D21C0 /* Window@2x.png */; };
 		A6DC98A428A82608009D21C0 /* Window.png in Resources */ = {isa = PBXBuildFile; fileRef = A6DC98A028A82608009D21C0 /* Window.png */; };
-		A6DCDD202560B410004EA8A1 /* NSAttributedString+PSM.h in Headers */ = {isa = PBXBuildFile; fileRef = A6DCDD1E2560B410004EA8A1 /* NSAttributedString+PSM.h */; };
-		A6DCDD212560B410004EA8A1 /* NSAttributedString+PSM.m in Sources */ = {isa = PBXBuildFile; fileRef = A6DCDD1F2560B410004EA8A1 /* NSAttributedString+PSM.m */; };
 		A6DCDF2E2EECD784006DE530 /* BufferInputTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6DCDF2D2EECD784006DE530 /* BufferInputTrigger.swift */; };
 		A6DF401C1897607E00F05947 /* NSTextField+iTerm.h in Headers */ = {isa = PBXBuildFile; fileRef = A6DF401A1897607E00F05947 /* NSTextField+iTerm.h */; };
 		A6DF91B52477B38700FB9F42 /* iTermMissionControlHacks.h in Headers */ = {isa = PBXBuildFile; fileRef = A6DF91B32477B38700FB9F42 /* iTermMissionControlHacks.h */; };
@@ -3414,6 +3412,7 @@
 		549656F36B83D390DF21897C /* LockedState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LockedState.swift; sourceTree = "<group>"; };
 		551CEFF56A53034E3FC7598A /* CCGitBaseSelectorItem.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CCGitBaseSelectorItem.swift; sourceTree = "<group>"; };
 		55BEABE7AE784C0DAA30DCEB /* LineBufferSorting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineBufferSorting.swift; sourceTree = "<group>"; };
+		563F1B6626362A995E079AB5 /* TerminalTabTitle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalTabTitle.swift; sourceTree = "<group>"; };
 		57EF08786C9D79C55CDAC970 /* iTermCharacterSets.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermCharacterSets.m; sourceTree = "<group>"; };
 		58091B793D6E3458A05EA23E /* iTermValueAnimation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermValueAnimation.swift; sourceTree = "<group>"; };
 		581A5EEA45904BD841D277FA /* VT100ScreenState+RCDataSource.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "VT100ScreenState+RCDataSource.h"; sourceTree = "<group>"; };
@@ -4882,7 +4881,6 @@
 		A6B540F8224838A100D3AD14 /* NSColor+PSM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSColor+PSM.h"; sourceTree = "<group>"; };
 		A6B540F9224838A100D3AD14 /* NSColor+PSM.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "NSColor+PSM.m"; sourceTree = "<group>"; };
 		A6B60CA9245E33C200DBD6A7 /* PSMCachedTitle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PSMCachedTitle.h; sourceTree = "<group>"; };
-		A6B60CAA245E33C200DBD6A7 /* PSMCachedTitle.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PSMCachedTitle.m; sourceTree = "<group>"; };
 		A6B6178A287CC001008A0C54 /* iTermServerDeleter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermServerDeleter.swift; sourceTree = "<group>"; };
 		A6B61BA627BF2C71007B66F2 /* iTermSelectionExtraction.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermSelectionExtraction.h; sourceTree = "<group>"; };
 		A6B6C89F2F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermWindowCornerRadiusDetector.swift; sourceTree = "<group>"; };
@@ -5053,8 +5051,6 @@
 		A6DC0A362F9850AF0071E6A1 /* iTermPasteHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermPasteHelper.h; sourceTree = "<group>"; };
 		A6DC989F28A82608009D21C0 /* Window@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "Window@2x.png"; path = "images/Window@2x.png"; sourceTree = "<group>"; };
 		A6DC98A028A82608009D21C0 /* Window.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = Window.png; path = images/Window.png; sourceTree = "<group>"; };
-		A6DCDD1E2560B410004EA8A1 /* NSAttributedString+PSM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSAttributedString+PSM.h"; sourceTree = "<group>"; };
-		A6DCDD1F2560B410004EA8A1 /* NSAttributedString+PSM.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "NSAttributedString+PSM.m"; sourceTree = "<group>"; };
 		A6DCDF2D2EECD784006DE530 /* BufferInputTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BufferInputTrigger.swift; sourceTree = "<group>"; };
 		A6DF401A1897607E00F05947 /* NSTextField+iTerm.h */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = "NSTextField+iTerm.h"; sourceTree = "<group>"; tabWidth = 4; };
 		A6DF401B1897607E00F05947 /* NSTextField+iTerm.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = "NSTextField+iTerm.m"; sourceTree = "<group>"; tabWidth = 4; };
@@ -9672,11 +9668,9 @@
 				A6B540F8224838A100D3AD14 /* NSColor+PSM.h */,
 				A6B540F9224838A100D3AD14 /* NSColor+PSM.m */,
 				A6B60CA9245E33C200DBD6A7 /* PSMCachedTitle.h */,
-				A6B60CAA245E33C200DBD6A7 /* PSMCachedTitle.m */,
-				A6DCDD1E2560B410004EA8A1 /* NSAttributedString+PSM.h */,
-				A6DCDD1F2560B410004EA8A1 /* NSAttributedString+PSM.m */,
 				DD02575509CB93C2008F320C /* images */,
 				5B0621789AFFEA6B7046DF40 /* HighContrastTabStyles.swift */,
+				563F1B6626362A995E079AB5 /* TerminalTabTitle.swift */,
 			);
 			path = TabBar;
 			sourceTree = "<group>";
@@ -10175,7 +10169,6 @@
 				A653F66B24CE7CE30062377E /* iTermGraphEncoder.h in Headers */,
 				A634817924AFC4AF0003C11B /* iTermFocusablePanel.h in Headers */,
 				A6257C18217707BB00A8C5BD /* iTermAdjustFontSizeHelper.h in Headers */,
-				A6DCDD202560B410004EA8A1 /* NSAttributedString+PSM.h in Headers */,
 				A629F58A23AF38CA00C2F16B /* iTermClickableTextField.h in Headers */,
 				A6C20CB825F6CA8C0086B09C /* iTermSlider.h in Headers */,
 				A6D463E6240447AF005D073D /* iTermBackgroundColorView.h in Headers */,
@@ -11992,7 +11985,6 @@
 				A6A62D122EDF4DD30032C953 /* iTermTextReplacementManager.swift in Sources */,
 				A678C50B279B32C600C59927 /* ComplexCharRegistry.swift in Sources */,
 				A65105A229F24A4200657EB0 /* PromptStateMachine.swift in Sources */,
-				A6DCDD212560B410004EA8A1 /* NSAttributedString+PSM.m in Sources */,
 				A6C93DD5238A447900F21E0D /* iTermLogicalMovementHelper.m in Sources */,
 				A6A2D6DA243453BA00A4DF5B /* iTermComposerManager.m in Sources */,
 				53A96EE822A48A1A001C2C6F /* iTermTmuxOptionMonitor.m in Sources */,
@@ -12341,7 +12333,6 @@
 				A60D21F4259C66D9004AC979 /* NSPopUpButton+iTerm.m in Sources */,
 				A67D197A2238D50800BD0D4D /* iTermSetFindStringNotification.m in Sources */,
 				A66EF82D1EF59CFC0005891A /* iTermRateLimitedUpdate.m in Sources */,
-				A6B60CAC245E33C200DBD6A7 /* PSMCachedTitle.m in Sources */,
 				A6D3985E2BDACC1300C4C1AD /* SFSymbolsHelpers.swift in Sources */,
 				A67D1953223704C400BD0D4D /* VT100SixelParser.m in Sources */,
 				A6A4867920B67D3600493302 /* ProfilesGeneralPreferencesViewController.m in Sources */,
@@ -12836,6 +12827,7 @@
 				BDBF17E1A67B3E1EF7A7375B /* iTermTLVCodec.swift in Sources */,
 				90176A2D9D4B6624D36EA451 /* iTermRecordingCodec.swift in Sources */,
 				018264B5FE9579BA2B1DDC83 /* PTYSessionReplay.swift in Sources */,
+				2710AB7ED7B8E296E7CF104A /* TerminalTabTitle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

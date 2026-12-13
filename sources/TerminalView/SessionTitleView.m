@@ -20,6 +20,7 @@
 #import "TerminalTabBarView.h"
 #import "PTYWindow.h"
 #import "SFSymbolEnum.h"
+#import "iTerm2SharedARC-Swift.h"
 
 const double kBottomMargin = 0;
 static const CGFloat kButtonSize = 17;
@@ -276,9 +277,9 @@ static const CGFloat kLockButtonSize = 14;
         NSAttributedString *plain = [[NSAttributedString alloc] initWithString:titleString
                                                                     attributes:@{NSFontAttributeName: font,
                                                                                  NSParagraphStyleAttributeName: paragraphStyle}];
-        NSAttributedString *withPUAFonts = PSMApplyPUAFonts(plain,
-                                                             _puaFontProvider,
-                                                             [NSFont smallSystemFontSize]);
+        NSAttributedString *withPUAFonts = [TerminalTitleFormatting applyPUAFonts:plain
+                                                                          provider:_puaFontProvider
+                                                                          fontSize:font.pointSize];
         [label_ setAttributedStringValue:withPUAFonts];
     } else {
         [label_ setStringValue:titleString];

@@ -17,6 +17,7 @@
 #import "TerminalTabBarView.h"
 #import <objc/runtime.h>
 #import "SFSymbolEnum/SFSymbolEnum.h"
+#import "iTerm2SharedARC-Swift.h"
 
 #define kPSMMetalObjectCounterRadius 7.0
 #define kPSMMetalCounterMinWidth 20

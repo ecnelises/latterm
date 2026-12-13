@@ -10,6 +10,7 @@
 #import "TerminalTabBarView.h"
 #import "PSMTabStyle.h"
 #import "PSMProgressIndicator.h"
+#import "iTerm2SharedARC-Swift.h"
 
 extern void AppendPinnedDebugLogMessage(NSString *key, NSString *value, ...);
 
