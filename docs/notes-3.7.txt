@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Respect the selection byte limit for Services
+  without splitting composed characters.
 - Open Finder tabs in a new window when
   the current layout is locked.
 - Accept plain file paths in Finder services

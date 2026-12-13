@@ -80,7 +80,7 @@ NSMenuItemValidation> {
 @property(nonatomic, strong) NSMutableArray<iTermContentNavigationShortcut *> *contentNavigationShortcuts;
 
 - (void)updateAlphaValue;
-- (NSString *)selectedTextCappedAtSize:(int)maxBytes;
+- (NSString *)selectedTextCappedAtSize:(int)maxBytes NS_SWIFT_NAME(selectionText(limit:));
 - (BOOL)_haveShortSelection;
 - (BOOL)haveReasonableSelection;
 - (BOOL)withRelativeCoord:(VT100GridAbsCoord)coord

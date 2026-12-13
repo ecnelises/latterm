@@ -3774,7 +3774,7 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
 }
 
 - (NSString *)selectedTextCappedAtSize:(int)maxBytes {
-    return [self selectedTextCappedAtSize:0 inSelection:self.selection];
+    return [self selectedTextCappedAtSize:maxBytes inSelection:self.selection];
 }
 
 - (NSString *)selectedTextCappedAtSize:(int)maxBytes inSelection:(iTermSelection *)selection {
@@ -5545,46 +5545,16 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 #pragma mark - Services
 
 - (id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
-    NSSet *acceptedReturnTypes = [NSSet setWithArray:@[ UTTypeUTF8PlainText.identifier,
-                                                        NSPasteboardTypeString ]];
-    NSSet *acceptedSendTypes = nil;
-    if ([_selection hasSelection] && [_selection length] <= [_dataSource width] * 10000) {
-        acceptedSendTypes = acceptedReturnTypes;
-    }
-    if ((sendType == nil || [acceptedSendTypes containsObject:sendType]) &&
-        (returnType == nil || [acceptedReturnTypes containsObject:returnType])) {
-        return self;
-    } else {
+    // NSPasteboardTypeString is public.utf8-plain-text. Check the type and size
+    // without materializing the selection while AppKit validates the menu.
+    if (returnType && ![returnType isEqualToString:NSPasteboardTypeString]) {
         return nil;
     }
-}
-
-- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)pboard types:(NSArray *)types {
-    // It is agonizingly slow to copy hundreds of thousands of lines just because the context
-    // menu is opening. Services use this to get access to the clipboard contents but
-    // it's lousy to hang for a few minutes for a feature that won't be used very much, esp. for
-    // such large selections. In OS 10.9 this is called when opening the context menu, even though
-    // it is deprecated by 10.9.
-    NSString *copyString =
-        [self selectedTextCappedAtSize:[iTermAdvancedSettingsModel maximumBytesToProvideToServices]];
-
-    if (copyString && [copyString length] > 0) {
-        [pboard declareTypes:@[ NSPasteboardTypeString ] owner:self];
-        [pboard setString:copyString forType:NSPasteboardTypeString];
-        return YES;
+    if (sendType && (![sendType isEqualToString:NSPasteboardTypeString] ||
+                     !_selection.hasSelection || _selection.length > 10000LL * _dataSource.width)) {
+        return nil;
     }
-
-    return NO;
-}
-
-- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)pboard {
-    NSString *string = [pboard stringForType:NSPasteboardTypeString];
-    if (string.length) {
-        [_delegate insertText:string];
-        return YES;
-    } else {
-        return NO;
-    }
+    return self;
 }
 
 #pragma mark - Miscellaneous APIs
