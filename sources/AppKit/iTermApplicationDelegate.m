@@ -39,7 +39,6 @@
 #import "NSObject+iTerm.h"
 #import "NSResponder+iTerm.h"
 #import "NSStringITerm.h"
-#import "NSUserDefaults+iTerm.h"
 #import "NSView+RecursiveDescription.h"
 #import "NSView+iTerm.h"
 #import "NSWindow+iTerm.h"
@@ -84,7 +83,6 @@
 #import "iTermPasswordManagerWindowController.h"
 #import "iTermPasteHelper.h"
 #import "iTermPreciseTimer.h"
-#import "iTermPreferences.h"
 #import "iTermPreferences.h"
 #import "iTermProfileModelJournal.h"
 #import "iTermProfilePreferences.h"
@@ -1252,17 +1250,19 @@ void TurnOnDebugLoggingAutomatically(void) {
   });
 }
 
+- (void)themeDidChange:(NSNotification *)notification {
+    [[iTermApplication sharedApplication] updateAppearance];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kRefreshTerminalNotification object:nil];
+}
+
 - (void)applicationWillFinishLaunching:(NSNotification *)aNotification {
     DLog(@"Begin");
     [[iTermApplication sharedApplication] updateAppearance];
     [[iTermAppIconController shared] start];
-    [[iTermUserDefaults userDefaults] it_addObserverForKey:kPreferenceKeyTabStyle
-                                                     block:^(id _Nonnull newValue) {
-        [[iTermApplication sharedApplication] updateAppearance];
-        [[NSNotificationCenter defaultCenter] postNotificationName:kRefreshTerminalNotification
-                                                            object:nil
-                                                          userInfo:nil];
-    }];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(themeDidChange:)
+                                                 name:iTermPreferences.tabStyleDidChangeNotification
+                                               object:nil];
     if ([iTermUserDefaults importPath]) {
         [iTerm2ImportExport finishImporting];
         assert(NO);

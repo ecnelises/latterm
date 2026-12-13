@@ -286,6 +286,9 @@ extern NSString *const kPreferenceKeyDarkAppIcon;
 
 @interface iTermPreferences : NSObject
 
+// Delivered on the main queue when the effective tab style changes.
+@property(class, nonatomic, readonly) NSNotificationName tabStyleDidChangeNotification;
+
 // This should be called early during startup to set user defaults keys that fix problematic Apple
 // settings and update the last-used version number.
 + (void)initializeUserDefaults;

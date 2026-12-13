@@ -9,17 +9,15 @@
 
 #import "NSAppearance+iTerm.h"
 #import "NSHost+iTerm.h"
-#import "NSUserDefaults+iTerm.h"
 #import "iTermObject.h"
 #import "iTermPreferences.h"
-#import "iTermUserDefaults.h"
 #import "iTermVariableScope+Global.h"
 #import "iTermVariableScope.h"
 
 static char iTermGlobalScopeControllerKVOContext;
 
 @interface iTermGlobalScopeController()<iTermObject>
-- (void)themeDidChange;
+- (void)themeDidChange:(NSNotification *)notification;
 - (NSString *)effectiveTheme;
 @end
 
@@ -52,7 +50,7 @@ static char iTermGlobalScopeControllerKVOContext;
     }
     if ([keyPath isEqualToString:NSStringFromSelector(@selector(effectiveAppearance))]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self themeDidChange];
+            [self themeDidChange:nil];
         });
     }
 }
@@ -73,11 +71,10 @@ static char iTermGlobalScopeControllerKVOContext;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        __weak __typeof(self) weakSelf = self;
-        [[iTermUserDefaults userDefaults] it_addObserverForKey:kPreferenceKeyTabStyle
-                                                              block:^(id _Nonnull newValue) {
-                                                                  [weakSelf themeDidChange];
-                                                              }];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(themeDidChange:)
+                                                     name:iTermPreferences.tabStyleDidChangeNotification
+                                                   object:nil];
         [[iTermVariableScope globalsScope] setValue:@(getpid()) forVariableNamed:iTermVariableKeyApplicationPID];
         _userVariables = [[iTermVariables alloc] initWithContext:iTermVariablesSuggestionContextNone
                                                            owner:self];
@@ -97,7 +94,7 @@ static char iTermGlobalScopeControllerKVOContext;
     return self;
 }
 
-- (void)themeDidChange {
+- (void)themeDidChange:(NSNotification *)notification {
     dispatch_async(dispatch_get_main_queue(), ^{
         [[iTermVariableScope globalsScope] setValue:[self effectiveTheme]
                                    forVariableNamed:iTermVariableKeyApplicationEffectiveTheme];

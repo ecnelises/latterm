@@ -28,7 +28,6 @@
 #import "NSTextField+iTerm.h"
 #import "NSThread+iTerm.h"
 #import "NSURL+iTerm.h"
-#import "NSUserDefaults+iTerm.h"
 #import "NSView+RecursiveDescription.h"
 #import "NSView+iTerm.h"
 #import "NSWorkspace+iTerm.h"
@@ -127,7 +126,6 @@
 #import "iTermObject.h"
 #import "iTermOpenDirectory+MainApp.h"
 #import "iTermPasteHelper.h"
-#import "iTermPreferences.h"
 #import "iTermPreferences.h"
 #import "iTermPowerManager.h"
 #import "iTermProcessCache.h"
@@ -865,10 +863,10 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
                                                                selector:@selector(activeSpaceDidChange:)
                                                                    name:NSWorkspaceActiveSpaceDidChangeNotification
                                                                  object:nil];
-        [[iTermUserDefaults userDefaults] it_addObserverForKey:kPreferenceKeyTabStyle
-                                                              block:^(id _Nonnull newValue) {
-            [weakSelf themeDidChange];
-        }];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(themeDidChange:)
+                                                     name:iTermPreferences.tabStyleDidChangeNotification
+                                                   object:nil];
         [NSApp addObserver:self
                 forKeyPath:@"effectiveAppearance"
                    options:NSKeyValueObservingOptionNew
@@ -8838,7 +8836,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     }];
 }
 
-- (void)themeDidChange {
+- (void)themeDidChange:(NSNotification *)notification {
     [self updateAppearanceForMinimalTheme];
 }
 

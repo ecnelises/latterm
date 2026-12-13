@@ -185,6 +185,41 @@
     XCTAssertEqual(bar.tabView.selectedTabViewItem, moved);
     [bar.probe.draggingPasteboard releaseGlobally];
 }
+- (void)testTabStyleChangeIsDeliveredOnceRegardlessOfSessionCount {
+    NSNotificationName name = iTermPreferences.tabStyleDidChangeNotification;
+    id original = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabStyle];
+    const int current = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
+    const int other = current == TAB_STYLE_MINIMAL ? TAB_STYLE_COMPACT : TAB_STYLE_MINIMAL;
+    NSMutableArray<PTYSession *> *sessions = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) {
+        [sessions addObject:[[PTYSession alloc] initSynthetic:YES]];
+    }
+    void (^drain)(void) = ^{
+        XCTestExpectation *drained = [self expectationWithDescription:@"Queued defaults notifications"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [drained fulfill]; });
+        [self waitForExpectations:@[drained] timeout:30];
+    };
+    drain();
+    __block int deliveries = 0;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id observer = [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+        XCTAssertTrue(NSThread.isMainThread);
+        deliveries++;
+    }];
+    @try {
+        [iTermPreferences setInt:other forKey:kPreferenceKeyTabStyle];
+        [iTermPreferences setInt:other forKey:kPreferenceKeyTabStyle];
+        XCTAssertEqual(deliveries, 0);
+        drain();
+        XCTAssertEqual(deliveries, 1);
+        XCTAssertEqual(sessions.count, 4u);
+    } @finally {
+        [center removeObserver:observer];
+        [iTermPreferences setObject:original forKey:kPreferenceKeyTabStyle];
+        drain();
+    }
+}
+
 - (void)testCompactAndMinimalKeepTheSameTabItemsAcrossHorizontalAndVerticalLayouts {
     id previousStyle = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabStyle];
     id previousPosition = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabPosition];

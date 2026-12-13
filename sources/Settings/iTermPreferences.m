@@ -1017,6 +1017,25 @@ static BOOL gHideTabBarSuppressedDuringDrag = NO;
     return instance;
 }
 
+// All windows, sessions and the global variable scope observe the same setting.
+// Register KVO once. A defaults write can be delivered during an unrelated read,
+// so let the shared observer defer work to the main queue and read the final style.
++ (NSNotificationName)tabStyleDidChangeNotification {
+    static NSNotificationName const name = @"iTermTabStyleDidChange";
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        __block int previous = [self intForKey:kPreferenceKeyTabStyle];
+        [[self sharedObserver] observeKey:kPreferenceKeyTabStyle block:^{
+            const int style = [self intForKey:kPreferenceKeyTabStyle];
+            if (style != previous) {
+                previous = style;
+                [[NSNotificationCenter defaultCenter] postNotificationName:name object:nil];
+            }
+        }];
+    });
+    return name;
+}
+
 + (NSString *)warningIdentifierForNeverWarnAboutShortLivedSessions:(NSString *)guid {
     return [NSString stringWithFormat:@"NeverWarnAboutShortLivedSessions_%@", guid];
 }
