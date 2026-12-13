@@ -1,14 +1,12 @@
 # Terminal-First Refactor Plan
 
-This is a living plan for turning this repository into a simpler, modern macOS terminal fork.
+This is the living architectural roadmap for **Latterm** (`macOS 15.0+`, Apple Silicon `arm64`).
 
-It is intentionally subtractive:
+Stage 3 is active. The detailed roadmap and remaining work follow the historical change log.
 
-- Keep the terminal core.
-- Remove browser, AI, and shell integration features.
-- Simplify product surface area before attempting large rewrites.
-- Migrate surviving app-level code toward Swift after the optional subsystems are gone.
-- Remove git submodules as their owning features disappear, with the end goal of a submodule-free fork.
+1. **Stage 1, completed.** The Xcode project has no Git submodules or remote package dependencies. The main scheme is `Latterm` and the shared target is `iTerm2SharedARC`.
+2. **Stage 2, core milestones delivered.** Metal supports native ligatures. The Settings host uses programmatic AppKit and SwiftUI. Declarative configuration supports live reload. Some sheets still load XIBs and CPU viewport drawing still has callers.
+3. **Stage 3, active.** Split the Objective-C coordinators, modernize terminal storage and maintain the Swift/AppKit tab container.
 
 This file is a local planning document. Do not assume it belongs in a release commit unless the user explicitly asks for that.
 
@@ -520,9 +518,16 @@ This file is a local planning document. Do not assume it belongs in a release co
 - Deferred clean candidates for a focused follow-up: Metal layer lock hang (`ec4517e6b`), Caps Lock input-source reports (`beb7cfbff`), hyperlink archive saving (`9f7bda6f8`), and the AppKit title-indexing and refresh-rate performance fixes (`12c882686`, `171e435ff`, `2805bb742`).
 - Audited dependency impact: these ports touch only app-owned sources and tests; no submodule is added or becomes removable.
 
+### 2026-11-19 Companion, Legacy Test Target, And Build Cleanup
+
+- Removed the `Companion/` iOS app (`iTerm2 Buddy`), `CompanionCore` local Swift package, `iTermCompanion/` consent plugin, `SignPlugin/`, `sources/Companion/`, `sources/Keychain/` data-protection keychain helper, and the `Companion/CompanionCore/Sources/CNoise/vendor` (`noise-c`) git submodule, reducing `.gitmodules` from five submodules to four (`NMSSH`, `libsixel`, `openssl`, `libssh2`).
+- Removed Companion-only menu items, Filter Alerts sheet controls, profile/secure/advanced settings, user-default consent state (`autoProvideConsent`), `SessionView` redraw timestamp polling (`lastRedrawRequestedAt`), `PTYSession` synthesized-key/orchestrator hooks, Chinese strings, Python SDK menu identifier entries, and Companion/keychain `ModernTests`.
+- Removed the obsolete reflection-based AppleScript `.app` test targets (`iTerm2Tests` and `iTerm2ForApplescriptTesting`), `sources/iTermTests/`, `sources/AppleScriptTest.h`, `Applescript Tests/`, `tests/applescript_text_vs_contents_tests/`, and their Info.plist files while retaining live app AppleScript support (`sources/Applescript/`), `ModernTests`, `iTerm2XCTests` (`make test-legacy`), and `PerformanceTests`.
+- Removed orphaned upstream CI and helper remnants (`.gitlab/`, `iTermServiceHelper/`, `iTermFileProviderNightly.entitlements`, `tools/dropbox_uploader.sh`, `tools/.dropbox_uploader.enc`, `tools/valgrind.sh`, `tools/codesign_keychain_test.sh`), pruned remaining pre-macOS 15 (`10.x` / `11.0`) availability/SDK checks in `ConductorRegistry`, `CommandLinePasswordDataSource`, `PSMTabBarControl`, and `LetsMove`, and replaced deprecated `VALID_ARCHS` settings across `iTerm2.xcodeproj`, `CoreParse.xcodeproj`, and `Makefile` with `ARCHS = arm64`.
+
 ### Recent Verification
 
-- On 2026-11-04, reconciled the stashed roadmap with `046e68195` and `545389446`, retaining both histories and updating 15 master-review dispositions. `tools/build.sh Development` and all 13 localization checks pass. The build emits no compiler warnings; the AppIntents processor only reports skipped metadata extraction because the app has no AppIntents dependency. `UPSTREAM` and the version remain unchanged. This is a documentation reconciliation and build check, with no release operations.
+- On 2026-11-04, reconciled the stashed roadmap with `046e68195` and `dedcceb38`, retaining both histories and updating 15 master-review dispositions. `tools/build.sh Development` and all 13 localization checks pass. The build emits no compiler warnings; the AppIntents processor only reports skipped metadata extraction because the app has no AppIntents dependency. `UPSTREAM` and the version remain unchanged. This is a documentation reconciliation and build check, with no release operations.
 
 - The 26.9.2 follow-up passes 33 Settings/tmux regressions, the final 29-test Settings suite, three localization checks, and a final Development build. Added narrow/wide light/dark heading checks and reviewed native-window snapshots; fixed Chinese scope-badge text insets. Search result panels now recover their preferred height when moved away from screen edges and reset scrolling for a new query. Commits `55973557c`, `1deecee59`, and `1243b3fc7` are pushed to `origin/clean`; this roadmap stays local. The 26.9.2 arm64 Deployment build is complete and passes deep/strict Developer ID signature verification for team `R7ZJJDMW42`; its version, bundle identity, and macOS 12.4 minimum are verified. The signed pre-notarization zip is in `Build/ReleasePreparation/26.9.2/`. On 2026-09-23, Apple notarization `31372b24-3971-4cca-8f39-290ee20c5f21` was accepted. The stapled final ZIP passes extraction, deep/strict signature, ticket, and Gatekeeper verification. Published https://github.com/ecnelises/latterm/releases/tag/v26.9.2 as the latest release with the ZIP and SHA-256 file; both GitHub asset digests match the local files. Tag `v26.9.2` resolves to `1243b3fc7571c5cb7e053ea3770c7f63c87d2321`. Final artifacts are under `Build/Releases/26.9.2/`.
 
@@ -636,345 +641,68 @@ This file is a local planning document. Do not assume it belongs in a release co
 
 ## Refactor Direction
 
-The target product is a terminal-first app:
+Latterm has completed its initial **subtractive foundation** as of `v26.11.7`:
 
-- Terminal emulator, sessions, tabs, panes, rendering, profiles, and basic preferences stay.
-- Browser sessions are removed.
-- AI chat, AI agents, and model integrations are removed.
-- Shell injection, installers, persistence, and shell-integration-only UX are removed; semantic terminal metadata such as OSC 7 and OSC 133 remains part of the terminal core.
-- Old compatibility constraints should be relaxed so the surviving code can use a more modern macOS baseline and Swift-first patterns.
+- Browser sessions, WebKit URL previews, scripted status-bar web popovers, and dynamic web tools are gone.
+- AI chat, model providers, inline completions, Composer AI plumbing, and Claude Code hooks/onboarding are gone.
+- Shell integration injection, installers, bundled scripts, persistent shell history, and Captured Output are gone, while terminal-native semantic sequences (`OSC 7`, `OSC 133`) remain first-class.
+- The `Companion` (`iTerm2 Buddy`) iOS app, consent/signing plugins, data-protection keychain helper, and `noise-c` submodule are gone.
+- Platform baseline is locked at **macOS 15.0+ on Apple Silicon (`arm64`)**, with `0.5pt` pixel-quantized character widths, per-language font rules (`locl` shaping), modernized Settings cards, and automated Developer ID signing + notarization (`tools/release_latterm.sh`).
 
-## Current Repository Observations
+## Repository baseline at `3f47edb13` (2026-12-14)
 
-The removal scope is real, not hypothetical:
+- Tracked files in `sources/` include 700 Objective-C implementations, 786 headers, 13 C files, 623 Swift files and 35 XIBs. There are no Objective-C++ implementations.
+- The Xcode project references three local packages, `BetterFontPicker`, `ColorPicker` and `SearchableComboListView`. Only `PTYTask+MRR.m` and `iTermFileDescriptorMultiClient+MRR.m` retain explicit `-fno-objc-arc` flags for fork/exec.
+- `ModernTests` contains 274 Swift and 68 Objective-C files. The last two test batches covered 4,824 distinct cases, with 4,821 passing and three skipped.
+- The main coordinators still own substantial amounts of code. The counts below use `wc -l` at the baseline commit.
 
-- The browser and AI source trees and their standalone projects are gone, and the surviving profile model no longer represents browser sessions.
-- Shell-integration installation and injection code is gone, and the former `sources/ShellIntegration/**` persistence model plus its Core Data dependency are now removed. OSC 7/133 parsing and session-local semantic state remain.
-- `sources/PTYSession.m` remains a major coupling point across terminal lifecycle, scripting, terminal control, triggers, and UI.
-- The source tree remains heavily Objective-C weighted: 500 Swift files vs 1,696 Objective-C/C-family headers and implementations among 2,299 files under `sources/` as of 2026-08-22.
-- Five submodules remain. Redundant `fmdb`, `BTree`, `MultiCursor`, `CoreParse`, and `libgit2` checkouts plus the optional regex-visualization, syntax-highlighting, third-party Markdown, updating, and relay-operations dependencies are gone; further removals require separate audits of surviving SSH, rendering, Companion, and build-tool paths.
+| File | Lines |
+| --- | ---: |
+| `sources/PTYSession/PTYSession.m` | 12,852 |
+| `sources/TerminalView/PseudoTerminal.m` | 11,985 |
+| `sources/VT100Screen/VT100ScreenMutableState.m` | 8,460 |
+| `sources/TerminalView/PTYTextView.m` | 8,150 |
+| `sources/TerminalView/PTYTab.m` | 5,572 |
+| `sources/VT100Screen/VT100Screen.m` | 2,241 |
 
-Because of that, a rewrite-first approach is the wrong move. The practical order is delete first, then simplify, then migrate.
+## Three-Stage Roadmap (Post-`v26.11.7`)
 
-## Preserve First
+### Stage 1 (Near-Term): Zero Submodules, Legacy Dependency Retirement, and Project Cleanup
 
-These areas are the product core and should be stabilized before major rewrites:
+Goal: eliminate all external C submodules, retire archaic Objective-C third-party dependencies, and finish cleaning project/target structure.
 
-- Window and tab model: `sources/iTermController.m`, `sources/PseudoTerminal.m`, `sources/PTYTab.*`
-- Session lifecycle and process execution: `sources/PTYSession.*`, `sources/PTYTask.*`
-- Terminal emulation: `sources/VT100*`
-- Rendering: `sources/PTYTextView.*`, `sources/Metal/**`
+1. ~~**Eliminate the 3 SSH/SCP submodules (`NMSSH` + `libssh2` + `openssl`)**~~ *(Completed in `3f8873eb5`: `SCPFile.{h,m}` now uses `/usr/bin/scp` with `SSH_ASKPASS_REQUIRE=force`, `iTermHostnameFinder.swift` uses a native OpenSSH config resolver, and `submodules/{NMSSH,libssh2,openssl}` + `ThirdParty/NMSSH*` are removed).*
+2. ~~**Eliminate the final submodule (`libsixel`)**~~ *(Completed: `sources/InlineImages/SixelDecoder.swift` implements a native bounds-checked SIXEL state-machine decoder with 1024 registers, VT340 HLS + RGB palettes, and `P2=1` transparency; `submodules/libsixel`, `ThirdParty/libsixel`, and `.gitmodules` are removed — reaching **zero git submodules**).*
+3. ~~**Retire archaic `ThirdParty/` libraries & unify test/ARC targets**~~ *(Completed: replaced `ThirdParty/RegexKitLite` and `ThirdParty/inih` with cached `NSRegularExpression` helpers and dropped `-licucore`; replaced `ThirdParty/CoreParse` + `CoreParse.framework` with a zero-dependency native Swift recursive-descent parser (`sources/Language/ExpressionParserCore.swift`); migrated all unique legacy tests from `iTerm2XCTests/` into `ModernTests/` under ARC and retired `iTerm2XCTests`; merged `iTerm2Shared` and `SSKeychain` into `iTerm2SharedARC` — converting 98 leaf/utility/parser/window files onto ARC while keeping explicit `-fno-objc-arc` only on fork-safe `+MRR` helpers, `ThirdParty/{PSMTabBarControl,SCEvents,LetsMove}`, and Stage-3 monoliths — removed the empty `iTermSwiftPackages` (`com.iterm2.iTermProxy`) framework target, and consolidated the main Xcode target and scheme onto `Latterm`)*:
+   - Stage 3.1 subsequently retired all remaining non-fork exceptions.
 
-These are high-risk systems. Avoid rewriting them until the optional product surfaces are removed and the compile graph is smaller.
+### Stage 2 (Mid-Term): Core Experience & Rendering Architecture Upgrades
 
-## Remove Early
+Goal: fix iTerm2’s deepest architectural compromises on Apple Silicon + macOS 15+.
 
-### Browser
+1. ~~**Unified Metal Rendering Pipeline & Native GPU Ligatures**~~ *(Completed: Metal’s decomposed CoreText glyph pipeline now natively renders ASCII and non-ASCII ligatures (`liga`/`clig`/`calt`/stylistic sets) up to 9×9 tiles (`radius = 4`) with lossless double-width part encoding, zero-atlas spacer skipping, explicit per-run antialiasing, per-language `customBaselineOffset`, pre-baked ASCII fast-path preservation for unligated primary-font ASCII runs, and opaque box-cursor ligature splitting; `iTermMetalUnavailableReasonLigatures`, 7 dead fallback reasons, and Settings ligature performance warnings are retired)*:
+   - Remaining optional follow-up: restrict `iTermTextDrawingHelper.m` further to offscreen export/printing as legacy CPU viewport hooks are retired.
+2. ~~**Programmatic Settings host and profile pages (delete `PreferencePanel.xib`)**~~ *(Completed: all 7 app-wide Settings categories, `PreferencePanel`, `ProfilePreferencesViewController`, all 8 `Profiles*PreferencesViewController` pages, Edit Current Session mode, and the Smart Selection / Context Menu Actions / Semantic History / Filter Alerts / Pointer Binding editors now construct their views and sheets programmatically via `SettingsControlFactory.swift`, `AppSettingsLayout.swift`, and `ProfilePagesLayout.swift` (`ProfileSwiftUIForm`); all remaining Chinese strings are consolidated into `zh-Hans.lproj/Localizable.strings`, and `sources/Settings/PreferencePanel.xib`, `Interfaces/PreferencePanel.strings`, and `zh-Hans.lproj/PreferencePanel.strings` — ~11,400 lines of legacy NIB/ObjectID XML and strings — are deleted)*.
+3. ~~**Lightweight Declarative Configuration & Automation Rationalization**~~ *(Completed: deleted the ~138k-line Python WebSocket/Protobuf RPC server, `sources/API/`, `proto/api.proto`, `ThirdParty/ProtobufRuntime`, `it2cli`, `api/` Python package, and all remote Swift packages (`swift-argument-parser`, `Yams`) so Latterm builds with 0 git submodules and 0 remote SPM dependencies while retaining streamlined AppleScript terminal commands and `\(...)` interpolated strings; added a zero-dependency `TOMLCodec.swift` and `DeclarativeConfig.swift` supporting `~/.config/latterm/config.toml` with `[appearance]`, `[behavior]`, `[[keybindings]]`, and `[[profiles]]` (`#rrggbb`/`#rrggbbaa` colors, light/dark palettes, per-language font rules), `DispatchSource` live hot-reloading, and Backup & Sync export/open/reload UI)*.
 
-Primary removal candidates:
+### Stage 3 (Long-Term): Smaller Coordinators and a Modern Terminal Engine
 
-- `sources/Browser/**`
-- `sources/PTYSession+Browser.swift`
-- Browser branches inside `sources/PTYSession.m`
-- `sources/iTermBaseWKWebView.*`
-- `iTermBrowserPlugin/`
-- Browser-specific preferences, onboarding, history, bookmarks, and profile creation flows
+Goal: evolve Latterm from an Objective-C monolith into a modular Swift-first terminal engine with best-in-class throughput, latency, and memory efficiency.
 
-Notes:
+1. **Decompose the Monolithic Coordinators**:
+   - Extract process I/O, terminal emulation, tmux, selection, search and trigger handling behind focused interfaces. Keep the window and session coordinators responsible for lifecycle and wiring.
+2. **Next-Generation Terminal Grid & Scrollback Buffer**:
+   - Replace the legacy 12-byte `screen_char_t` + side-table `iTermExternalAttributeIndex` + `LineBlock.m` design with a cache-friendly ring/slab buffer, native grapheme-cluster & hyperlink intern tables, and cheap immutable Copy-on-Write frame snapshots between parser/mutation and Metal rendering.
+3. **Modern Window, Split-Tree, and Tab Container** (committed in 8216013ef)
+   - `TerminalTabContainerView` hosts the live NSTabView items in the titlebar and shows the selected tab’s split panes and workgroup peers in an NSOutlineView in either sidebar. Swift manages item synchronization, ordering, layout and AppKit drag sessions. The ARC presentation view retains the existing licensed themes and tab-cell accessibility elements.
 
-- `sources/ToolWebView.*` and `sources/iTermWebViewWrapperViewController.*` were initially browser-adjacent but are still shared by surviving non-browser UI. Do not delete them until those remaining consumers are migrated or removed.
+## Working Rules For Agents
 
-Expected cleanup areas:
-
-- Browser session restoration keys in `PTYSession`
-- Browser-specific profile modes and menu items
-- Browser-related tests, assets, onboarding pages, and menu tips
-
-### AI
-
-Primary removal candidates:
-
-- `iTermAI/`
-- `sources/Chat*.swift`
-- `sources/AI*.swift`
-- Remaining AI preference/default keys and XIB controls that still expose model/API-key configuration
-- `sources/LegacyOpenAI.swift`
-- `sources/CompletionsOpenAI.swift`
-- `sources/O1OpenAI.swift`
-- `sources/ResponsesAPI*.swift`
-- `sources/AIPluginClient.swift`
-- AI-specific menu tips and preferences
-
-Expected cleanup areas:
-
-- Chat window/menu entry points
-- AI permission flows linked to terminal or browser sessions
-- Preferences and defaults related to model selection, API keys, or automatic sending
-
-Notes:
-
-- The chat stack, AI completion, Codecierge surface, and shared gate/client layer have been removed from the app target during the phase 3 cleanup.
-- The temporary `RemoteCommand.swift` compatibility island is gone as of the 2026-05-29 pruning slice; remaining SSH `runRemoteCommand` call sites are separate terminal-control plumbing, not AI tool-call code.
-- Claude Code onboarding, menu, health monitoring, foreground-job upsell, and Claude-specific workgroup template code are gone; future workgroup cleanup should focus on generic terminal workflows, not Claude-specific migrations.
-
-### Shell Integration
-
-Primary removal candidates:
-
-- `Resources/shell_integration/**` (removed from the bundle; the directory may disappear once no tracked files remain)
-- `sources/ShellIntegrationInjection.swift`
-- `sources/Bundle+ShellIntegration.swift`
-- `sources/iTermShellIntegration*`
-- `sources/iTermShellPromptTrigger.*`
-- `sources/iTermShellHistoryController.*`
-
-Likely follow-on cleanup:
-
-- Shell-integration-specific notices and version checks in `PTYSession`
-- Trigger descriptions and warnings that depend on shell integration
-- Profile or preferences UI that installs, updates, or advertises shell integration
-
-Retained boundary:
-
-- Keep OSC 133 prompt/command marks and return codes because command/output selection, folding, mark navigation, triggers, and restoration consume them directly.
-- Keep OSC 7, working-directory polling, session-local directories/hosts, and filename/path completion.
-- Keep the bounded session-local command list used by Open Quickly, but do not restore a global persistence database or history UI.
-
-### Review Later, Not First
-
-These may also be good candidates for removal or heavy simplification, but they should be evaluated after the three big deletions above:
-
-- AppleScript and scripting surfaces: `sources/*Scripting*`, `iTerm2.sdef`
-- Python/script runtime helpers: `sources/iTermPython*`, `sources/iTermAPIScriptLauncher.*`
-- WebSocket/API surfaces: `proto/api.proto`, `sources/iTermAPIServer.*`, `tests/websocket/`
-- Toolbelt subsystems that are only valuable because of removed features
-
-## Design Rules For The Fork
-
-- Subtract before rewriting.
-- Keep the app buildable after every phase.
-- Do not mix a major feature deletion with a large-scale Swift migration in the same slice.
-- Do not start by renaming the app or targets. Keep those changes until after the product surface is smaller.
-- Do not rewrite `VT100*` or `Metal/*` early unless the user asks for a terminal-core redesign specifically.
-- When a subsystem is removed, audit and remove its now-unused submodules instead of carrying dead external dependencies forward.
-
-## Submodule Strategy
-
-The end state should have no git submodules.
-
-Rules:
-
-- Do not delete a submodule before its compile-time references, runtime loaders, resources, and docs are removed.
-- Prefer feature-owned removals: delete the submodule in the same phase as the feature that required it, or immediately after that phase lands cleanly.
-- Start with optional feature submodules before touching infrastructure-heavy ones.
-
-Safe-first targets are exhausted; the remaining dependency removals require individual feature and runtime audits.
-
-High-risk later targets:
-
-- `submodules/NMSSH`, `submodules/libssh2`, `submodules/openssl`
-- `submodules/libsixel`
-
-## Recommended Phases
-
-### Phase 0: Baseline and Dependency Map
-
-Goal: know what still boots before deleting anything.
-
-- Build the current app with the existing instructions in `CLAUDE.md`.
-- Smoke-test terminal creation, split panes, tabs, copy/paste, profile switching, and search.
-- Identify browser, AI, and shell-integration entry points in menus, profiles, onboarding, defaults, and window restoration.
-- Map the largest coupling hotspots, especially in `PTYSession`, `PseudoTerminal`, and profile/preferences code.
-
-Deliverable:
-
-- A short dependency note for each removal area and a verified baseline build.
-
-### Phase 1: Turn Features Off At The Surface
-
-Goal: make unsupported features unreachable before deleting implementation.
-
-- Remove or hide browser, AI, and shell integration entry points from menus, settings, toolbars, onboarding, and default profiles.
-- Make unsupported profile/session types fail fast instead of partially initializing.
-- Stop creating new browser sessions or AI windows from UI actions.
-- Stop advertising shell integration installation or update flows.
-
-Deliverable:
-
-- Product surface looks terminal-only even if dead code still exists underneath.
-
-### Phase 2: Remove Browser Session Support
-
-Goal: collapse the app back to terminal sessions only.
-
-- Delete `sources/Browser/**` and browser helper classes after UI entry points are gone.
-- Remove browser-specific branches from `PTYSession`, `PseudoTerminal`, and related session restoration code.
-- Remove browser profile creation and browser-only preference keys.
-- Remove browser plugin integration and browser-related assets/tests.
-- Keep only the minimal compatibility shims needed to compile non-browser callers while phase3/phase4 continue deleting adjacent code.
-
-Success criteria:
-
-- The app no longer creates, restores, or references browser sessions anywhere.
-
-### Phase 3: Remove AI
-
-Goal: eliminate chat, agent, and model plumbing.
-
-- Delete chat windows, AI controllers, model clients, request/response types, and AI-specific preferences.
-- Remove AI-linked session permission flows.
-- Remove AI menu items, toolbars, tips, onboarding content, and warnings.
-- Remove the separate `iTermAI/` project if it is no longer referenced.
-
-Recommended first slices:
-
-1. Audit preferences/defaults for AI vendor/API-key keys that are now legacy migration baggage.
-2. Keep pruning static menu, tip, and localization strings that mention removed AI, Claude Code, or browser functionality.
-3. Remove any remaining target-only references to stale AI/browser tests or resources as they surface during full test target builds.
-
-Success criteria:
-
-- No UI path, target, or preference remains for AI features.
-
-### Phase 4: Remove Shell Integration
-
-Goal: stop patching the shell environment and prune dependent UX.
-
-- Remove shell integration injection from session startup.
-- Delete installers, panels, resources, and update prompts.
-- Remove shell-integration-specific triggers, warnings, and helper controllers when their value disappears without shell integration.
-- Re-evaluate semantic history and command history features: keep only what still makes sense without shell-side hooks.
-- Continue shrinking Conductor/SSH integration code now that the `it2ssh` and `conductor.sh` resource path is gone.
-
-Success criteria:
-
-- Launching a session no longer injects shell integration and the app has no shell-integration install/update UX.
-- `submodules/iTerm2-shell-integration` remains absent and no enabled project/resource/runtime path depends on its helpers.
-
-### Phase 5: Simplify Product Surface
-
-Goal: reduce complexity that existed to support removed features.
-
-- Shrink preferences panes and advanced settings.
-- Remove empty or low-value toolbelt features.
-- Simplify onboarding and profile creation.
-- Remove menu tips, help pages, and assets tied to removed subsystems.
-- Remove submodules that became unnecessary in Phases 2 through 4 and update the project file accordingly.
-
-Success criteria:
-
-- The app reads like a focused terminal instead of a feature platform.
-
-### Phase 6: Swift-First App Layer Migration
-
-Goal: migrate surviving application/UI logic toward Swift without destabilizing the terminal core.
-
-Recommended order:
-
-- Window controllers, preference controllers, onboarding, and small managers
-- Session-adjacent coordinators that can be split out of `PTYSession`
-- App services and state containers
-- High-value Objective-C categories that should become explicit Swift types or protocols
-
-Avoid early rewrites of:
-
-- `VT100*`
-- `PTYTextView`
-- `PTYTask`
-- Metal renderers
-
-Reason:
-
-- Those areas are performance-sensitive and deeply coupled. They should be isolated first, not translated blindly.
-
-### Phase 7: Raise The Platform Baseline
-
-Goal: use a modern macOS target deliberately instead of carrying old compatibility baggage.
-
-Recommendation:
-
-- Decide an explicit new baseline early. `macOS 15` is the cleanest target for aggressive modernization.
-- If that is too aggressive for distribution goals, `macOS 14` is the fallback.
-
-Then:
-
-- Remove obsolete availability code and compatibility shims.
-- Replace legacy patterns with modern AppKit/Swift approaches where the surviving product benefits.
-- Revisit dependencies that only exist for old platform support.
-
-### Phase 8: Rebrand And Rename
-
-Do this after the product is smaller and stable:
-
-- Rename targets, bundle identifiers, assets, and product strings.
-- Systematically replace remaining `iTerm2` project-level names in
-  `iTerm2.xcodeproj`, including project name, scheme names, target names,
-  product references, build-setting names, copied helper paths, and script
-  assumptions. Do this as a dedicated slice so project-file churn does not
-  obscure feature-removal diffs.
-- Update documentation and packaging.
-- Remove leftover iTerm2 branding that is no longer accurate for the fork.
-
-Success criteria:
-
-- The shipped app, project, schemes, primary targets, helper bundle names,
-  archive paths, and packaging scripts consistently use `Latterm`.
-- Remaining `iTerm2` names are either user-facing compatibility names that
-  intentionally preserve old behavior, or comments documenting upstream
-  provenance.
-
-### Phase 9: Release Signing And Notarization
-
-The current command-line build is contributor-friendly: `make Deployment`
-and `tools/build.sh Deployment` disable signing by default. The upstream
-release scripts still assume iTerm2’s original Developer ID, Apple account,
-team ID, app name, bundle path, and `build/` output layout.
-
-Before shipping public binaries:
-
-- Decide the Latterm Developer ID Application certificate, Apple team ID,
-  notarytool credential profile, and signing key ownership.
-- Replace upstream release-script identity assumptions, including
-  `Developer ID Application: GEORGE NACHMAN (H7V7XYVQ7D)`,
-  `apple@georgester.com`, `H7V7XYVQ7D`, `iTerm2.app`, `iTerm.app`, and
-  lower-case `build/` paths.
-- Add an explicit signed build target or script for Latterm, separate from
-  the unsigned contributor build.
-- Notarize with `xcrun notarytool submit --wait`, staple the result, and
-  verify with `codesign --verify`, `codesign -dv --verbose=4`, and
-  `spctl -a -vvv -t exec`.
-- Validate the retained Sparkle 2 appcast packaging end to end after the app
-  naming and signing chain are stable.
-
-Success criteria:
-
-- A clean machine can produce an unsigned local build without credentials.
-- A release machine with credentials can produce a signed, notarized,
-  stapled Latterm archive without any iTerm2 account or path assumptions.
-
-## Immediate Execution Slice
-
-The first practical batch should be narrow and keep the app compiling:
-
-1. Add a terminal-first scope section to agent docs and keep this roadmap current.
-2. Remove browser, AI, and shell integration entry points from menus/preferences/onboarding without deleting deep implementation yet.
-3. Delete the easiest leaf modules next: separate AI clients/projects and shell integration installers that are no longer reachable.
-4. Only then start cutting browser session branches out of `PTYSession` and related model code.
-
-## What Not To Do
-
-- Do not start with a full app rewrite in Swift.
-- Do not start by translating `PTYSession.m` line-for-line into Swift.
-- Do not delete terminal-core code and optional product code in the same large patch.
-- Do not bump deployment targets and remove three subsystems in one commit-sized change.
-
-## Working Rule For Agents
-
-When working on this fork:
-
-- Follow `CLAUDE.md` first.
-- Use this file to choose the next smallest coherent slice.
-- Prefer changes that reduce coupling in `PTYSession`, profile management, and top-level UI entry points.
+- Follow `AGENTS.md` first.
+- Keep the app buildable, warning-free, and test-verified after every slice.
+- Never remove a submodule or `ThirdParty/` library before all compile-time, project, and runtime references are replaced and tested.
+- Do not mix unrelated subsystem deletions with deep terminal-core or renderer rewrites in the same commit.
+- Treat `REFACTOR.md` as a local planning document; do not commit it unless the user explicitly asks.
 
 ### 2026-10-04 Responsive Dialogs And List Guidance
 
@@ -1788,7 +1516,7 @@ Reviewed against the same old cursor: 931 commits; 345 exact shared commits use 
 | `0a2a5f116` Remove a stray conflict marker from the release notes | Skip upstream distribution/localization/tooling replacement; retain fork workflow and translations. |
 | `146b2356e` Keep the kitty keyboard protocol across XTMODKEYS requests. Issue 13138 | Ported in `046e68195`; see Partial Upstream Master Triage After 3.7.6. |
 | `124020064` Honor disabled ligatures when not preferring speed to ligature support | Ported in `046e68195`; see Partial Upstream Master Triage After 3.7.6. |
-| `7e862eb49` Make Hide Activity Indicator also hide the tab progress spinner. Issue 13145. | Ported in `545389446`; see Partial Upstream Master Triage After 3.7.6. |
+| `7e862eb49` Make Hide Activity Indicator also hide the tab progress spinner. Issue 13145. | Ported in `dedcceb38`; see Partial Upstream Master Triage After 3.7.6. |
 | `654bb1376` Fix the setting name in the release note for issue 13145. | Skip upstream distribution/localization/tooling replacement; retain fork workflow and translations. |
 | `ec52a96ee` Download the v2 shell integration installer | Skip removed shell installer/scripts; no submodules restored. |
 | `0e5347359` Release note for the v2 shell integration installer fix | Skip removed shell installer/scripts; no submodules restored. |
@@ -1800,7 +1528,7 @@ Reviewed against the same old cursor: 931 commits; 345 exact shared commits use 
 | `5f1786330` Fix vertically cropped Kitty images in the GPU renderer. Issue 13146. | Ported in `046e68195`; see Partial Upstream Master Triage After 3.7.6. |
 | `f29420ae4` Harden the x-man-page URL handler. Issue 5298. | Ported in `046e68195`; see Partial Upstream Master Triage After 3.7.6. |
 | `a90c74604` Make tmux divider drags end where the window showed them (#796) | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
-| `7f4ff7397` Send arrow keys and Tab an IME hands back after committing, not just Return and Backspace. Issue 13030 | Ported in `545389446`; see Partial Upstream Master Triage After 3.7.6. |
+| `7f4ff7397` Send arrow keys and Tab an IME hands back after committing, not just Return and Backspace. Issue 13030 | Ported in `dedcceb38`; see Partial Upstream Master Triage After 3.7.6. |
 | `a018081c6` Make browser sessions work in iTerm2 Buddy | Skip removed product surfaces; review any shared terminal prerequisite separately if a retained feature needs it. |
 | `08b465561` Pick an AI chat @-mention by clicking the session | Skip removed product surfaces; review any shared terminal prerequisite separately if a retained feature needs it. |
 | `0139844e7` Hide the AI chat submit hint when a long placeholder would overlap it | Skip removed product surfaces; review any shared terminal prerequisite separately if a retained feature needs it. |
@@ -2206,7 +1934,7 @@ Reviewed against the same old cursor: 931 commits; 345 exact shared commits use 
 | `2d48c2706` Don't stack another scrim each time Show is clicked in the Show Toolbelt onboarding step (#800) | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `7ea65c742` Confirm before Close Other Tabs and Close Tabs to the Right close tabs with running jobs. Issue 13185 | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `681b44add` Request only the vm_statistics64 revision the memory component reads | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
-| `8ab929ea5` Skip per-cell drawing timers unless drawing performance logging is on | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
+| `8ab929ea5` Skip per-cell drawing timers unless drawing performance logging is on | Adapted after the review in `c8e8004f1`. |
 | `dcd01a915` Fill the window when unmaximizing a pane after a window resize | Deferred: depends on the floating-pane setNativeRootFrameSize: refactor absent from the fork. |
 | `e736e12b1` Remove a leftover conflict marker from the release notes | Skip upstream distribution/localization/tooling replacement; retain fork workflow and translations. |
 | `dbceb3cd7` Lift the ban on Auto Layout in terminal windows | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
@@ -2217,7 +1945,7 @@ Reviewed against the same old cursor: 931 commits; 345 exact shared commits use 
 | `c18299754` Mark the fish right prompt for iTerm2 | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `8febee7d4` Mark the tcsh right prompt for iTerm2 | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `c936f0bae` Skip flaky TriggerInterpolatedParameterTests.testResultIsCached | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
-| `4c0df9c3a` Read the process table with one sysctl per process cache refresh. Issue 13182. | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
+| `4c0df9c3a` Read the process table with one sysctl per process cache refresh. Issue 13182. | Adapted after the review in `bb2754efe`. |
 | `715a7d266` Log session, tab, window, and global variables in debug log header and footer | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `db940e958` Keep a tab drag locked to its tab bar until it moves well away. Issue 13151 | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
 | `0f4a13f8d` Restore state after joins in every terminal test harness | Defer post-3.7.6 master candidate: inspect/adapt in next stable maintenance batch with focused regressions; not part of v3.7.6 contents. |
@@ -2231,3 +1959,38 @@ Reviewed against the same old cursor: 931 commits; 345 exact shared commits use 
 - Release handoff: pushed clean through 721d933aa (26.11.1) after all source/dependency commits. Signed Deployment build passes, no compiler warnings in changed release files; 17 bundled Mach-O files support arm64 and macOS 12.4 (two existing helpers also carry x86_64). No developer-home dylib dependencies. Strict/deep Developer ID signature and hardened runtime verified; isolated -suite Latterm launch remained healthy. Signed pre-notarization ZIP: Build/ReleaseStaging/26.11.1/Latterm-26.11.1-prenotarized.zip. Draft GitHub release created, not published and no final assets uploaded. Apple notarization is blocked solely by missing local Keychain profile latterm-notary; user asked asynchronously to restore it or name an alternative. Resume details in ignored tmp/release-26.11.1-state.json; temporary finalize script /tmp/latterm-finalize-26.11.1.sh signs off notarization/stapling/extracted ZIP before uploading and publishing. Initial GitHub direct connection timed out; command-scoped proxy through existing KPLX 127.0.0.1:7890 made push succeed, without changing Git config.
 
 - Unattended follow-up: user authorized autonomous verification/commit/push/release and requested system sleep at completion. Notary profile could not be recovered: no matching metadata in login or data-protection Keychain, explicit login lookup fails, known keychain temporary file is empty. No credentials exposed or interactive prompts requested. Extracted signed ZIP passes strict/deep verification; SHA-256 saved alongside pre-notarization ZIP. Release remains a draft until credentials are restored. Display sleep requested during final checks, then system sleep will be requested.
+
+## Known Technical Debt / Remaining Work Summary
+
+- ~~**Fractional Font Advance / Cell Width Support**~~ *(Resolved in `77443c12f`: terminal character width is now quantized to physical backing pixels — `0.5pt` steps on 2× Retina — rather than integer points, preserving distinct narrow/condensed font advances without subpixel cracks)*.
+- **Stage 3.1 — Decompose coordinators (core ARC migration complete)**:
+  - Branch workflow update: Wave 1 (`23ebd6d76`) committed and pushed to `origin/develop`; future development now proceeds on `develop` rather than `clean`.
+  - Replay decoding now publishes complete frames with row metadata. Swift handles playback and window restoration for synthetic panes. `Codecs`, `Printing`, `OpenSavePanels` and `SplitPanel` now contain only Swift files.
+  - Wave 1 (`PTYSession.m` `21,770` → `20,455` lines; committed in `23ebd6d76`): extracted `PTYSessionPasteCoordinator.swift`, `PTYSessionMetalCoordinator.swift`, `PTYSessionTmuxBridge.swift`, and pure Objective-C `iTermMetalGlueDelegate.h`; removed `iTermPasteHelperDelegate`, `iTermNonTextPasteHelperDelegate`, and `iTermMetalGlueDelegate` plus 14 raw ivars and synthesized `_useMetal` from `PTYSession.m`/`PTYSession+Private.h` into `PTYSessionSwiftState`, backed by `PTYSessionPasteCoordinatorTests`, `PTYSessionMetalCoordinatorTests`, and `PTYSessionTmuxBridgeTests`.
+  - Wave 2 (`PTYSession.m` `20,455` → `19,472` lines; `-983` net lines; committed in `7cb834b70`): extracted `PTYSessionNaggingCoordinator.swift` (`470` lines), `PTYSessionComposerCoordinator.swift` (`574` lines), `PTYSessionStatusBarCoordinator.swift` (`333` lines), and `PTYSessionSSHBridge.swift` (`519` lines); removed `iTermNaggingControllerDelegate`, `iTermComposerManagerDelegate`, `iTermStatusBarViewControllerDelegate`, and `iTermConductorDelegate` conformances plus 6 raw ivars (`_localFileChecker`, `_pendingConductor`, `_originatingArrangement`, `_originatingArrangementName`, `_canChangeProfileInArrangementGeneration`, `_canChangeProfileInArrangement`) from `PTYSession.m`/`PTYSession+Private.h` into `PTYSessionSwiftState`, backed by `PTYSessionNaggingCoordinatorTests` (`5` tests), `PTYSessionComposerCoordinatorTests` (`4` tests), `PTYSessionStatusBarCoordinatorTests` (`3` tests), and `PTYSessionSSHBridgeTests` (`3` tests). Verified `Development` build (`0` source warnings) and `145` targeted `ModernTests` across `25` suites (`0` failures, `0` skipped).
+  - Wave 3 (`PTYSession.m` `19,472` → `18,352` lines; `-1,120` net lines, `-3,418` cumulative across Waves 1–3): extracted `PTYSessionObjectMethodsCoordinator.swift` (`281` lines), `PTYSessionInputModeCoordinator.swift` (`509` lines), `PTYSessionProfileAndLoggingCoordinator.swift` (`462` lines), and `PTYSessionDisplayCoordinator.swift` (`454` lines); removed 18 delegate/observer conformances (`iTermAutomaticProfileSwitcherDelegate`, `iTermBackgroundDrawingHelperDelegate`, `iTermCoprocessDelegate`, `iTermCopyModeHandlerDelegate`, `iTermFilterDestination`, `iTermIntervalTreeObserver`, `iTermLogging`, `iTermMetaFrustrationDetector`, `iTermModernKeyMapperDelegate`, `iTermModifyOtherKeysMapperDelegate`, `iTermPasteboardReporterDelegate`, `iTermSessionDirectoryTrackerDelegate`, `iTermSessionNameControllerDelegate`, `iTermShortcutNavigationModeHandlerDelegate`, `iTermStandardKeyMapperDelegate`, `iTermTailFindControllerDelegate`, `iTermTermkeyKeyMapperDelegate`, `iTermUpdateCadenceControllerDelegate`) and 3 raw ivars (`_methods`, `_needsComposerColorUpdate`, `_pendingFilterUpdates`) from `PTYSession.m`/`PTYSession+Private.h` into `PTYSessionSwiftState`, backed by `PTYSessionObjectMethodsCoordinatorTests` (`3` tests), `PTYSessionInputModeCoordinatorTests` (`5` tests), `PTYSessionProfileAndLoggingCoordinatorTests` (`5` tests), and `PTYSessionDisplayCoordinatorTests` (`4` tests). Verified `Development` build (`0` source warnings) and `205` targeted `ModernTests` across `21` suites (`0` failures, `0` skipped).
+  - Wave 4: extracted `PTYSessionEchoProbeCoordinator.swift` (`iTermEchoProbeDelegate`) and `PTYSessionInteractionCoordinator.swift` (`iTermBadgeLabelDelegate`, `iTermAppSwitchingPreventionDetectorDelegate`, `iTermImmutableColorMapDelegate`, `PopupDelegate`); removed `@interface PTYSession(AppSwitching)` / `@implementation PTYSession(AppSwitching)`, raw ivars (`_appSwitchingPreventionDetector`, `_badgeFontName`, `_badgeLabelSizeFraction`), and 17 stale `#import`s from `PTYSession+Private.h`, backed by `PTYSessionWave4CoordinatorTests`.
+  - Wave 5: extracted `PTYSessionAnnouncementCoordinator.swift` (announcement queue/completion lifecycle and horizontal scroll notice), `PTYSessionFindCoordinator.swift` (`iTermFindDriverDelegate` and `asyncFilter` lifecycle), and `PTYSessionViewBridgeCoordinator.swift` (`iTermHotKeyNavigableSession`, `PSMPUAFontProvider`, `iTermLegacyViewDelegate`, and view/split-pane geometry policies); removed `_announcements` and auto-synthesized `_filter`/`_asyncFilter` ivars from `PTYSession`, backed by `PTYSessionWave5CoordinatorTests`.
+  - Migrated PTYSession trigger side effects (`iTermTriggerSideEffectExecutor`), trigger status-bar data source (`iTermTriggersDataSource`), and `TriggerDelegate` into `sources/PTYSession/PTYSessionTriggers.swift` (`PTYSessionTriggerSupport`), plus refreshed native-tabbed fullscreen titlebar accessories across display switches.
+  - Migrated saved-session identity lookup, scrollback registration, and daemon reattachment to Swift. Tab restoration now indexes live sessions by GUID. Window restoration delivers the connections available at its deadline once and forwards later tab results to the orphan adopter.
+  - Tab layout encoding now uses Swift for live and maximized split trees. Standalone archives encode the pane in place. The classic high-contrast tab themes now use Swift as well.
+  - Window restoration, pane/tab/window close decisions, tmux capture parsing, and control-line state are now in Swift. The VT100 token and parser pipeline, screen snapshots, and DVR encoder use ARC.
+  - Pane movement, swapping, native drag sessions, and split target overlays are in Swift. The screen delegate updates grid defaults and prompt detection directly under ARC.
+  - Text selections now use ARC and Swift to decompose windowed ranges for copying.
+  - Fixed and variable tmux client sizes are measured from the split tree in Swift, including per-pane toolbars, margins, scrollbars, and dividers. This retires the final consumer of the non-ARC IntervalMap.
+  - Screen mark enumeration and containment queries use Swift. The interval index and its AA tree use ARC.
+  - Open Quickly matches UTF-16 offsets in Swift. Dynamic profile folder monitoring uses native FSEvents. Metal capture restoration and the temporary Escape cursor override use Swift. The text view, application delegate, task notifier, row metadata, hotkeys, profile models, and popup controllers use ARC.
+  - The window coordinator, PTYSession, and thread checker now use ARC; queue ownership is checked when synchronized state is accessed and when callbacks run. Only the two fork/exec helpers (`PTYTask+MRR.m` and `iTermFileDescriptorMultiClient+MRR.m`) retain explicit `-fno-objc-arc` flags.
+- **ThirdParty & ObjC++ Cleanup**:
+  - Batch 1 (completed): retired `ThirdParty/GZIP` (`sources/Codecs/GzipCodec.swift`), `ThirdParty/PorterStemmer` (`sources/Categories/WordStemmer.swift` using `NaturalLanguage.NLTagger` lemmatization), `ThirdParty/SSKeychain` (`sources/PasswordManager/KeychainService.swift`), and `ThirdParty/unordered_dense`; converted `sources/LineBuffer/LineBlock.mm` to pure Objective-C `sources/LineBuffer/LineBlock.m` using `<pthread.h>`, `<stdatomic.h>`, Objective-C blocks, and an open-addressing C hash table (`iTermNumFullLinesCache`).
+  - Batch 2 (completed): retired `ThirdParty/fmdb` (direct `<sqlite3.h>` wrapper in `sources/Databases/iTermDatabase.{h,m}`), `ThirdParty/NSURL-IDN` (`sources/Categories/URLIDN.swift` with overflow-checked Punycode + NFKC + RFC 3454 validation), and `ThirdParty/BTree` (`OrderStatisticBTree` in `sources/DataStructuresAlgorithms/iTermMutableOrderedSet.swift`); converted all remaining Objective-C++ files (`sources/MetalRenderer/Renderers/iTermTextRenderer.m`, `iTermTextRendererTransientState.m`, `iTermTexturePageCollection.m`, `ModernTests/MetalLigaturePerFrameTests.m`, plus 6 MetalRenderer headers) to pure C/Objective-C reaching `0` `.mm`/C++ files across `sources/` and `ModernTests/`; replaced `iTermAdvancedGPUSettingsWindowController.xib`, `iTermParameterPanelWindowController.xib`, and `iTermEditSnippetWindowController.xib` (plus its Chinese `.strings` file) with programmatic AppKit views (`51` `.xib` files remaining in `sources/`).
+  - The five StatusBar knob sheets, print preview and split sheet now use programmatic UI. Continue replacing the remaining XIBs by feature. Review `ThirdParty/LetsMove` separately from the symbol and icon resources (`PowerlineExtraSymbols`, `SFSymbolEnum`, `hyper-tab-icons-plus`).
+- **Stage 3.2 — Next-Generation Terminal Grid & Scrollback Engine**:
+  - `006ec24ad` introduced a contiguous ring for grid cells and batched full-screen copies. The cell representation and scrollback storage remain separate work.
+  - Replace the 12-byte `screen_char_t` + side-table `iTermExternalAttributeIndex` + `LineBlock.m` layout with a cache-friendly slab/ring buffer, grapheme-cluster & hyperlink intern tables, and cheap Copy-on-Write frame snapshots for Metal.
+- **Stage 3.3 — Modern Window, Split-Tree, and Tab Container** (committed in 8216013ef)
+  - The terminal root and titlebar share one Swift/AppKit tab container. Its sidebar selects panes and workgroup peers in the live split tree. The former third-party control and drag windows have been retired. Appearance resources and their original license live in `sources/TerminalView/TabBar/`.
+  - Swift handles tab titles, smart truncation, appearance, drag policy and progress visibility. Minimal and Compact have window tests for top, bottom, left and right positions. The visible strip still uses custom themes with native AppKit containers.
+- **Optional Polish / Upstream Maintenance**:
+  - The process cache now uses one process table snapshot per refresh (`bb2754efe`). Drawing skips per-cell timers outside performance logging (`c8e8004f1`). Task I/O monitoring and per-session mutation queues remain deferred.
+  - Restrict `sources/Drawing/iTermTextDrawingHelper.m` strictly to offscreen export/printing once remaining legacy CPU viewport hooks are retired, and review deferred post-`3.7.6` upstream terminal-core fixes in focused batches.
