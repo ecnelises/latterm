@@ -506,25 +506,6 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
     [self update];
 }
 
-- (BOOL)pointIsInEdgeDragArea:(NSPoint)point {
-    const CGFloat edgeDragHeight = self.style.edgeDragHeight;
-    if (edgeDragHeight <= 0) {
-        return NO;
-    }
-    switch (_tabLocation) {
-        case PSMTab_TopTab:
-            return (point.y < edgeDragHeight);
-
-        case PSMTab_BottomTab:
-            return (point.y > self.bounds.size.height - edgeDragHeight);
-
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            break;
-    }
-    return NO;
-}
-
 - (BOOL)wantsMouseDownAtPoint:(NSPoint)point {
     if ([self orientation] == PSMTabBarHorizontalOrientation) {
         if ([self pointIsInEdgeDragArea:point]) {

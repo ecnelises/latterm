@@ -227,7 +227,7 @@
     @try {
         for (NSNumber *style in @[ @(TAB_STYLE_MINIMAL), @(TAB_STYLE_COMPACT) ]) {
             [iTermPreferences setInt:style.intValue forKey:kPreferenceKeyTabStyle];
-            for (NSNumber *position in @[ @(PSMTab_TopTab), @(PSMTab_LeftTab), @(PSMTab_RightTab) ]) {
+            for (NSNumber *position in @[ @(PSMTab_TopTab), @(PSMTab_BottomTab), @(PSMTab_LeftTab), @(PSMTab_RightTab) ]) {
                 [iTermPreferences setInt:position.intValue forKey:kPreferenceKeyTabPosition];
                 PseudoTerminal *term = [[PseudoTerminal alloc] initWithSmartLayout:NO
                                                                         windowType:WINDOW_TYPE_NORMAL
@@ -244,7 +244,14 @@
                     }
                     TerminalTabBarView *bar = term.tabBarControl;
                     [bar update:NO];
-                    const BOOL vertical = position.intValue != PSMTab_TopTab;
+                    const BOOL vertical = position.intValue == PSMTab_LeftTab || position.intValue == PSMTab_RightTab;
+                    id<PSMTabBarControlDelegate> delegate = term;
+                    const BOOL attached = style.intValue != TAB_STYLE_COMPACT || position.intValue != PSMTab_TopTab;
+                    XCTAssertEqualObjects([delegate tabView:bar valueOfOption:PSMTabBarControlOptionAttachedToTitleBar], @(attached));
+                    XCTAssertEqual([delegate tabView:bar valueOfOption:PSMTabBarControlOptionPUAFontProvider], term);
+                    XCTAssertNil([delegate tabView:bar valueOfOption:@"UnknownTabOption"]);
+                    XCTAssertEqualObjects([delegate tabView:bar valueOfOption:PSMTabBarControlOptionTextColor],
+                                          term.currentSession.minimalThemeTextColor);
                     XCTAssertTrue([(id<PTYWindow>)term.window isCompact]);
                     XCTAssertEqual([(id)bar.style isKindOfClass:PSMMinimalTabStyle.class], style.intValue == TAB_STYLE_MINIMAL);
                     XCTAssertEqual(bar.orientation, vertical ? PSMTabBarVerticalOrientation : PSMTabBarHorizontalOrientation);

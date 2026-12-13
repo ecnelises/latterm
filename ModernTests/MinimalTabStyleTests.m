@@ -19,6 +19,7 @@
 @property(nonatomic) BOOL highVisibility;
 @property(nonatomic) CGFloat outlineStrength;
 @property(nonatomic) CGFloat dimming;
+@property(nonatomic) CGFloat edgeHeight;
 @end
 @implementation MinimalStyleTestOptions
 - (void)tabView:(NSTabView *)tabView updateStateForTabViewItem:(NSTabViewItem *)item {}
@@ -27,6 +28,7 @@
     return [NSColor colorWithSRGBRed:0.2 green:0.2 blue:0.2 alpha:1];
 }
 - (id)tabView:(TerminalTabBarView *)bar valueOfOption:(PSMTabBarControlOptionKey)option {
+    if ([option isEqual:PSMTabBarControlOptionDragEdgeHeight]) { return @(self.edgeHeight); }
     if ([option isEqual:PSMTabBarControlOptionHighVisibility]) { return @(self.highVisibility); }
     if ([option isEqual:PSMTabBarControlOptionMinimalStyleTreatLeftInsetAsPartOfFirstTab]) {
         return @(self.mergeFirstTab);
@@ -45,6 +47,28 @@
 @interface MinimalTabStyleTests : XCTestCase
 @end
 @implementation MinimalTabStyleTests
+
+- (void)testWindowDragEdgeUsesTheCurrentTabBarLocation {
+    MinimalStyleTestOptions *options = [[MinimalStyleTestOptions alloc] init];
+    options.edgeHeight = 5;
+    TerminalTabBarView *bar = [[TerminalTabBarView alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)];
+    bar.delegate = options;
+    bar.style = [[PSMMinimalTabStyle alloc] init];
+    bar.tabLocation = PSMTab_TopTab;
+    XCTAssertTrue([bar pointIsInEdgeDragArea:NSMakePoint(10, 4)]);
+    XCTAssertFalse([bar pointIsInEdgeDragArea:NSMakePoint(10, 5)]);
+    bar.tabLocation = PSMTab_BottomTab;
+    XCTAssertTrue([bar pointIsInEdgeDragArea:NSMakePoint(10, 26)]);
+    XCTAssertFalse([bar pointIsInEdgeDragArea:NSMakePoint(10, 25)]);
+    for (NSNumber *position in @[ @(PSMTab_LeftTab), @(PSMTab_RightTab) ]) {
+        bar.tabLocation = position.intValue;
+        XCTAssertFalse([bar pointIsInEdgeDragArea:NSMakePoint(10, 1)]);
+        XCTAssertFalse([bar pointIsInEdgeDragArea:NSMakePoint(10, 29)]);
+    }
+    bar.tabLocation = PSMTab_TopTab;
+    options.edgeHeight = 0;
+    XCTAssertFalse([bar pointIsInEdgeDragArea:NSMakePoint(10, 0)]);
+}
 
 - (void)testClassicHighContrastStylesHonorSelectionAndVisibility {
     MinimalStyleTestOptions *options = [[MinimalStyleTestOptions alloc] init];
