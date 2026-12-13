@@ -756,6 +756,12 @@
 "‹ Tags" = "‹ 标签";
 
 "Tags ›" = "标签 ›";
+"Edit Profiles…" = "编辑配置方案…";
+"Split Horizontally" = "水平分屏";
+"Split Vertically" = "垂直分屏";
+"Close this window after opening a profile." = "打开配置方案后关闭此窗口";
+"New Tabs in New Window" = "在新窗口中打开为标签页";
+"Open in new window" = "在新窗口中打开";
 
 "Select URL Schemes…" = "选择 URL 协议…";
 

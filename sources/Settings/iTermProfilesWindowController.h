@@ -36,7 +36,6 @@
 - (IBAction)openBookmarkInWindow:(id)sender;
 - (IBAction)toggleTags:(id)sender;
 - (void)profileTableSelectionDidChange:(id)profileTable;
-- (void)profileTableSelectionWillChange:(id)profileTable;
 - (void)profileTableRowSelected:(id)profileTable;
 - (NSMenu*)profileTable:(id)profileTable menuForEvent:(NSEvent*)theEvent;
 - (IBAction)editBookmarks:(id)sender;

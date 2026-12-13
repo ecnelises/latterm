@@ -42,45 +42,10 @@
 static NSString *const kCloseBookmarksWindowAfterOpeningKey = @"CloseBookmarksWindowAfterOpening";
 static NSString *const iTermProfilesWindowTagsOpen = @"NoSyncProfilesWindowTagsOpen";
 
-@interface iTermProfilesWindowController()
-@property (nonatomic, strong) IBOutlet NSButton* tabButton;
-@property (nonatomic, strong) IBOutlet NSButton* windowButton;
-@end
-
-@interface iTermProfileWindowContentView : NSView
-@property (nonatomic, weak) iTermProfilesWindowController *windowController;
-@end
-
-@implementation iTermProfileWindowContentView
-
-// In issue 6770 some people saw the key equivalent stop working. My guess is that view-based
-// table views are responsible. This function cuts the gordian knot.
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    DLog(@"iTermProfileWindowContentView: Perform key equivalent: %@", event);
-    if ([event.characters isEqualToString:@"\r"]) {
-        if (event.it_modifierFlags & NSEventModifierFlagShift) {
-            if (self.windowController.windowButton.isEnabled) {
-                [self.windowController openBookmarkInWindow:nil];
-                return YES;
-            }
-        } else {
-            if (self.windowController.tabButton.isEnabled) {
-                [self.windowController openBookmarkInTab:nil];
-                return YES;
-            }
-        }
-    }
-    BOOL result = [super performKeyEquivalent:event];
-    DLog(@"iTermProfileWindowContentView: Perform key equivalent returns %@", @(result));
-    return result;
-}
-
-@end
-
 typedef enum {
     HORIZONTAL_PANE,
     VERTICAL_PANE,
-    NO_PANE // no gane
+    NO_PANE
 } PaneMode;
 
 @interface iTermProfilesWindowRestorer : NSObject<NSWindowRestoration>
@@ -98,33 +63,9 @@ typedef enum {
 
 @end
 
-@interface iTermOpenProfileInTabButton : NSButton
-@end
-
-@implementation iTermOpenProfileInTabButton
-
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    DLog(@"iTermOpenProfileInTabButton: performKeyEquivalent: %@", event);
-    BOOL result = [super performKeyEquivalent:event];
-    DLog(@"iTermOpenProfileInTabButton: performKeyEquivalent result is %@", @(result));
-    return result;
-}
-
-@end
-
 @implementation iTermProfilesWindowController {
-    IBOutlet ProfileListView* tableView_;
-    IBOutlet NSSegmentedControl* actions_;
-    IBOutlet NSButton* horizontalPaneButton_;
-    IBOutlet NSButton* verticalPaneButton_;
-    IBOutlet NSButton* closeAfterOpeningBookmark_;
-    IBOutlet NSButton* newTabsInNewWindowButton_;
-    IBOutlet NSButton* toggleTagsButton_;
-    NSImage *_newWindowIcon;
+    iTermProfilesPanel *_panel;
 }
-
-@synthesize tabButton = tabButton_;
-@synthesize windowButton = windowButton_;
 
 + (iTermProfilesWindowController*)sharedInstance {
     static iTermProfilesWindowController* instance;
@@ -135,63 +76,38 @@ typedef enum {
 }
 
 - (instancetype)init {
-    self = [self initWithWindowNibName:@"ProfilesWindow"];
-    return self;
-}
-
-- (instancetype)initWithWindowNibName:(NSString *)windowNibName {
-    // Prefer the language-specific nib so the window’s controls are translated.
-    self = [super initWithWindowNibPath:[iTermSettingsLocalization nibPath:windowNibName] owner:self];
-
-    if (self) {
-        [[self window] setDelegate:self];
-        if ([iTermAdvancedSettingsModel profilesWindowJoinsActiveSpace]) {
-            [[self window] setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces];
-        } else {
-            [[self window] setCollectionBehavior:NSWindowCollectionBehaviorMoveToActiveSpace];
-        }
-        [tableView_ setDelegate:self];
-        [tableView_ allowMultipleSelections];
-        [tableView_ multiColumns];
-
-        NSUserDefaults* prefs = [iTermUserDefaults userDefaults];
-        NSNumber* n = [prefs objectForKey:kCloseBookmarksWindowAfterOpeningKey];
-        [closeAfterOpeningBookmark_ setState:[n boolValue] ? NSControlStateValueOn : NSControlStateValueOff];
-
-        [[NSNotificationCenter defaultCenter] addObserver:self
-                                                 selector:@selector(updatePaneButtons:)
-                                                     name:@"iTermWindowBecameKey"
-                                                   object:nil];
-        [[self window] setRestorable:YES];
-        [[self window] setRestorationClass:[iTermProfilesWindowRestorer class]];
+    self = [super initWithWindow:nil];
+    if (!self) {
+        return nil;
     }
-    return self;
-}
-
-- (void)windowDidLoad {
-    ((iTermProfileWindowContentView *)self.window.contentView).windowController = self;
-    [iTermFlagsChangedNotification subscribe:self block:^(iTermFlagsChangedNotification * _Nonnull notification) {
-        [self updateButtonImagesForModifiers:notification.event.modifierFlags];
+    _panel = [[iTermProfilesPanel alloc] initWithController:self];
+    if (!_panel) {
+        return nil;
+    }
+    self.window = _panel;
+    _panel.delegate = self;
+    _panel.collectionBehavior = [iTermAdvancedSettingsModel profilesWindowJoinsActiveSpace]
+        ? NSWindowCollectionBehaviorCanJoinAllSpaces : NSWindowCollectionBehaviorMoveToActiveSpace;
+    _panel.restorable = YES;
+    _panel.restorationClass = [iTermProfilesWindowRestorer class];
+    NSUserDefaults *prefs = [iTermUserDefaults userDefaults];
+    _panel.closeAfterOpening = [prefs boolForKey:kCloseBookmarksWindowAfterOpeningKey];
+    _panel.profiles.delegate = self;
+    [_panel.profiles setTagsOpen:NO animated:NO];
+    if ([prefs boolForKey:iTermProfilesWindowTagsOpen]) {
+        [_panel.profiles setTagsOpen:YES animated:NO];
+    }
+    [_panel updateTagsTitle];
+    [self updatePaneButtons:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(updatePaneButtons:)
+                                                 name:@"iTermWindowBecameKey"
+                                               object:nil];
+    __weak iTermProfilesPanel *panel = _panel;
+    [iTermFlagsChangedNotification subscribe:self block:^(iTermFlagsChangedNotification *notification) {
+        [panel updateSplitIcons:notification.event.modifierFlags];
     }];
-}
-
-- (void)awakeFromNib {
-    NSNumber *n = [NSNumber castFrom:[[iTermUserDefaults userDefaults] objectForKey:iTermProfilesWindowTagsOpen]];
-    if (n.boolValue) {
-        [tableView_ setTagsOpen:NO animated:NO];
-        [tableView_ setTagsOpen:YES animated:NO];
-    }
-    // Load the new window icon for split buttons
-    _newWindowIcon = [NSImage imageWithSystemSymbolName:@"rectangle.badge.plus" accessibilityDescription:@"Open in new window"];
-    [horizontalPaneButton_ setImagePosition:NSImageLeft];
-    [verticalPaneButton_ setImagePosition:NSImageLeft];
-}
-
-- (void)updateButtonImagesForModifiers:(NSEventModifierFlags)modifiers {
-    BOOL optionPressed = (modifiers & NSEventModifierFlagOption) != 0;
-    NSImage *image = optionPressed ? _newWindowIcon : nil;
-    [horizontalPaneButton_ setImage:image];
-    [verticalPaneButton_ setImage:image];
+    return self;
 }
 
 - (IBAction)closeCurrentSession:(id)sender
@@ -203,7 +119,7 @@ typedef enum {
 
 - (void)_openBookmarkInTab:(BOOL)inTab firstInWindow:(BOOL)firstInWindow inPane:(PaneMode)inPane
 {
-    NSArray* guids = [tableView_ orderedSelectedGuids];
+    NSArray* guids = [_panel.profiles orderedSelectedGuids];
     if (![guids count]) {
         DLog(@"Beep: no guids");
         NSBeep();
@@ -236,7 +152,7 @@ typedef enum {
 
 // Open the first profile in a new window, then split remaining profiles into that window.
 - (void)_openProfilesAsSplitsInNewWindow:(PaneMode)inPane {
-    NSArray *guids = [tableView_ orderedSelectedGuids];
+    NSArray *guids = [_panel.profiles orderedSelectedGuids];
     if (![guids count]) {
         DLog(@"Beep: no guids");
         NSBeep();
@@ -244,7 +160,7 @@ typedef enum {
     }
     Profile *firstBookmark = [[ProfileModel sharedInstance] bookmarkWithGuid:guids.firstObject];
     NSArray *remainingGuids = [guids subarrayWithRange:NSMakeRange(1, guids.count - 1)];
-    BOOL closeAfter = [closeAfterOpeningBookmark_ state] == NSControlStateValueOn;
+    BOOL closeAfter = _panel.closeAfterOpening;
     __weak typeof(self) weakSelf = self;
     [iTermSessionLauncher launchBookmark:firstBookmark
                               inTerminal:nil
@@ -288,7 +204,7 @@ typedef enum {
     }
     BOOL windowExists = [[iTermController sharedInstance] currentTerminal] != nil;
     [self _openBookmarkInTab:YES firstInWindow:!windowExists inPane:VERTICAL_PANE];
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
+    if (_panel.closeAfterOpening) {
         [[self window] close];
     }
 }
@@ -301,14 +217,14 @@ typedef enum {
     }
     BOOL windowExists = [[iTermController sharedInstance] currentTerminal] != nil;
     [self _openBookmarkInTab:YES firstInWindow:!windowExists inPane:HORIZONTAL_PANE];
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
+    if (_panel.closeAfterOpening) {
         [[self window] close];
     }
 }
 
 - (IBAction)openBookmarkInTab:(id)sender{
     [self _openBookmarkInTab:YES firstInWindow:NO inPane:NO_PANE];
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
+    if (_panel.closeAfterOpening) {
         [[self window] close];
     }
 }
@@ -316,102 +232,49 @@ typedef enum {
 - (IBAction)openBookmarkInWindow:(id)sender
 {
     [self _openBookmarkInTab:NO firstInWindow:NO inPane:NO_PANE];
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
+    if (_panel.closeAfterOpening) {
         [[self window] close];
     }
 }
 
 - (IBAction)toggleTags:(id)sender {
-    [[iTermUserDefaults userDefaults] setBool:!tableView_.tagsVisible
+    [[iTermUserDefaults userDefaults] setBool:!_panel.profiles.tagsVisible
                                               forKey:iTermProfilesWindowTagsOpen];
-    [tableView_ toggleTags];
+    [_panel.profiles toggleTags];
     [[self window] invalidateRestorableState];
 }
 
 - (void)updatePaneButtons:(id)sender
 {
-    [self profileTableSelectionDidChange:tableView_];
-}
-
-- (void)updateKeyEquivalents
-{
-    if (!tabButton_.isEnabled && windowButton_.isEnabled) {
-        windowButton_.keyEquivalentModifierMask = 0;
-    } else {
-        windowButton_.keyEquivalentModifierMask = NSEventModifierFlagShift;
-    }
+    [self profileTableSelectionDidChange:_panel.profiles];
 }
 
 - (void)profileTableTagsVisibilityDidChange:(ProfileListView *)profileListView {
-    [toggleTagsButton_ setTitle:profileListView.tagsVisible ? NSLocalizedString(@"‹ Tags", @"Hide profile tags") : NSLocalizedString(@"Tags ›", @"Show profile tags")];
+    [_panel updateTagsTitle];
 }
 
-- (void)profileTableSelectionDidChange:(id)profileTable
-{
-    NSSet* guids = [tableView_ selectedGuids];
-    BOOL anySelectionDisablesTabs = NO;
+- (void)profileTableSelectionDidChange:(id)profileTable {
+    NSSet *guids = _panel.profiles.selectedGuids;
+    BOOL allowsTabs = YES;
     for (NSString *guid in guids) {
         Profile *profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-        if ([[profile objectForKey:KEY_PREVENT_TAB] boolValue]) {
-            anySelectionDisablesTabs = YES;
+        if ([profile[KEY_PREVENT_TAB] boolValue]) {
+            allowsTabs = NO;
+            break;
         }
     }
-
-    if ([guids count]) {
-        BOOL windowExists = [[iTermController sharedInstance] currentTerminal] != nil;
-        // tabButton is enabled even if windowExists==false because its shortcut is enter and we
-        // don't want to break that.
-        [tabButton_ setEnabled:!anySelectionDisablesTabs];
-        [windowButton_ setEnabled:YES];
-        [windowButton_ setTitle:([guids count] > 1 ? NSLocalizedString(@"New Windows", @"Profiles window") : NSLocalizedString(@"New Window", @"Profiles window"))];
-        if ([guids count] > 1) {
-            [newTabsInNewWindowButton_ setEnabled:!anySelectionDisablesTabs];
-            [horizontalPaneButton_ setEnabled:YES];
-            [verticalPaneButton_ setEnabled:YES];
-        } else {
-            [newTabsInNewWindowButton_ setEnabled:NO];
-            [horizontalPaneButton_ setEnabled:windowExists];
-            [verticalPaneButton_ setEnabled:windowExists];
-        }
-    } else {
-        [horizontalPaneButton_ setEnabled:NO];
-        [verticalPaneButton_ setEnabled:NO];
-        [tabButton_ setEnabled:NO];
-        [windowButton_ setEnabled:NO];
-        [newTabsInNewWindowButton_ setEnabled:NO];
-    }
-    for (int i = 0; i < 2; ++i) {
-        [actions_ setEnabled:([guids count] > 0) forSegment:i];
-    }
-    [self updateKeyEquivalents];
-    [self updateButtonImagesForModifiers:[NSEvent modifierFlags]];
-}
-
-- (void)profileTableSelectionWillChange:(id)profileTable
-{
+    [_panel updateSelectionWithCount:guids.count
+                         allowsTabs:allowsTabs
+                        hasTerminal:[iTermController sharedInstance].currentTerminal != nil];
+    [_panel updateSplitIcons:[NSEvent modifierFlags]];
 }
 
 - (void)profileTableRowSelected:(id)profileTable {
-    NSSet *guids = [tableView_ selectedGuids];
-    for (NSString *guid in guids) {
-        PseudoTerminal* terminal = [[iTermController sharedInstance] currentTerminal];
-        Profile *profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-        if ([[iTermApplication sharedApplication] it_modifierFlags] & NSEventModifierFlagShift) {
-            [self _openBookmarkInTab:NO firstInWindow:NO inPane:NO_PANE];
-        } else {
-            [iTermSessionLauncher launchBookmark:profile
-                                      inTerminal:terminal
-                              respectTabbingMode:NO
-                                      completion:nil];
-        }
-    }
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
-        [[self window] close];
-    }
+    [_panel openSelection:[[iTermApplication sharedApplication] it_modifierFlags]];
 }
 
 - (IBAction)editBookmarks:(id)sender {
-    if ([tableView_ selectedGuid]) {
+    if ([_panel.profiles selectedGuid]) {
         [self editSelectedBookmark:nil];
     } else {
         [[PreferencePanel sharedInstance] run];
@@ -421,7 +284,7 @@ typedef enum {
 }
 
 - (void)editSelectedBookmark:(id)sender {
-    NSString *guid = [tableView_ selectedGuid];
+    NSString *guid = [_panel.profiles selectedGuid];
     if (guid) {
         [[PreferencePanel sharedInstance] openToProfileWithGuid:guid
                                                selectGeneralTab:YES
@@ -461,20 +324,19 @@ typedef enum {
     [[NSNotificationCenter defaultCenter] postNotificationName:kNonTerminalWindowBecameKeyNotification
                                                         object:nil
                                                       userInfo:nil];
-    [tableView_ focusSearchField];
+    [_panel.profiles focusSearchField];
 }
 
 - (IBAction)closeAfterOpeningChanged:(id)sender
 {
-    NSUserDefaults* prefs = [iTermUserDefaults userDefaults];
-    [prefs setObject:[NSNumber numberWithBool:[closeAfterOpeningBookmark_ state] == NSControlStateValueOn]
-              forKey:kCloseBookmarksWindowAfterOpeningKey];
+    [[iTermUserDefaults userDefaults] setBool:_panel.closeAfterOpening forKey:kCloseBookmarksWindowAfterOpeningKey];
+    [_panel invalidateRestorableState];
 }
 
 - (IBAction)newTabsInNewWindow:(id)sender
 {
     [self _openBookmarkInTab:YES firstInWindow:YES inPane:NO_PANE];
-    if ([closeAfterOpeningBookmark_ state] == NSControlStateValueOn) {
+    if (_panel.closeAfterOpening) {
         [[self window] close];
     }
 }

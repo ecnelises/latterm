@@ -197,7 +197,7 @@
 #import "NSView+RecursiveDescription.h"
 #import "NSView+iTerm.h"
 #import "NSWorkspace+iTerm.h"
-#import "ProfileListView.h"
+#import "iTermProfilesWindowController.h"
 #import "ProfilePreferencesViewController.h"
 #import "ProfilesGeneralPreferencesViewController.h"
 #import "ProfilesColorsPreferencesViewController.h"

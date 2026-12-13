@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Shift-double-click opens each selected
+  profile once in its own window.
+- Restore the profile tag sidebar correctly.
 - Stop screenshot exports if a redaction fails.
   Keep redactions consistent across parts.
 - Stream large screenshots to PNG in batches.

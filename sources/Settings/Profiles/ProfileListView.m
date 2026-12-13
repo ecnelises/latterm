@@ -1127,7 +1127,7 @@ const CGFloat kDefaultTagsWidth = 80;
                                                         duration:0.125
                                                       completion:nil] startAnimation];
         } else {
-            [splitView_.animator setPosition:newTagsWidth ofDividerAtIndex:0];
+            [splitView_ setPosition:newTagsWidth ofDividerAtIndex:0];
         }
         tagsView_.hidden = !open;
     } else if (!open) {
@@ -1141,7 +1141,7 @@ const CGFloat kDefaultTagsWidth = 80;
                 self->tagsView_.hidden = YES;
             }] startAnimation];
         } else {
-            [splitView_ setPosition:0 ofDividerAtIndex:oldDividerPosition];
+            [splitView_ setPosition:0 ofDividerAtIndex:0];
             tagsView_.hidden = YES;
         }
     }

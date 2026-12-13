@@ -1301,7 +1301,6 @@
 		A65B725D1B1A630100F947A7 /* CheckMark@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A65B72591B1A630100F947A7 /* CheckMark@2x.png */; };
 		A65B726D1B23559A00F947A7 /* iTermFileDescriptorSocketPath.h in Headers */ = {isa = PBXBuildFile; fileRef = A65B72691B23559A00F947A7 /* iTermFileDescriptorSocketPath.h */; };
 		A65B72711B248F1800F947A7 /* iTermOrphanServerAdopter.h in Headers */ = {isa = PBXBuildFile; fileRef = A65B726F1B248F1800F947A7 /* iTermOrphanServerAdopter.h */; };
-		A65B72781B2BF2D200F947A7 /* iTermProfilesPanel.h in Headers */ = {isa = PBXBuildFile; fileRef = A65B72761B2BF2D200F947A7 /* iTermProfilesPanel.h */; };
 		A65C242727DD244A00EBF6A2 /* Coprocess.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D9DDD9B142E5FBB00275650 /* Coprocess.m */; };
 		A65D7CB021E1EBCA00E3D81C /* StopStatusIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = A63F34D221E1EB1B000C9D52 /* StopStatusIcon.png */; };
 		A65D7CB121E1EBCA00E3D81C /* StopStatusIcon@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A63F34D321E1EB1B000C9D52 /* StopStatusIcon@2x.png */; };
@@ -2083,7 +2082,6 @@
 		A6C763601B45C52B00E3C992 /* PopupEntry.m in Sources */ = {isa = PBXBuildFile; fileRef = A68A310E186E2EDA007F550F /* PopupEntry.m */; };
 		A6C763611B45C52B00E3C992 /* PopupModel.m in Sources */ = {isa = PBXBuildFile; fileRef = A68A3118186E2F54007F550F /* PopupModel.m */; };
 		A6C763621B45C52B00E3C992 /* PopupWindow.m in Sources */ = {isa = PBXBuildFile; fileRef = A68A3113186E2F14007F550F /* PopupWindow.m */; };
-		A6C763861B45C52B00E3C992 /* iTermProfilesPanel.m in Sources */ = {isa = PBXBuildFile; fileRef = A65B72771B2BF2D200F947A7 /* iTermProfilesPanel.m */; };
 		A6C763881B45C52B00E3C992 /* ProfileListView.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D6C50A61226EEFB00E0AA3E /* ProfileListView.m */; };
 		A6C763891B45C52B00E3C992 /* ProfileModel.m in Sources */ = {isa = PBXBuildFile; fileRef = 1DCF3E8D122419D200AD56F1 /* ProfileModel.m */; };
 		A6C7638A1B45C52B00E3C992 /* ProfileModelWrapper.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D06E7D614BC04E20097C0ED /* ProfileModelWrapper.m */; };
@@ -2477,7 +2475,6 @@
 		A6F6AF772F9898E400F9F8F3 /* iTermWindowShortcutAccessoryView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF742F9898E400F9F8F3 /* iTermWindowShortcutAccessoryView.xib */; };
 		A6F6AF7F2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */; };
 		A6F6AF872F98997300F9F8F3 /* PasteView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF842F98997300F9F8F3 /* PasteView.xib */; };
-		A6F6AF8A2F98999200F9F8F3 /* ProfilesWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF882F98999200F9F8F3 /* ProfilesWindow.xib */; };
 		A6F6AF8E2F9899AF00F9F8F3 /* PseudoTerminal.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF8C2F9899AF00F9F8F3 /* PseudoTerminal.xib */; };
 		A6F6AF952F989A8300F9F8F3 /* askpass.sh in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF942F989A8300F9F8F3 /* askpass.sh */; };
 		A6F6AF9A2F989B2C00F9F8F3 /* iTermMinimalComposerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A6F6AF992F989B2C00F9F8F3 /* iTermMinimalComposerViewController.m */; };
@@ -2671,6 +2668,7 @@
 		FB60940910A9EB96DC56E118 /* iTermScrollWheelStateMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD12C80E79166CD60FAD156 /* iTermScrollWheelStateMachine.swift */; };
 		FC2B1EBC9C303330D1D8E5B3 /* iTermMultiServerSocketNumbers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 026EC52BFC77DDBF88CC27AD /* iTermMultiServerSocketNumbers.swift */; };
 		FC58829E571DF07C5902F3EB /* EnterWorkgroupTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23866DFB3D15427C93C0849 /* EnterWorkgroupTrigger.swift */; };
+		FCE84CCC829D15BC6ACB98D9 /* ProfilesPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7D4E2B0E6E724FAA36DA81 /* ProfilesPanel.swift */; };
 		E7A320010000000000000001 /* GzipCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320020000000000000002 /* GzipCodec.swift */; };
 		E7A320030000000000000003 /* WordStemmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320040000000000000004 /* WordStemmer.swift */; };
 		E7A320050000000000000005 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320060000000000000006 /* KeychainService.swift */; };
@@ -3231,6 +3229,7 @@
 		4C2BA956A6AF0CF3230962EB /* ProfileSettingsInspector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileSettingsInspector.swift; sourceTree = "<group>"; };
 		4C6497326253C17BB616E191 /* iTermBackgroundImageRotationManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermBackgroundImageRotationManager.swift; sourceTree = "<group>"; };
 		4C811516EBB14A113E1C7B83 /* iTermSplitTreeRebuilder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermSplitTreeRebuilder.swift; sourceTree = "<group>"; };
+		4D7D4E2B0E6E724FAA36DA81 /* ProfilesPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfilesPanel.swift; sourceTree = "<group>"; };
 		4F0681FBE76FD9A1D5715D52 /* iTermModalSheetRunner.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = iTermModalSheetRunner.h; sourceTree = "<group>"; };
 		4F11062666A3520744C1AC2B /* iTermTmuxControlModeKeyName.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = iTermTmuxControlModeKeyName.h; sourceTree = "<group>"; };
 		4FA57CDED6D07ADB36D49D4C /* iTermRightGutterPanelRegistry.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermRightGutterPanelRegistry.m; sourceTree = "<group>"; };
@@ -4252,8 +4251,6 @@
 		A65B72691B23559A00F947A7 /* iTermFileDescriptorSocketPath.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = iTermFileDescriptorSocketPath.h; sourceTree = "<group>"; };
 		A65B726F1B248F1800F947A7 /* iTermOrphanServerAdopter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = iTermOrphanServerAdopter.h; sourceTree = "<group>"; };
 		A65B72701B248F1800F947A7 /* iTermOrphanServerAdopter.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = iTermOrphanServerAdopter.m; sourceTree = "<group>"; };
-		A65B72761B2BF2D200F947A7 /* iTermProfilesPanel.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = iTermProfilesPanel.h; sourceTree = "<group>"; };
-		A65B72771B2BF2D200F947A7 /* iTermProfilesPanel.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = iTermProfilesPanel.m; sourceTree = "<group>"; };
 		A65DF4A02849601A00AA29AB /* .zshenv */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = .zshenv; path = OtherResources/.zshenv; sourceTree = "<group>"; };
 		A65E6F4E2547F1D4008A4866 /* WindowCornerFull_Square@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "WindowCornerFull_Square@2x.png"; path = "images/WindowCornerFull_Square@2x.png"; sourceTree = "<group>"; };
 		A65E6F4F2547F1D4008A4866 /* WindowCorner_Square@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "WindowCorner_Square@2x.png"; path = "images/WindowCorner_Square@2x.png"; sourceTree = "<group>"; };
@@ -5308,7 +5305,6 @@
 		A6F6AF782F98990800F9F8F3 /* MainMenu.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MainMenu.xib; sourceTree = "<group>"; };
 		A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = NumberOfSpacesAccessoryView.xib; sourceTree = "<group>"; };
 		A6F6AF842F98997300F9F8F3 /* PasteView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PasteView.xib; sourceTree = "<group>"; };
-		A6F6AF882F98999200F9F8F3 /* ProfilesWindow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = ProfilesWindow.xib; sourceTree = "<group>"; };
 		A6F6AF8C2F9899AF00F9F8F3 /* PseudoTerminal.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PseudoTerminal.xib; sourceTree = "<group>"; };
 		A6F6AF942F989A8300F9F8F3 /* askpass.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = askpass.sh; sourceTree = "<group>"; };
 		A6F6AF982F989B2C00F9F8F3 /* iTermMinimalComposerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMinimalComposerViewController.h; sourceTree = "<group>"; };
@@ -7784,8 +7780,7 @@
 		A62A7B572F9892C3007CAA0B /* ProfilesPanel */ = {
 			isa = PBXGroup;
 			children = (
-				A65B72771B2BF2D200F947A7 /* iTermProfilesPanel.m */,
-				A65B72761B2BF2D200F947A7 /* iTermProfilesPanel.h */,
+				4D7D4E2B0E6E724FAA36DA81 /* ProfilesPanel.swift */,
 			);
 			path = ProfilesPanel;
 			sourceTree = "<group>";
@@ -8244,7 +8239,6 @@
 		A6B14FF42F9852CB006C7417 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
-				A6F6AF882F98999200F9F8F3 /* ProfilesWindow.xib */,
 				A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */,
 				A6E713B018FCB559008D94DD /* AdvancedWorkingDirectoryWindowController.h */,
 				A6E713B118FCB559008D94DD /* AdvancedWorkingDirectoryWindowController.m */,
@@ -9720,7 +9714,6 @@
 			files = (
 				A6CFDAD2185D2587005DC94B /* URLAction.h in Headers */,
 				1D78B55E183EE1C000014D49 /* LineBufferPosition.h in Headers */,
-				A65B72781B2BF2D200F947A7 /* iTermProfilesPanel.h in Headers */,
 				1D53FD15181C4B4B00524D4F /* FindContext.h in Headers */,
 				A6A269901900F95D00437DA9 /* ProfilesTerminalPreferencesViewController.h in Headers */,
 				A6E7138918F26445008D94DD /* iTermPreferencesBaseViewController.h in Headers */,
@@ -11020,7 +11013,6 @@
 				A6F7A725213CB143004DE961 /* StatusBarIconHost.png in Resources */,
 				A6350298229B5F620042B779 /* YosemiteAddTab.png in Resources */,
 				53C5650821B8CDF5002B3167 /* PowerlineSolidLeftArrow.pdf in Resources */,
-				A6F6AF8A2F98999200F9F8F3 /* ProfilesWindow.xib in Resources */,
 				A635F1F02507621A008C3038 /* iTermSnippetsEditingViewController.xib in Resources */,
 				A686A11E1C86AA930024C2DE /* DeadForDarkTheme@2x.png in Resources */,
 				A6F7A710213CB143004DE961 /* StatusBarIconFolder@2x.png in Resources */,
@@ -11318,8 +11310,6 @@
 				"$(SRCROOT)/zh-Hans.lproj/SpecialExceptionsWindowController.strings",
 				"$(SRCROOT)/sources/Settings/iTermEditKeyActionWindowController.xib",
 				"$(SRCROOT)/zh-Hans.lproj/iTermEditKeyActionWindowController.strings",
-				"$(SRCROOT)/sources/Settings/ProfilesWindow.xib",
-				"$(SRCROOT)/zh-Hans.lproj/ProfilesWindow.strings",
 				"$(SRCROOT)/sources/Settings/iTermTriggersPanel.xib",
 				"$(SRCROOT)/zh-Hans.lproj/iTermTriggersPanel.strings",
 				"$(SRCROOT)/zh-Hans.lproj/InfoPlist.strings",
@@ -11336,8 +11326,6 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/SpecialExceptionsWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/iTermEditKeyActionWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/iTermEditKeyActionWindowController.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/ProfilesWindow.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/ProfilesWindow.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/iTermTriggersPanel.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/iTermTriggersPanel.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh_CN.lproj",
@@ -11348,7 +11336,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\nxcrun ibtool --compile \"$english_destination/iTermEditKeyActionWindowController.nib\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$destination/iTermEditKeyActionWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermEditKeyActionWindowController.strings\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$english_destination/ProfilesWindow.nib\" \"${SRCROOT}/sources/Settings/ProfilesWindow.xib\"\nxcrun ibtool --compile \"$destination/ProfilesWindow.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/ProfilesWindow.strings\" \"${SRCROOT}/sources/Settings/ProfilesWindow.xib\"\nxcrun ibtool --compile \"$english_destination/iTermTriggersPanel.nib\" \"${SRCROOT}/sources/Settings/iTermTriggersPanel.xib\"\nxcrun ibtool --compile \"$destination/iTermTriggersPanel.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermTriggersPanel.strings\" \"${SRCROOT}/sources/Settings/iTermTriggersPanel.xib\"\nxcrun ibtool --compile \"$english_destination/SpecialExceptionsWindowController.nib\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\nxcrun ibtool --compile \"$destination/SpecialExceptionsWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/SpecialExceptionsWindowController.strings\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\"\n";
+			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\nxcrun ibtool --compile \"$english_destination/iTermEditKeyActionWindowController.nib\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$destination/iTermEditKeyActionWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermEditKeyActionWindowController.strings\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$english_destination/iTermTriggersPanel.nib\" \"${SRCROOT}/sources/Settings/iTermTriggersPanel.xib\"\nxcrun ibtool --compile \"$destination/iTermTriggersPanel.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermTriggersPanel.strings\" \"${SRCROOT}/sources/Settings/iTermTriggersPanel.xib\"\nxcrun ibtool --compile \"$english_destination/SpecialExceptionsWindowController.nib\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\nxcrun ibtool --compile \"$destination/SpecialExceptionsWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/SpecialExceptionsWindowController.strings\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -11558,7 +11546,6 @@
 				1DECF96C1BD948CC00E75FEB /* iTermQuickLookController.m in Sources */,
 				A6C763B21B45C52B00E3C992 /* MarkTrigger.m in Sources */,
 				A6C7632D1B45C52B00E3C992 /* ThreeFingerTapGestureRecognizer.m in Sources */,
-				A6C763861B45C52B00E3C992 /* iTermProfilesPanel.m in Sources */,
 				A62A78152F987C07007CAA0B /* CVector.m in Sources */,
 				A62A78162F987C07007CAA0B /* EquivalenceClassSet.m in Sources */,
 				A62A78172F987C07007CAA0B /* IntervalTree.m in Sources */,
@@ -12828,6 +12815,7 @@
 				2710AB7ED7B8E296E7CF104A /* TerminalTabTitle.swift in Sources */,
 				0CEF1055DA6E754CFC023EC8 /* TerminalTabBarPolicy.swift in Sources */,
 				92433D4A77A36F5E641C3355 /* iTermStreamingPNGWriter.swift in Sources */,
+				FCE84CCC829D15BC6ACB98D9 /* ProfilesPanel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
