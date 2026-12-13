@@ -84,7 +84,6 @@
 #import "iTermPreferences.h"
 #import "iTermProfilePreferences.h"
 #import "iTermProfilesWindowController.h"
-#import "iTermQuickLookController.h"
 #import "iTermRateLimitedUpdate.h"
 #import "iTermRestorableStateController.h"
 #import "iTermRootTerminalView.h"
@@ -11655,11 +11654,11 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)beginPreviewPanelControl:(QLPreviewPanel *)panel {
-    [self.currentSession.quickLookController beginPreviewPanelControl:panel];
+    [self.currentSession.quickLookController attachToPanel:panel owner:self];
 }
 
 - (void)endPreviewPanelControl:(QLPreviewPanel *)panel {
-    [self.currentSession.quickLookController endPreviewPanelControl:panel];
+    [iTermQuickLookController endControlOfPanel:panel owner:self];
 }
 
 #pragma mark - NSComboBoxDelegate

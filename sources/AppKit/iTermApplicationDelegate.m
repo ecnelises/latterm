@@ -51,7 +51,6 @@
 #import "PTYWindow.h"
 #import "PreferencePanel.h"
 #import "PseudoTerminal.h"
-#import "QLPreviewPanel+iTerm.h"
 #import "TmuxControllerRegistry.h"
 #import "TmuxDashboardController.h"
 #import "ToastWindowController.h"
@@ -88,7 +87,6 @@
 #import "iTermProfilePreferences.h"
 #import "iTermProfilesMenuController.h"
 #import "iTermProfilesWindowController.h"
-#import "iTermQuickLookController.h"
 #import "iTermRemotePreferences.h"
 #import "iTermRestorableSession.h"
 #import "iTermRestorableStateController.h"
@@ -3124,12 +3122,9 @@ static iTermKeyEventReplayer *gReplayer;
 - (void)currentSessionDidChange {
     [_passwordManagerWindowController update];
     PseudoTerminal *currentWindow = [[iTermController sharedInstance] currentTerminal];
-    iTermQuickLookController *quickLookController = currentWindow.currentSession.quickLookController;
-    if (quickLookController) {
-        QLPreviewPanel *panel = [QLPreviewPanel sharedPreviewPanelIfExists];
-        if (panel.currentController == currentWindow) {
-            [quickLookController takeControl];
-        }
+    if (currentWindow) {
+        [iTermQuickLookController updateForWindow:currentWindow
+                                      controller:currentWindow.currentSession.quickLookController];
     }
 }
 

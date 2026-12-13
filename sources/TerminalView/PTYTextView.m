@@ -68,7 +68,6 @@
 #import "iTermMetalDisabling.h"
 #import "iTermMouseCursor.h"
 #import "iTermPreferences.h"
-#import "iTermQuickLookController.h"
 #import "iTermScrollAccumulator.h"
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"

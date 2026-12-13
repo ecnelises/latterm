@@ -13,7 +13,6 @@
 #import "iTermSelection.h"
 #import "iTermSemanticHistoryController.h"
 #import "iTermFindCursorView.h"
-#import "iTermQuickLookController.h"
 #import "iTermBadgeLabel.h"
 #import "iTermTextViewAccessibilityHelper.h"
 #import "iTermFindCursorView.h"

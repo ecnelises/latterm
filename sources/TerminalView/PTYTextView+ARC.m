@@ -723,107 +723,74 @@ static const NSUInteger kRectangularSelectionModifierMask = (kRectangularSelecti
     const NSPoint clickPoint = [self clickPoint:event allowRightMarginOverflow:YES];
     const VT100GridCoord coord = VT100GridCoordMake(clickPoint.x, clickPoint.y);
     __weak __typeof(self) weakSelf = self;
-    const NSPoint mouseLocation = [NSEvent mouseLocation];
+    __weak NSWindow *window = self.window;
+    const NSPoint mouseLocation = NSEvent.mouseLocation;
     [_urlActionHelper urlActionForClickAtCoord:coord completion:^(URLAction *action) {
-        [weakSelf finishHandlingQuickLookWithEvent:event action:action mouseLocation:mouseLocation];
-    }];
-}
-
-- (void)disambiguateQuicklookForEvent:(NSEvent *)event
-                           clickPoint:(NSPoint)clickPoint
-                                  url:(NSURL *)url
-                            urlAction:(URLAction *)urlAction
-                        mouseLocation:(NSPoint)mouseLocation {
-    iTermSimpleContextMenu *menu = [[iTermSimpleContextMenu alloc] init];
-    __weak __typeof(self) weakSelf = self;
-    [menu addItemWithTitle:@"Look Up in Dictionary" action:^{
-        [weakSelf showDefinitionForWordAt:clickPoint];
-    }];
-    [menu addItemWithTitle:@"Quick Look" action:^{
-        [weakSelf openQuickLookForURL:url
-                            urlAction:urlAction
-                            withEvent:event];
-    }];
-
-    [menu showInView:self forEvent:event];
-}
-
-- (void)finishHandlingQuickLookWithEvent:(NSEvent *)event
-                                  action:(URLAction *)urlAction
-                           mouseLocation:(NSPoint)mouseLocation {
-    const VT100GridCoord visualCoord = [self coordForMouseLocation:mouseLocation];
-    BOOL canQuickLook = urlAction != nil && VT100GridWindowedRangeContainsCoord(urlAction.visualRange, visualCoord);
-    NSURL *url = nil;
-    if (canQuickLook) {
-        url = [self urlForQuickLookWithURLAction:urlAction withEvent:event];
-        if (url == nil) {
-            canQuickLook = NO;
+        PTYTextView *view = weakSelf;
+        if (!window || view.window != window) {
+            return;
         }
-    }
-    const BOOL canLookUp = [iTermAdvancedSettingsModel performDictionaryLookupOnQuickLook];
-    const NSPoint clickPoint = [self clickPoint:event allowRightMarginOverflow:YES];
-
-    if (canQuickLook) {
-        if (canLookUp) {
-            [self disambiguateQuicklookForEvent:event
-                                     clickPoint:clickPoint
-                                            url:url
-                                      urlAction:urlAction
-                                  mouseLocation:mouseLocation];
-        } else {
-            [self openQuickLookForURL:url
-                            urlAction:urlAction
-                            withEvent:event];
-        }
-    } else if (canLookUp) {
-        [self showDefinitionForWordAt:clickPoint];
-    }
-}
-
-- (NSURL *)urlForQuickLookWithURLAction:(URLAction *)urlAction
-                              withEvent:(NSEvent *)event {
-    switch (urlAction.actionType) {
-        case kURLActionSecureCopyFile:
-            // The only value of this is for debugging scp problems.
-            return [urlAction.identifier URL];
-
-        case kURLActionOpenExistingFile:
-            if (!urlAction.fullPath) {
-                return nil;
+        const VT100GridCoord visualCoord = [view coordForMouseLocation:mouseLocation];
+        NSURL *url = nil;
+        id<iTermImageInfoReading> image = nil;
+        if (action && VT100GridWindowedRangeContainsCoord(action.visualRange, visualCoord)) {
+            switch (action.actionType) {
+                case kURLActionSecureCopyFile:
+                    url = [(SCPPath *)action.identifier URL];
+                    break;
+                case kURLActionOpenExistingFile:
+                    if (action.fullPath.length) {
+                        url = [NSURL fileURLWithPath:action.fullPath];
+                    }
+                    break;
+                case kURLActionOpenImage:
+                    image = action.identifier;
+                    break;
+                case kURLActionOpenURL:
+                case kURLActionShowCommandInfo:
+                case kURLActionSmartSelectionAction:
+                    break;
             }
-            return [NSURL fileURLWithPath:urlAction.fullPath];
-
-        case kURLActionOpenImage: {
-            NSString *tempFile = [urlAction.identifier nameForNewSavedTempFile];
-            if (!tempFile) {
-                return nil;
-            }
-            return [NSURL fileURLWithPath:tempFile];
         }
 
-        case kURLActionOpenURL:
-            return nil;
+        const BOOL canLookUp = [iTermAdvancedSettingsModel performDictionaryLookupOnQuickLook];
+        if (!url && !image) {
+            if (canLookUp) {
+                [view showDefinitionForWordAt:clickPoint];
+            }
+            return;
+        }
 
-        case kURLActionShowCommandInfo:
-        case kURLActionSmartSelectionAction:
-            return nil;
-    }
-    return nil;
-}
-
-- (void)openQuickLookForURL:(NSURL *)url
-                  urlAction:(URLAction *)urlAction
-                  withEvent:(NSEvent *)event {
-    NSPoint windowPoint = event.locationInWindow;
-    NSRect windowRect = NSMakeRect(windowPoint.x - self.charWidth / 2,
-                                   windowPoint.y - self.lineHeight / 2,
-                                   self.charWidth,
-                                   self.lineHeight);
-
-    NSRect screenRect = [self.window convertRectToScreen:windowRect];
-    self.quickLookController = [[iTermQuickLookController alloc] init];
-    [self.quickLookController addURL:url];
-    [self.quickLookController showWithSourceRect:screenRect controller:self.window.delegate];
+        // Wait for the user's choice before exporting an inline image to disk.
+        void (^preview)(void) = ^{
+            PTYTextView *target = weakSelf;
+            id owner = window.delegate;
+            if (!owner || target.window != window) {
+                return;
+            }
+            const NSPoint point = event.locationInWindow;
+            const NSRect cell = NSMakeRect(point.x - target.charWidth / 2, point.y - target.lineHeight / 2,
+                                           target.charWidth, target.lineHeight);
+            const NSRect source = [window convertRectToScreen:cell];
+            iTermQuickLookController *controller = image
+                ? [[iTermQuickLookController alloc] initWithImage:image sourceRect:source]
+                : [[iTermQuickLookController alloc] initWithURLs:@[ url ] sourceRect:source];
+            if (controller) {
+                target.quickLookController = controller;
+                [controller showForController:owner];
+            }
+        };
+        if (!canLookUp) {
+            preview();
+            return;
+        }
+        iTermSimpleContextMenu *menu = [[iTermSimpleContextMenu alloc] init];
+        [menu addItemWithTitle:NSLocalizedString(@"Look Up in Dictionary", @"Terminal preview menu") action:^{
+            [weakSelf showDefinitionForWordAt:clickPoint];
+        }];
+        [menu addItemWithTitle:NSLocalizedString(@"Quick Look", @"Terminal preview menu") action:preview];
+        [menu showInView:view forEvent:event];
+    }];
 }
 
 - (void)showDefinitionForWordAt:(NSPoint)clickPoint {
