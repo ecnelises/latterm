@@ -22,10 +22,13 @@
 #import "CVector.h"
 #import "ScreenChar.h"
 #import "iTermAttributedStringBuilder.h"
+#import "iTermBoxDrawingBezierCurveFactory.h"
+#import "iTermUserDefaults.h"
 #import "iTermBackgroundColorRun.h"
 #import "iTermColorMap.h"
 #import "iTermMutableAttributedStringBuilder.h"
 #import "iTermTextDrawingHelper.h"
+#import "iTermAdvancedSettingsModel.h"
 
 // iTermFontTable is a Swift class (@objc(iTermFontTable) FontTable) that conforms to
 // FontProviderProtocol. ModernTests cannot import iTerm2SharedARC-Swift.h, so declare
@@ -37,6 +40,7 @@
 @end
 
 @implementation AttributedStringBuilderSpacingMarkTests {
+    BOOL _nativePowerline;
     iTermColorMap *_colorMap;
     iTermAttributedStringBuilderStats _stats;
 }
@@ -81,7 +85,7 @@ forceAntialiasingOnRetina:NO
              boldAllowed:YES
            italicAllowed:YES
        nonAsciiLigatures:NO
-useNativePowerlineGlyphs:NO
+useNativePowerlineGlyphs:_nativePowerline
             fontProvider:(id<FontProviderProtocol>)fontTable
                fontTable:fontTable
                 delegate:self];
@@ -151,6 +155,48 @@ static NSDictionary *AttributesOfString(id<iTermAttributedString> string) {
     NSDictionary *markAttributes = AttributesOfString(strings[1]);
     XCTAssertFalse([markAttributes[iTermIsBoxDrawingAttribute] boolValue]);
     XCTAssertNil(markAttributes[iTermImageCodeAttribute]);
+}
+
+- (void)testPowerlineSegmentationUsesEachBuildersSetting {
+    for (NSNumber *native in @[ @NO, @YES, @NO ]) {
+        _nativePowerline = native.boolValue;
+        // A non-ASCII text cell followed by a Powerline triangle.
+        NSArray *strings = [self attributedStringsForBase:0x03B1 mark:0xE0B0 mutate:nil];
+        XCTAssertFalse([AttributesOfString(strings.firstObject)[iTermIsBoxDrawingAttribute] boolValue]);
+        XCTAssertEqual([AttributesOfString(strings.lastObject)[iTermIsBoxDrawingAttribute] boolValue], _nativePowerline);
+    }
+}
+
+- (void)testBoxDrawingLowerBoundCoversBothPowerlineModesAndBlocks {
+    NSCharacterSet *below = [NSCharacterSet characterSetWithRange:NSMakeRange(0, iTermBoxDrawingCharacterLowerBound)];
+    for (NSCharacterSet *set in @[ [iTermBoxDrawingBezierCurveFactory blockDrawingCharacters],
+                                  [iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:YES],
+                                  [iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:NO] ]) {
+        XCTAssertTrue([set.invertedSet isSupersetOfSet:below]);
+    }
+}
+
+- (void)testCellTimersOnlyRunWithDrawingPerformanceLogging {
+    NSUserDefaults *defaults = [iTermUserDefaults userDefaults];
+    NSString *key = @"LogDrawingPerformance";
+    id previous = [defaults objectForKey:key];
+    [self addTeardownBlock:^{
+        [defaults setObject:previous forKey:key];
+        [iTermAdvancedSettingsModel loadAdvancedSettingsFromUserDefaults];
+    }];
+    for (NSNumber *enabled in @[ @NO, @YES, @NO ]) {
+        [defaults setObject:enabled forKey:key];
+        [iTermAdvancedSettingsModel loadAdvancedSettingsFromUserDefaults];
+        NSArray *strings = [self attributedStringsForBase:0x2500 mark:0x0903 mutate:nil];
+        [self assertMarkIsStandalone:strings];
+        XCTAssertTrue([AttributesOfString(strings.firstObject)[iTermIsBoxDrawingAttribute] boolValue]);
+        iTermPreciseTimerStats *timers[] = { &_stats.attrsForChar, &_stats.shouldSegment,
+            &_stats.buildMutableAttributedString, &_stats.combineAttributes, &_stats.updateBuilder, &_stats.advances };
+        for (NSUInteger i = 0; i < sizeof(timers) / sizeof(*timers); i++) {
+            const NSInteger count = timers[i]->timer.eventCount;
+            XCTAssertEqual(count > 0, enabled.boolValue, @"%s", timers[i]->name);
+        }
+    }
 }
 
 - (void)testSpacingMarkAfterBoxDrawingCharacterIsStandalone {

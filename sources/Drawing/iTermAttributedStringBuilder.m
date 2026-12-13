@@ -10,6 +10,7 @@
 #import "NSDictionary+iTerm.h"
 #import "NSObject+iTerm.h"
 #import "iTerm2SharedARC-Swift.h"
+#import "iTermAdvancedSettingsModel.h"
 #import "iTermBackgroundColorRun.h"
 #import "iTermBoxDrawingBezierCurveFactory.h"
 #import "iTermCharacterSets.h"
@@ -19,6 +20,18 @@
 
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
+
+static inline void StartCellTimer(BOOL enabled, iTermPreciseTimerStats *stats) {
+    if (unlikely(enabled)) {
+        iTermPreciseTimerStatsStartTimer(stats);
+    }
+}
+
+static inline void AccumulateCellTimer(BOOL enabled, iTermPreciseTimerStats *stats) {
+    if (unlikely(enabled)) {
+        iTermPreciseTimerStatsMeasureAndAccumulate(stats);
+    }
+}
 
 typedef struct iTermTextColorContext {
     NSColor *lastUnprocessedColor;
@@ -306,6 +319,7 @@ enum {
 
 @implementation iTermAttributedStringBuilder {
     int _statsCount;
+    BOOL _timersEnabled;
     // Interns -dictionaryForCharacterAttributes: results across runs and frames.
     // The builder is used serially (one per Metal per-frame state; rows built in
     // order), so no locking is needed. Bounded to avoid unbounded growth on
@@ -384,6 +398,8 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                                                      findMatches:(NSData *)findMatches
                                                  underlinedRange:(NSRange)underlinedRange
                                                        positions:(CTVector(CGFloat) *)positions {
+    // Use the same setting for every start/stop pair in this run.
+    _timersEnabled = [iTermAdvancedSettingsModel logDrawingPerformance];
     NSMutableArray<id<iTermAttributedString>> *attributedStrings = [NSMutableArray array];
     iTermColorMap *colorMap = self.colorMap;
     iTermTextColorContext textColorContext = {
@@ -430,7 +446,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
     const BOOL nonAsciiLigatures = _nonAsciiLigatures;
 
     for (int i = indexRange.location; i < NSMaxRange(indexRange); i++) {
-        iTermPreciseTimerStatsStartTimer(_stats.attrsForChar);
+        StartCellTimer(_timersEnabled, _stats.attrsForChar);
         screen_char_t c = line[i];
         if (ScreenCharIsDWL_SPACER(c)) {
             // DWL_SPACERs are structural placeholders on double-width lines.
@@ -570,7 +586,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
             likely(i > indexRange.location) &&
             [self character:&c withExtendedAttributes:ea isEquivalentToCharacter:&line[i-1] withExtendedAttributes:prevEa]) {
             ++segmentLength;
-            iTermPreciseTimerStatsMeasureAndAccumulate(_stats.attrsForChar);
+            AccumulateCellTimer(_timersEnabled, _stats.attrsForChar);
             if (drawable ||
                 ((characterAttributes.underlineType ||
                   characterAttributes.strikethrough ||
@@ -609,9 +625,9 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                 charAsString = [NSString stringWithLongCharacter:remapped];
             }
         }
-        iTermPreciseTimerStatsMeasureAndAccumulate(_stats.attrsForChar);
+        AccumulateCellTimer(_timersEnabled, _stats.attrsForChar);
 
-        iTermPreciseTimerStatsStartTimer(_stats.shouldSegment);
+        StartCellTimer(_timersEnabled, _stats.shouldSegment);
 
         NSDictionary *imageAttributes = [self imageAttributesForCharacter:&c
                                                        externalAttributes:ea
@@ -629,7 +645,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                       previousImageAttributes:previousImageAttributes
                         mergeColorOnlyChanges:(bidiInfo != nil)
                      combinedAttributesChanged:&combinedAttributesChanged]) {
-            iTermPreciseTimerStatsStartTimer(_stats.buildMutableAttributedString);
+            StartCellTimer(_timersEnabled, _stats.buildMutableAttributedString);
             builder.endColumn = i;
             id<iTermAttributedString> builtString = builder.attributedString;
             if (previousCharacterAttributes.underlineType ||
@@ -639,7 +655,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                                     value:@(segmentLength)];
             }
             segmentLength = 0;
-            iTermPreciseTimerStatsMeasureAndAccumulate(_stats.buildMutableAttributedString);
+            AccumulateCellTimer(_timersEnabled, _stats.buildMutableAttributedString);
 
             if (builtString.length > 0) {
                 [attributedStrings addObject:builtString];
@@ -654,9 +670,9 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
         ++segmentLength;
         previousCharacterAttributes = characterAttributes;
         previousImageAttributes = [imageAttributes copy];
-        iTermPreciseTimerStatsMeasureAndAccumulate(_stats.shouldSegment);
+        AccumulateCellTimer(_timersEnabled, _stats.shouldSegment);
 
-        iTermPreciseTimerStatsStartTimer(_stats.combineAttributes);
+        StartCellTimer(_timersEnabled, _stats.combineAttributes);
         if (combinedAttributesChanged) {  // This implies that we segmented
             NSDictionary *combinedAttributes = [self dictionaryForCharacterAttributes:&characterAttributes];
             if (imageAttributes) {
@@ -676,7 +692,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                 }
             }
         }
-        iTermPreciseTimerStatsMeasureAndAccumulate(_stats.combineAttributes);
+        AccumulateCellTimer(_timersEnabled, _stats.combineAttributes);
 
         if (drawable || ((characterAttributes.underlineType ||
                           characterAttributes.strikethrough ||
@@ -695,7 +711,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
         }
     }
     if (builder.length) {
-        iTermPreciseTimerStatsStartTimer(_stats.buildMutableAttributedString);
+        StartCellTimer(_timersEnabled, _stats.buildMutableAttributedString);
         builder.endColumn = NSMaxRange(indexRange);
         id<iTermAttributedString> builtString = builder.attributedString;
         if (previousCharacterAttributes.underlineType ||
@@ -704,7 +720,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
             [builtString addAttribute:iTermUnderlineLengthAttribute
                                             value:@(segmentLength)];
         }
-        iTermPreciseTimerStatsMeasureAndAccumulate(_stats.buildMutableAttributedString);
+        AccumulateCellTimer(_timersEnabled, _stats.buildMutableAttributedString);
 
         if (builtString.length > 0) {
             [attributedStrings addObject:builtString];
@@ -722,7 +738,7 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
                offset:(CGFloat)offset
            sourceCell:(int)sourceCell
            drawInCell:(int)drawInCell {
-    iTermPreciseTimerStatsStartTimer(_stats.updateBuilder);
+    StartCellTimer(_timersEnabled, _stats.updateBuilder);
     NSUInteger length;
     if (string) {
         [builder appendString:string rtl:rtl sourceCell:sourceCell drawInCell:drawInCell];
@@ -731,14 +747,14 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
         [builder appendCharacter:code rtl:rtl sourceCell:sourceCell drawInCell:drawInCell];
         length = 1;
     }
-    iTermPreciseTimerStatsMeasureAndAccumulate(_stats.updateBuilder);
+    AccumulateCellTimer(_timersEnabled, _stats.updateBuilder);
 
-    iTermPreciseTimerStatsStartTimer(_stats.advances);
+    StartCellTimer(_timersEnabled, _stats.advances);
     // Append to positions.
     for (NSUInteger j = 0; j < length; j++) {
         CTVectorAppend(positions, offset);
     }
-    iTermPreciseTimerStatsMeasureAndAccumulate(_stats.advances);
+    AccumulateCellTimer(_timersEnabled, _stats.advances);
 }
 
 - (void)getAttributesForCharacter:(screen_char_t *)c
@@ -762,9 +778,11 @@ preferSpeedToFullLigatureSupport:(BOOL)preferSpeedToFullLigatureSupport
     const unichar code = c->code;
 
     const UTF32Char longCode = isComplex ? BaseCharacterForComplexChar(code) : code;
-    attributes->boxDrawing = [[iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:_useNativePowerlineGlyphs] longCharacterIsMember:longCode];
+    attributes->boxDrawing = longCode >= iTermBoxDrawingCharacterLowerBound &&
+        [[iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:_useNativePowerlineGlyphs] longCharacterIsMember:longCode];
 
-    attributes->contrastIneligible = !isComplex && [[iTermBoxDrawingBezierCurveFactory blockDrawingCharacters] characterIsMember:code];
+    attributes->contrastIneligible = !isComplex && code >= iTermBoxDrawingCharacterLowerBound &&
+        [[iTermBoxDrawingBezierCurveFactory blockDrawingCharacters] characterIsMember:code];
 
     if (forceTextColor) {
         attributes->foregroundColor = forceTextColor;
@@ -1132,15 +1150,14 @@ withExtendedAttributes:(iTermExternalAttribute *)ea2 {
             return NO;
         }
 
-        static NSCharacterSet *boxSet;
-        static dispatch_once_t onceToken;
-        dispatch_once(&onceToken, ^{
-            boxSet = [iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:_useNativePowerlineGlyphs];
-        });
-        BOOL box = [boxSet characterIsMember:c->code];
-        BOOL pcBox = [boxSet characterIsMember:pc->code];
-        if (box != pcBox) {
-            return NO;
+        if (c->code >= iTermBoxDrawingCharacterLowerBound || pc->code >= iTermBoxDrawingCharacterLowerBound) {
+            // The factory caches both variants. Different sessions can choose different Powerline settings.
+            NSCharacterSet *boxSet = [iTermBoxDrawingBezierCurveFactory boxDrawingCharactersWithBezierPathsIncludingPowerline:_useNativePowerlineGlyphs];
+            const BOOL box = c->code >= iTermBoxDrawingCharacterLowerBound && [boxSet characterIsMember:c->code];
+            const BOOL pcBox = pc->code >= iTermBoxDrawingCharacterLowerBound && [boxSet characterIsMember:pc->code];
+            if (box != pcBox) {
+                return NO;
+            }
         }
     }
     if (!ScreenCharacterAttributesEqual(*c, *pc)) {
@@ -1238,6 +1255,9 @@ withExtendedAttributes:(iTermExternalAttribute *)ea2 {
 }
 
 - (NSString *)statisticsString {
+    if (![iTermAdvancedSettingsModel logDrawingPerformance]) {
+        return @"";
+    }
     @synchronized([iTermPreciseTimersLock class]) {
         iTermPreciseTimerStatsRecordTimer(_stats.attrsForChar);
         iTermPreciseTimerStatsRecordTimer(_stats.shouldSegment);
