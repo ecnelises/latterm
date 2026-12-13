@@ -167,6 +167,28 @@ final class DeclarativeConfigTests: XCTestCase {
         XCTAssertEqual(reparsed, original)
     }
 
+    func testAllTabBarLocationsRoundTripThroughAppearance() throws {
+        let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
+        let manager = DeclarativeConfigManager(configURL: configURL)
+        let positions: [(String, PSMTabPosition)] = [
+            ("top", .topTab), ("bottom", .bottomTab), ("left", .leftTab), ("right", .rightTab)
+        ]
+        for (name, position) in positions {
+            try manager.applyTOMLString("""
+            [appearance]
+            tab_bar_location = "\(name.uppercased())"
+            """)
+            XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeyTabPosition), position.rawValue)
+            let exported = try TOMLCodec.parse(manager.renderCurrentSettingsTOML())
+            XCTAssertEqual(exported.table("appearance")?.string("tab_bar_location"), name)
+        }
+        XCTAssertThrowsError(try manager.applyTOMLString("""
+        [appearance]
+        tab_bar_location = "center"
+        """))
+        XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeyTabPosition), PSMTabPosition.rightTab.rawValue)
+    }
+
     func testApplyAndExportDeclarativeConfigRoundTrip() throws {
         let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
         let manager = DeclarativeConfigManager(configURL: configURL, debounceInterval: 0.05)
@@ -324,19 +346,9 @@ final class DeclarativeConfigTests: XCTestCase {
         manager.startWatching()
         defer { manager.stopWatching() }
 
-        let firstReload = expectation(description: "Initial file creation triggers hot reload")
-        var observerToken: NSObjectProtocol?
-        observerToken = NotificationCenter.default.addObserver(
-            forName: DeclarativeConfigManager.didChangeNotification,
-            object: manager,
-            queue: .main
-        ) { _ in
-            if manager.lastLoadedAt != nil && iTermPreferences.int(forKey: kPreferenceKeySideMargins) == 19 {
-                if let observerToken {
-                    NotificationCenter.default.removeObserver(observerToken)
-                }
-                firstReload.fulfill()
-            }
+        let notification = DeclarativeConfigManager.didChangeNotification
+        let firstReload = expectation(forNotification: notification, object: manager) { _ in
+            manager.lastLoadedAt != nil && iTermPreferences.int(forKey: kPreferenceKeySideMargins) == 19
         }
 
         let initialContent = """
@@ -348,18 +360,8 @@ final class DeclarativeConfigTests: XCTestCase {
         XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeySideMargins), 19)
 
         // Now simulate Vim/Zed atomic save-by-rename (`write(to:atomically:true)`)
-        let secondReload = expectation(description: "Atomic rename save triggers hot reload")
-        observerToken = NotificationCenter.default.addObserver(
-            forName: DeclarativeConfigManager.didChangeNotification,
-            object: manager,
-            queue: .main
-        ) { _ in
-            if iTermPreferences.int(forKey: kPreferenceKeySideMargins) == 27 {
-                if let observerToken {
-                    NotificationCenter.default.removeObserver(observerToken)
-                }
-                secondReload.fulfill()
-            }
+        let secondReload = expectation(forNotification: notification, object: manager) { _ in
+            iTermPreferences.int(forKey: kPreferenceKeySideMargins) == 27
         }
 
         let updatedContent = """

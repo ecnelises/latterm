@@ -406,6 +406,10 @@ final class DeclarativeConfigManager: NSObject {
         changedKeys.append(key)
     }
 
+    private static let tabLocations: [String: PSMTabPosition] = [
+        "top": .topTab, "bottom": .bottomTab, "left": .leftTab, "right": .rightTab
+    ]
+
     private static func applyAppearance(_ table: TOMLTable, changedKeys: inout [String]) throws {
         if let theme = table.string("theme") {
             let raw: Int32
@@ -426,18 +430,13 @@ final class DeclarativeConfigManager: NSObject {
             setPref(NSNumber(value: raw), forKey: kPreferenceKeyTabStyle, changedKeys: &changedKeys)
         }
         if let tabLoc = table.string("tab_bar_location") {
-            let pos: Int32
-            switch tabLoc.lowercased() {
-            case "top": pos = PSMTabPosition.topTab.rawValue
-            case "bottom": pos = PSMTabPosition.bottomTab.rawValue
-            case "left": pos = PSMTabPosition.leftTab.rawValue
-            default:
+            guard let position = tabLocations[tabLoc.lowercased()] else {
                 throw DeclarativeConfigError.invalidValue(
                     field: "appearance.tab_bar_location",
-                    message: "Expected top, bottom, or left"
+                    message: "Expected top, bottom, left, or right"
                 )
             }
-            setPref(NSNumber(value: pos), forKey: kPreferenceKeyTabPosition, changedKeys: &changedKeys)
+            setPref(NSNumber(value: position.rawValue), forKey: kPreferenceKeyTabPosition, changedKeys: &changedKeys)
         }
         if let statusLoc = table.string("status_bar_location") {
             let pos: UInt
@@ -509,15 +508,8 @@ final class DeclarativeConfigManager: NSObject {
         table["theme"] = .string(themeName)
 
         let rawTabPos = iTermPreferences.int(forKey: kPreferenceKeyTabPosition)
-        let tabLocation: String
-        if rawTabPos == PSMTabPosition.bottomTab.rawValue {
-            tabLocation = "bottom"
-        } else if rawTabPos == PSMTabPosition.leftTab.rawValue {
-            tabLocation = "left"
-        } else {
-            tabLocation = "top"
-        }
-        table["tab_bar_location"] = .string(tabLocation)
+        let location = tabLocations.first { $0.value.rawValue == rawTabPos }?.key ?? "top"
+        table["tab_bar_location"] = .string(location)
 
         let rawStatusPos = iTermPreferences.unsignedInteger(forKey: kPreferenceKeyStatusBarPosition)
         table["status_bar_location"] = .string(rawStatusPos == iTermStatusBarPosition.bottom.rawValue ? "bottom" : "top")
