@@ -1549,14 +1549,7 @@ class PSMTahoeTabStyle: NSObject, PSMTabStyle {
                    !cachedTitle.isEmpty {
                     let drawString: NSAttributedString
                     if cell.isPinned && orientation == .horizontalOrientation {
-                        // For pinned tabs, show only the first character.
-                        let title = cachedTitle.inputs.title
-                        let firstChar = title.isEmpty ? "" : String(title.prefix(1))
-                        let fullString = cachedTitle.attributedStringForcingLeftAlignment(
-                            true,
-                            truncatedForWidth: resolved.frame.size.width)
-                        let attrs = fullString.length > 0 ? fullString.attributes(at: 0, effectiveRange: nil) : [:]
-                        drawString = NSAttributedString(string: firstChar, attributes: attrs)
+                        drawString = cachedTitle.pinnedTitle
                     } else {
                         drawString = cachedTitle.attributedStringForcingLeftAlignment(
                             orientation == .verticalOrientation,

@@ -87,4 +87,55 @@ final class TerminalTabTitleTests: XCTestCase {
         provider = nil
         XCTAssertNil(first.puaFontProvider)
     }
+
+    func testPinnedTitleUsesFirstRenderedGraphemeAndItsAttributes() {
+        let title = PSMCachedTitle(inputs("<u>👩🏽‍💻</u> work", markup: true))
+        let pinned = title.pinnedTitle
+        XCTAssertEqual(pinned.string, "👩🏽‍💻")
+        XCTAssertEqual(pinned.attribute(.underlineStyle, at: pinned.length - 1, effectiveRange: nil) as? Int, 1)
+        XCTAssertTrue(pinned === title.pinnedTitle)
+        XCTAssertEqual(PSMCachedTitle(inputs("")).pinnedTitle.length, 0)
+    }
+
+    func testCachePromotesPreviousRenderingAndEvictsLeastRecent() throws {
+        let cache = TerminalTabTitleCache()
+        let first = try XCTUnwrap(cache.title(for: inputs("A")))
+        let second = try XCTUnwrap(cache.title(for: inputs("B")))
+        XCTAssertTrue(first === cache.title(for: inputs("A")))
+        XCTAssertNil(cache.title(for: nil))
+        XCTAssertNotNil(cache.title(for: inputs("C")))
+        XCTAssertTrue(first === cache.title(for: inputs("A")))
+        XCTAssertFalse(second === cache.title(for: inputs("B")))
+    }
+
+    func testReleasedProviderDoesNotReuseStaleFontRuns() throws {
+        let cache = TerminalTabTitleCache()
+        var fonts: Fonts? = Fonts()
+        let first = try XCTUnwrap(cache.title(for: inputs("\u{e000}", provider: fonts)))
+        _ = first.size
+        fonts = nil
+        XCTAssertNil(first.inputs.puaFontProvider)
+        XCTAssertFalse(first === cache.title(for: inputs("\u{e000}")))
+    }
+
+    func testSmartTruncationIgnoresChangingSpinnersAndUsesStableSuffixes() {
+        for spinner in ["⠂", "⠐", "✳️", "👩🏽‍💻"] {
+            let titles = ["⠂ project alpha", spinner + " project bravo", "hi"]
+            XCTAssertEqual(TerminalTitleFormatting.truncation(forTitles: titles, ignoringTrailingParentheses: false),
+                           .byTruncatingHead)
+        }
+        let titles = ["project alpha (shell)", "project bravo (shell)"]
+        XCTAssertEqual(TerminalTitleFormatting.truncation(forTitles: titles, ignoringTrailingParentheses: false),
+                       .byTruncatingTail)
+        XCTAssertEqual(TerminalTitleFormatting.truncation(forTitles: titles, ignoringTrailingParentheses: true),
+                       .byTruncatingHead)
+    }
+
+    func testTruncationComparesWholeCharactersAtTheSampleBoundary() {
+        let titles = ["same😊 alpha", "same😇 bravo"]
+        XCTAssertEqual(TerminalTitleFormatting.truncation(forTitles: titles, ignoringTrailingParentheses: true),
+                       .byTruncatingTail)
+        XCTAssertEqual(TerminalTitleFormatting.truncation(forTitles: ["*****", "....."], ignoringTrailingParentheses: true),
+                       .byTruncatingTail)
+    }
 }

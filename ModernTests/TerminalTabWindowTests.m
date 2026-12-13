@@ -250,6 +250,21 @@
                     XCTAssertEqual(bar.orientation, vertical ? PSMTabBarVerticalOrientation : PSMTabBarHorizontalOrientation);
                     XCTAssertEqual(bar.tabView, term.tabView);
                     XCTAssertEqual(bar.cells.count, 2u);
+                    bar.smartTruncation = YES;
+                    [bar.tabView tabViewItemAtIndex:0].label = @"⠂ project alpha";
+                    [bar.tabView tabViewItemAtIndex:1].label = @"✳️ project bravo";
+                    [bar update:NO];
+                    for (PSMTabBarCell *cell in bar.cells) {
+                        XCTAssertEqual(cell.style, bar.style);
+                        XCTAssertNotNil(cell.cachedTitle);
+                        XCTAssertEqual(cell.cachedTitle.inputs.truncationStyle, NSLineBreakByTruncatingHead);
+                        XCTAssertEqual(cell.cachedTitle.inputs.orientation, bar.orientation);
+                    }
+                    bar.smartTruncation = NO;
+                    [bar update:NO];
+                    for (PSMTabBarCell *cell in bar.cells) {
+                        XCTAssertEqual(cell.cachedTitle.inputs.truncationStyle, NSLineBreakByTruncatingTail);
+                    }
                     for (PTYTab *tab in term.tabs) {
                         [term.tabView selectTabViewItem:tab.tabViewItem];
                         XCTAssertEqual(term.currentTab, tab);

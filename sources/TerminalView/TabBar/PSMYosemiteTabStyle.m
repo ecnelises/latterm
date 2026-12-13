@@ -998,19 +998,7 @@ const void *PSMTabStyleDarkColorKey = "dark";
 
         NSAttributedString *attributedString;
         if (cell.isPinned && _orientation == PSMTabBarHorizontalOrientation) {
-            // For pinned tabs, show only the first character to keep the tab compact.
-            NSString *title = cachedTitle.inputs.title;
-            NSString *firstChar = @"";
-            if (title.length > 0) {
-                NSRange range = [title rangeOfComposedCharacterSequenceAtIndex:0];
-                firstChar = [title substringWithRange:range];
-            }
-            NSAttributedString *fullString = [cachedTitle attributedStringForcingLeftAlignment:YES
-                                                                             truncatedForWidth:labelRect.size.width];
-            NSDictionary *attrs = fullString.length > 0
-                ? [fullString attributesAtIndex:0 effectiveRange:NULL]
-                : @{};
-            attributedString = [[NSAttributedString alloc] initWithString:firstChar attributes:attrs];
+            attributedString = cachedTitle.pinnedTitle;
         } else {
             attributedString = [cachedTitle attributedStringForcingLeftAlignment:truncate
                                                                truncatedForWidth:labelRect.size.width];

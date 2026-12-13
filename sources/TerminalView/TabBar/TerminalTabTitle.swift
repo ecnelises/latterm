@@ -79,6 +79,7 @@ import AppKit
     let orientation: PSMTabBarOrientation
     let fontSize: CGFloat
     let parseHTML: Bool
+    private let usesProvider: Bool
     private(set) weak var puaFontProvider: PSMPUAFontProvider?
 
     init(title: String, truncationStyle: NSLineBreakMode, color: NSColor, graphic: NSImage?,
@@ -99,6 +100,7 @@ import AppKit
         self.orientation = orientation
         self.fontSize = fontSize
         self.parseHTML = parseHTML
+        usesProvider = puaFontProvider != nil
         self.puaFontProvider = puaFontProvider
     }
 
@@ -106,7 +108,8 @@ import AppKit
         guard let other = object as? PSMCachedTitleInputs else { return false }
         return title.utf8.elementsEqual(other.title.utf8) && truncationStyle == other.truncationStyle &&
             color == other.color && graphic == other.graphic && orientation == other.orientation &&
-            fontSize == other.fontSize && parseHTML == other.parseHTML && puaFontProvider === other.puaFontProvider
+            fontSize == other.fontSize && parseHTML == other.parseHTML &&
+            usesProvider == other.usesProvider && puaFontProvider === other.puaFontProvider
     }
 
     override var hash: Int { title.hashValue }
@@ -121,6 +124,14 @@ import AppKit
         result.addAttribute(.paragraphStyle, value: paragraph(.left), range: NSRange(location: 0, length: text.length))
         return result
     }()
+    // Markup has already been removed and fallback fonts assigned. A pinned
+    // tab must keep all of the first character’s runs, even for joined emoji.
+    private(set) lazy var pinnedTitle: NSAttributedString = {
+        guard leftAligned.length > 0 else { return leftAligned }
+        let first = (leftAligned.string as NSString).rangeOfComposedCharacterSequence(at: 0)
+        return leftAligned.attributedSubstring(from: first)
+    }()
+
     private(set) lazy var size = text.size()
     var isEmpty: Bool { text.length == 0 }
 
@@ -161,5 +172,60 @@ import AppKit
             return value.attributedSubstring(from: NSRange(location: 0, length: 1))
         }
         return value
+    }
+}
+
+/// Keep the last two renderings per label so selection changes can reuse both.
+@objc final class TerminalTabTitleCache: NSObject {
+    private var current: PSMCachedTitle?
+    private var previous: PSMCachedTitle?
+
+    @objc(titleForInputs:)
+    func title(for inputs: PSMCachedTitleInputs?) -> PSMCachedTitle? {
+        guard let inputs else { return nil }
+        if current?.inputs == inputs { return current }
+        let next = previous?.inputs == inputs ? previous : PSMCachedTitle(inputs)
+        previous = current
+        current = next
+        return next
+    }
+}
+
+extension TerminalTitleFormatting {
+    @objc(truncationForCells:ignoringTrailingParentheses:)
+    static func truncation(for cells: [PSMTabBarCell], ignoringTrailingParentheses: Bool) -> NSLineBreakMode {
+        guard cells.count > 1 else { return .byTruncatingTail }
+        return truncation(forTitles: cells.lazy.map { $0.title }, ignoringTrailingParentheses: ignoringTrailingParentheses)
+    }
+
+    /// Keep the end that distinguishes more tabs. Sample five UTF-16 units as
+    /// before, extending each range to avoid comparing partial graphemes.
+    static func truncation(forTitles titles: some Sequence<String>, ignoringTrailingParentheses: Bool) -> NSLineBreakMode {
+        let span = 5
+        var prefixes = Set<String>()
+        var suffixes = Set<String>()
+        var plainSuffixes = Set<String>()
+        for title in titles {
+            let text = title as NSString
+            guard text.length >= span else { continue }
+
+            func sample(at offset: Int) -> String {
+                let range = NSRange(location: offset, length: min(span, text.length - offset))
+                return text.substring(with: text.rangeOfComposedCharacterSequences(for: range))
+            }
+
+            // Ignore independently animated status glyphs. If the whole title
+            // is decoration, its original prefix is still useful.
+            let start = title.firstIndex { !$0.isWhitespace && !$0.isSymbol && !$0.isPunctuation }
+            prefixes.insert(sample(at: start?.utf16Offset(in: title) ?? 0))
+            suffixes.insert(sample(at: text.length - span))
+            if ignoringTrailingParentheses, title.hasSuffix(")") {
+                let open = text.range(of: " (", options: .backwards).location
+                if open != NSNotFound, open > span {
+                    plainSuffixes.insert(sample(at: open - span))
+                }
+            }
+        }
+        return prefixes.count < max(suffixes.count, plainSuffixes.count) ? .byTruncatingHead : .byTruncatingTail
     }
 }

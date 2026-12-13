@@ -182,8 +182,8 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
     BOOL _hasIcon;
     BOOL _highlighted;
     NSAccessibilityElement *_element;
-    NSMutableArray<PSMCachedTitle *> *_titleCache;
-    NSMutableArray<PSMCachedTitle *> *_subtitleCache;
+    TerminalTabTitleCache *_titleCache;
+    TerminalTabTitleCache *_subtitleCache;
     NSTrackingArea *_cellTrackingArea;
     NSTrackingArea *_closeButtonTrackingArea;
 }
@@ -234,45 +234,26 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
 
 #pragma mark - Accessors
 
+- (id<PSMTabStyle>)style {
+    return [self psmTabControlView].style;
+}
+
 - (PSMCachedTitle *)cachedTitle {
     if (!_titleCache) {
-        _titleCache = [[NSMutableArray alloc] init];
+        _titleCache = [[TerminalTabTitleCache alloc] init];
     }
-    return [self cachedTitleUsingStorage:_titleCache
-                                  inputs:[self cachedTitleInputs]];
+    return [_titleCache titleForInputs:[self.style cachedTitleInputsForTabCell:self]];
 }
 
 - (PSMCachedTitle *)cachedSubtitle {
-    PSMCachedTitleInputs *inputs = [self cachedSubtitleInputs];
+    PSMCachedTitleInputs *inputs = [self.style cachedSubtitleInputsForTabCell:self];
     if (!inputs) {
         return nil;
     }
     if (!_subtitleCache) {
-        _subtitleCache = [[NSMutableArray alloc] init];
+        _subtitleCache = [[TerminalTabTitleCache alloc] init];
     }
-    return [self cachedTitleUsingStorage:_subtitleCache
-                                  inputs:inputs];
-}
-
-- (PSMCachedTitle *)cachedTitleUsingStorage:(NSMutableArray<PSMCachedTitle *> *)cache
-                                     inputs:(PSMCachedTitleInputs *)inputs {
-    NSInteger index = [cache indexOfObjectPassingTest:^BOOL(PSMCachedTitle * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        return [obj.inputs isEqual:inputs];
-    }];
-    if (index != NSNotFound) {
-        PSMCachedTitle *title = cache[index];
-        if (index > 0) {
-            [cache removeObjectAtIndex:index];
-            [cache insertObject:title atIndex:0];
-        }
-        return title;
-    }
-    PSMCachedTitle *title = [[PSMCachedTitle alloc] initWith:inputs];
-    [cache insertObject:title atIndex:0];
-    while (cache.count > 2) {
-        [cache removeLastObject];
-    }
-    return title;
+    return [_subtitleCache titleForInputs:inputs];
 }
 
 - (BOOL)closeButtonVisible {
@@ -326,18 +307,6 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
 
 - (NSSize)stringSize {
     return _stringSize;
-}
-
-- (PSMCachedTitleInputs *)cachedTitleInputs {
-    id<PSMTabBarControlProtocol> control = [self psmTabControlView];
-    id <PSMTabStyle> tabStyle = [control style];
-    return [tabStyle cachedTitleInputsForTabCell:self];
-}
-
-- (PSMCachedTitleInputs *)cachedSubtitleInputs {
-    id<PSMTabBarControlProtocol> control = [self psmTabControlView];
-    id <PSMTabStyle> tabStyle = [control style];
-    return [tabStyle cachedSubtitleInputsForTabCell:self];
 }
 
 - (void)setProgress:(PSMProgress)progress {
@@ -464,31 +433,30 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
 #pragma mark - Component Attributes
 
 - (NSRect)indicatorRectForFrame:(NSRect)cellFrame {
-    return [[[self psmTabControlView] style] indicatorRectForTabCell:self];
+    return [self.style indicatorRectForTabCell:self];
 }
 
 - (NSRect)closeButtonRectForFrame:(NSRect)cellFrame {
-    return [[[self psmTabControlView] style] closeButtonRectForTabCell:self];
+    return [self.style closeButtonRectForTabCell:self];
 }
 
 - (float)minimumWidthOfCell {
-    return [[[self psmTabControlView] style] minimumWidthOfTabCell:self];
+    return [self.style minimumWidthOfTabCell:self];
 }
 
 - (float)desiredWidthOfCell {
-    return [[[self psmTabControlView] style] desiredWidthOfTabCell:self];
+    return [self.style desiredWidthOfTabCell:self];
 }
 
 #pragma mark - Drawing
 
 - (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
-    [[[self psmTabControlView] style] drawTabCell:self highlightAmount:[self highlightAmount]];
+    [self.style drawTabCell:self highlightAmount:[self highlightAmount]];
 }
 
 - (void)drawPostHocDecorationsOnSelectedCell:(PSMTabBarCell *)cell
                                tabBarControl:(TerminalTabBarView *)bar {
-    [[[self psmTabControlView] style] drawPostHocDecorationsOnSelectedCell:cell
-                                                             tabBarControl:bar];
+    [self.style drawPostHocDecorationsOnSelectedCell:cell tabBarControl:bar];
 }
 
 - (CGFloat)highlightAmount {
@@ -515,7 +483,7 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
     }
 
     // Tell the control we only need to redraw the affected tab.
-    id<PSMTabStyle> style = [[self psmTabControlView] style];
+    id<PSMTabStyle> style = self.style;
     [[self psmTabControlView] setNeedsDisplayInRect:[style dirtyFrameForCell:self]];
 }
 
@@ -531,7 +499,7 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
     }
 
     // Tell the control we only need to redraw the affected tab.
-    id<PSMTabStyle> style = [[self psmTabControlView] style];
+    id<PSMTabStyle> style = self.style;
     [[self psmTabControlView] setNeedsDisplayInRect:[style dirtyFrameForCell:self]];
 }
 
@@ -645,7 +613,7 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
 #pragma mark - iTerm2 Additions
 
 - (void)updateForStyle {
-    _indicator.light = [self psmTabControlView].style.useLightControls;
+    _indicator.light = self.style.useLightControls;
 }
 
 - (void)updateHighlight {
