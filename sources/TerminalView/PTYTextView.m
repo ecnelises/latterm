@@ -4259,55 +4259,9 @@ static NSString *iTermStringForEventPhase(NSEventPhase eventPhase) {
                    deduplicateDECDHL:YES];
 }
 
-// Save method
 - (void)saveDocumentAs:(id)sender {
-    iTermModernSavePanel *aSavePanel = [[iTermModernSavePanel alloc] init];
-    aSavePanel.preferredSSHIdentity = SSHIdentity.localhost;
-
-    NSButton *timestampsButton = [[NSButton alloc] init];
-    [timestampsButton setButtonType:NSButtonTypeSwitch];
-    timestampsButton.title = @"Include timestamps";
-    NSString *userDefaultsKey = @"NoSyncSaveWithTimestamps";
-    timestampsButton.state = [[iTermUserDefaults userDefaults] boolForKey:userDefaultsKey] ? NSControlStateValueOn : NSControlStateValueOff;
-    [timestampsButton sizeToFit];
-    [aSavePanel setAccessoryView:timestampsButton];
-
-    NSString *path = @"";
-    NSArray *searchPaths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,
-                                                               NSUserDomainMask,
-                                                               YES);
-    if ([searchPaths count]) {
-        path = [searchPaths objectAtIndex:0];
-    }
-
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    dateFormatter.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"yyyy-MM-dd hh-mm-ss" options:0 locale:nil];
-    NSString *formattedDate = [dateFormatter stringFromDate:[NSDate date]];
-    // Stupid mac os can't have colons in filenames
-    formattedDate = [formattedDate stringByReplacingOccurrencesOfString:@":" withString:@"-"];
-    NSString *nowStr = [NSString stringWithFormat:@"Log at %@.txt", formattedDate];
-
-    // Show the save panel. The first time it's done set the path, and from then on the save panel
-    // will remember the last path you used.tmp
-    [NSSavePanel setDirectoryURL:[NSURL fileURLWithPath:path] onceForID:@"saveDocumentAs:" savePanel:aSavePanel];
-    aSavePanel.nameFieldStringValue = nowStr;
-    __weak __typeof(aSavePanel) weakSavePanel = aSavePanel;
-    [aSavePanel beginWithFallbackWindow:self.window handler:^(NSModalResponse result, iTermSavePanelItem *item) {
-        __strong __typeof(weakSavePanel) savePanel = weakSavePanel;
-        if (!savePanel) {
-            return;
-        }
-        if (result != NSModalResponseOK) {
-            return;
-        }
-        const BOOL wantTimestamps = timestampsButton.state == NSControlStateValueOn;
-        [[iTermUserDefaults userDefaults] setBool:wantTimestamps forKey:userDefaultsKey];
-        [[self dataToSaveWithTimestamps:wantTimestamps] writeToSaveItem:item completionHandler:^(NSError *error) {
-            if (error) {
-                DLog(@"Beep: can't write to %@", item);
-                NSBeep();
-            }
-        }];
+    [TerminalTextSaver saveDocumentInWindow:self.window dataProvider:^NSData *(BOOL timestamps) {
+        return [self dataToSaveWithTimestamps:timestamps];
     }];
 }
 

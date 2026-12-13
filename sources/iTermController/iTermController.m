@@ -62,7 +62,6 @@
 #import "iTermProfilePreferences.h"
 #import "iTermRestorableSession.h"
 #import "iTermRestorableStateController.h"
-#import "iTermSavePanel.h"
 #import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTermSetCurrentTerminalHelper.h"

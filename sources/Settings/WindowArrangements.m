@@ -14,7 +14,6 @@
 #import "PreferencePanel.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermApplicationDelegate.h"
-#import "iTermSavePanel.h"
 #import "iTermSizeRememberingView.h"
 #import "iTermUserDefaults.h"
 
@@ -341,13 +340,11 @@ static NSInteger sWindowArrangementGeneration;
     if (button == okButton) {
         completion(name, nil);
     } else if (button == exportButton) {
-        [iTermSavePanel asyncShowWithOptions:kSavePanelOptionDefaultToLocalhost
-                                  identifier:@"NoSyncExportWindowArrangements"
-                            initialDirectory:NSHomeDirectory()
-                             defaultFilename:[name stringByAppendingPathExtension:@"iterm2arrangement"]
-                            allowedFileTypes:@[ @"iterm2arrangement" ]
-                                      window:nil
-                                  completion:^(iTermModernSavePanel *panel, iTermSavePanel *savePanel) {
+        [iTermSavePanel showExportWithIdentifier:@"NoSyncExportWindowArrangements"
+                                        filename:[name stringByAppendingPathExtension:@"iterm2arrangement"]
+                                       extension:@"iterm2arrangement"
+                                          window:nil
+                                      completion:^(iTermModernSavePanel *panel) {
             if (panel.item) {
                 completion(nil, panel.item);
             } else {

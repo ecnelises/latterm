@@ -9,7 +9,6 @@
 
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermController.h"
-#import "iTermSavePanel.h"
 #import "iTermSessionLauncher.h"
 #import "iTermWarning.h"
 #import "NSData+iTerm.h"
@@ -143,13 +142,11 @@
 }
 
 + (void)exportRecording:(PTYSession *)session from:(long long)from to:(long long)to window:(NSWindow *)window {
-    [iTermSavePanel asyncShowWithOptions:kSavePanelOptionDefaultToLocalhost
-                              identifier:@"ExportRecording"
-                        initialDirectory:NSHomeDirectory()
-                         defaultFilename:@"Recording"
-                        allowedFileTypes:@[ @"itr" ]
-                                  window:window
-                              completion:^(iTermModernSavePanel *panel, iTermSavePanel *savePanel) {
+    [iTermSavePanel showExportWithIdentifier:@"ExportRecording"
+                                    filename:@"Recording"
+                                   extension:@"itr"
+                                      window:window
+                                  completion:^(iTermModernSavePanel *panel) {
         iTermSavePanelItem *item = panel.item;
         if (item) {
             NSDictionary *dvrDict = [session.screen.dvr dictionaryValueFrom:from to:to];

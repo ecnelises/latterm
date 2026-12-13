@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Restore the last save directory and reopen
+  the log picker after canceling a replacement.
+- Keep saves active when switching between
+  the system and SSH file pickers.
 - Use the saved black and white setting when
   preparing the first print preview.
 - Skip per-cell timers when drawing performance

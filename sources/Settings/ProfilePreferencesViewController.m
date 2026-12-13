@@ -33,7 +33,6 @@
 #import "iTermDynamicProfileManager.h"
 #import "iTermProfilePreferences.h"
 #import "iTermProfilePreferencesTabViewWrapperView.h"
-#import "iTermSavePanel.h"
 #import "iTermSizeRememberingView.h"
 #import "iTermUserDefaults.h"
 #import "iTermVariableScope.h"
@@ -1180,13 +1179,11 @@ andEditComponentWithIdentifier:(NSString *)identifier
     }
 
     __weak __typeof(self) weakSelf = self;
-    [iTermSavePanel asyncShowWithOptions:kSavePanelOptionDefaultToLocalhost
-                              identifier:@"SaveProfile"
-                        initialDirectory:NSHomeDirectory()
-                         defaultFilename:[self.selectedProfile[KEY_NAME] stringByAppendingPathExtension:@"json"] ?: @"UnknownProfile.json"
-                        allowedFileTypes:@[ @"json" ]
-                                  window:self.view.window
-                              completion:^(iTermModernSavePanel *panel, iTermSavePanel *savePanel) {
+    [iTermSavePanel showExportWithIdentifier:@"SaveProfile"
+                                    filename:[self.selectedProfile[KEY_NAME] stringByAppendingPathExtension:@"json"] ?: @"UnknownProfile.json"
+                                   extension:@"json"
+                                      window:self.view.window
+                                  completion:^(iTermModernSavePanel *panel) {
         [weakSelf reallySaveProfile:profile asJSON:panel];
     }];
 }
@@ -1215,13 +1212,11 @@ andEditComponentWithIdentifier:(NSString *)identifier
 
 - (IBAction)saveAllProfilesAsJSON:(id)sender {
     __weak __typeof(self) weakSelf = self;
-    [iTermSavePanel asyncShowWithOptions:kSavePanelOptionDefaultToLocalhost
-                              identifier:@"SaveProfile"
-                        initialDirectory:NSHomeDirectory()
-                         defaultFilename:@"Profiles.json"
-                        allowedFileTypes:@[ @"json" ]
-                                  window:self.view.window
-                              completion:^(iTermModernSavePanel *panel, iTermSavePanel *savePanel) {
+    [iTermSavePanel showExportWithIdentifier:@"SaveProfile"
+                                    filename:@"Profiles.json"
+                                   extension:@"json"
+                                      window:self.view.window
+                                  completion:^(iTermModernSavePanel *panel) {
         [weakSelf reallySaveAllProfilesAsJSON:panel];
     }];
 }

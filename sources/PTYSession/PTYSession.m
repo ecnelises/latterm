@@ -136,7 +136,6 @@
 #import "iTermRawKeyMapper.h"
 #import "iTermRestorableSession.h"
 #import "iTermRightGutterPanelRegistry.h"
-#import "iTermSavePanel.h"
 #import "iTermScriptFunctionCall.h"
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"
@@ -5055,18 +5054,9 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)logStart {
     __weak __typeof(self) weakSelf = self;
-    [iTermSavePanel asyncShowWithOptions:kSavePanelOptionAppendOrReplace | kSavePanelOptionLogPlainTextAccessory | kSavePanelOptionLocalhostOnly
-                              identifier:@"StartSessionLog"
-                        initialDirectory:NSHomeDirectory()
-                         defaultFilename:@""
-                        allowedFileTypes:nil
-                                  window:self.delegate.realParentWindow.window
-                              completion:^(iTermModernSavePanel *panel, iTermSavePanel *savePanel) {
-        iTermSavePanelItem *item = panel.item;
-        if (item) {
-            BOOL shouldAppend = (savePanel.replaceOrAppend == kSavePanelReplaceOrAppendSelectionAppend);
-            [weakSelf startLoggingAt:item.filename append:shouldAppend style:savePanel.loggingStyle];
-        }
+    [iTermSavePanel showLogInWindow:self.delegate.realParentWindow.window
+                          completion:^(NSString *filename, BOOL append, iTermLoggingStyle style) {
+        [weakSelf startLoggingAt:filename append:append style:style];
     }];
 }
 

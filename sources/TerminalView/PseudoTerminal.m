@@ -90,7 +90,6 @@
 #import "iTermRecordingCodec.h"
 #import "iTermRestorableStateController.h"
 #import "iTermRootTerminalView.h"
-#import "iTermSavePanel.h"
 #import "iTermScriptFunctionCall.h"
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"
@@ -10660,53 +10659,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (IBAction)saveContents:(id)sender {
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    dateFormatter.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"yyyyMMMd"
-                                                               options:0
-                                                                locale:[NSLocale currentLocale]];
-    NSDateFormatter *timeFormatter = [[NSDateFormatter alloc] init];
-    timeFormatter.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"hh.mm.ss"
-                                                               options:0
-                                                                locale:[NSLocale currentLocale]];
-
-    NSDate *now = [NSDate date];
-    NSString *suggestedFilename = [NSString stringWithFormat:@"Latterm Session %@ at %@.txt",
-                                   [dateFormatter stringFromDate:now],
-                                   [timeFormatter stringFromDate:now]];
-
-    __weak __typeof(self) weakSelf = self;
-    [iTermSavePanel asyncShowWithOptions:kSavePanelOptionFileFormatAccessory | kSavePanelOptionIncludeTimestampsAccessory | kSavePanelOptionDefaultToLocalhost
-                              identifier:@"SaveContents"
-                        initialDirectory:NSHomeDirectory()
-                         defaultFilename:suggestedFilename
-                        allowedFileTypes:@[ @"txt", @"rtf" ]
-                                  window:self.window
-                              completion:^(iTermModernSavePanel *pane, iTermSavePanel *savePanel) {
-        [weakSelf reallySaveContents:savePanel item:pane.item];
-    }];
-}
-
-- (void)reallySaveContents:(iTermSavePanel *)savePanel item:(iTermSavePanelItem *)item {
-    if (!item) {
-        return;
-    }
-    if ([item.pathExtension isEqualToString:@"rtf"]) {
-        NSAttributedString *attributedString = [self.currentSession.textview contentWithAttributes:YES
-                                                                                        timestamps:savePanel.timestamps];
-        NSData *data = [attributedString dataFromRange:NSMakeRange(0, attributedString.length)
-                                    documentAttributes:@{NSDocumentTypeDocumentAttribute: NSRTFTextDocumentType}
-                                                 error:NULL];
-        [data writeToSaveItem:item completionHandler:^(NSError *error) { }];
-    } else {
-        id content = [self.currentSession.textview contentWithAttributes:NO timestamps:savePanel.timestamps];
-        [content writeToSaveItem:item completionHandler:^(NSError *error) {
-            if (!error) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [item revealInFinderIfLocal];
-                });
-            }
-        }];
-    }
+    [TerminalTextSaver saveContentsOfTerminal:self];
 }
 
 - (IBAction)exportRecording:(id)sender {

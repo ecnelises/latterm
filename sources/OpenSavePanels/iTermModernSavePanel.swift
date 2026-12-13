@@ -11,8 +11,6 @@ import UniformTypeIdentifiers
 private class SSHPanelButton: NSButton {
     weak var savePanel: NSSavePanel?
     weak var parentWindow: NSWindow?
-    var handler: ((NSApplication.ModalResponse, iTermSavePanelItem?) -> Void)?
-    weak var modernSavePanel: iTermModernSavePanel?
 }
 
 @objc
@@ -114,7 +112,9 @@ protocol iTermModernSavePanelDelegate: AnyObject {
 class iTermModernSavePanel: NSObject {
     @objc var includeLocalhost = true
     @objc private(set) var item: iTermSavePanelItem?
-    static var panels = [iTermModernSavePanel]()
+    // Keep one owner for the whole operation, including switches between pickers.
+    @MainActor private static var panels = [iTermModernSavePanel]()
+    @MainActor private let presentation = SavePanelPresentation()
     @objc var defaultFilename: String?
     @objc var canCreateDirectories = true
     @objc var accessoryView: NSView?
@@ -128,7 +128,6 @@ class iTermModernSavePanel: NSObject {
     @objc var allowsOtherFileTypes = false
     @objc var showsHiddenFiles = false
     @objc var canSelectHiddenExtension = true
-    private var completionHandler: ((NSApplication.ModalResponse, iTermSavePanelItem?) -> Void)?
 }
 
 @objc
@@ -143,7 +142,6 @@ extension iTermModernSavePanel {
 extension iTermModernSavePanel {
     @objc(beginWithFallback:)
     func beginWithFallback(handler: @escaping (NSApplication.ModalResponse, iTermSavePanelItem?) -> Void) {
-        self.completionHandler = handler
         beginWithFallback(window: nil, handler: handler)
     }
 
@@ -151,17 +149,22 @@ extension iTermModernSavePanel {
     @objc(beginWithFallbackWindow:handler:)
     func beginWithFallback(window: NSWindow?,
                            handler: @escaping (NSApplication.ModalResponse, iTermSavePanelItem?) -> Void) {
-        self.completionHandler = handler
-        runSystem(window: window, handler: handler)
+        Self.panels.append(self)
+        item = nil
+        presentation.completion = { [weak self] response, item in
+            guard let self else { return }
+            self.item = item
+            Self.panels.remove(object: self)
+            withExtendedLifetime(self) {
+                handler(response, item)
+            }
+        }
+        runSystem(window: window)
     }
 
     // Show the panel non-modally with a completion handler
     func begin(_ handler: @escaping (NSApplication.ModalResponse) -> Void) {
-        self.completionHandler = { response, _ in handler(response) }
-        runSystem(window: nil) { [weak self] response, item in
-            self?.item = item
-            handler(response)
-        }
+        beginWithFallback(window: nil) { response, _ in handler(response) }
     }
 
     @nonobjc
@@ -175,51 +178,50 @@ extension iTermModernSavePanel {
 
     func beginSheetModal(for window: NSWindow,
                          completionHandler handler: @escaping (NSApplication.ModalResponse) -> Void) {
-        self.completionHandler = { response, _ in handler(response) }
-        runSystem(window: window) { [weak self] response, item in
-            self?.item = item
-            handler(response)
-        }
+        beginWithFallback(window: window) { response, _ in handler(response) }
     }
     
     @objc private func openSSHPanelButtonClicked(_ sender: SSHPanelButton) {
-        guard let savePanel = sender.savePanel,
-              let handler = self.completionHandler,
-              let modernSavePanel = sender.modernSavePanel else {
-            return
-        }
-        
-        // Store the parent window before canceling
+        guard let savePanel = sender.savePanel, presentation.picker === savePanel else { return }
         let parentWindow = sender.parentWindow ?? savePanel.sheetParent
-        
-        // Preserve the current directory and filename from system panel
-        modernSavePanel.preferredSSHIdentity = .localhost  // Always set to localhost when coming from system panel
-        // Get the current directory from the system panel - use the current working directory if not set
-        let directoryURL = savePanel.directoryURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        modernSavePanel._directoryURL = directoryURL
+        preferredSSHIdentity = .localhost
+        _directoryURL = savePanel.directoryURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         if !savePanel.nameFieldStringValue.isEmpty {
-            modernSavePanel.nameFieldStringValue = savePanel.nameFieldStringValue
+            nameFieldStringValue = savePanel.nameFieldStringValue
         }
-        
-        // Cancel the current save panel
+
+        // Cancelling the old picker is a transition, not a completed save.
+        presentation.picker = nil
         savePanel.cancel(nil)
-        
-        // Open SSH panel
-        let sshFilePanel = modernSavePanel.makePanel()
-        
-        if let window = parentWindow {
-            sshFilePanel.beginSheetModal(for: window) { [weak modernSavePanel] response in
-                modernSavePanel?.handle(response, panel: sshFilePanel, handler: { modalResponse in
-                    handler(modalResponse, modernSavePanel?.item)
-                })
-            }
-        } else {
-            sshFilePanel.begin { [weak modernSavePanel] response in
-                modernSavePanel?.handle(response, panel: sshFilePanel, handler: { modalResponse in
-                    handler(modalResponse, modernSavePanel?.item)
-                })
-            }
+        let ssh = makePanel()
+        presentation.picker = ssh
+        let done = { [weak self, weak ssh] (response: NSApplication.ModalResponse) in
+            guard let self, let ssh else { return }
+            let descriptor = response == .OK ? ssh.destinationDescriptor : nil
+            self.presentation.finish(ssh, response: response, item: descriptor.map {
+                iTermSavePanelItem(filename: $0.absolutePath, host: $0.sshIdentity)
+            })
         }
+        if let parentWindow {
+            ssh.beginSheetModal(for: parentWindow, completionHandler: done)
+        } else {
+            ssh.begin(done)
+        }
+    }
+}
+
+// System and SSH pickers may deliver cancellation after the next picker has opened.
+@MainActor
+final class SavePanelPresentation {
+    var picker: AnyObject?
+    var completion: ((NSApplication.ModalResponse, iTermSavePanelItem?) -> Void)?
+
+    func finish(_ sender: AnyObject, response: NSApplication.ModalResponse, item: iTermSavePanelItem?) {
+        guard sender === picker else { return }
+        picker = nil
+        let callback = completion
+        completion = nil
+        callback?(response, response == .OK ? item : nil)
     }
 }
 
@@ -227,8 +229,7 @@ extension iTermModernSavePanel {
 private extension iTermModernSavePanel {
     func createAccessoryViewWithSSHButton(userAccessory: NSView?,
                                           savePanel: NSSavePanel,
-                                          window: NSWindow?,
-                                          handler: @escaping (NSApplication.ModalResponse, iTermSavePanelItem?) -> Void) -> NSView {
+                                          window: NSWindow?) -> NSView {
         let container = NSView()
 
         // Create SSH panel button
@@ -240,8 +241,6 @@ private extension iTermModernSavePanel {
         sshButton.translatesAutoresizingMaskIntoConstraints = false
         sshButton.savePanel = savePanel
         sshButton.parentWindow = window
-        sshButton.handler = handler
-        sshButton.modernSavePanel = self
 
         container.addSubview(sshButton)
 
@@ -277,25 +276,22 @@ private extension iTermModernSavePanel {
         return container
     }
     
-    func runSystem(window: NSWindow?,
-                   handler: @escaping (NSApplication.ModalResponse, iTermSavePanelItem?) -> Void) {
-        Self.panels.append(self)
+    func runSystem(window: NSWindow?) {
         let savePanel = NSSavePanel()
-        savePanel.nameFieldStringValue = defaultFilename ?? ""
+        presentation.picker = savePanel
         if preferredSSHIdentity == .localhost {
             savePanel.directoryURL = directoryURL
         }
         savePanel.isExtensionHidden = isExtensionHidden
         savePanel.allowedContentTypes = allowedContentTypes
-        savePanel.nameFieldStringValue = nameFieldStringValue
+        savePanel.nameFieldStringValue = nameFieldStringValue.isEmpty ? (defaultFilename ?? "") : nameFieldStringValue
         
         // Add SSH panel button if SSH connections are available and not requireLocalhost
         let shouldShowSSHButton = !ConductorRegistry.instance.isEmpty && !requireLocalhost
         if shouldShowSSHButton {
             savePanel.accessoryView = createAccessoryViewWithSSHButton(userAccessory: accessoryView,
                                                                        savePanel: savePanel,
-                                                                       window: window,
-                                                                       handler: handler)
+                                                                       window: window)
         } else {
             savePanel.accessoryView = accessoryView
         }
@@ -308,22 +304,10 @@ private extension iTermModernSavePanel {
             savePanel.delegate = self
         }
 
-        let responseHandler = { [weak self] (response: NSApplication.ModalResponse) in
-            guard let self else { return }
-            if response == .OK,
-               let url = savePanel.url {
-                item = iTermSavePanelItem(filename: url.path, host: SSHIdentity.localhost)
-            } else {
-                item = nil
-            }
-            let item: iTermSavePanelItem? = if let url = savePanel.url {
-                iTermSavePanelItem(filename: url.path, host: .localhost)
-            } else {
-                nil
-            }
-            self.item = item
-            handler(response, item)
-            Self.panels.remove(object: self)
+        let responseHandler = { [weak self, weak savePanel] (response: NSApplication.ModalResponse) in
+            guard let self, let savePanel else { return }
+            let url = response == .OK ? savePanel.url : nil
+            self.presentation.finish(savePanel, response: response, item: url.map { iTermSavePanelItem(filename: $0.path, host: .localhost) })
         }
         if let window {
             savePanel.beginSheetModal(for: window, completionHandler: responseHandler)
@@ -333,14 +317,11 @@ private extension iTermModernSavePanel {
     }
 
     func makePanel() -> SSHFilePanel {
-        Self.panels.append(self)
-
         let sshFilePanel = SSHFilePanel()
         sshFilePanel.canChooseDirectories = false
         sshFilePanel.canChooseFiles = true
         sshFilePanel.includeLocalhost = includeLocalhost
         sshFilePanel.isSavePanel = true
-        sshFilePanel.defaultFilename = defaultFilename
         sshFilePanel.canCreateDirectories = canCreateDirectories
 
         // Reset accessory view layout properties if it was previously used in a system panel with SSH button
@@ -352,16 +333,16 @@ private extension iTermModernSavePanel {
         sshFilePanel.preferredSSHIdentity = preferredSSHIdentity
         sshFilePanel.initialDirectory = directoryURL
         sshFilePanel.allowedContentTypes = allowedContentTypes
-        sshFilePanel.defaultFilename = nameFieldStringValue
+        sshFilePanel.defaultFilename = nameFieldStringValue.isEmpty ? defaultFilename : nameFieldStringValue
         sshFilePanel.allowsOtherFileTypes = allowsOtherFileTypes
         sshFilePanel.showsHiddenFiles = showsHiddenFiles
         
         // Set the callback to open system panel with SSH button
         sshFilePanel.systemPanelCallback = { [weak self, weak sshFilePanel] in
-            guard let self = self, let sshFilePanel = sshFilePanel else { return }
+            guard let self, let sshFilePanel, self.presentation.picker === sshFilePanel else { return }
             // Preserve the parent window relationship and completion handler
             let parentWindow = sshFilePanel.window?.sheetParent
-            let completionHandler = self.completionHandler
+            self.presentation.picker = nil
             
             // Preserve the current directory if on localhost
             if let currentPath = sshFilePanel.currentPath,
@@ -387,10 +368,7 @@ private extension iTermModernSavePanel {
             }
             
             // Now open the system panel
-            self.runSystem(window: parentWindow) { response, item in
-                self.item = item
-                completionHandler?(response, item)
-            }
+            self.runSystem(window: parentWindow)
         }
         
         if delegate != nil {
@@ -399,20 +377,6 @@ private extension iTermModernSavePanel {
 
         sshFilePanel.dataSource = ConductorRegistry.instance
         return sshFilePanel
-    }
-
-    func handle(_ response: NSApplication.ModalResponse,
-                panel sshFilePanel: SSHFilePanel,
-                handler: @escaping (NSApplication.ModalResponse) -> Void) {
-        if response == .OK,
-           let descriptor = sshFilePanel.destinationDescriptor {
-            item = iTermSavePanelItem(filename: descriptor.absolutePath,
-                                      host: descriptor.sshIdentity)
-        } else {
-            item = nil
-        }
-        handler(response)
-        Self.panels.remove(object: self)
     }
 }
 
@@ -528,6 +492,6 @@ extension iTermModernSavePanel: NSOpenSavePanelDelegate {
 @objc
 extension iTermModernSavePanel: iTermDirectoryURLSetting {
     func setDirectoryURL(_ url: URL!) {
-        _directoryURL = directoryURL
+        _directoryURL = url
     }
 }
