@@ -381,4 +381,53 @@ final class iTermExternalAttributeSerializationTests: XCTestCase {
     func testDictionaryEmptyReturnsNil() {
         XCTAssertNil(iTermExternalAttribute(dictionary: [:]))
     }
+
+    func testLegacyBinaryLayoutAndUnalignedFields() {
+        let encoder = iTermTLVEncoder()
+        encoder.encode(true)
+        encoder.encode(Int32(-2))
+        encoder.encodeUnsignedInt(0x01020304)
+        encoder.encode(1.0)
+        encoder.encode(NSRange(location: 5, length: 6))
+        encoder.encodeData(Data([7, 8]))
+        let bytes = Data([1, 254, 255, 255, 255, 4, 3, 2, 1,
+                          0, 0, 0, 0, 0, 0, 240, 63,
+                          5, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+                          2, 0, 0, 0, 7, 8])
+        XCTAssertEqual(encoder.data, bytes)
+        let decoder = iTermTLVDecoder(data: (Data([0]) + bytes).dropFirst())
+        var flag = ObjCBool(false)
+        var signed: Int32 = 0
+        var unsigned: UInt32 = 0
+        var double = 0.0
+        var range = NSRange()
+        XCTAssertTrue(decoder.decodeBool(&flag))
+        XCTAssertTrue(flag.boolValue)
+        XCTAssertTrue(decoder.decodeInt(&signed))
+        XCTAssertEqual(signed, -2)
+        XCTAssertTrue(decoder.decodeUnsignedInt(&unsigned))
+        XCTAssertEqual(unsigned, 0x01020304)
+        XCTAssertTrue(decoder.decodeDouble(&double))
+        XCTAssertEqual(double, 1)
+        XCTAssertTrue(decoder.decodeRange(&range))
+        XCTAssertEqual(range, NSRange(location: 5, length: 6))
+        XCTAssertEqual(decoder.decodeData(), Data([7, 8]))
+        XCTAssertTrue(decoder.finished)
+        XCTAssertFalse(decoder.decodeInt(&signed))
+        XCTAssertEqual(signed, -2)
+    }
+
+    func testInvalidLengthsAndLegacyMetadataWithoutTrailers() {
+        for bytes in [Data([1]), Data([255, 255, 255, 255]), Data([255, 255, 255, 127]), Data([2, 0, 0, 0, 1])] {
+            XCTAssertNil(iTermTLVDecoder(data: bytes).decodeData())
+        }
+        let encoder = iTermTLVEncoder()
+        encoder.encode(12.5)
+        encoder.encodeData(Data())
+        XCTAssertNotNil(iTermMetadataArrayFromData(encoder.data))
+        let metadata = iTermMetadataDecodedFromData(encoder.data)
+        defer { iTermMetadataRelease(metadata) }
+        XCTAssertEqual(metadata.timestamp, 12.5)
+        XCTAssertNil(iTermMetadataArrayFromData(encoder.data.dropLast()))
+    }
 }

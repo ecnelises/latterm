@@ -6,7 +6,7 @@
 //
 
 #import "iTermExternalAttributeIndex.h"
-#import "iTermTLVCodec.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermURLStore.h"
 #import "NSArray+iTerm.h"
 #import "NSDictionary+iTerm.h"
@@ -579,7 +579,7 @@ static BOOL iTermDecodeDarkVariantTrailer(iTermTLVDecoder *decoder, VT100Termina
 
     // v2
     unsigned int urlCode = 0;
-    [decoder decodeUnsignedInt:&urlCode];
+    (void)[decoder decodeUnsignedInt:&urlCode];
 
     // V3
     NSData *blockData = [decoder decodeData];
@@ -592,7 +592,7 @@ static BOOL iTermDecodeDarkVariantTrailer(iTermTLVDecoder *decoder, VT100Termina
     }
 
     int cc = -1;
-    [decoder decodeInt:&cc];
+    (void)[decoder decodeInt:&cc];
 
     NSData *urlData = [decoder decodeData];
     iTermURL *url = nil;
@@ -601,7 +601,7 @@ static BOOL iTermDecodeDarkVariantTrailer(iTermTLVDecoder *decoder, VT100Termina
     }
 
     iTermLineAttribute lineAttr = 0;
-    [decoder decodeInt:&lineAttr];
+    (void)[decoder decodeInt:&lineAttr];
 
     // V4 (optional, append-at-end for forward compat). Old data that lacks
     // these trailing bytes simply yields no dual-mode color.

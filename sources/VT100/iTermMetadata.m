@@ -7,7 +7,7 @@
 
 #import "iTermMetadata.h"
 #import "iTermExternalAttributeIndex.h"
-#import "iTermTLVCodec.h"
+#import "iTerm2SharedARC-Swift.h"
 
 void iTermMetadataInit(iTermMetadata *obj,
                        NSTimeInterval timestamp,
@@ -254,24 +254,29 @@ NSString *iTermMetadataShortDescription(iTermMetadata metadata, int length) {
             (int)metadata.lineAttribute];
 }
 
-NSArray *iTermMetadataArrayFromData(NSData *data) {
-    iTermMetadata temp;
-    memset(&temp, 0, sizeof(temp));
+// RTL and line attributes are optional trailers in older recordings.
+static BOOL iTermReadMetadata(NSData *data, iTermMetadata *metadata) {
     iTermTLVDecoder *decoder = [[iTermTLVDecoder alloc] initWithData:data];
-    if (![decoder decodeDouble:&temp.timestamp]) {
-        return nil;
+    if (![decoder decodeDouble:&metadata->timestamp]) {
+        return NO;
     }
     NSData *attrData = [decoder decodeData];
     if (!attrData) {
+        return NO;
+    }
+    int lineAttr = 0;
+    if ([decoder decodeBool:&metadata->rtlFound] && [decoder decodeInt:&lineAttr]) {
+        metadata->lineAttribute = (iTermLineAttribute)lineAttr;
+    }
+    iTermMetadataSetExternalAttributes(metadata, [iTermExternalAttributeIndex fromData:attrData]);
+    return YES;
+}
+
+NSArray *iTermMetadataArrayFromData(NSData *data) {
+    iTermMetadata temp = { 0 };
+    if (!iTermReadMetadata(data, &temp)) {
         return nil;
     }
-    [decoder decodeBool:&temp.rtlFound];
-    int lineAttr = 0;
-    if ([decoder decodeInt:&lineAttr]) {
-        temp.lineAttribute = (iTermLineAttribute)lineAttr;
-    }
-    iTermExternalAttributeIndex *attr = [iTermExternalAttributeIndex fromData:attrData];
-    iTermMetadataSetExternalAttributes(&temp, attr);
     NSArray *result = iTermMetadataEncodeToArray(temp);
     iTermMetadataRelease(temp);
     return result;
@@ -292,22 +297,6 @@ NSData *iTermImmutableMetadataEncodeToData(iTermImmutableMetadata metadata) {
 }
 
 iTermMetadata iTermMetadataDecodedFromData(NSData *data) {
-    iTermMetadata temp;
-    memset(&temp, 0, sizeof(temp));
-    iTermTLVDecoder *decoder = [[iTermTLVDecoder alloc] initWithData:data];
-    if (![decoder decodeDouble:&temp.timestamp]) {
-        return iTermMetadataDefault();
-    }
-    NSData *attrData = [decoder decodeData];
-    if (!attrData) {
-        return iTermMetadataDefault();
-    }
-    [decoder decodeBool:&temp.rtlFound];
-    int lineAttr = 0;
-    if ([decoder decodeInt:&lineAttr]) {
-        temp.lineAttribute = (iTermLineAttribute)lineAttr;
-    }
-    iTermExternalAttributeIndex *attr = [iTermExternalAttributeIndex fromData:attrData];
-    iTermMetadataSetExternalAttributes(&temp, attr);
-    return temp;
+    iTermMetadata temp = { 0 };
+    return iTermReadMetadata(data, &temp) ? temp : iTermMetadataDefault();
 }

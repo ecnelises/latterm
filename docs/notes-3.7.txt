@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Check metadata lengths before allocating
+  space for saved terminal attributes.
 - Store grid rows in one circular buffer and
   keep row clearing inside its bounds.
 - Share minimum pane sizing between split
