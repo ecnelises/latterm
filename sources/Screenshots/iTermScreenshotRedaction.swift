@@ -83,6 +83,14 @@ class iTermScreenshotRedactionManager: NSObject {
         return annotations[index]
     }
 
+    // Annotations own copies of their selections. Keep this list stable across
+    // batches and parts even if the panel's list changes during export.
+    func snapshot() -> iTermScreenshotRedactionManager {
+        let result = iTermScreenshotRedactionManager()
+        result.annotations = annotations
+        return result
+    }
+
     /// Adds a new annotation from the current selection
     @objc func addAnnotation(from selection: iTermSelection,
                               annotationType: iTermScreenshotAnnotationType,
@@ -427,5 +435,34 @@ class iTermScreenshotRedactionManager: NSObject {
 
             return rects
         }
+    }
+}
+
+/// Capture geometry on the main thread and apply it to one preview tile or export batch.
+struct ScreenshotAnnotations {
+    private let method: iTermBlurredScreenshotObscureMethod?
+    private let backgroundColor: NSColor
+    private let redactions: [NSValue]
+    private let highlights: [[NSValue]]
+
+    @MainActor init(textView: PTYTextView, range: NSRange, manager: iTermScreenshotRedactionManager?,
+                    method: iTermBlurredScreenshotObscureMethod?) {
+        self.method = method
+        backgroundColor = textView.colorMap?.color(forKey: kColorMapBackground) ?? .black
+        redactions = manager?.imageRects(for: textView, lineRange: range, annotationType: .redaction) ?? []
+        highlights = manager?.groupedHighlightRects(for: textView, lineRange: range) ?? []
+    }
+
+    func applying(to image: NSImage) -> NSImage? {
+        var result = image
+        if !redactions.isEmpty {
+            guard let method, let obscured = iTermAnnotatedScreenshot.applyObscuring(
+                to: image, imageRects: redactions, method: method) else { return nil }
+            result = obscured
+        }
+        guard !highlights.isEmpty else { return result }
+        return iTermAnnotatedScreenshot.applyHighlights(
+            to: result, groupedRects: highlights, outlineColor: .systemYellow,
+            outlineWidth: 3, shadowRadius: 20, backgroundColor: backgroundColor)
     }
 }

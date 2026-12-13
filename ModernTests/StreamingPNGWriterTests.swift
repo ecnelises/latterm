@@ -49,12 +49,17 @@ final class StreamingPNGWriterTests: XCTestCase {
         for key in [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] {
             XCTAssertEqual(try XCTUnwrap(properties[key as String] as? Double), 144, accuracy: 0.1)
         }
+        XCTAssertEqual(try rgbaBytes(of: image), rgba)
+    }
+
+    private func rgbaBytes(of image: CGImage) throws -> Data {
         let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 3, bitsPerComponent: 8,
-                                             bytesPerRow: width * 4, space: space, bitmapInfo: info))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 3))
-        XCTAssertEqual(Data(bytes: try XCTUnwrap(context.data), count: rgba.count), rgba)
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+                                             bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                             space: space, bitmapInfo: info))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Data(bytes: try XCTUnwrap(context.data), count: image.width * image.height * 4)
     }
 
     func testRejectsInvalidDimensionsAndMismatchedRows() throws {
@@ -138,5 +143,86 @@ final class StreamingPNGWriterTests: XCTestCase {
                 XCTAssertEqual(image.height, Int(2 * view.lineHeight * fixture.window.backingScaleFactor))
             }
         }
+    }
+
+    func testRedactionSpansBatchesEvenIfPanelAnnotationsChange() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let view = try XCTUnwrap(session.textview)
+        let layout = try XCTUnwrap(iTermStreamingScreenshotEncoder.Layout(view, range: NSRange(location: 0, length: 1)))
+        let boundary = layout.batchSize
+        let range = NSRange(location: 1, length: boundary + 2)
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            for _ in 0..<NSMaxRange(range) {
+                state.appendString(atCursor: "secret")
+                state.appendCarriageReturnLineFeed()
+            }
+        })
+        let manager = iTermScreenshotRedactionManager()
+        let textSelection = try XCTUnwrap(view.selection)
+        let selection = VT100GridAbsCoordRangeMake(0, Int64(boundary), 6, Int64(boundary + 1))
+        let sub = iTermSubSelection(absRange: VT100GridAbsWindowedRangeMake(selection, 0, 0),
+                                    mode: .kiTermSelectionModeCharacter, width: session.screen.width())
+        textSelection.add(sub)
+        _ = try XCTUnwrap(manager.addAnnotation(from: textSelection, annotationType: .redaction, label: "test"))
+        let applied = manager.imageRects(for: view, lineRange: range, annotationType: .redaction)
+        XCTAssertEqual(applied.count, 2)
+        textSelection.clear()
+        let url = try destination()
+        let mask = NSColor(srgbRed: 0.75, green: 0.25, blue: 0.5, alpha: 1)
+        let encoder = iTermStreamingScreenshotEncoder(textView: view, lineRange: range, destinationURL: url,
+                                                     redactionManager: manager, redactionMethod: .solidColor(mask),
+                                                     session: session)
+        var progress: [Int] = []
+        encoder.onProgress = { completed, _ in
+            progress.append(completed)
+            manager.clearAll()
+        }
+        let done = expectation(description: "Redacted export")
+        encoder.onCompletion = { result in
+            XCTAssertEqual(result, url)
+            done.fulfill()
+        }
+        encoder.start()
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(progress, [boundary, boundary + 2])
+
+        let image = try decoded(url)
+        let pixels = try rgbaBytes(of: image)
+        let x = Int((CGFloat(iTermPreferences.sideMargins()) + 2 * view.charWidth) * layout.scale)
+        for row in (boundary - 1)...(boundary + 1) {
+            let y = Int((CGFloat(row) + 0.5) * layout.lineHeight * layout.scale)
+            let offset = (y * image.width + x) * 4
+            let color = pixels[offset..<(offset + 4)].map(Int.init)
+            let matchesMask = abs(color[0] - 191) <= 1 && abs(color[1] - 64) <= 1 &&
+                abs(color[2] - 128) <= 1 && color[3] == 255
+            XCTAssertEqual(matchesMask, row < boundary + 1, "Output row \(row) has color \(color)")
+        }
+    }
+
+    func testMissingObscuringMethodCannotPublishAnUnredactedImage() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let view = try XCTUnwrap(session.textview)
+        let manager = iTermScreenshotRedactionManager()
+        let textSelection = try XCTUnwrap(view.selection)
+        let range = VT100GridAbsWindowedRangeMake(VT100GridAbsCoordRangeMake(0, 0, 3, 0), 0, 0)
+        let sub = iTermSubSelection(absRange: range, mode: .kiTermSelectionModeCharacter, width: session.screen.width())
+        textSelection.add(sub)
+        _ = try XCTUnwrap(manager.addAnnotation(from: textSelection, annotationType: .redaction, label: "test"))
+        let url = try destination()
+        let encoder = iTermStreamingScreenshotEncoder(textView: view, lineRange: NSRange(location: 0, length: 1),
+                                                     destinationURL: url, redactionManager: manager,
+                                                     redactionMethod: nil, session: session)
+        let done = expectation(description: "Redaction failed")
+        encoder.onCompletion = { result in
+            XCTAssertNil(result)
+            done.fulfill()
+        }
+        encoder.start()
+        wait(for: [done], timeout: 30)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 }

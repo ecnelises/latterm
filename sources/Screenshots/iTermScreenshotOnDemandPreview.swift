@@ -219,50 +219,10 @@ class iTermScreenshotOnDemandPreview: NSView {
         let tileLineRange = lineRangeForTile(tileIndex)
         guard tileLineRange.length > 0 else { return nil }
 
-        // Render the lines using the existing method
-        guard var renderedImage = textView.renderLines(toImage: tileLineRange) else {
-            return nil
-        }
-
-        // Apply redactions if any
-        if let redactionManager = redactionManager, let method = redactionMethod {
-            let redactionRects = redactionManager.imageRects(
-                for: textView,
-                lineRange: tileLineRange,
-                annotationType: .redaction
-            )
-
-            if !redactionRects.isEmpty {
-                if let obscuredImage = iTermAnnotatedScreenshot.applyObscuring(
-                    to: renderedImage,
-                    imageRects: redactionRects,
-                    method: method
-                ) {
-                    renderedImage = obscuredImage
-                }
-            }
-
-            // Apply highlights
-            let groupedHighlightRects = redactionManager.groupedHighlightRects(
-                for: textView,
-                lineRange: tileLineRange
-            )
-            if !groupedHighlightRects.isEmpty {
-                let bgColor = textView.colorMap?.color(forKey: kColorMapBackground) ?? .black
-                if let highlightedImage = iTermAnnotatedScreenshot.applyHighlights(
-                    to: renderedImage,
-                    groupedRects: groupedHighlightRects,
-                    outlineColor: .systemYellow,
-                    outlineWidth: 3,
-                    shadowRadius: 20,
-                    backgroundColor: bgColor
-                ) {
-                    renderedImage = highlightedImage
-                }
-            }
-        }
-
-        return renderedImage
+        guard let image = textView.renderLines(toImage: tileLineRange) else { return nil }
+        let annotations = ScreenshotAnnotations(textView: textView, range: tileLineRange,
+                                                manager: redactionManager, method: redactionMethod)
+        return annotations.applying(to: image)
     }
 
     // MARK: - Mouse Events

@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Stop screenshot exports if a redaction fails.
+  Keep redactions consistent across parts.
 - Stream large screenshots to PNG in batches.
   Cancelling an export preserves existing files.
   Stop a multi-part export if a part fails.

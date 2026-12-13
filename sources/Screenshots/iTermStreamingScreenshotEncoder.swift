@@ -18,7 +18,6 @@ final class iTermStreamingScreenshotEncoder: NSObject {
     private let destinationURL: URL
     private let redactionManager: iTermScreenshotRedactionManager?
     private let redactionMethod: iTermBlurredScreenshotObscureMethod?
-    private let backgroundColor: NSColor
     /// The session, used to render a background slice per batch (bounded memory) so the
     /// screenshot's transparent margins and uncovered areas match what's on screen.
     private weak var session: PTYSession?
@@ -46,14 +45,14 @@ final class iTermStreamingScreenshotEncoder: NSObject {
         self.textView = textView
         self.lineRange = lineRange
         self.destinationURL = destinationURL
-        self.redactionManager = redactionManager
+        self.redactionManager = redactionManager?.snapshot()
         self.redactionMethod = redactionMethod
-        self.backgroundColor = textView.colorMap?.color(forKey: kColorMapBackground) ?? .black
         self.session = session
         super.init()
     }
 
-    private struct Layout {
+    struct Layout {
+        let scrollbackOverflow: Int64
         let width: CGFloat
         let lineHeight: CGFloat
         let scale: CGFloat
@@ -62,6 +61,8 @@ final class iTermStreamingScreenshotEncoder: NSObject {
         let batchSize: Int
 
         @MainActor init?(_ view: PTYTextView, range: NSRange) {
+            guard let source = view.dataSource else { return nil }
+            scrollbackOverflow = source.totalScrollbackOverflow()
             width = view.frame.width
             lineHeight = view.lineHeight
             scale = view.window?.backingScaleFactor ?? 2
@@ -133,12 +134,9 @@ final class iTermStreamingScreenshotEncoder: NSObject {
     }
 
     private struct Batch {
-        let method: iTermBlurredScreenshotObscureMethod?
-        let backgroundColor: NSColor
         let image: NSImage
         let background: NSImage?
-        let redactions: [NSValue]
-        let highlights: [[NSValue]]
+        let annotations: ScreenshotAnnotations
     }
 
     private enum Failure: Error {
@@ -149,6 +147,7 @@ final class iTermStreamingScreenshotEncoder: NSObject {
         guard !cancelled else { throw CancellationError() }
         let size = NSSize(width: layout.width, height: CGFloat(range.length) * layout.lineHeight)
         guard let textView, textView.lineHeight == layout.lineHeight,
+              textView.dataSource?.totalScrollbackOverflow() == layout.scrollbackOverflow,
               (textView.window?.backingScaleFactor ?? 2) == layout.scale,
               textView.frame.width == layout.width,
               let image = textView.renderLines(toImage: range), image.size == size else {
@@ -159,27 +158,13 @@ final class iTermStreamingScreenshotEncoder: NSObject {
         let slice = NSRect(origin: NSPoint(x: 0, y: y), size: size)
         let total = NSSize(width: layout.width, height: CGFloat(lineRange.length) * layout.lineHeight)
         let background = session?.screenshotBackgroundSlice(for: slice, ofTotalSize: total)
-        let redactions = redactionManager?.imageRects(for: textView, lineRange: range, annotationType: .redaction)
-        let highlights = redactionManager?.groupedHighlightRects(for: textView, lineRange: range)
-        return Batch(method: redactionMethod, backgroundColor: backgroundColor, image: image,
-                     background: background, redactions: redactions ?? [], highlights: highlights ?? [])
+        let annotations = ScreenshotAnnotations(textView: textView, range: range,
+                                                manager: redactionManager, method: redactionMethod)
+        return Batch(image: image, background: background, annotations: annotations)
     }
 
     private nonisolated func pixelData(for batch: Batch, width: Int, height: Int) throws -> Data {
-        var image = batch.image
-        if !batch.redactions.isEmpty {
-            guard let method = batch.method,
-                  let result = iTermAnnotatedScreenshot.applyObscuring(
-                    to: image, imageRects: batch.redactions, method: method) else { throw Failure.annotation }
-            image = result
-        }
-        if !batch.highlights.isEmpty {
-            guard let result = iTermAnnotatedScreenshot.applyHighlights(
-                to: image, groupedRects: batch.highlights, outlineColor: .systemYellow,
-                outlineWidth: 3, shadowRadius: 20, backgroundColor: batch.backgroundColor) else { throw Failure.annotation }
-            image = result
-        }
-
+        guard let image = batch.annotations.applying(to: batch.image) else { throw Failure.annotation }
         let bytesPerRow = width * 4
         let (length, overflow) = bytesPerRow.multipliedReportingOverflow(by: height)
         guard !overflow, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),

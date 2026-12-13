@@ -18,16 +18,18 @@ private class BlurWorkQueue {
     struct WorkItem {
         let id: UInt64
         let cgImage: CGImage
-        let rects: [CGRect]
+        let rects: [NSValue]
         let radius: CGFloat
+        let scaleFactor: CGFloat
         let imageSize: NSSize
         let completion: (NSImage?) -> Void
     }
 
     /// Submit new blur work, canceling any pending work
     func submit(cgImage: CGImage,
-                rects: [CGRect],
+                rects: [NSValue],
                 radius: CGFloat,
+                scaleFactor: CGFloat,
                 imageSize: NSSize,
                 completion: @escaping (NSImage?) -> Void) {
         lock.lock()
@@ -42,6 +44,7 @@ private class BlurWorkQueue {
                 cgImage: cgImage,
                 rects: rects,
                 radius: radius,
+                scaleFactor: scaleFactor,
                 imageSize: imageSize,
                 completion: completion
             ))
@@ -60,7 +63,10 @@ private class BlurWorkQueue {
         }
 
         // Do the heavy blur work
-        let result = performBlur(cgImage: item.cgImage, rects: item.rects, radius: item.radius)
+        let result = iTermAnnotatedScreenshot.applyObscuring(to: item.cgImage,
+                                                            windowRects: item.rects,
+                                                            method: .blur(radius: item.radius),
+                                                            scaleFactor: item.scaleFactor)
 
         // Check again if still current before delivering result
         lock.lock()
@@ -79,67 +85,6 @@ private class BlurWorkQueue {
                 item.completion(nil)
             }
         }
-    }
-
-    private func performBlur(cgImage: CGImage, rects: [CGRect], radius: CGFloat) -> CGImage? {
-        let imageWidth = cgImage.width
-        let imageHeight = cgImage.height
-
-        // Create a bitmap context for compositing
-        guard let context = CGContext(
-            data: nil,
-            width: imageWidth,
-            height: imageHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: imageWidth * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-
-        // Draw the original image
-        let fullRect = CGRect(x: 0, y: 0, width: imageWidth, height: imageHeight)
-        context.draw(cgImage, in: fullRect)
-
-        // Create a CIImage from the original
-        let ciImage = CIImage(cgImage: cgImage)
-
-        // Clamp to extent before blurring to prevent edge fade
-        let clampedImage = ciImage.clampedToExtent()
-
-        // Apply Gaussian blur to the clamped image
-        guard let blurFilter = CIFilter(name: "CIGaussianBlur") else {
-            return nil
-        }
-        blurFilter.setValue(clampedImage, forKey: kCIInputImageKey)
-        blurFilter.setValue(radius, forKey: kCIInputRadiusKey)
-
-        guard let blurredCIImage = blurFilter.outputImage else {
-            return nil
-        }
-
-        // Crop back to original bounds
-        let croppedBlurred = blurredCIImage.cropped(to: ciImage.extent)
-
-        // Render the blurred image to a CGImage
-        let ciContext = CIContext(options: nil)
-        guard let blurredCGImage = ciContext.createCGImage(croppedBlurred, from: ciImage.extent) else {
-            return nil
-        }
-
-        // For each rect, replace the original content with the blurred portion
-        for rect in rects {
-            context.saveGState()
-            context.clip(to: rect)
-            context.setBlendMode(.copy)
-            context.draw(blurredCGImage, in: CGRect(x: 0, y: 0,
-                                                     width: cgImage.width,
-                                                     height: cgImage.height))
-            context.restoreGState()
-        }
-
-        return context.makeImage()
     }
 }
 
@@ -171,13 +116,15 @@ class iTermAnnotatedScreenshot: NSObject {
         let imageRects = selectionRegions.flatMap { $0.windowRects }
 
         if !imageRects.isEmpty {
-            if let obscuredImage = applyObscuring(
+            guard let obscuredImage = applyObscuring(
                 to: renderedImage,
                 imageRects: imageRects,
                 method: method
-            ) {
-                renderedImage = obscuredImage
+            ) else {
+                completion(nil)
+                return
             }
+            renderedImage = obscuredImage
         }
 
         // Convert NSImage to CGImage and save
@@ -231,7 +178,9 @@ class iTermAnnotatedScreenshot: NSObject {
 
         switch method.kind {
         case .blur(let radius):
-            applyBlur(to: context, cgImage: cgImage, rects: convertedRects, radius: radius)
+            guard applyBlur(to: context, cgImage: cgImage, rects: convertedRects, radius: radius) else {
+                return nil
+            }
         case .solidColor(let color):
             applySolidColor(to: context, rects: convertedRects, color: color)
         }
@@ -242,7 +191,7 @@ class iTermAnnotatedScreenshot: NSObject {
     private static func applyBlur(to context: CGContext,
                                   cgImage: CGImage,
                                   rects: [CGRect],
-                                  radius: CGFloat) {
+                                  radius: CGFloat) -> Bool {
         // Create a CIImage from the original
         let ciImage = CIImage(cgImage: cgImage)
 
@@ -253,13 +202,13 @@ class iTermAnnotatedScreenshot: NSObject {
 
         // Apply Gaussian blur to the clamped image
         guard let blurFilter = CIFilter(name: "CIGaussianBlur") else {
-            return
+            return false
         }
         blurFilter.setValue(clampedImage, forKey: kCIInputImageKey)
         blurFilter.setValue(radius, forKey: kCIInputRadiusKey)
 
         guard let blurredCIImage = blurFilter.outputImage else {
-            return
+            return false
         }
 
         // Crop back to original bounds (clampedToExtent makes it infinite)
@@ -268,7 +217,7 @@ class iTermAnnotatedScreenshot: NSObject {
         // Render the blurred image to a CGImage
         let ciContext = CIContext(options: nil)
         guard let blurredCGImage = ciContext.createCGImage(croppedBlurred, from: ciImage.extent) else {
-            return
+            return false
         }
 
         // For each rect, replace the original content with the blurred portion
@@ -285,6 +234,7 @@ class iTermAnnotatedScreenshot: NSObject {
                                                      height: cgImage.height))
             context.restoreGState()
         }
+        return true
     }
 
     private static func applySolidColor(to context: CGContext,
@@ -348,22 +298,12 @@ class iTermAnnotatedScreenshot: NSObject {
 
         let scaleFactor = CGFloat(cgImage.height) / image.size.height
 
-        // Convert rects to pixel coordinates
-        let convertedRects = imageRects.map { value -> CGRect in
-            let rect = value.rectValue
-            return CGRect(
-                x: rect.origin.x * scaleFactor,
-                y: rect.origin.y * scaleFactor,
-                width: rect.size.width * scaleFactor,
-                height: rect.size.height * scaleFactor
-            )
-        }
-
         // Submit to async blur queue (cancels any pending work)
         blurQueue.submit(
             cgImage: cgImage,
-            rects: convertedRects,
+            rects: imageRects,
             radius: method.blurRadius,
+            scaleFactor: scaleFactor,
             imageSize: image.size,
             completion: completion
         )
@@ -402,7 +342,7 @@ class iTermAnnotatedScreenshot: NSObject {
             return false
         }
         do {
-            try pngData.write(to: url)
+            try pngData.write(to: url, options: .atomic)
             return true
         } catch {
             return false

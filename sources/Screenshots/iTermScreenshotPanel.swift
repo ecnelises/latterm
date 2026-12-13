@@ -156,11 +156,12 @@ class iTermScreenshotPanel: NSPanel {
         let maxLinesPerPart: Int
         let fullLineRange: NSRange
         let method: iTermBlurredScreenshotObscureMethod
+        let annotations: iTermScreenshotRedactionManager
         var currentPart: Int = 0
         var savedURLs: [URL] = []
     }
 
-    // Size limits for single-file output (also determines when streaming encoder is needed)
+    // Size limits for single-file output.
     // These are derived from the advanced setting screenshotMaxPixelHeight
     private var maxPixelHeight: Int {
         return Int(iTermAdvancedSettingsModel.screenshotMaxPixelHeight())
@@ -1181,43 +1182,11 @@ class iTermScreenshotPanel: NSPanel {
             return nil
         }
 
-        let method = currentMethod()
         let lineRange = currentLineRange()
-        let backgroundColor = textView.colorMap.color(forKey: kColorMapBackground) ?? .black
-
-        // Render the line range to an image (same as preview)
-        guard var renderedImage = textView.renderLines(toImage: lineRange) else {
-            return nil
-        }
-
-        // Apply redactions using image coordinates
-        let redactionRects = redactionManager.imageRects(for: textView,
-                                                          lineRange: lineRange,
-                                                          annotationType: .redaction)
-        if !redactionRects.isEmpty {
-            if let obscuredImage = iTermAnnotatedScreenshot.applyObscuring(
-                to: renderedImage,
-                imageRects: redactionRects,
-                method: method
-            ) {
-                renderedImage = obscuredImage
-            }
-        }
-
-        // Apply highlights using image coordinates
-        let groupedHighlightRects = redactionManager.groupedHighlightRects(for: textView, lineRange: lineRange)
-        if !groupedHighlightRects.isEmpty {
-            if let highlightedImage = iTermAnnotatedScreenshot.applyHighlights(
-                to: renderedImage,
-                groupedRects: groupedHighlightRects,
-                outlineColor: .systemYellow,
-                outlineWidth: 3,
-                shadowRadius: 20,
-                backgroundColor: backgroundColor
-            ) {
-                renderedImage = highlightedImage
-            }
-        }
+        let annotations = ScreenshotAnnotations(textView: textView, range: lineRange,
+                                                manager: redactionManager, method: currentMethod())
+        guard let image = textView.renderLines(toImage: lineRange),
+              var renderedImage = annotations.applying(to: image) else { return nil }
 
         // Composite over the session's real background (image with its mode and blend,
         // or the solid background color) so transparent margins and uncovered areas
@@ -1233,13 +1202,18 @@ class iTermScreenshotPanel: NSPanel {
         return renderedImage
     }
 
+    private func shouldStream(_ range: NSRange) -> Bool {
+        if cachedNumberOfParts > 1 || range.length >= cachedMaxLinesPerPart { return true }
+        guard let view = terminalInfo?.textView,
+              let layout = iTermStreamingScreenshotEncoder.Layout(view, range: range) else { return true }
+        return range.length > layout.batchSize
+    }
+
     @objc private func copyClicked(_ sender: Any) {
         guard streamingEncoder == nil else { return }
         let lineRange = currentLineRange()
 
-        // Use streaming encoder when approaching pixel limits (copy is disabled for multi-part)
-        let useStreaming = lineRange.length >= cachedMaxLinesPerPart
-        if useStreaming {
+        if shouldStream(lineRange) {
             copyWithStreamingEncoder()
         } else {
             // Standard path for smaller screenshots
@@ -1390,9 +1364,7 @@ class iTermScreenshotPanel: NSPanel {
     private func save(to destination: SaveDestination) {
         let lineRange = currentLineRange()
 
-        // Use streaming encoder when approaching pixel limits or multi-part output is needed
-        let useStreaming = lineRange.length >= cachedMaxLinesPerPart || cachedNumberOfParts > 1
-        if useStreaming {
+        if shouldStream(lineRange) {
             saveWithStreamingEncoder(to: destination)
         } else {
             // Standard path for smaller screenshots
@@ -1426,7 +1398,8 @@ class iTermScreenshotPanel: NSPanel {
             totalParts: totalParts,
             maxLinesPerPart: maxLines,
             fullLineRange: lineRange,
-            method: method
+            method: method,
+            annotations: redactionManager.snapshot()
         )
 
         // Start saving the first part
@@ -1464,7 +1437,7 @@ class iTermScreenshotPanel: NSPanel {
             textView: textView,
             lineRange: partLineRange,
             destinationURL: destinationURL,
-            redactionManager: redactionManager,
+            redactionManager: state.annotations,
             redactionMethod: state.method,
             session: session
         )
