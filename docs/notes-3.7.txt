@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Open Finder tabs in a new window when
+  the current layout is locked.
+- Accept plain file paths in Finder services
+  and ignore web URLs.
 - Shift-double-click opens each selected
   profile once in its own window.
 - Restore the profile tag sidebar correctly.
