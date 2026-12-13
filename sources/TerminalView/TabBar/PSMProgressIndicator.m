@@ -145,6 +145,10 @@
     return self;
 }
 
+- (void)updateAnimation {
+    self.animate = self.indeterminate && !self.hidden && self.superview != nil && !self.inLiveResize;
+}
+
 - (void)setAnimate:(BOOL)animate {
     if (animate == _animate) {
         return;

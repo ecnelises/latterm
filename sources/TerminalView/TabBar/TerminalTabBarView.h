@@ -10,6 +10,7 @@
 
 #import "PSMCachedTitle.h"
 #import "PSMProgressIndicator.h"
+#import "VT100ScreenProgress.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -252,11 +253,10 @@ extern const CGFloat PSMTabBarProgressBarHeight;
 - (void)initializeStateForCell:(PSMTabBarCell *)cell;
 
 - (void)setIsProcessing:(BOOL)isProcessing forTabWithIdentifier:(nullable id)identifier;
-- (void)setProgress:(PSMProgress)progress forTabWithIdentifier:(nullable id)identifier;
+- (void)setProgress:(VT100ScreenProgress)progress forTabWithIdentifier:(nullable id)identifier;
 - (BOOL)shouldShowCustomProgressBarForTabCell:(PSMTabBarCell *)cell;
 - (nullable NSView *)customProgressBarViewForTabCell:(PSMTabBarCell *)cell;
 - (void)configureCustomProgressBarView:(NSView *)view forTabCell:(PSMTabBarCell *)cell;
-- (BOOL)isInOverflowMenuForTabWithIdentifier:(nullable id)identifier;
 - (void)setIcon:(nullable NSImage *)icon forTabWithIdentifier:(nullable id)identifier;
 - (void)setObjectCount:(NSInteger)objectCount forTabWithIdentifier:(nullable id)identifier;
 - (void)graphicDidChangeForTabWithIdentifier:(nullable id)identifier;

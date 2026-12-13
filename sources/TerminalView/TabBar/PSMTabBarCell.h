@@ -54,7 +54,7 @@
 @property(nonatomic, readonly) NSAccessibilityElement *element;
 @property(nonatomic, copy) NSString *subtitleString;
 @property(nonatomic, readonly) CGFloat highlightAmount;
-@property(nonatomic) PSMProgress progress;
+@property(nonatomic) VT100ScreenProgress progress;
 @property(nonatomic) BOOL isProcessing;
 @property(nonatomic, assign) BOOL isPinned;
 

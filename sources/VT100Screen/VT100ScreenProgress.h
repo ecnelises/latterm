@@ -7,7 +7,6 @@
 
 #import <Foundation/Foundation.h>
 
-// This must be kept in sync with PSMProgress
 typedef NS_ENUM(NSInteger, VT100ScreenProgress) {
     VT100ScreenProgressStopped = 0,
     VT100ScreenProgressError = -1,
@@ -17,12 +16,23 @@ typedef NS_ENUM(NSInteger, VT100ScreenProgress) {
     VT100ScreenProgressWarningBase = 3000  // same as .successBase
 };
 
-NS_INLINE BOOL VT100ScreenProgressIsVisible(VT100ScreenProgress progress) {
-    if (progress == VT100ScreenProgressError || progress == VT100ScreenProgressIndeterminate) {
-        return YES;
+// Percentage states encode 0...100 as an offset from a status-specific base.
+// Return stopped for non-percentage states, including unknown raw values.
+NS_INLINE VT100ScreenProgress VT100ScreenProgressPercentageBase(VT100ScreenProgress progress) {
+    if (progress >= VT100ScreenProgressSuccessBase && progress <= VT100ScreenProgressSuccessBase + 100) {
+        return VT100ScreenProgressSuccessBase;
     }
-    return ((progress >= VT100ScreenProgressSuccessBase && progress <= VT100ScreenProgressSuccessBase + 100) ||
-            (progress >= VT100ScreenProgressErrorBase && progress <= VT100ScreenProgressErrorBase + 100) ||
-            (progress >= VT100ScreenProgressWarningBase && progress <= VT100ScreenProgressWarningBase + 100));
+    if (progress >= VT100ScreenProgressErrorBase && progress <= VT100ScreenProgressErrorBase + 100) {
+        return VT100ScreenProgressErrorBase;
+    }
+    if (progress >= VT100ScreenProgressWarningBase && progress <= VT100ScreenProgressWarningBase + 100) {
+        return VT100ScreenProgressWarningBase;
+    }
+    return VT100ScreenProgressStopped;
 }
 
+NS_INLINE BOOL VT100ScreenProgressIsVisible(VT100ScreenProgress progress) {
+    return progress == VT100ScreenProgressError ||
+           progress == VT100ScreenProgressIndeterminate ||
+           VT100ScreenProgressPercentageBase(progress) != VT100ScreenProgressStopped;
+}

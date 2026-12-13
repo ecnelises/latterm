@@ -569,7 +569,8 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
     [cell unbind:@"title"];
 
     // remove indicator
-    if ([[self subviews] containsObject:[cell indicator]]) {
+    if (cell.indicator.superview == self) {
+        cell.indicator.animate = NO;
         [[cell indicator] setDelegate:nil];
         [[cell indicator] removeFromSuperview];
     }
@@ -818,8 +819,10 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
                          ignoringTrailingParentheses:self.ignoreTrailingParentheticalsForSmartTruncation]
         : NSLineBreakByTruncatingTail;
 
-    // Update cells' settings in case they changed.
+    // Selection affects indicators and label widths, so apply it before measuring.
+    NSTabViewItem *selected = _tabView.selectedTabViewItem;
     for (PSMTabBarCell *cell in _cells) {
+        cell.state = cell.representedObject == selected ? NSControlStateValueOn : NSControlStateValueOff;
         cell.truncationStyle = truncationStyle;
         cell.hasCloseButton = _hasCloseButton;
         [cell updateForStyle];
@@ -934,7 +937,7 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
 
             // close button tracking rect
             if ([cell hasCloseButton] && !cell.isPinned &&
-                ([[cell representedObject] isEqualTo:[_tabView selectedTabViewItem]] ||
+                (cell.state == NSControlStateValueOn ||
                  [self allowsBackgroundTabClosing])) {
                     NSPoint mousePoint =
                     [self convertPoint:[[self window] convertPointFromScreen:[NSEvent mouseLocation]]
@@ -948,7 +951,7 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
                     // highlight the close button if the currently selected tab has the mouse over it
                     // this will happen if the user clicks a close button in a tab and all the tabs are
                     // rearranged
-                    if ([[cell representedObject] isEqualTo:[_tabView selectedTabViewItem]] &&
+                    if (cell.state == NSControlStateValueOn &&
                         [[NSApp currentEvent] type] != NSEventTypeLeftMouseDown &&
                         NSMouseInRect(mousePoint, closeRect, [self isFlipped])) {
                         [cell setCloseButtonOver:YES];
@@ -966,8 +969,7 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
             [self addToolTipRect:cellRect owner:self userData:nil];
 
             // selected? set tab states...
-            if ([[cell representedObject] isEqualTo:[_tabView selectedTabViewItem]]) {
-                [cell setState:NSControlStateValueOn];
+            if (cell.state == NSControlStateValueOn) {
                 tabState |= PSMTab_SelectedMask;
                 // previous cell
                 if (i > 0) {
@@ -975,7 +977,6 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
                 }
                 // next cell - see below
             } else {
-                [cell setState:NSControlStateValueOff];
                 // see if prev cell was selected
                 if (i > 0) {
                     if ([[_cells objectAtIndex:i-1] state] == NSControlStateValueOn){
@@ -997,9 +998,9 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
             // indicator
             if (![[cell indicator] isHidden]) {
                 [[cell indicator] setFrame:[cell indicatorRectForFrame:cellRect]];
-                if (![[self subviews] containsObject:[cell indicator]]) {
-                    [self addSubview:[cell indicator]];
-                    [[cell indicator] setAnimate:YES];
+                if (cell.indicator.superview != self) {
+                    [self addSubview:cell.indicator];
+                    [cell.indicator updateAnimation];
                 }
             }
 
@@ -1022,8 +1023,9 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
             [menuItem setTarget:self];
             [menuItem setRepresentedObject:[cell representedObject]];
             [cell setIsInOverflowMenu:YES];
-            [[cell indicator] removeFromSuperview];
-            if ([[cell representedObject] isEqualTo:[_tabView selectedTabViewItem]]) {
+            cell.indicator.animate = NO;
+            [cell.indicator removeFromSuperview];
+            if (cell.state == NSControlStateValueOn) {
                 [menuItem setState:NSControlStateValueOn];
             }
 
@@ -1422,12 +1424,6 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
 
 - (void)frameDidChange:(NSNotification *)notification {
     [self update];
-    // trying to address the drawing artifacts for the progress indicators - hackery follows
-    // this one fixes the "blanking" effect when the control hides and shows itself
-    for (PSMTabBarCell *cell in _cells) {
-        [[cell indicator] setAnimate:NO];
-        [[cell indicator] setAnimate:YES];
-    }
     [self setNeedsDisplay:YES];
 }
 
@@ -1438,9 +1434,9 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
     [self setNeedsDisplay:YES];
 }
 
--(void)viewDidEndLiveResize {
+- (void)viewDidEndLiveResize {
     for (PSMTabBarCell *cell in _cells) {
-        [[cell indicator] setAnimate:YES];
+        [cell.indicator updateAnimation];
     }
     [self setNeedsDisplay:YES];
 }
@@ -1665,15 +1661,10 @@ PSMTabBarControlOptionKey PSMTabBarControlOptionPUAFontProvider = @"PSMTabBarCon
     cell.isProcessing = isProcessing;
 }
 
-- (void)setProgress:(PSMProgress)progress forTabWithIdentifier:(id)identifier {
+- (void)setProgress:(VT100ScreenProgress)progress forTabWithIdentifier:(id)identifier {
     PSMTabBarCell *cell = [self cellWithIdentifier:identifier];
     cell.progress = progress;
     [self syncTabProgressBars];
-}
-
-- (BOOL)isInOverflowMenuForTabWithIdentifier:(id)identifier {
-    PSMTabBarCell *cell = [self cellWithIdentifier:identifier];
-    return cell.isInOverflowMenu;
 }
 
 - (void)graphicDidChangeForTabWithIdentifier:(id)identifier {

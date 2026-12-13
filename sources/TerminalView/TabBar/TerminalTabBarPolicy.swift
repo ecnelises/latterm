@@ -101,3 +101,39 @@ extension PseudoTerminal {
         return iTermAdvancedSettingsModel.convertTabDragToWindowDragForSolitaryTabInCompactOrMinimalTheme()
     }
 }
+
+extension iTermTabBarControlView {
+    /// Each sync also refreshes inline indicators throughout the window.
+    /// Assign all cell values first so the delegate sees one consistent update.
+    @objc func refreshTabProgress() {
+        for case let cell as PSMTabBarCell in cells() {
+            if let tab = (cell.representedObject as? NSTabViewItem)?.identifier as? PTYTab {
+                cell.progress = tab.progress
+            }
+        }
+        syncTabProgressBars()
+    }
+
+    /// Only a visible, single-pane tab in a multi-tab window can replace
+    /// inline progress. Match by identity during reordering and detachment.
+    @objc(updateInlineProgressForTabs:tabBarVisible:)
+    func updateInlineProgress(for tabs: [PTYTab], tabBarVisible: Bool) {
+        let showAll = !tabBarVisible || tabs.count <= 1
+        var overflow = Set<ObjectIdentifier>()
+        if !showAll {
+            for case let cell as PSMTabBarCell in cells() where cell.isInOverflowMenu {
+                if let tab = (cell.representedObject as? NSTabViewItem)?.identifier as? PTYTab {
+                    overflow.insert(ObjectIdentifier(tab))
+                }
+            }
+        }
+        for tab in tabs {
+            guard let sessions = tab.sessions() else { continue }
+            let inline = showAll || sessions.count > 1 || overflow.contains(ObjectIdentifier(tab))
+            for session in sessions {
+                guard let view = session.view, view.showInlineProgressBar != inline else { continue }
+                view.showInlineProgressBar = inline
+            }
+        }
+    }
+}

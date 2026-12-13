@@ -309,7 +309,7 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
     return _stringSize;
 }
 
-- (void)setProgress:(PSMProgress)progress {
+- (void)setProgress:(VT100ScreenProgress)progress {
     if (_progress == progress) {
         return;
     }
@@ -331,50 +331,33 @@ static NSRect PSMConvertAccessibilityFrameToScreen(NSView *view, NSRect frame) {
         self.indicator.animate = NO;
         return;
     }
-    PSMProgress effectiveProgress = _progress;
-    if (self.state == NSControlStateValueOn) {
-        // For the active tab, act as though progress is stopped so we just indicate the processing
-        // state.
-        effectiveProgress = PSMProgressStopped;
-    }
-    switch (effectiveProgress) {
-        case PSMProgressStopped:
-            // Fall back to older behavior where the indeterminate progress bar indicates whether
-            // the tab is busy "processing".
-            self.indicator.hidden = !_isProcessing;
-            self.indicator.animate = _isProcessing;
-            [self.indicator becomeIndeterminate];
-            return;
-        case PSMProgressIndeterminate:
-            [self.indicator becomeIndeterminate];
-            self.indicator.hidden = NO;
-            self.indicator.animate = YES;
-            return;
-        case PSMProgressError:
-            self.indicator.hidden = NO;
-            [self.indicator becomeDeterminateWithFraction:1.0 status: PSMStatusError animated:NO];
-            return;
-        case PSMProgressSuccessBase:
-        case PSMProgressWarningBase:
-        case PSMProgressErrorBase:
-            break;
-    }
-    NSInteger percentage = 0;
-    PSMStatus status = PSMStatusError;
-    if (effectiveProgress >= PSMProgressSuccessBase && effectiveProgress <= PSMProgressSuccessBase + 100) {
-        percentage = effectiveProgress - PSMProgressSuccessBase;
-        status = PSMStatusSuccess;
-    } else if (effectiveProgress >= PSMProgressErrorBase && effectiveProgress <= PSMProgressErrorBase + 100) {
-        percentage = effectiveProgress - PSMProgressErrorBase;
-        status = PSMStatusError;
-    } else if (effectiveProgress >= PSMProgressWarningBase && effectiveProgress <= PSMProgressWarningBase + 100) {
-        percentage = effectiveProgress - PSMProgressWarningBase;
-        status = PSMStatusWarning;
-    } else {
-        self.indicator.hidden = YES;
-        self.indicator.animate = NO;
+    // The active tab uses the processing spinner even while its session
+    // reports a percentage through the separate progress bar.
+    const VT100ScreenProgress progress = self.state == NSControlStateValueOn ? VT100ScreenProgressStopped : _progress;
+    if (progress == VT100ScreenProgressStopped || progress == VT100ScreenProgressIndeterminate) {
+        const BOOL spinning = _isProcessing || progress == VT100ScreenProgressIndeterminate;
+        [self.indicator becomeIndeterminate];
+        self.indicator.hidden = !spinning;
+        [self.indicator updateAnimation];
         return;
     }
+    if (progress == VT100ScreenProgressError) {
+        self.indicator.hidden = NO;
+        [self.indicator becomeDeterminateWithFraction:1.0 status:PSMStatusError animated:NO];
+        return;
+    }
+    const VT100ScreenProgress base = VT100ScreenProgressPercentageBase(progress);
+    PSMStatus status;
+    switch (base) {
+        case VT100ScreenProgressSuccessBase: status = PSMStatusSuccess; break;
+        case VT100ScreenProgressErrorBase: status = PSMStatusError; break;
+        case VT100ScreenProgressWarningBase: status = PSMStatusWarning; break;
+        default:
+            self.indicator.hidden = YES;
+            self.indicator.animate = NO;
+            return;
+    }
+    const NSInteger percentage = progress - base;
     [self.indicator becomeDeterminateWithFraction:((double)percentage) / 100.0
                                            status:status
                                          animated:!self.indicator.indeterminate];

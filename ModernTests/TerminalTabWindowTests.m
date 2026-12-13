@@ -59,9 +59,139 @@
 }
 @end
 
+@interface ProgressTestTab : PTYTab
+@property(nonatomic) VT100ScreenProgress testProgress;
+@end
+@implementation ProgressTestTab
+- (VT100ScreenProgress)progress { return _testProgress; }
+@end
+
+@interface ProgressTestBar : iTermTabBarControlView
+@property(nonatomic) NSInteger syncCount;
+@end
+@implementation ProgressTestBar
+- (void)syncTabProgressBars {
+    self.syncCount++;
+    [super syncTabProgressBars];
+}
+@end
+
 @interface TerminalTabWindowTests : XCTestCase
 @end
 @implementation TerminalTabWindowTests
+
+- (void)testInlineProgressIsCreatedOnDemandAndRestoresTheCurrentValue {
+    SessionView *view = [[SessionView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+    iTermProgressBarView *(^indicator)(void) = ^{
+        for (NSView *child in view.subviews) {
+            if ([child isKindOfClass:iTermProgressBarView.class]) {
+                return (iTermProgressBarView *)child;
+            }
+        }
+        return (iTermProgressBarView *)nil;
+    };
+    view.enableProgressBars = YES;
+    view.progressBarHeight = 3;
+    view.showInlineProgressBar = YES;
+    XCTAssertNil(indicator());
+    view.showInlineProgressBar = NO;
+    view.progress = VT100ScreenProgressIndeterminate;
+    XCTAssertNil(indicator());
+    view.showInlineProgressBar = YES;
+    iTermProgressBarView *bar = indicator();
+    XCTAssertNotNil(bar);
+    XCTAssertFalse(bar.hidden);
+    XCTAssertEqual(bar.heightValue, 3);
+    XCTAssertEqual(bar.state, VT100ScreenProgressIndeterminate);
+    view.enableProgressBars = NO;
+    XCTAssertTrue(bar.hidden);
+    XCTAssertEqual(bar.state, VT100ScreenProgressStopped);
+    view.progress = VT100ScreenProgressSuccessBase + 42;
+    view.progressBarColorScheme = nil;
+    view.enableProgressBars = YES;
+    XCTAssertEqual(bar, indicator());
+    XCTAssertFalse(bar.hidden);
+    XCTAssertEqual(bar.state, VT100ScreenProgressSuccessBase + 42);
+    XCTAssertEqualObjects(bar.colorScheme, iTermProgressBarColorSchemeDefault);
+    view.progress = VT100ScreenProgressStopped;
+    XCTAssertTrue(bar.hidden);
+}
+
+- (void)testProgressPercentageRangesAreInclusiveAndDistinct {
+    for (NSNumber *number in @[ @(VT100ScreenProgressSuccessBase), @(VT100ScreenProgressErrorBase),
+                                @(VT100ScreenProgressWarningBase) ]) {
+        const VT100ScreenProgress base = (VT100ScreenProgress)number.integerValue;
+        for (NSInteger offset = -1; offset <= 101; offset++) {
+            const VT100ScreenProgress state = (VT100ScreenProgress)(base + offset);
+            const BOOL valid = offset >= 0 && offset <= 100;
+            XCTAssertEqual(VT100ScreenProgressIsVisible(state), valid);
+            XCTAssertEqual(VT100ScreenProgressPercentageBase(state), valid ? base : VT100ScreenProgressStopped);
+        }
+    }
+    XCTAssertTrue(VT100ScreenProgressIsVisible(VT100ScreenProgressIndeterminate));
+    XCTAssertTrue(VT100ScreenProgressIsVisible(VT100ScreenProgressError));
+    XCTAssertFalse(VT100ScreenProgressIsVisible(VT100ScreenProgressStopped));
+}
+
+- (void)testTabSelectionAndResizeOnlyAnimateVisibleSpinners {
+    TerminalTabBarView *bar = [[TerminalTabBarView alloc] initWithFrame:NSMakeRect(0, 0, 640, 32)];
+    bar.tabView = [[NSTabView alloc] initWithFrame:bar.bounds];
+    bar.tabView.delegate = bar;
+    NSTabViewItem *first = [[NSTabViewItem alloc] initWithIdentifier:nil];
+    NSTabViewItem *second = [[NSTabViewItem alloc] initWithIdentifier:nil];
+    [bar.tabView addTabViewItem:first];
+    [bar.tabView addTabViewItem:second];
+    [bar.tabView selectTabViewItem:first];
+    PSMTabBarCell *cell = bar.cells.lastObject;
+    cell.progress = VT100ScreenProgressWarningBase + 60;
+    [bar update:NO];
+    XCTAssertFalse(cell.indicator.hidden);
+    XCTAssertFalse(cell.indicator.animate);
+    XCTAssertEqual(cell.indicator.status, PSMStatusWarning);
+    XCTAssertEqualWithAccuracy(cell.indicator.fraction, 0.6, 0.001);
+    [bar.tabView selectTabViewItem:second];
+    XCTAssertTrue(cell.indicator.hidden);
+    [bar.tabView selectTabViewItem:first];
+    XCTAssertFalse(cell.indicator.hidden);
+    cell.progress = VT100ScreenProgressIndeterminate;
+    [bar update:NO];
+    XCTAssertTrue(cell.indicator.animate);
+    [bar setFrameSize:NSMakeSize(10, 32)];
+    [bar update:NO];
+    XCTAssertTrue(cell.isInOverflowMenu);
+    XCTAssertFalse(cell.indicator.animate);
+    [bar setFrameSize:NSMakeSize(640, 32)];
+    [bar update:NO];
+    XCTAssertTrue(cell.indicator.animate);
+    cell.progress = VT100ScreenProgressStopped;
+    [bar viewDidEndLiveResize];
+    XCTAssertTrue(cell.indicator.hidden);
+    XCTAssertFalse(cell.indicator.animate);
+}
+
+- (void)testBulkProgressRefreshPreservesPercentagesWithOneSync {
+    NSRect frame = NSMakeRect(0, 0, 640, 32);
+    ProgressTestBar *bar = [[ProgressTestBar alloc] initWithFrame:frame];
+    bar.tabView = [[NSTabView alloc] initWithFrame:frame];
+    bar.tabView.delegate = bar;
+    NSArray<NSNumber *> *values = @[ @(VT100ScreenProgressSuccessBase + 37),
+                                     @(VT100ScreenProgressWarningBase + 65),
+                                     @(VT100ScreenProgressError) ];
+    for (NSNumber *value in values) {
+        PTYSession *session = [[PTYSession alloc] initSynthetic:NO];
+        session.view = [[SessionView alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+        ProgressTestTab *tab = [[ProgressTestTab alloc] initWithSession:session parentWindow:nil];
+        tab.testProgress = (VT100ScreenProgress)value.integerValue;
+        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:tab];
+        tab.tabViewItem = item;
+        [bar.tabView addTabViewItem:item];
+    }
+    bar.syncCount = 0;
+    [bar refreshTabProgress];
+    XCTAssertEqual(bar.syncCount, 1);
+    XCTAssertEqualObjects([bar.cells valueForKey:@"progress"], values);
+}
+
 - (void)testTitlebarHostsTheSameContainerAndReturnsItToTheRoot {
     NSRect rect = NSMakeRect(0, 0, 640, 400);
     iTermRootTerminalView *root = [[iTermRootTerminalView alloc] initWithFrame:rect

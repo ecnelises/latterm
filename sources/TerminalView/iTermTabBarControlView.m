@@ -309,7 +309,7 @@ typedef NS_ENUM(NSInteger, iTermTabBarFlashState) {
         ![self cellAllowsTabProgressBar:cell]) {
         return NO;
     }
-    return VT100ScreenProgressIsVisible((VT100ScreenProgress)cell.progress);
+    return VT100ScreenProgressIsVisible(cell.progress);
 }
 
 - (NSString *)tabProgressBarColorSchemeForCell:(PSMTabBarCell *)cell {
@@ -341,7 +341,7 @@ typedef NS_ENUM(NSInteger, iTermTabBarFlashState) {
     progressBar.transparent = [self.style respondsToSelector:@selector(progressBarClipPathForTabCell:)];
     progressBar.darkMode = self.style.useLightControls;
     progressBar.colorScheme = [self tabProgressBarColorSchemeForCell:cell];
-    progressBar.state = (VT100ScreenProgress)cell.progress;
+    progressBar.state = cell.progress;
 }
 
 - (void)syncTabProgressBars {

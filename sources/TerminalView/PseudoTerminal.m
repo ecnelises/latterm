@@ -2109,7 +2109,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)tab:(PTYTab *)tab progressDidChange:(VT100ScreenProgress)progress {
-    [_contentView.tabBarControl setProgress:(PSMProgress)progress
+    [_contentView.tabBarControl setProgress:progress
                        forTabWithIdentifier:tab];
 }
 
@@ -6810,8 +6810,7 @@ ITERM_WEAKLY_REFERENCEABLE
     }
 
     [self updateTabColors];
-    [self updateSessionProgressBarVisibility];
-    [self updateTabProgress];
+    [_contentView.tabBarControl refreshTabProgress];
     [self updateToolbeltAppearance];
     [self setNeedsUpdateTabObjectCounts:YES];
     [self updateTouchBarIfNeeded:NO];
@@ -7245,7 +7244,7 @@ ITERM_WEAKLY_REFERENCEABLE
 - (void)tabView:(NSTabView *)tabView updateStateForTabViewItem:(NSTabViewItem *)tabViewItem {
     PTYTab *tab = tabViewItem.identifier;
     [_contentView.tabBarControl setIsProcessing:tab.isProcessing forTabWithIdentifier:tab];
-    [_contentView.tabBarControl setProgress:(PSMProgress)tab.progress
+    [_contentView.tabBarControl setProgress:tab.progress
                        forTabWithIdentifier:tab];
     [_contentView.tabBarControl setIcon:tab.icon forTabWithIdentifier:tab];
     [_contentView.tabBarControl setObjectCount:tab.objectCount forTabWithIdentifier:tab];
@@ -7279,46 +7278,10 @@ ITERM_WEAKLY_REFERENCEABLE
     [_contentView updateTitleAndBorderViews];
 }
 
-- (BOOL)tabBarProvidesProgressVisibility {
-    if (togglingLionFullScreen_ || self.anyFullScreen) {
-        const BOOL result = self.shouldShowPermanentFullScreenTabBar;
-        DLog(@"tabBarProvidesProgressVisibility: fullscreen path -> shouldShowPermanentFullScreenTabBar=%d", result);
-        return result;
-    }
-    const BOOL result = self.tabBarShouldBeVisible;
-    DLog(@"tabBarProvidesProgressVisibility: normal path -> tabBarShouldBeVisible=%d", result);
-    return result;
-}
-
-- (BOOL)shouldShowInlineProgressBarForSession:(PTYSession *)session tabBarVisible:(BOOL)tabBarVisible {
-    PTYTab *tab = [self tabForSession:session];
-    if (!tab) {
-        RLog(@"shouldShowInlineProgressBarForSession: no tab, return YES");
-        return YES;
-    }
-    const BOOL hasSingleTab = (self.numberOfTabs == 1);
-    const BOOL hasSplitPanes = (tab.sessions.count > 1);
-    const BOOL isInOverflow = [_contentView.tabBarControl isInOverflowMenuForTabWithIdentifier:tab];
-    const BOOL result = (hasSingleTab || hasSplitPanes || isInOverflow || !tabBarVisible);
-    DLog(@"shouldShowInlineProgressBarForSession: hasSingleTab=%d hasSplitPanes=%d isInOverflow=%d tabBarVisible=%d -> %d",
-         hasSingleTab, hasSplitPanes, isInOverflow, tabBarVisible, result);
-    return result;
-}
-
 - (void)updateSessionProgressBarVisibility {
-    const BOOL tabBarVisible = [self tabBarProvidesProgressVisibility];
-    DLog(@"updateSessionProgressBarVisibility: tabBarVisible=%d sessions=%d", tabBarVisible, (int)self.allSessions.count);
-    for (PTYSession *session in self.allSessions) {
-        session.view.showInlineProgressBar = [self shouldShowInlineProgressBarForSession:session
-                                                                           tabBarVisible:tabBarVisible];
-    }
-}
-
-- (void)updateTabProgress {
-    for (PTYTab *tab in [self tabs]) {
-        [_contentView.tabBarControl setProgress:(PSMProgress)tab.progress
-                           forTabWithIdentifier:tab];
-    }
+    const BOOL fullscreen = togglingLionFullScreen_ || self.anyFullScreen;
+    const BOOL visible = fullscreen ? self.shouldShowPermanentFullScreenTabBar : self.tabBarShouldBeVisible;
+    [_contentView.tabBarControl updateInlineProgressForTabs:self.tabs tabBarVisible:visible];
 }
 
 - (void)setBackgroundColor:(nullable NSColor *)backgroundColor {
@@ -8301,7 +8264,7 @@ ITERM_WEAKLY_REFERENCEABLE
         [session updateViewBackgroundImage];
     }
     [_contentView setCurrentSessionAlpha:self.currentSession.textview.transparencyAlpha];
-    [self updateTabProgress];
+    [_contentView.tabBarControl refreshTabProgress];
 }
 
 - (NSRect)frameFittingWindowToTabs {

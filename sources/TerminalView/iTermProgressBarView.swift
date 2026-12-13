@@ -9,39 +9,6 @@ import Foundation
 import AppKit
 import QuartzCore
 
-extension VT100ScreenProgress {
-    var successPercentage: Int32? {
-        if rawValue < VT100ScreenProgress.successBase.rawValue {
-            return nil
-        }
-        let percentage = Int32(clamping: rawValue - VT100ScreenProgress.successBase.rawValue)
-        if percentage < 0 || percentage > 100 {
-            return nil
-        }
-        return percentage
-    }
-    var errorPercentage: Int32? {
-        if rawValue < VT100ScreenProgress.errorBase.rawValue {
-            return nil
-        }
-        let percentage = Int32(clamping: rawValue - VT100ScreenProgress.errorBase.rawValue)
-        if percentage < 0 || percentage > 100 {
-            return nil
-        }
-        return percentage
-    }
-    var warningPercentage: Int32? {
-        if rawValue < VT100ScreenProgress.warningBase.rawValue {
-            return nil
-        }
-        let percentage = Int32(clamping: rawValue - VT100ScreenProgress.warningBase.rawValue)
-        if percentage < 0 || percentage > 100 {
-            return nil
-        }
-        return percentage
-    }
-}
-
 @objc
 class iTermProgressBarView: NSView {
     @objc var heightValue: CGFloat = 2.0 {
@@ -375,15 +342,17 @@ private extension iTermProgressBarView {
         @unknown default:
             break
         }
-        if let newPercentage = state.successPercentage {
-            mode = .determinate(success: .success, percentage: newPercentage)
-        } else if let newPercentage = state.errorPercentage {
-            mode = .determinate(success: .error, percentage: newPercentage)
-        } else if let newPercentage = state.warningPercentage {
-            mode = .determinate(success: .warning, percentage: newPercentage)
-        } else {
+        let base = VT100ScreenProgressPercentageBase(state)
+        let status: Success
+        switch base {
+        case .successBase: status = .success
+        case .errorBase: status = .error
+        case .warningBase: status = .warning
+        default:
             mode = .ground
+            return
         }
+        mode = .determinate(success: status, percentage: Int32(state.rawValue - base.rawValue))
     }
 
     private func modeDidChange(oldValue: Mode) {

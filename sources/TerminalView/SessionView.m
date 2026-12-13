@@ -3,6 +3,7 @@
 #import "FutureMethods.h"
 #import "iTermTexture.h"
 #import "iTerm2SharedARC-Swift.h"
+#import "ITAddressBookMgr.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermBackgroundColorView.h"
 #import "iTermDropDownFindViewController.h"
@@ -1793,60 +1794,24 @@ typedef struct {
 }
 
 - (void)updateProgressBar {
+    if (!self.enableProgressBars || !self.showInlineProgressBar || !VT100ScreenProgressIsVisible(_progress)) {
+        // Keep the session's value for a later split or tab bar change, but
+        // detach the animation layer when the inline indicator is hidden.
+        _progressBar.state = VT100ScreenProgressStopped;
+        _progressBar.hidden = YES;
+        return;
+    }
     if (!_progressBar) {
         _progressBar = [[iTermProgressBarView alloc] init];
         _progressBar.darkMode = _terminalBackgroundColor.isDark;
         _progressBar.profileBackgroundColor = _terminalBackgroundColor;
         _progressBar.heightValue = _progressBarHeight;
-        _progressBar.colorScheme = _progressBarColorScheme;
+        _progressBar.colorScheme = _progressBarColorScheme ?: iTermProgressBarColorSchemeDefault;
         [self addSubviewBelowFindView:_progressBar];
         [self updateLayout];
     }
-    _progressBar.heightValue = _progressBarHeight;
-    _progressBar.colorScheme = _progressBarColorScheme;
     _progressBar.state = _progress;
-    switch (_progress) {
-        case VT100ScreenProgressStopped:
-            _progressBar.hidden = YES;
-            break;
-        case VT100ScreenProgressError:
-            _progressBar.hidden = NO;
-            break;
-        case VT100ScreenProgressIndeterminate:
-            _progressBar.hidden = NO;
-            break;
-        case VT100ScreenProgressSuccessBase:
-        case VT100ScreenProgressErrorBase:
-        case VT100ScreenProgressWarningBase:
-            break;
-    }
-    if (_progress >= VT100ScreenProgressSuccessBase && _progress <= VT100ScreenProgressSuccessBase + 100) {
-        const int percentage = _progress - VT100ScreenProgressSuccessBase;
-        if (percentage >= 0 && percentage <= 100) {
-            _progressBar.hidden = NO;
-        } else {
-            _progressBar.hidden = YES;
-        }
-    }
-    if (_progress >= VT100ScreenProgressErrorBase && _progress <= VT100ScreenProgressErrorBase + 100) {
-        const int percentage = _progress - VT100ScreenProgressErrorBase;
-        if (percentage >= 0 && percentage <= 100) {
-            _progressBar.hidden = NO;
-        } else {
-            _progressBar.hidden = YES;
-        }
-    }
-    if (_progress >= VT100ScreenProgressWarningBase && _progress <= VT100ScreenProgressWarningBase + 100) {
-        const int percentage = _progress - VT100ScreenProgressWarningBase;
-        if (percentage >= 0 && percentage <= 100) {
-            _progressBar.hidden = NO;
-        } else {
-            _progressBar.hidden = YES;
-        }
-    }
-    if (!self.enableProgressBars || !self.showInlineProgressBar) {
-        _progressBar.hidden = YES;
-    }
+    _progressBar.hidden = NO;
 }
 
 - (void)setEnableProgressBars:(BOOL)enableProgressBars {
@@ -1872,7 +1837,7 @@ typedef struct {
 - (void)setProgressBarColorScheme:(NSString *)progressBarColorScheme {
     _progressBarColorScheme = [progressBarColorScheme copy];
     if (_progressBar) {
-        _progressBar.colorScheme = progressBarColorScheme;
+        _progressBar.colorScheme = progressBarColorScheme ?: iTermProgressBarColorSchemeDefault;
         [_progressBar setNeedsDisplay:YES];
     }
 }

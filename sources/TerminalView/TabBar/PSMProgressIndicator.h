@@ -8,16 +8,6 @@
 
 #import <Cocoa/Cocoa.h>
 
-// This must be kept in sync with VT100ScreenProgress
-typedef NS_ENUM(NSInteger, PSMProgress) {
-    PSMProgressStopped = 0,
-    PSMProgressError = -1,
-    PSMProgressIndeterminate = -2,
-    PSMProgressSuccessBase = 1000,  // values base...base+100 are percentages.
-    PSMProgressErrorBase = 2000,  // values base...base+100 are percentages.
-    PSMProgressWarningBase = 3000,  // values base...base+100 are percentages.
-};
-
 typedef NS_ENUM(NSInteger, PSMStatus) {
     PSMStatusSuccess,
     PSMStatusWarning,
@@ -36,7 +26,7 @@ typedef NS_ENUM(NSInteger, PSMStatus) {
 
 // Should the progress indicator render in a "light" style, suitable for use over a dark background?
 @property(nonatomic, assign) BOOL light;
-@property(nonatomic, assign) id<PSMProgressIndicatorDelegate> delegate;
+@property(nonatomic, weak) id<PSMProgressIndicatorDelegate> delegate;
 @property(nonatomic, assign) BOOL animate;
 
 @property(nonatomic, readonly) BOOL indeterminate;
@@ -46,5 +36,6 @@ typedef NS_ENUM(NSInteger, PSMStatus) {
 // Enters determinate mode.
 - (void)becomeDeterminateWithFraction:(CGFloat)fraction status:(PSMStatus)PSMStatus animated:(BOOL)animated;
 - (void)becomeIndeterminate;
+- (void)updateAnimation;
 
 @end

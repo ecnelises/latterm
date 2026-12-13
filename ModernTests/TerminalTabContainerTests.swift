@@ -120,6 +120,44 @@ final class TerminalTabContainerTests: XCTestCase {
         XCTAssertEqual(port.activeSessionIdentifier, "b")
     }
 
+    func testInlineProgressFollowsTabIdentityAndSplitVisibility() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let bar = try XCTUnwrap(terminal.tabBarControl() as? iTermTabBarControlView)
+        let first = try XCTUnwrap(terminal.currentSession())
+        let firstView = try XCTUnwrap(first.view)
+        bar.updateInlineProgress(for: terminal.tabs(), tabBarVisible: true)
+        XCTAssertTrue(firstView.showInlineProgressBar)
+
+        let second = fixture.addTab()
+        let secondView = try XCTUnwrap(second.view)
+        let tabs = try XCTUnwrap(terminal.tabs())
+        let cells = try XCTUnwrap(bar.cells() as? [PSMTabBarCell])
+        XCTAssertEqual(cells.count, 2)
+        for cell in cells { cell.isInOverflowMenu = false }
+        bar.updateInlineProgress(for: tabs, tabBarVisible: true)
+        XCTAssertFalse(firstView.showInlineProgressBar)
+        XCTAssertFalse(secondView.showInlineProgressBar)
+
+        let last = try XCTUnwrap(cells.last)
+        last.isInOverflowMenu = true
+        bar.updateInlineProgress(for: tabs.reversed(), tabBarVisible: true)
+        XCTAssertFalse(firstView.showInlineProgressBar)
+        XCTAssertTrue(secondView.showInlineProgressBar)
+        bar.updateInlineProgress(for: tabs, tabBarVisible: false)
+        XCTAssertTrue(firstView.showInlineProgressBar)
+        XCTAssertTrue(secondView.showInlineProgressBar)
+
+        let split = fixture.split(second, vertically: true)
+        let splitView = try XCTUnwrap(split.view)
+        for cell in cells { cell.isInOverflowMenu = false }
+        bar.updateInlineProgress(for: tabs, tabBarVisible: true)
+        XCTAssertFalse(firstView.showInlineProgressBar)
+        XCTAssertTrue(secondView.showInlineProgressBar)
+        XCTAssertTrue(splitView.showInlineProgressBar)
+    }
+
     func testWidthsKeepPinnedTabsAndReserveOverflow() {
         let bar = makeBar()
         bar.cellMinWidth = 80
