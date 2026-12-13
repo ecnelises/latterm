@@ -7787,14 +7787,7 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 }
 
 - (void)replaceSyntheticSessionWithLiveSessionIfNeeded:(PTYSession *)syntheticSession {
-    if (syntheticSession.liveSession.screen.dvr.readOnly) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self close];
-        });
-    }
-    if ([syntheticSession liveSession]) {
-        [self showLiveSession:[syntheticSession liveSession] inPlaceOf:syntheticSession];
-    }
+    [_instantReplay restoreIfNeeded:syntheticSession];
 }
 
 - (void)irAdvance:(int)direction {
@@ -7828,46 +7821,7 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 }
 
 - (PTYSession *)syntheticSessionForSession:(PTYSession *)oldSession {
-    NSTabViewItem *tabViewItem = [_contentView.tabView selectedTabViewItem];
-    if (!tabViewItem) {
-        return nil;
-    }
-    PTYSession *newSession;
-
-    // Initialize a new session
-    Profile *preferred = oldSession.profile;
-    if (oldSession.isDivorced && preferred != nil) {
-        // When creating a synthetic session from a divorced profile we do not want to have two
-        // sessions with the same profile GUID (that is not allowed in sessionsInstance).
-        // Assign it a new GUID and add it.
-        NSString *newGuid = [[NSUUID UUID] UUIDString];
-        preferred = [preferred dictionaryBySettingObject:newGuid forKey:KEY_GUID];
-        [[ProfileModel sessionsInstance] addBookmark:preferred];
-    }
-    Profile *profile = [self profileForNewSessionPreferringProfile:preferred];
-    if (![iTermSessionLauncher profileIsWellFormed:profile]) {
-        return nil;
-    }
-    newSession = [[PTYSession alloc] initSynthetic:YES];
-    // NSLog(@"New session for IR view is at %p", newSession);
-
-    // set our preferences
-    newSession.profile = profile;
-
-    [self setupSession:newSession withSize:nil];
-    [newSession setSize:oldSession.screen.size];
-    [[newSession view] setViewId:[[oldSession view] viewId]];
-    [[newSession view] setShowTitle:[[oldSession view] showTitle] adjustScrollView:YES];
-    [[newSession view] setShowBottomStatusBar:oldSession.view.showBottomStatusBar adjustScrollView:YES];
-    [[newSession view] updateFindDriver];
-    [newSession setSessionSpecificProfileValues:@{ KEY_SCROLLBACK_LINES: @0 }];
-
-    // Add this session to our term and make it current
-    PTYTab *theTab = [tabViewItem identifier];
-    newSession.delegate = theTab;
-
-    RLog(@"Live session: %@, synthetic session: %@", oldSession, newSession);
-    return newSession;
+    return [_instantReplay makeSyntheticSessionFor:oldSession];
 }
 
 - (void)replaySession:(PTYSession *)session {
@@ -7923,20 +7877,8 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 }
 
 - (IBAction)zoomOnSelection:(id)sender {
-    PTYSession *session = [self currentSession];
-    iTermSelection *selection = session.textview.selection;
-    iTermSubSelection *sub = [selection.allSubSelections lastObject];
-    if (sub) {
-        VT100GridAbsCoordRangeTryMakeRelative(sub.absRange.coordRange,
-                                              session.screen.totalScrollbackOverflow,
-                                              ^(VT100GridCoordRange range) {
-            [self showRangeOfLines:NSMakeRange(range.start.y,
-                                               range.end.y - range.start.y + 1)
-                         inSession:session];
-        });
-    }
+    [_instantReplay zoomOnSelection];
 }
-
 
 - (IBAction)toggleCopyMode:(id)sender {
     PTYSession *session = self.currentSession;
@@ -7947,41 +7889,8 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
     [[NSWorkspace sharedWorkspace] it_openURL:[NSURL URLWithString:@"https://iterm2.com/documentation-copymode.html"]];
 }
 
-- (void)showRangeOfLines:(NSRange)rangeOfLines inSession:(PTYSession *)oldSession {
-    PTYSessionZoomState *state = oldSession.stateToSaveForZoom;
-    PTYSession *syntheticSession = [self syntheticSessionForSession:oldSession];
-    [oldSession resetMode];
-    [syntheticSession.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        mutableState.cursorVisible = NO;
-    }];
-    [syntheticSession appendLinesInRange:rangeOfLines fromSession:oldSession];
-    [[self tabForSession:oldSession] replaceActiveSessionWithSyntheticSession:syntheticSession];
-    syntheticSession.savedStateForZoom = state;
-}
-
 - (void)showLiveSession:(PTYSession *)liveSession inPlaceOf:(PTYSession *)syntheticSession {
-    RLog(@"showLiveSession:%@ inPlaceOf:%@", liveSession, syntheticSession);
-    PTYTab *theTab = [self tabForSession:syntheticSession];
-    [_instantReplay refresh];
-
-    // Instant replay shrank the window on entry because the synthetic session drops the
-    // live session's chrome (peer-mode toolbar, gutter panels), and fitting the window
-    // to the chrome-less synthetic makes it shorter. -replaySession: snapshotted the
-    // pre-replay window frame; restore it after the swap re-adds the chrome so the
-    // window returns exactly to where it was (the tab then re-fits the live session to
-    // it). Only instant replay sets this, so filtering and the other synthetic overlays
-    // leave the window untouched. Skip when the tab is maximized: the live session's
-    // screen size is stale (pre-maximize) and is re-fit to the maximized view, with the
-    // proper layout restored on unmaximize.
-    NSValue *savedWindowFrame = syntheticSession.savedWindowFrameForInstantReplay;
-    const BOOL restoreWindowFrame = (!theTab.hasMaximizedPane && savedWindowFrame != nil);
-
-    [syntheticSession restoreLiveSession:liveSession inTab:theTab];
-    [theTab setParentWindow:self];
-    if (restoreWindowFrame) {
-        [self.window setFrame:savedWindowFrame.rectValue display:YES];
-    }
-    [[self window] makeFirstResponder:[[theTab activeSession] mainResponder]];
+    [_instantReplay restoreLiveSession:liveSession replacing:syntheticSession];
 }
 
 - (void)windowSetFrameTopLeftPoint:(NSPoint)point
@@ -10232,26 +10141,6 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
     if ([other inInstantReplay]) {
         [other->_instantReplay close];
         [self showHideInstantReplay];
-    }
-}
-
-- (Profile *)profileForNewSessionPreferringProfile:(Profile *)preferred {
-    // set some default parameters
-    if (preferred == nil) {
-        Profile *tempPrefs = [[ProfileModel sharedInstance] defaultBookmark];
-        if (tempPrefs != nil) {
-            // Use the default bookmark. This path is taken with applescript's
-            // "make new session at the end of sessions" command.
-            return tempPrefs;
-        } else {
-            // get the hardcoded defaults
-            NSMutableDictionary* dict = [[NSMutableDictionary alloc] init];
-            [ITAddressBookMgr setDefaultsInBookmark:dict];
-            [dict setObject:[ProfileModel freshGuid] forKey:KEY_GUID];
-            return dict;
-        }
-    } else {
-        return preferred;
     }
 }
 

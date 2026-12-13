@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep the live pane intact if selection zoom
+  cannot create its temporary view.
 - Keep row metadata in sync with replayed text.
 - Preserve the last complete frame if the
   next frame is truncated.

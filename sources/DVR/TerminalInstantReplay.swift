@@ -62,7 +62,7 @@ final class TerminalInstantReplay: NSObject, InstantReplayControlsDelegate {
     @objc func begin(_ session: PTYSession) {
         guard let terminal, let dvr = session.screen.dvr, dvr.lastTimeStamp != 0,
               let tab = terminal.tab(for: session), tab.activeSession === session,
-              let synthetic = terminal.syntheticSession(for: session) else { return }
+              let synthetic = makeSyntheticSession(for: session) else { return }
         // Fitting the synthetic pane can shrink the window because it lacks the live pane’s chrome.
         if let frame = terminal.window?.frame {
             synthetic.savedWindowFrameForInstantReplay = NSValue(rect: frame)
@@ -123,5 +123,94 @@ final class TerminalInstantReplay: NSObject, InstantReplayControlsDelegate {
     func export(from start: Int64, to end: Int64) {
         guard let terminal, let live = terminal.currentSession()?.live else { return }
         iTermRecordingCodec.exportRecording(live, from: start, to: end, window: terminal.window)
+    }
+}
+
+// Replay, selection zoom and filters share a synthetic pane. Only replay
+// snapshots the window frame, because entering it can resize the window.
+extension TerminalInstantReplay {
+    private func profile(for live: PTYSession) -> [AnyHashable: Any] {
+        if var profile = live.profile {
+            if live.isDivorced {
+                // Two session-specific profiles cannot share a GUID.
+                profile[KEY_GUID] = UUID().uuidString
+                ProfileModel.sessionsInstance()?.addBookmark(profile)
+            }
+            return profile
+        }
+        if let profile = ProfileModel.sharedInstance()?.defaultBookmark() { return profile }
+        let defaults = NSMutableDictionary()
+        ITAddressBookMgr.setDefaultsInBookmark(defaults)
+        defaults[KEY_GUID] = ProfileModel.freshGuid()
+        return defaults as? [AnyHashable: Any] ?? [:]
+    }
+
+    @objc(makeSyntheticSessionFor:)
+    func makeSyntheticSession(for live: PTYSession) -> PTYSession? {
+        guard let terminal, let tab = terminal.currentTab() else { return nil }
+        let profile = profile(for: live)
+        guard iTermSessionLauncher.profileIsWellFormed(profile),
+              let synthetic = PTYSession(synthetic: true) else { return nil }
+        synthetic.profile = profile
+        terminal.setupSession(synthetic, with: nil)
+        synthetic.setSize(live.screen.size)
+        if let source = live.view, let view = synthetic.view {
+            view.viewId = source.viewId
+            _ = view.setShowTitle(source.showTitle(), adjustScrollView: true)
+            _ = view.setShowBottomStatusBar(source.showBottomStatusBar(), adjustScrollView: true)
+            view.updateFindDriver()
+        }
+        synthetic.setSessionSpecificProfileValues([KEY_SCROLLBACK_LINES: 0])
+        synthetic.delegate = tab
+        return synthetic
+    }
+
+    @objc(restoreIfNeeded:)
+    func restoreIfNeeded(_ synthetic: PTYSession?) {
+        guard let synthetic, let live = synthetic.live, let terminal else { return }
+        if live.screen.dvr?.readOnly == true {
+            DispatchQueue.main.async { terminal.close() }
+        }
+        restore(live, replacing: synthetic)
+    }
+
+    @objc(restoreLiveSession:replacing:)
+    func restore(_ live: PTYSession, replacing synthetic: PTYSession) {
+        guard let terminal else { return }
+        let tab = terminal.tab(for: synthetic)
+        refresh()
+        // Maximized tabs re-fit the live pane and restore the layout on unmaximize.
+        let frame = tab?.hasMaximizedPane() == true ? nil : synthetic.savedWindowFrameForInstantReplay?.rectValue
+        synthetic.restoreLiveSession(live, in: tab)
+        tab?.parentWindow = terminal
+        if let frame {
+            terminal.window?.setFrame(frame, display: true)
+        }
+        terminal.window?.makeFirstResponder(tab?.activeSession?.mainResponder)
+    }
+
+    @objc func zoomOnSelection() {
+        guard let live = terminal?.currentSession(),
+              let selection = live.textview?.selection.allSubSelections.last else { return }
+        VT100GridAbsCoordRangeTryMakeRelative(selection.absRange.coordRange,
+                                              live.screen.totalScrollbackOverflow()) { [self] range in
+            let start = Int(range.start.y)
+            let end = Int(range.end.y)
+            guard start >= 0, end >= start else { return }
+            zoom(on: NSRange(location: start, length: end - start + 1), in: live)
+        }
+    }
+
+    func zoom(on lines: NSRange, in live: PTYSession) {
+        guard let tab = terminal?.tab(for: live), tab.activeSession === live,
+              let synthetic = makeSyntheticSession(for: live) else { return }
+        let state = live.stateToSaveForZoom
+        live.resetMode()
+        synthetic.screen.performBlock(joinedThreads: { _, state, _ in
+            state.cursorVisible = false
+        })
+        synthetic.appendLines(in: lines, from: live)
+        tab.replaceActiveSession(withSyntheticSession: synthetic)
+        synthetic.savedStateForZoom = state
     }
 }

@@ -218,4 +218,24 @@ final class TerminalInstantReplayTests: XCTestCase {
         XCTAssertNil(replay.dvr)
         XCTAssertFalse(replay.canInstantReplayNext)
     }
+
+    func testSelectionZoomRestoresTheLiveViewWithoutChangingWindowSize() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let live = try XCTUnwrap(terminal.currentSession())
+        let frame = fixture.window.frame
+        let controller = TerminalInstantReplay(terminal: terminal)
+        controller.zoom(on: NSRange(location: 0, length: 1), in: live)
+        let zoomed = try XCTUnwrap(terminal.currentSession())
+        XCTAssertTrue(zoomed.live === live)
+        XCTAssertEqual(zoomed.view?.viewId, live.view?.viewId)
+        XCTAssertNil(zoomed.dvr)
+        XCTAssertNil(zoomed.savedWindowFrameForInstantReplay)
+        XCTAssertFalse(terminal.inInstantReplay())
+        terminal.replaceSyntheticActiveSessionWithLiveSessionIfNeeded()
+        XCTAssertTrue(terminal.currentSession() === live)
+        XCTAssertEqual(fixture.window.frame, frame)
+        XCTAssertTrue(fixture.window.firstResponder === live.mainResponder)
+    }
 }
