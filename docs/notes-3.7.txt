@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep row metadata in sync with replayed text.
+- Preserve the last complete frame if the
+  next frame is truncated.
 - Save only display settings and active frame
   data when exporting a recording.
 - Check metadata lengths before allocating

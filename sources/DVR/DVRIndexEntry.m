@@ -31,11 +31,21 @@
 @implementation DVRIndexEntry
 
 + (instancetype)entryFromDictionaryValue:(NSDictionary *)dict {
+    NSDictionary *infoDict = dict[@"info"];
+    if (![infoDict isKindOfClass:NSDictionary.class] ||
+        ![dict[@"position"] isKindOfClass:NSNumber.class] ||
+        ![dict[@"frameLength"] isKindOfClass:NSNumber.class]) {
+        return nil;
+    }
+    for (NSString *key in @[ @"width", @"height", @"cursorX", @"cursorY", @"timestamp", @"frameType" ]) {
+        if (infoDict[key] && ![infoDict[key] isKindOfClass:NSNumber.class]) {
+            return nil;
+        }
+    }
     DVRIndexEntry *entry = [[self alloc] init];
     entry->position = [dict[@"position"] longLongValue];
     entry->frameLength = [dict[@"frameLength"] intValue];
 
-    NSDictionary *infoDict = dict[@"info"];
     entry->info.width = [infoDict[@"width"] intValue];
     entry->info.height = [infoDict[@"height"] intValue];
     entry->info.cursorX = [infoDict[@"cursorX"] intValue];

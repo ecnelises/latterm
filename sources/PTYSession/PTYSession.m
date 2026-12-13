@@ -405,8 +405,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
 
     // A digital video recorder for this session that implements the instant replay feature. These
     // are non-null while showing instant replay.
-    DVR *_dvr;
-    DVRDecoder *_dvrDecoder;
+    PTYSessionReplay *_replay;
 
     // Set only if this is not a live session (we are showing instant replay). Is a pointer to the
     // hidden live session while looking at the past.
@@ -918,10 +917,6 @@ ITERM_WEAKLY_REFERENCEABLE
     [_paneKeyModeMonitor invalidate];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 
-    if (_dvrDecoder) {
-        [_dvr releaseDecoder:_dvrDecoder];
-    }
-
     _logging.rawLogger = nil;
     _logging.cookedLogger = nil;
     [_swiftState.findCoordinator cancelAsyncFilter];
@@ -989,14 +984,20 @@ ITERM_WEAKLY_REFERENCEABLE
     _liveSession = liveSession;
 }
 
-- (void)setDvr:(DVR*)dvr liveSession:(PTYSession*)liveSession {
+- (DVR *)dvr {
+    return _replay.recording;
+}
+
+- (DVRDecoder *)dvrDecoder {
+    return _replay.decoder;
+}
+
+- (void)setDvr:(DVR *)dvr liveSession:(PTYSession *)liveSession {
     _screen.dvr = nil;
-    _dvr = dvr;
-    _dvrDecoder = [dvr getDecoder];
-    long long t = [_dvr lastTimeStamp];
-    if (t) {
-        [_dvrDecoder seek:t];
-        [self setDvrFrame];
+    _replay = [[PTYSessionReplay alloc] initWithRecording:dvr];
+    const long long last = dvr.lastTimeStamp;
+    if (last) {
+        (void)[_replay seek:last inSession:self];
     }
 }
 
@@ -1009,53 +1010,16 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)clearInstantReplay {
-    if (_dvrDecoder) {
-        [_dvr releaseDecoder:_dvrDecoder];
-        _dvrDecoder = nil;
-    }
+    _replay = nil;
     [_screen.dvr clear];
 }
 
-- (void)irAdvance:(int)dir
-{
-    if (!_dvr) {
-        if (dir < 0) {
-            [[_delegate realParentWindow] replaySession:self];
-            PTYSession* irSession = [[_delegate realParentWindow] currentSession];
-            if (irSession != self) {
-                // Failed to enter replay mode (perhaps nothing to replay?)
-                [irSession irAdvance:dir];
-            }
-            return;
-        } else {
-            DLog(@"Beep: Can't go backward when no dvr");
-            NSBeep();
-            return;
-        }
-
-    }
-    if (dir > 0) {
-        if (![_dvrDecoder next]) {
-            DLog(@"Beep: dvr reached end");
-            NSBeep();
-        }
-    } else {
-        if (![_dvrDecoder prev]) {
-            DLog(@"Beep: dvr reached start");
-            NSBeep();
-        }
-    }
-    [self setDvrFrame];
+- (void)irAdvance:(int)direction {
+    [PTYSessionReplay advance:direction inSession:self];
 }
 
-- (long long)irSeekToAtLeast:(long long)timestamp
-{
-    assert(_dvr);
-    if (![_dvrDecoder seek:timestamp]) {
-        return [_dvrDecoder timestamp];
-    }
-    [self setDvrFrame];
-    return [_dvrDecoder timestamp];
+- (long long)irSeekToAtLeast:(long long)timestamp {
+    return [_replay seek:timestamp inSession:self];
 }
 
 - (void)appendLinesInRange:(NSRange)rangeOfLines fromSession:(PTYSession *)source {
@@ -5301,7 +5265,7 @@ ITERM_WEAKLY_REFERENCEABLE
     result[SESSION_ARRANGEMENT_GUID] = _guid;
     result[SESSION_ARRANGEMENT_STABLE_ID] = _stableID;
     [PTYSessionArrangementState encodeActivityOfSession:self with:result];
-    if (_liveSession && includeContents && !_dvr) {
+    if (_liveSession && includeContents && !_replay) {
         [result encodeDictionaryWithKey:SESSION_ARRANGEMENT_LIVE_SESSION
                              generation:iTermGenerationAlwaysEncode
                                   block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder) {
@@ -5764,20 +5728,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)canInstantReplayPrev {
-    if (_dvrDecoder) {
-        return [_dvrDecoder timestamp] != [_dvr firstTimeStamp];
-    } else {
-        return YES;
-    }
+    return !_replay || _replay.decoder.timestamp != _replay.recording.firstTimeStamp;
 }
 
-- (BOOL)canInstantReplayNext
-{
-    if (_dvrDecoder) {
-        return YES;
-    } else {
-        return NO;
-    }
+- (BOOL)canInstantReplayNext {
+    return _replay != nil;
 }
 
 - (int)rows
@@ -8786,7 +8741,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewIsZoomedIn {
-    return _liveSession && !_dvr && !_swiftState.findCoordinator.currentFilter && !_inScreenshotMode;
+    return _liveSession && !_replay && !_swiftState.findCoordinator.currentFilter && !_inScreenshotMode;
 }
 
 - (BOOL)textViewIsFiltered {
@@ -9564,70 +9519,6 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     SCPFile *file = [[SCPFile alloc] init];
     file.path = path;
     [file download];
-}
-
-- (void)setDvrFrame {
-    _modeHandler.mode = iTermSessionModeDefault;
-    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        const screen_char_t *s = (const screen_char_t *)[_dvrDecoder decodedFrame];
-        const int len = [_dvrDecoder screenCharArrayLength];
-        DVRFrameInfo info = [_dvrDecoder info];
-        if (info.width != mutableState.width || info.height != mutableState.height) {
-            if (![_liveSession isTmuxClient]) {
-                [[_delegate realParentWindow] sessionInitiatedResize:self
-                                                               width:info.width
-                                                              height:info.height];
-            }
-        }
-        NSData *data = [NSData dataWithBytes:s length:len];
-        NSMutableArray<NSArray *> *metadataArrays = [NSMutableArray mapIntegersFrom:0 to:info.height block:^id(NSInteger i) {
-            NSData *data = [_dvrDecoder metadataForLine:i];
-            return iTermMetadataArrayFromData(data) ?: @[];
-        }];
-
-        if (_dvrDecoder.migrateFromVersion > 0) {
-            const int lineCount = (info.width + 1);
-            NSMutableData *replacement = [NSMutableData data];
-            for (int y = 0; y < info.height; y++) {
-                NSData *legacyData = [NSData dataWithBytes:s + lineCount * y
-                                                    length:lineCount * sizeof(legacy_screen_char_t)];
-                NSData *modernData;
-                switch (_dvrDecoder.migrateFromVersion) {
-                    case 1: {
-                        iTermMetadata temp = { 0 };
-                        iTermMetadataInitFromArray(&temp, metadataArrays[y]);
-                        iTermMetadataAutorelease(temp);
-                        iTermExternalAttributeIndex *originalIndex = iTermMetadataGetExternalAttributesIndex(temp);
-                        iTermExternalAttributeIndex *eaIndex = originalIndex;
-                        modernData = [legacyData migrateV1ToV3:&eaIndex];
-                        if (!originalIndex && eaIndex) {
-                            iTermMetadataSetExternalAttributes(&temp, eaIndex);
-                            metadataArrays[y] = iTermMetadataEncodeToArray(temp);
-                        }
-                        break;
-                    }
-                    case 2:
-                        modernData = [legacyData migrateV2ToV3];
-                        break;
-                    case 3:
-                        modernData = legacyData;
-                        break;
-                    default:
-                        DLog(@"Unexpected source version %@", @(_dvrDecoder.migrateFromVersion));
-                        modernData = legacyData;
-                        break;
-                }
-                [replacement appendData:modernData];
-            }
-            data = replacement;
-        }
-        [mutableState setFromFrame:(screen_char_t *)data.bytes
-                               len:data.length
-                          metadata:metadataArrays
-                              info:info];
-        [[_delegate realParentWindow] clearTransientTitle];
-        [[_delegate realParentWindow] setWindowTitle];
-    }];
 }
 
 #pragma mark - Tail find

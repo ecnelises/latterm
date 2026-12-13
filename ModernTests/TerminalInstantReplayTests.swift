@@ -104,7 +104,7 @@ final class TerminalInstantReplayTests: XCTestCase {
         let decoder = try XCTUnwrap(destination.getDecoder())
         defer { destination.release(decoder) }
         XCTAssertTrue(decoder.seek(source.firstTimeStamp))
-        XCTAssertEqual(decoder.info().width, screen.size.width)
+        XCTAssertEqual(decoder.frame?.info.width, screen.size.width)
         XCTAssertEqual(decoder.migrateFromVersion, 0)
     }
 
@@ -147,5 +147,75 @@ final class TerminalInstantReplayTests: XCTestCase {
         buffer["index"] = [0: frame.merging(["position": 250]) { _, new in new }]
         XCTAssertFalse(load())
         XCTAssertEqual(recorder.lastTimeStamp, 10)
+    }
+
+    func testDiffFrameKeepsCellsAndMetadataTogetherAndBadSeekIsAtomic() throws {
+        func metadata(_ timestamp: Double) -> Data {
+            let encoder = iTermTLVEncoder()
+            encoder.encode(timestamp)
+            encoder.encodeData(Data())
+            return encoder.data
+        }
+        let stride = MemoryLayout<screen_char_t>.stride * 2
+        let key = iTermTLVEncoder()
+        key.encodeData(metadata(10))
+        key.encodeData(metadata(20))
+        let base = Data(count: stride * 2) + key.data
+        let diff = iTermTLVEncoder()
+        diff.encode(false) // Same first row.
+        diff.encode(Int32(stride))
+        diff.encode(true)
+        var replacement = Data(count: stride)
+        replacement[0] = 65
+        diff.encodeData(replacement)
+        diff.encode(false)
+        diff.encode(Int32(0))
+        diff.encode(true)
+        diff.encodeData(metadata(30))
+        let bytes = base + diff.data + diff.data.dropLast()
+        func entry(_ location: Int, _ length: Int, _ timestamp: Int) -> [String: Any] {
+            ["position": location, "frameLength": length,
+             "info": ["width": 1, "height": 2, "frameType": location == 0 ? 0 : 1, "timestamp": timestamp]]
+        }
+        let index = [0: entry(0, base.count, 1),
+                     1: entry(base.count, diff.data.count, 2),
+                     2: entry(base.count + diff.data.count, diff.data.count - 1, 3)]
+        let buffer: [String: Any] = ["store": bytes, "index": index, "firstKey": 0, "nextKey": 3,
+                                     "begin": 0, "end": bytes.count]
+        let dvr = try XCTUnwrap(DVR(bufferCapacity: 4096))
+        XCTAssertTrue(dvr.load(["version": 4, "capacity": bytes.count, "buffer": buffer]))
+        let decoder = try XCTUnwrap(dvr.getDecoder())
+        defer { dvr.release(decoder) }
+        XCTAssertTrue(decoder.seek(1))
+        let first = try XCTUnwrap(decoder.frame)
+        XCTAssertTrue(decoder.next())
+        let second = try XCTUnwrap(decoder.frame)
+        XCTAssertEqual(first.cells[stride], 0)
+        XCTAssertEqual(first.metadata[1][0] as? Double, 20)
+        XCTAssertEqual(second.cells[stride], 65)
+        XCTAssertEqual(second.metadata[0][0] as? Double, 10)
+        XCTAssertEqual(second.metadata[1][0] as? Double, 30)
+        XCTAssertFalse(decoder.next())
+        XCTAssertTrue(second === decoder.frame)
+        XCTAssertEqual(decoder.timestamp, 2)
+        XCTAssertTrue(decoder.prev())
+        XCTAssertEqual(decoder.timestamp, 1)
+        XCTAssertEqual(second.cells[stride], 65)
+    }
+
+    func testRebindingAndClearingReplayReleasesTheOldDecoder() throws {
+        let replay = try XCTUnwrap(PTYSession(synthetic: true))
+        let first = try XCTUnwrap(DVR(bufferCapacity: 4096))
+        let second = try XCTUnwrap(DVR(bufferCapacity: 4096))
+        replay.setDvr(first, live: nil)
+        XCTAssertFalse(first.canClear)
+        replay.setDvr(second, live: nil)
+        XCTAssertTrue(first.canClear)
+        XCTAssertFalse(second.canClear)
+        replay.clearInstantReplay()
+        XCTAssertTrue(second.canClear)
+        XCTAssertNil(replay.dvrDecoder)
+        XCTAssertNil(replay.dvr)
+        XCTAssertFalse(replay.canInstantReplayNext)
     }
 }

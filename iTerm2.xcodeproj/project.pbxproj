@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		018264B5FE9579BA2B1DDC83 /* PTYSessionReplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FC5922ADDDF5548A57C3B4 /* PTYSessionReplay.swift */; };
 		01A01787661B9E1F5177DAB7 /* iTermJobTerminationMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 677BAE3BF6167A6719904C54 /* iTermJobTerminationMonitor.swift */; };
 		01D8567525D898E2B0DB6FF1 /* iTermWindowBorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FCEB05FACE33F5F7947261 /* iTermWindowBorderView.swift */; };
 		0217C679449D51D40F337F5E /* PaneFocusFollowsMouse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47C7765AF1CE494D7E2A7091 /* PaneFocusFollowsMouse.swift */; };
@@ -5470,6 +5471,7 @@
 		D76628107580F970F60B8BAC /* PTYSessionMouseReporting.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionMouseReporting.swift; sourceTree = "<group>"; };
 		D788A9FA7AE8E2D96E6F1DD2 /* PTYSessionBookmarks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionBookmarks.swift; sourceTree = "<group>"; };
 		D8850D78A4484394B9497919 /* CommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRunner.swift; sourceTree = "<group>"; };
+		D9FC5922ADDDF5548A57C3B4 /* PTYSessionReplay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionReplay.swift; sourceTree = "<group>"; };
 		DB46A60B018E4C5F6859B164 /* VT100ScreenState+RCDataSource.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "VT100ScreenState+RCDataSource.m"; sourceTree = "<group>"; };
 		DD02572609CB9398008F320C /* PSMYosemiteTabStyle.h */ = {isa = PBXFileReference; fileEncoding = 30; lastKnownFileType = sourcecode.c.h; path = PSMYosemiteTabStyle.h; sourceTree = "<group>"; };
 		DD02572709CB9398008F320C /* PSMYosemiteTabStyle.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = PSMYosemiteTabStyle.m; sourceTree = "<group>"; tabWidth = 4; };
@@ -8703,6 +8705,7 @@
 				BCF8E2F31158D85DE8EF6A70 /* PTYSessionLaunchEnvironment.swift */,
 				E2E6690C366EACD1C95738FF /* PTYSessionTerminalStateMenu.swift */,
 				676FD3002D4D1F030EC5FFFF /* PTYSessionKeyLabels.swift */,
+				D9FC5922ADDDF5548A57C3B4 /* PTYSessionReplay.swift */,
 			);
 			path = PTYSession;
 			sourceTree = "<group>";
@@ -12840,6 +12843,7 @@
 				7D54A1FA26C7FC112E736537 /* SplitPanel.swift in Sources */,
 				BDBF17E1A67B3E1EF7A7375B /* iTermTLVCodec.swift in Sources */,
 				90176A2D9D4B6624D36EA451 /* iTermRecordingCodec.swift in Sources */,
+				018264B5FE9579BA2B1DDC83 /* PTYSessionReplay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -89,7 +89,6 @@ typedef enum {
 - (DVRIndexEntry*)entryForKey:(long long)key;
 - (BOOL)loadFromDictionary:(NSDictionary *)dict version:(int)version;
 - (DVRIndexEntry *)firstEntryWithTimestampAfter:(long long)timestamp;
-- (NSData *)dataAtOffset:(ptrdiff_t)offset length:(size_t)length;
 
 @end
 

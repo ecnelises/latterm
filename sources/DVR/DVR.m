@@ -198,22 +198,16 @@
     DVRDecoder *decoder = [self getDecoder];
     if ([decoder seek:from]) {
         while (decoder.timestamp <= to || to == -1) {
-            screen_char_t *frame = (screen_char_t *)[decoder decodedFrame];
-            NSMutableArray *lines = [NSMutableArray array];
-            NSMutableArray *metadata = [NSMutableArray array];
-            DVRFrameInfo info = [decoder info];
-            int offset = 0;
-            const int lineLength = info.width + 1;
+            DVRDecodedFrame *frame = decoder.frame;
+            DVRFrameInfo info = frame.info;
+            const NSUInteger stride = ((NSUInteger)info.width + 1) * sizeof(screen_char_t);
+            NSMutableArray *lines = [NSMutableArray arrayWithCapacity:info.height];
             for (int i = 0; i < info.height; i++) {
-                NSMutableData *data = [NSMutableData dataWithBytes:frame + offset length:lineLength * sizeof(screen_char_t)];
-                [lines addObject:data];
-                offset += lineLength;
-
-                [metadata addObject:iTermMetadataArrayFromData([decoder metadataForLine:i]) ?: @[]];
+                [lines addObject:[frame.cells subdataWithRange:NSMakeRange(i * stride, stride)]];
             }
             [theCopy appendFrame:lines
-                          length:[decoder screenCharArrayLength]
-                        metadata:metadata
+                          length:(int)frame.cells.length
+                        metadata:(NSArray<id<DVREncodable>> *)frame.metadata
                       cleanLines:nil
                             info:&info];
             if (![decoder next]) {

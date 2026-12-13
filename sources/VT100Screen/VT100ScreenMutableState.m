@@ -6,6 +6,7 @@
 //
 
 #import "VT100ScreenMutableState.h"
+#import "DVRDecoder.h"
 #import "VT100ScreenMutableState+Private.h"
 #import "VT100ScreenMutableState+Resizing.h"
 #import "VT100ScreenMutableState+TerminalDelegate.h"
@@ -7450,21 +7451,18 @@ lengthExcludingInBandSignaling:data.length
 
 #pragma mark - DVR
 
-- (void)setFromFrame:(const screen_char_t *)s
-                 len:(int)len
-            metadata:(NSArray<NSArray *> *)metadataArrays
-                info:(DVRFrameInfo)info {
-    assert(len == (info.width + 1) * info.height * sizeof(screen_char_t));
+- (void)applyReplayFrame:(DVRDecodedFrame *)frame {
+    const DVRFrameInfo info = frame.info;
     NSMutableData *storage = [NSMutableData dataWithLength:sizeof(iTermMetadata) * info.height];
     iTermMetadata *md = (iTermMetadata *)storage.mutableBytes;
-    [metadataArrays enumerateObjectsUsingBlock:^(NSArray * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
+    [frame.metadata enumerateObjectsUsingBlock:^(NSArray * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
         if (idx >= info.height) {
             *stop = YES;
             return;
         }
         iTermMetadataInitFromArray(&md[idx], obj);
     }];
-    [self.currentGrid setContentsFromDVRFrame:s metadataArray:md info:info];
+    [self.currentGrid setContentsFromDVRFrame:frame.cells.bytes metadataArray:md info:info];
     for (int i = 0; i < info.height; i++) {
         iTermMetadataRelease(md[i]);
     }

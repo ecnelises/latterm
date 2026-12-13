@@ -30,6 +30,14 @@
 #import <Cocoa/Cocoa.h>
 #import "DVRBuffer.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
+@interface DVRDecodedFrame : NSObject
+@property(nonatomic, readonly) DVRFrameInfo info;
+@property(nonatomic, readonly) NSData *cells;
+@property(nonatomic, readonly) NSArray<NSArray *> *metadata;
+@end
+
 @interface DVRDecoder : NSObject
 
 @property(nonatomic, readonly) long long timestamp;
@@ -41,11 +49,9 @@
 // Returns false if timestamp is later than the last timestamp or there are no frames.
 - (BOOL)seek:(long long)timestamp;
 
-// Accessors for the most recent frame.
-- (char*)decodedFrame;
-- (int)encodedLength;
-- (int)screenCharArrayLength;
-- (DVRFrameInfo)info;
+// A successful seek publishes the cells and corresponding row metadata together.
+// Both remain valid after later seeks and after the backing ring wraps.
+@property(nonatomic, readonly, nullable) DVRDecodedFrame *frame;
 
 // Advance to next frame.
 - (BOOL)next;
@@ -55,7 +61,7 @@
 
 // Called when frame index key i is freed.
 - (void)invalidateIndex:(long long)i;
-- (NSData *)metadataForLine:(int)line;
 
 @end
 
+NS_ASSUME_NONNULL_END

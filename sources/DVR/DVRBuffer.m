@@ -105,48 +105,44 @@
 
 - (BOOL)loadFromDictionary:(NSDictionary *)dict
                    version:(int)version {
-    NSData *store = dict[@"store"];
+    NSData *store = [NSData castFrom:dict[@"store"]];
     if (store.length != capacity_) {
         return NO;
     }
-    memmove(store_, store.bytes, store.length);
-    _migrateFromVersion = version < 3 ? version : 0;
-    scratch_ = 0;
-
     NSDictionary *indexDict = dict[@"index"];
     if (![indexDict isKindOfClass:NSDictionary.class]) {
         return NO;
     }
-    for (NSNumber *key in indexDict) {
-        NSDictionary *value = indexDict[key];
-        if (![key isKindOfClass:NSNumber.class] || ![value isKindOfClass:NSDictionary.class]) {
-            return NO;
-        }
-        DVRIndexEntry *entry = [DVRIndexEntry entryFromDictionaryValue:value];
-        if (!entry || entry->position < 0 || entry->frameLength <= 0 ||
-            entry->position > capacity_ - entry->frameLength) {
-            return NO;
-        }
-        index_[key] = entry;
-    }
-
-    firstKey_ = [dict[@"firstKey"] longLongValue];
-    nextKey_ = [dict[@"nextKey"] longLongValue];
-    if (firstKey_ < 0 || nextKey_ < firstKey_ || nextKey_ - firstKey_ != index_.count) {
+    NSNumber *first = [NSNumber castFrom:dict[@"firstKey"]];
+    NSNumber *next = [NSNumber castFrom:dict[@"nextKey"]];
+    const long long start = first.longLongValue;
+    const long long end = next.longLongValue;
+    if (!first || !next || start < 0 || end < start || end - start != indexDict.count) {
         return NO;
     }
-    for (long long key = firstKey_; key < nextKey_; key++) {
-        DVRIndexEntry *entry = index_[@(key)];
-        if (!entry || (key == firstKey_ && entry->info.frameType != DVRFrameTypeKeyFrame)) {
+    NSMutableDictionary *index = [NSMutableDictionary dictionaryWithCapacity:indexDict.count];
+    for (long long key = start; key < end; key++) {
+        NSDictionary *value = [NSDictionary castFrom:indexDict[@(key)]];
+        DVRIndexEntry *entry = [DVRIndexEntry entryFromDictionaryValue:value];
+        if (!entry || entry->position < 0 || entry->frameLength <= 0 ||
+            entry->position > capacity_ - entry->frameLength ||
+            (key == start && entry->info.frameType != DVRFrameTypeKeyFrame)) {
             return NO;
         }
+        index[@(key)] = entry;
     }
-    begin_ = [dict[@"begin"] longLongValue];
-    if (begin_ >= store.length || begin_ < 0) {
+    memcpy(store_, store.bytes, store.length);
+    _migrateFromVersion = version < 3 ? version : 0;
+    scratch_ = NULL;
+    index_ = index;
+    firstKey_ = start;
+    nextKey_ = end;
+    begin_ = [NSNumber castFrom:dict[@"begin"]].longLongValue;
+    end_ = [NSNumber castFrom:dict[@"end"]].longLongValue;
+    if (begin_ < 0 || begin_ >= capacity_) {
         begin_ = 0;
     }
-    end_ = [dict[@"end"] longLongValue];
-    if (end_ >= store.length || end_ < 0) {
+    if (end_ < 0 || end_ >= capacity_) {
         end_ = 0;
     }
     return YES;
@@ -281,19 +277,6 @@
 - (BOOL)isEmpty
 {
     return [index_ count] == 0;
-}
-
-- (NSData *)dataAtOffset:(ptrdiff_t)offset length:(size_t)length {
-    if (offset < 0 || offset >= capacity_) {
-        return nil;
-    }
-    if (length > capacity_) {
-        return nil;
-    }
-    if (offset + length >= capacity_) {
-        return nil;
-    }
-    return [NSData dataWithBytes:store_ + offset length:length];
 }
 
 @end

@@ -10,6 +10,7 @@
 #import "VT100ScreenDelegate.h"
 
 @protocol VT100ScreenConfiguration;
+@class DVRDecodedFrame;
 @class iTermEchoProbe;
 @protocol iTermEchoProbeDelegate;
 @protocol iTermLargeContentProvider;
@@ -606,10 +607,7 @@ lengthExcludingInBandSignaling:(int)lengthExcludingInBandSignaling
 #pragma mark - DVR
 
 // Load a frame from a dvr decoder.
-- (void)setFromFrame:(const screen_char_t *)s
-                 len:(int)len
-            metadata:(NSArray<NSArray *> *)metadataArrays
-                info:(DVRFrameInfo)info;
+- (void)applyReplayFrame:(DVRDecodedFrame *)frame;
 
 #pragma mark - Testing
 
