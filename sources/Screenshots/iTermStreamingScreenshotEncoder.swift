@@ -5,12 +5,14 @@
 //  Created by George Nachman on 3/12/26.
 //
 
+import Accelerate
 import AppKit
 
 /// Coordinates streaming screenshot encoding, rendering lines incrementally
 /// and writing to PNG without holding the full image in memory.
+@MainActor
 @objc(iTermStreamingScreenshotEncoder)
-class iTermStreamingScreenshotEncoder: NSObject {
+final class iTermStreamingScreenshotEncoder: NSObject {
     private weak var textView: PTYTextView?
     private let lineRange: NSRange
     private let destinationURL: URL
@@ -21,18 +23,12 @@ class iTermStreamingScreenshotEncoder: NSObject {
     /// screenshot's transparent margins and uncovered areas match what's on screen.
     private weak var session: PTYSession?
 
-    private var pngWriter: iTermStreamingPNGWriter?
+    // Only the main thread reads or changes the state of an export.
     private var cancelled = false
-    private var encoding = false
+    private var started = false
 
-    /// Progress callback: (currentLine, totalLines)
     @objc var onProgress: ((Int, Int) -> Void)?
-
-    /// Completion callback: URL on success, nil on failure/cancel
     @objc var onCompletion: ((URL?) -> Void)?
-
-    /// Lines to render per batch for progress updates
-    private let batchSize = 1000
 
     /// Initialize the encoder.
     /// @param textView The text view to render from
@@ -57,233 +53,160 @@ class iTermStreamingScreenshotEncoder: NSObject {
         super.init()
     }
 
-    /// Start the encoding process. Runs on a background thread.
-    @objc func start() {
-        guard !encoding else { return }
-        encoding = true
+    private struct Layout {
+        let width: CGFloat
+        let lineHeight: CGFloat
+        let scale: CGFloat
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let batchSize: Int
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.encodeAllRows()
+        @MainActor init?(_ view: PTYTextView, range: NSRange) {
+            width = view.frame.width
+            lineHeight = view.lineHeight
+            scale = view.window?.backingScaleFactor ?? 2
+            guard range.location >= 0, range.length > 0, range.length <= Int.max - range.location,
+                  lineHeight * scale >= 1,
+                  let w = Int(exactly: (width * scale).rounded(.down)), w > 0, w <= Int(Int32.max),
+                  let h = Int(exactly: (CGFloat(range.length) * lineHeight * scale).rounded(.down)),
+                  h > 0, h <= Int(Int32.max) else { return nil }
+            pixelWidth = w
+            pixelHeight = h
+            // Aim for at most 16 MiB per RGBA surface, even on wide Retina windows.
+            let bytesPerLine = CGFloat(w) * 4 * lineHeight * scale
+            batchSize = max(1, min(1000, Int(16 * 1024 * 1024 / bytesPerLine)))
         }
     }
 
-    /// Cancel the encoding process.
+    @objc func start() {
+        guard !started else { return }
+        started = true
+        guard !cancelled, let textView, let layout = Layout(textView, range: lineRange) else {
+            onCompletion?(nil)
+            return
+        }
+        Task {
+            do {
+                let writer = try await encode(layout)
+                guard !cancelled else { throw CancellationError() }
+                try writer.publish()
+                onCompletion?(destinationURL)
+            } catch {
+                onCompletion?(nil)
+            }
+        }
+    }
+
     @objc func cancel() {
         cancelled = true
-        pngWriter?.cancel()
     }
 
-    // MARK: - Private
-
-    private func encodeAllRows() {
-        guard !cancelled, let textView = textView else {
-            completeWith(nil)
-            return
+    private nonisolated func encode(_ layout: Layout) async throws -> iTermStreamingPNGWriter {
+        let writer = try iTermStreamingPNGWriter(destinationURL: destinationURL,
+                                                  width: layout.pixelWidth,
+                                                  height: layout.pixelHeight,
+                                                  scaleFactor: layout.scale)
+        var completed = 0
+        var rowsWritten = 0
+        while completed < lineRange.length {
+            let count = min(layout.batchSize, lineRange.length - completed)
+            let range = NSRange(location: lineRange.location + completed, length: count)
+            // Round cumulative endpoints so fractional line heights never lose a row.
+            let endRow = Int(CGFloat(completed + count) * layout.lineHeight * layout.scale)
+            let rows = endRow - rowsWritten
+            let batch = try await render(range, layout: layout)
+            try autoreleasepool {
+                let pixels = try pixelData(for: batch, width: layout.pixelWidth, height: rows)
+                try writer.writeRows(pixels, count: rows)
+            }
+            completed += count
+            rowsWritten = endRow
+            try await reportProgress(completed)
         }
-
-        // Calculate dimensions
-        let lineHeight = textView.lineHeight
-        let scale = textView.window?.backingScaleFactor ?? 2.0
-        let width = textView.frame.size.width
-        let pixelWidth = Int(width * scale)
-        let pixelHeight = Int(CGFloat(lineRange.length) * lineHeight * scale)
-
-        guard pixelWidth > 0 && pixelHeight > 0 else {
-            completeWith(nil)
-            return
-        }
-
-        // Create PNG writer
-        guard let writer = iTermStreamingPNGWriter(
-            destinationURL: destinationURL,
-            width: pixelWidth,
-            height: pixelHeight,
-            scaleFactor: scale
-        ) else {
-            completeWith(nil)
-            return
-        }
-        pngWriter = writer
-
-        // Get redaction rects if any
-        var redactionRects: [NSValue] = []
-        if let manager = redactionManager {
-            redactionRects = manager.imageRects(for: textView,
-                                                 lineRange: lineRange,
-                                                 annotationType: .redaction)
-        }
-
-        NSLog("StreamingEncoder: lineRange=\(lineRange), got \(redactionRects.count) redaction rects")
-        for (i, rect) in redactionRects.enumerated() {
-            NSLog("StreamingEncoder: redactionRect[\(i)]=\(rect.rectValue)")
-        }
-
-        // Keep redaction rects in point coordinates - applyObscuring will scale them
-        // Note: these are in NSImage coordinates (Y=0 at bottom)
-        let pointRedactionRects = redactionRects
-
-        // Render and encode line by line (or in small batches)
-        var currentLine = lineRange.location
-        let endLine = lineRange.location + lineRange.length
-
-        while currentLine < endLine && !cancelled {
-            // Render a batch of lines
-            let remainingLines = endLine - currentLine
-            let linesToRender = min(batchSize, remainingLines)
-            let batchRange = NSRange(location: currentLine, length: linesToRender)
-
-            // This batch's geometry within the full content, in NSImage coordinates
-            // (Y=0 at bottom). Used for both the background slice and the redaction filter.
-            let batchImageHeight = CGFloat(linesToRender) * lineHeight
-            let batchStartY = CGFloat(lineRange.location + lineRange.length - currentLine - linesToRender) * lineHeight
-
-            // Render the batch and its background slice on the main thread (drawing,
-            // and the session's lockFocus-based background renderer, require it). The
-            // background is rendered one batch-sized slice at a time so memory stays
-            // bounded the way the rest of the streaming path is.
-            var batchImage: NSImage?
-            var batchBackground: NSImage?
-            DispatchQueue.main.sync {
-                batchImage = textView.renderLines(toImage: batchRange)
-                let totalSize = NSSize(width: width, height: CGFloat(lineRange.length) * lineHeight)
-                let sliceRect = NSRect(x: 0, y: batchStartY, width: width, height: batchImageHeight)
-                batchBackground = session?.screenshotBackgroundSlice(for: sliceRect, ofTotalSize: totalSize)
-            }
-
-            guard let image = batchImage else {
-                cancel()
-                completeWith(nil)
-                return
-            }
-
-            // Apply redactions if needed
-            var processedImage = image
-            if !pointRedactionRects.isEmpty, let method = redactionMethod {
-                NSLog("StreamingEncoder batch: currentLine=\(currentLine), linesToRender=\(linesToRender), batchStartY=\(batchStartY), batchImageHeight=\(batchImageHeight)")
-
-                let batchRects = pointRedactionRects.filter { value in
-                    let rect = value.rectValue
-                    // Check if rect overlaps with this batch's Y range (in NSImage coords, Y=0 at bottom)
-                    let overlaps = rect.maxY > batchStartY && rect.minY < batchStartY + batchImageHeight
-                    NSLog("StreamingEncoder filter: rect=\(rect), overlaps=\(overlaps)")
-                    return overlaps
-                }.map { value -> NSValue in
-                    // Adjust Y coordinates to be relative to this batch
-                    var rect = value.rectValue
-                    rect.origin.y -= batchStartY
-                    NSLog("StreamingEncoder adjusted rect: \(rect)")
-                    return NSValue(rect: rect)
-                }
-
-                NSLog("StreamingEncoder: applying \(batchRects.count) rects to batch")
-
-                if !batchRects.isEmpty {
-                    if let obscured = iTermAnnotatedScreenshot.applyObscuring(
-                        to: processedImage,
-                        imageRects: batchRects,
-                        method: method
-                    ) {
-                        processedImage = obscured
-                    }
-                }
-            }
-
-            // Apply highlights if needed
-            if let manager = redactionManager {
-                let groupedHighlightRects = manager.groupedHighlightRects(for: textView, lineRange: batchRange)
-                if !groupedHighlightRects.isEmpty {
-                    if let highlighted = iTermAnnotatedScreenshot.applyHighlights(
-                        to: processedImage,
-                        groupedRects: groupedHighlightRects,
-                        outlineColor: .systemYellow,
-                        outlineWidth: 3,
-                        shadowRadius: 20,
-                        backgroundColor: backgroundColor
-                    ) {
-                        processedImage = highlighted
-                    }
-                }
-            }
-
-            // Composite over the batch's background slice so transparent margins and
-            // uncovered areas are filled and the batch is opaque.
-            if let batchBackground = batchBackground {
-                processedImage = iTermAnnotatedScreenshot.compositing(processedImage, overBackground: batchBackground)
-            }
-
-            // Extract pixel data from the image
-            guard let cgImage = processedImage.cgImage(forProposedRect: nil, context: nil, hints: nil),
-                  let pixelData = extractPixelData(from: cgImage) else {
-                cancel()
-                completeWith(nil)
-                return
-            }
-
-            // Write rows to PNG
-            let rowsInBatch = cgImage.height
-            pixelData.withUnsafeBytes { rawPtr in
-                guard let ptr = rawPtr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-                _ = writer.writeRows(ptr, count: rowsInBatch)
-            }
-
-            currentLine += linesToRender
-
-            // Report progress
-            let completed = currentLine - lineRange.location
-            DispatchQueue.main.async { [weak self] in
-                self?.onProgress?(completed, self?.lineRange.length ?? 0)
-            }
-        }
-
-        // Finalize
-        if cancelled {
-            writer.cancel()
-            completeWith(nil)
-        } else {
-            let success = writer.finalize()
-            completeWith(success ? destinationURL : nil)
-        }
+        try writer.finish()
+        return writer
     }
 
-    private func extractPixelData(from cgImage: CGImage) -> Data? {
-        let width = cgImage.width
-        let height = cgImage.height
+    private func reportProgress(_ completed: Int) throws {
+        if !cancelled { onProgress?(completed, lineRange.length) }
+        guard !cancelled else { throw CancellationError() }
+    }
+
+    private struct Batch {
+        let method: iTermBlurredScreenshotObscureMethod?
+        let backgroundColor: NSColor
+        let image: NSImage
+        let background: NSImage?
+        let redactions: [NSValue]
+        let highlights: [[NSValue]]
+    }
+
+    private enum Failure: Error {
+        case invalidRender, annotation, bitmap
+    }
+
+    private func render(_ range: NSRange, layout: Layout) throws -> Batch {
+        guard !cancelled else { throw CancellationError() }
+        let size = NSSize(width: layout.width, height: CGFloat(range.length) * layout.lineHeight)
+        guard let textView, textView.lineHeight == layout.lineHeight,
+              (textView.window?.backingScaleFactor ?? 2) == layout.scale,
+              textView.frame.width == layout.width,
+              let image = textView.renderLines(toImage: range), image.size == size else {
+            throw Failure.invalidRender
+        }
+        // Background slices and annotations use bottom-left image coordinates.
+        let y = CGFloat(NSMaxRange(lineRange) - NSMaxRange(range)) * layout.lineHeight
+        let slice = NSRect(origin: NSPoint(x: 0, y: y), size: size)
+        let total = NSSize(width: layout.width, height: CGFloat(lineRange.length) * layout.lineHeight)
+        let background = session?.screenshotBackgroundSlice(for: slice, ofTotalSize: total)
+        let redactions = redactionManager?.imageRects(for: textView, lineRange: range, annotationType: .redaction)
+        let highlights = redactionManager?.groupedHighlightRects(for: textView, lineRange: range)
+        return Batch(method: redactionMethod, backgroundColor: backgroundColor, image: image,
+                     background: background, redactions: redactions ?? [], highlights: highlights ?? [])
+    }
+
+    private nonisolated func pixelData(for batch: Batch, width: Int, height: Int) throws -> Data {
+        var image = batch.image
+        if !batch.redactions.isEmpty {
+            guard let method = batch.method,
+                  let result = iTermAnnotatedScreenshot.applyObscuring(
+                    to: image, imageRects: batch.redactions, method: method) else { throw Failure.annotation }
+            image = result
+        }
+        if !batch.highlights.isEmpty {
+            guard let result = iTermAnnotatedScreenshot.applyHighlights(
+                to: image, groupedRects: batch.highlights, outlineColor: .systemYellow,
+                outlineWidth: 3, shadowRadius: 20, backgroundColor: batch.backgroundColor) else { throw Failure.annotation }
+            image = result
+        }
+
         let bytesPerRow = width * 4
-        let totalBytes = bytesPerRow * height
-
-        var pixelData = Data(count: totalBytes)
-
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
-            return nil
+        let (length, overflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+        guard !overflow, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let content = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw Failure.bitmap
         }
-
-        let success = pixelData.withUnsafeMutableBytes { rawPtr -> Bool in
-            guard let ptr = rawPtr.baseAddress else { return false }
-
-            guard let context = CGContext(
-                data: ptr,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-            ) else {
-                return false
+        var pixels = Data(count: length)
+        try pixels.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            guard let address = raw.baseAddress,
+                  let context = CGContext(data: address, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: info) else {
+                throw Failure.bitmap
             }
-
-            // Draw the image (flipped because CGImage has Y=0 at top-left)
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            if let background = batch.background?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                context.draw(background, in: rect)
+            }
+            context.draw(content, in: rect)
+            // PNG stores straight alpha, whereas the drawing context premultiplies RGB.
+            var source = vImage_Buffer(data: address, height: vImagePixelCount(height),
+                                       width: vImagePixelCount(width), rowBytes: bytesPerRow)
+            var destination = source
+            guard vImageUnpremultiplyData_RGBA8888(&source, &destination, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+                throw Failure.bitmap
+            }
         }
-
-        return success ? pixelData : nil
-    }
-
-    private func completeWith(_ url: URL?) {
-        DispatchQueue.main.async { [weak self] in
-            self?.encoding = false
-            self?.onCompletion?(url)
-        }
+        return pixels
     }
 }

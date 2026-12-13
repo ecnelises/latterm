@@ -258,7 +258,6 @@
 #import "TmuxWindowOpener.h"
 #import "charmaps.h"
 #import "ColorsMenuItemView.h"
-#import "iTermStreamingPNGWriter.h"
 #import "iTermCharacterBitmap.h"
 #import "iTermCharacterSource.h"
 #import "FontSizeEstimator.h"

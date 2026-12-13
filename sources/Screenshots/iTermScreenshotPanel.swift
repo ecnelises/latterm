@@ -916,9 +916,6 @@ class iTermScreenshotPanel: NSPanel {
         cachedMaxLinesPerPart = maxLinesPerPart()
         cachedNumberOfParts = numberOfParts(maxLinesPerPart: cachedMaxLinesPerPart)
 
-        let lineRange = currentLineRange()
-        NSLog("updateLargeScreenshotUI: lineRange=\(lineRange), maxLinesPerPart=\(cachedMaxLinesPerPart), numberOfParts=\(cachedNumberOfParts)")
-
         if cachedNumberOfParts > 1 {
             largeScreenshotWarningLabel.stringValue = "⚠️ Large screenshot will be saved as \(cachedNumberOfParts) files."
             largeScreenshotWarningLabel.isHidden = false
@@ -1237,6 +1234,7 @@ class iTermScreenshotPanel: NSPanel {
     }
 
     @objc private func copyClicked(_ sender: Any) {
+        guard streamingEncoder == nil else { return }
         let lineRange = currentLineRange()
 
         // Use streaming encoder when approaching pixel limits (copy is disabled for multi-part)
@@ -1283,24 +1281,19 @@ class iTermScreenshotPanel: NSPanel {
         // Show encoding progress UI
         showEncodingProgress(title: "Copying…")
 
-        let totalLines = lineRange.length
-        encoder.onProgress = { [weak self] completed, _ in
-            guard let self = self else { return }
-            let percent = totalLines > 0 ? Double(completed) / Double(totalLines) * 100 : 0
-            self.updateEncodingProgress(percent: percent)
+        encoder.onProgress = { [weak self, weak encoder] completed, total in
+            guard let self, let encoder, self.streamingEncoder === encoder else { return }
+            self.updateEncodingProgress(percent: Double(completed) / Double(total) * 100)
         }
 
-        encoder.onCompletion = { [weak self] url in
-            guard let self = self else { return }
+        encoder.onCompletion = { [weak self, weak encoder] url in
+            defer {
+                if let url { try? FileManager.default.removeItem(at: url) }
+            }
+            guard let self, let encoder, self.streamingEncoder === encoder else { return }
             self.hideEncodingProgress()
             self.streamingEncoder = nil
-
-            // Copy to clipboard from temp file
-            if let url = url {
-                self.copyToClipboardFromFile(url)
-                // Clean up temp file
-                try? FileManager.default.removeItem(at: url)
-            }
+            if let url { self.copyToClipboardFromFile(url) }
         }
 
         encoder.start()
@@ -1358,6 +1351,7 @@ class iTermScreenshotPanel: NSPanel {
     }
 
     @objc private func saveClicked(_ sender: Any) {
+        guard streamingEncoder == nil else { return }
         guard let directory = resolvedSaveDirectory() else {
             finish(with: nil)
             return
@@ -1367,6 +1361,7 @@ class iTermScreenshotPanel: NSPanel {
     }
 
     @objc private func saveAsClicked(_ sender: Any) {
+        guard streamingEncoder == nil else { return }
         let savePanel = iTermModernSavePanel()
         let defaultName = iTermAnnotatedScreenshot.defaultScreenshotFilename()
         savePanel.defaultFilename = defaultName
@@ -1424,8 +1419,6 @@ class iTermScreenshotPanel: NSPanel {
         let totalParts = cachedNumberOfParts
         let maxLines = cachedMaxLinesPerPart
 
-        NSLog("saveWithStreamingEncoder: lineRange=\(lineRange), totalParts=\(totalParts), maxLines=\(maxLines)")
-
         // Set up multi-part save state
         multiPartSaveState = MultiPartSaveState(
             directory: destination.directory,
@@ -1451,15 +1444,11 @@ class iTermScreenshotPanel: NSPanel {
         let partIndex = state.currentPart
         let totalParts = state.totalParts
 
-        NSLog("saveNextPart: partIndex=\(partIndex), totalParts=\(totalParts), maxLinesPerPart=\(state.maxLinesPerPart), fullLineRange=\(state.fullLineRange)")
-
         // Calculate line range for this part
         let partStartLine = state.fullLineRange.location + partIndex * state.maxLinesPerPart
         let remainingLines = state.fullLineRange.location + state.fullLineRange.length - partStartLine
         let partLineCount = min(state.maxLinesPerPart, remainingLines)
         let partLineRange = NSRange(location: partStartLine, length: partLineCount)
-
-        NSLog("saveNextPart: partStartLine=\(partStartLine), remainingLines=\(remainingLines), partLineCount=\(partLineCount), partLineRange=\(partLineRange)")
 
         // Generate filename
         let filename: String
@@ -1469,8 +1458,6 @@ class iTermScreenshotPanel: NSPanel {
             filename = "\(state.baseName)-part-\(partIndex + 1)-of-\(totalParts).png"
         }
         let destinationURL = state.directory.appendingPathComponent(filename)
-
-        NSLog("saveNextPart: filename=\(filename)")
 
         // Create encoder for this part
         let encoder = iTermStreamingScreenshotEncoder(
@@ -1491,47 +1478,30 @@ class iTermScreenshotPanel: NSPanel {
             showEncodingProgress(title: "Saving…")
         }
 
-        // Calculate base progress from completed parts
-        let linesPerPart = state.maxLinesPerPart
         let totalLines = state.fullLineRange.length
-        let linesCompletedBefore = partIndex * linesPerPart
-
-        encoder.onProgress = { [weak self] completedInPart, _ in
-            guard let self = self else { return }
-            // Calculate overall progress across all parts
-            let overallCompleted = linesCompletedBefore + completedInPart
-            let overallPercent = totalLines > 0 ? Double(overallCompleted) / Double(totalLines) * 100 : 0
-            self.updateEncodingProgress(percent: overallPercent)
+        let linesCompletedBefore = partIndex * state.maxLinesPerPart
+        encoder.onProgress = { [weak self, weak encoder] completedInPart, _ in
+            guard let self, let encoder, self.streamingEncoder === encoder else { return }
+            let completed = linesCompletedBefore + completedInPart
+            self.updateEncodingProgress(percent: Double(completed) / Double(totalLines) * 100)
         }
 
-        encoder.onCompletion = { [weak self] url in
-            guard let self = self else { return }
+        encoder.onCompletion = { [weak self, weak encoder] url in
+            guard let self, let encoder, self.streamingEncoder === encoder else { return }
             self.streamingEncoder = nil
-
-            NSLog("saveNextPart completion: url=\(String(describing: url))")
-
-            if let url = url {
-                self.multiPartSaveState?.savedURLs.append(url)
+            guard let url else {
+                self.hideEncodingProgress()
+                self.multiPartSaveState = nil
+                NSSound.beep()
+                return
             }
-
-            // Move to next part
+            self.multiPartSaveState?.savedURLs.append(url)
             self.multiPartSaveState?.currentPart += 1
-
-            let newCurrentPart = self.multiPartSaveState?.currentPart ?? -1
-            let totalParts = self.multiPartSaveState?.totalParts ?? -1
-            NSLog("saveNextPart completion: after increment currentPart=\(newCurrentPart), totalParts=\(totalParts)")
-
-            if let state = self.multiPartSaveState, state.currentPart < state.totalParts {
-                NSLog("saveNextPart completion: saving next part")
-                // Save next part
+            if partIndex + 1 < totalParts {
                 self.saveNextPart()
             } else {
-                NSLog("saveNextPart completion: all parts done, savedURLs count=\(self.multiPartSaveState?.savedURLs.count ?? 0)")
-                // All parts done
                 self.hideEncodingProgress()
-                let firstURL = self.multiPartSaveState?.savedURLs.first
-                self.multiPartSaveState = nil
-                self.finish(with: firstURL)
+                self.finish(with: self.multiPartSaveState?.savedURLs.first)
             }
         }
 

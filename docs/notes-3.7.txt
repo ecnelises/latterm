@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Stream large screenshots to PNG in batches.
+  Cancelling an export preserves existing files.
+  Stop a multi-part export if a part fails.
 - Avoid a stall loading system locales while
   many window animations are active.
 - Refresh tab progress in one pass and create
