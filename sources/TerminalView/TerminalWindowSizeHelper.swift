@@ -429,6 +429,29 @@ private extension TerminalWindowSizeHelper {
 // Internal for testing.
 @MainActor
 extension TerminalWindowSizeHelper {
+    @objc(minimumPaneSizeForProfile:scale:)
+    static func minimumPaneSize(profile: Profile, scale: CGFloat) -> NSSize {
+        let horizontal = iTermProfilePreferences.double(forKey: KEY_HORIZONTAL_SPACING, inProfile: profile)
+        let vertical = iTermProfilePreferences.double(forKey: KEY_VERTICAL_SPACING, inProfile: profile)
+        func measure(_ fontKey: String, _ ligaturesKey: String) -> NSSize {
+            let font = ITAddressBookMgr.font(withDesc: profile[fontKey] as? String,
+                                             ligaturesEnabled: iTermProfilePreferences.bool(forKey: ligaturesKey, inProfile: profile))
+            return PTYTextView.charSize(for: font, horizontalSpacing: horizontal, verticalSpacing: vertical, scale: scale)
+        }
+        let ascii = measure(KEY_NORMAL_FONT, KEY_ASCII_LIGATURES)
+        let nonASCII = measure(KEY_NON_ASCII_FONT, KEY_NON_ASCII_LIGATURES)
+        return minimumPaneSize(cell: NSSize(width: max(ascii.width, nonASCII.width),
+                                            height: max(ascii.height, nonASCII.height)))
+    }
+
+    // Match the split preflight to the minimum used by a live tab. Round once
+    // after multiplying so fractional character advances survive on Retina.
+    @objc(minimumPaneSizeForCell:)
+    static func minimumPaneSize(cell: NSSize) -> NSSize {
+        NSSize(width: ceil(cell.width * CGFloat(kVT100ScreenMinColumns)) + 2 * CGFloat(iTermPreferences.sideMargins()),
+               height: cell.height * CGFloat(kVT100ScreenMinRows) + 2 * CGFloat(iTermPreferences.topBottomMargins()))
+    }
+
     static func gridSize(forContentSize contentSize: NSSize,
                          cellSize: NSSize) -> VT100GridSize {
         let hmargin = Double(iTermPreferences.sideMargins())

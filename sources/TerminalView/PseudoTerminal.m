@@ -45,7 +45,6 @@
 #import "PopupWindow.h"
 #import "PreferencePanel.h"
 #import "SessionView.h"
-#import "SplitPanel.h"
 #import "TmuxControllerRegistry.h"
 #import "TmuxDashboardController.h"
 #import "TmuxLayoutParser.h"
@@ -8037,23 +8036,6 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
     [_instantReplay refresh];
 }
 
-- (void)_openSplitSheetForVertical:(BOOL)vertical
-{
-    NSString *guid = [SplitPanel showPanelWithParent:self isVertical:vertical];
-    if (guid) {
-        Profile *profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-        if (!profile) {
-            return;
-        }
-        [self asyncSplitVertically:vertical
-                            before:NO
-                           profile:profile
-                     targetSession:[self currentSession]
-                        completion:nil
-                             ready:nil];
-    }
-}
-
 - (IBAction)stopCoprocess:(id)sender {
     [[self currentSession] stopCoprocess];
 }
@@ -8089,16 +8071,6 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
 
 - (IBAction)coprocessHelp:(id)sender {
     [[NSWorkspace sharedWorkspace] it_openURL:[NSURL URLWithString:@"http://www.iterm2.com/coprocesses.html"]];
-}
-
-- (IBAction)openSplitHorizontallySheet:(id)sender
-{
-    [self _openSplitSheetForVertical:NO];
-}
-
-- (IBAction)openSplitVerticallySheet:(id)sender
-{
-    [self _openSplitSheetForVertical:YES];
 }
 
 - (IBAction)addTrigger:(id)sender {
@@ -8147,26 +8119,8 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
         RLog(@"In instant replay");
         return NO;
     }
-    NSFont* asciiFont = [ITAddressBookMgr fontWithDesc:[theBookmark objectForKey:KEY_NORMAL_FONT]
-                                      ligaturesEnabled:[iTermProfilePreferences boolForKey:KEY_ASCII_LIGATURES
-                                                                                 inProfile:theBookmark]];
-    NSFont* nonAsciiFont = [ITAddressBookMgr fontWithDesc:[theBookmark objectForKey:KEY_NON_ASCII_FONT]
-                                         ligaturesEnabled:[iTermProfilePreferences boolForKey:KEY_NON_ASCII_LIGATURES
-                                                                                    inProfile:theBookmark]];
     const CGFloat scale = self.window.screen.backingScaleFactor ?: self.window.backingScaleFactor;
-    NSSize asciiCharSize = [PTYTextView charSizeForFont:asciiFont
-                                      horizontalSpacing:[iTermProfilePreferences doubleForKey:KEY_HORIZONTAL_SPACING inProfile:theBookmark]
-                                        verticalSpacing:[iTermProfilePreferences doubleForKey:KEY_VERTICAL_SPACING inProfile:theBookmark]
-                                                  scale:scale];
-    NSSize nonAsciiCharSize = [PTYTextView charSizeForFont:nonAsciiFont
-                                         horizontalSpacing:[iTermProfilePreferences doubleForKey:KEY_HORIZONTAL_SPACING inProfile:theBookmark]
-                                           verticalSpacing:[iTermProfilePreferences doubleForKey:KEY_VERTICAL_SPACING inProfile:theBookmark]
-                                                     scale:scale];
-    NSSize charSize = NSMakeSize(MAX(asciiCharSize.width, nonAsciiCharSize.width),
-                                 MAX(asciiCharSize.height, nonAsciiCharSize.height));
-    NSSize newSessionSize = NSMakeSize(ceil(charSize.width * kVT100ScreenMinColumns) + [iTermPreferences sideMargins] * 2,
-                                       charSize.height * kVT100ScreenMinRows + [iTermPreferences topBottomMargins] * 2);
-
+    const NSSize newSessionSize = [iTermTerminalWindowSizeHelper minimumPaneSizeForProfile:theBookmark scale:scale];
     return [[self currentTab] canSplitVertically:isVertical withSize:newSessionSize];
 }
 
@@ -8604,28 +8558,6 @@ static CGFloat iTermDimmingAmount(TerminalTabBarView *tabView) {
                                                      completion:completion];
     [self.sessionFactory attachOrLaunchWithRequest:launchRequest];
     return newSession;
-}
-
-- (Profile *)profileForSplittingCurrentSession {
-    return [self.currentSession profileForSplit] ?: [[ProfileModel sharedInstance] defaultBookmark];
-}
-
-- (IBAction)splitVertically:(id)sender {
-    [self asyncSplitVertically:YES
-                        before:NO
-                       profile:[self profileForSplittingCurrentSession]
-                 targetSession:[[self currentTab] activeSession]
-                    completion:nil
-                         ready:nil];
-}
-
-- (IBAction)splitHorizontally:(id)sender {
-    [self asyncSplitVertically:NO
-                        before:NO
-                       profile:[self profileForSplittingCurrentSession]
-                 targetSession:[[self currentTab] activeSession]
-                    completion:nil
-                         ready:nil];
 }
 
 - (void)tabActiveSessionDidChange {

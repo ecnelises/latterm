@@ -241,6 +241,7 @@
 #import "TriggerController.h"
 #import "iTermDynamicProfileManager.h"
 #import "iTermFocusablePanel.h"
+#import "iTermModalSheetRunner.h"
 #import "ITAddressBookMgr.h"
 #import "ProfileModelWrapper.h"
 #import "VT100DCSParser.h"

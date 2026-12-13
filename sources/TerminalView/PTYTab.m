@@ -2311,10 +2311,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSSize)_minSessionSize:(SessionView*)sessionView respectPinning:(BOOL)respectPinning {
-    NSSize size;
     PTYSession *session = [self sessionForSessionView:sessionView];
-    size.width = ceil(kVT100ScreenMinColumns * [[session textview] charWidth]) + [iTermPreferences sideMargins] * 2;
-    size.height = kVT100ScreenMinRows * [[session textview] lineHeight] + [iTermPreferences topBottomMargins] * 2;
+    const NSSize cell = NSMakeSize(session.textview.charWidth, session.textview.lineHeight);
+    const NSSize size = [iTermTerminalWindowSizeHelper minimumPaneSizeForCell:cell];
 
     BOOL hasScrollbar = [parentWindow_ scrollbarShouldBeVisible];
     NSSize scrollViewSize =

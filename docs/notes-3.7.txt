@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Share minimum pane sizing between split
+  checks and the live tab layout.
 - Restore the last save directory and reopen
   the log picker after canceling a replacement.
 - Keep saves active when switching between
