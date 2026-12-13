@@ -9,6 +9,11 @@
 #import "SessionView.h"
 #import "PSMTabBarCell.h"
 #import "PSMTabStyle.h"
+#import "PSMMinimalTabStyle.h"
+#import "PTYTabView.h"
+#import "PTYWindow.h"
+#import "iTermPreferences.h"
+#import "iTermUserDefaults.h"
 #import "iTerm2SharedARC-Swift.h"
 
 /// Drive the source and destination callbacks without taking control of the system pointer.
@@ -180,4 +185,50 @@
     XCTAssertEqual(bar.tabView.selectedTabViewItem, moved);
     [bar.probe.draggingPasteboard releaseGlobally];
 }
+- (void)testCompactAndMinimalKeepTheSameTabItemsAcrossHorizontalAndVerticalLayouts {
+    id previousStyle = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabStyle];
+    id previousPosition = [[iTermUserDefaults userDefaults] objectForKey:kPreferenceKeyTabPosition];
+    Profile *profile = [[ProfileModel sharedInstance] defaultBookmark];
+    @try {
+        for (NSNumber *style in @[ @(TAB_STYLE_MINIMAL), @(TAB_STYLE_COMPACT) ]) {
+            [iTermPreferences setInt:style.intValue forKey:kPreferenceKeyTabStyle];
+            for (NSNumber *position in @[ @(PSMTab_TopTab), @(PSMTab_LeftTab), @(PSMTab_RightTab) ]) {
+                [iTermPreferences setInt:position.intValue forKey:kPreferenceKeyTabPosition];
+                PseudoTerminal *term = [[PseudoTerminal alloc] initWithSmartLayout:NO
+                                                                        windowType:WINDOW_TYPE_NORMAL
+                                                                   savedWindowType:WINDOW_TYPE_NORMAL
+                                                                        percentage:(iTermPercentage){0, 0}
+                                                                            screen:-1
+                                                                           profile:profile];
+                @try {
+                    for (int i = 0; i < 2; i++) {
+                        PTYSession *session = [[PTYSession alloc] initSynthetic:NO];
+                        session.profile = profile;
+                        [term setupSession:session withSize:NULL];
+                        [term insertSession:session atIndex:i];
+                    }
+                    TerminalTabBarView *bar = term.tabBarControl;
+                    [bar update:NO];
+                    const BOOL vertical = position.intValue != PSMTab_TopTab;
+                    XCTAssertTrue([(id<PTYWindow>)term.window isCompact]);
+                    XCTAssertEqual([(id)bar.style isKindOfClass:PSMMinimalTabStyle.class], style.intValue == TAB_STYLE_MINIMAL);
+                    XCTAssertEqual(bar.orientation, vertical ? PSMTabBarVerticalOrientation : PSMTabBarHorizontalOrientation);
+                    XCTAssertEqual(bar.tabView, term.tabView);
+                    XCTAssertEqual(bar.cells.count, 2u);
+                    for (PTYTab *tab in term.tabs) {
+                        [term.tabView selectTabViewItem:tab.tabViewItem];
+                        XCTAssertEqual(term.currentTab, tab);
+                        XCTAssertEqual(term.currentSession, tab.activeSession);
+                    }
+                } @finally {
+                    [term.window close];
+                }
+            }
+        }
+    } @finally {
+        [iTermPreferences setObject:previousPosition forKey:kPreferenceKeyTabPosition];
+        [iTermPreferences setObject:previousStyle forKey:kPreferenceKeyTabStyle];
+    }
+}
+
 @end
