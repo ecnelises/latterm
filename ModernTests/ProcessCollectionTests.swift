@@ -9,9 +9,11 @@ import XCTest
 final class ProcessCollectionTests: XCTestCase {
     private final class FakeProcessDataSource: NSObject, ProcessDataSource {
         var foregroundPIDs = Set<pid_t>()
+        private(set) var nameQueries = [pid_t]()
 
         func nameOfProcess(withPid pid: pid_t,
                            isForeground: UnsafeMutablePointer<ObjCBool>) -> String? {
+            nameQueries.append(pid)
             isForeground.pointee = ObjCBool(foregroundPIDs.contains(pid))
             return "process-\(pid)"
         }
@@ -121,5 +123,52 @@ final class ProcessCollectionTests: XCTestCase {
         ])
 
         XCTAssertEqual(collection.info(forProcessID: 1)?.deepestForegroundJob?.processID, 3)
+    }
+
+    func testSnapshotSuppliesNameAndForegroundStatusWithoutPerPIDQueries() {
+        let source = FakeProcessDataSource()
+        source.foregroundPIDs = [2]
+        let collection = ProcessCollection(dataSource: source)
+        let shell = collection.addProcess(withProcessID: 2, parentProcessID: 1, name: "zsh", isForeground: false)
+        let job = collection.addProcess(withProcessID: 3, parentProcessID: 2, name: "vim", isForeground: true)
+        collection.commit()
+
+        XCTAssertEqual(shell.deepestForegroundJob?.processID, 3)
+        XCTAssertFalse(shell.isForegroundJob)
+        XCTAssertEqual(shell.name, "zsh")
+        XCTAssertEqual(job.name, "vim")
+        XCTAssertTrue(source.nameQueries.isEmpty)
+    }
+
+    func testMissingNameOnlyQueriesThatProcessAndUsesItsForegroundStatus() {
+        let source = FakeProcessDataSource()
+        source.foregroundPIDs = [3]
+        let collection = ProcessCollection(dataSource: source)
+        let shell = collection.addProcess(withProcessID: 2, parentProcessID: 1, name: "zsh", isForeground: false)
+        let job = collection.addProcess(withProcessID: 3, parentProcessID: 2, name: nil, isForeground: false)
+        collection.commit()
+
+        XCTAssertEqual(shell.deepestForegroundJob?.processID, 3)
+        XCTAssertEqual(job.name, "process-3")
+        XCTAssertEqual(source.nameQueries, [3])
+    }
+
+    func testRepeatedSnapshotsAgreeWithPerPIDLookupForCurrentProcess() {
+        let pid = getpid()
+        var foreground = ObjCBool(false)
+        let name = iTermLSOF.nameOfProcess(withPid: pid, isForeground: &foreground)
+        XCTAssertNotNil(name)
+        for _ in 0..<2 {
+            var matches = 0
+            let success = iTermLSOF.enumerateProcessTable { candidate, parent, comm, isForeground in
+                guard candidate == pid else { return }
+                matches += 1
+                XCTAssertEqual(parent, getppid())
+                XCTAssertEqual(comm, name)
+                XCTAssertEqual(isForeground, foreground.boolValue)
+            }
+            XCTAssertTrue(success)
+            XCTAssertEqual(matches, 1)
+        }
     }
 }
