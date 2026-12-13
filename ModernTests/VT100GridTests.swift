@@ -4205,6 +4205,92 @@ extension VT100GridTests {
         XCTAssertNotEqual(before, grid.contentGeneration)
     }
 
+    func testRecyclingRowsPreservesNeighborsAndContinuationCells() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSize(width: 3, height: 3), delegate: nil))
+        let buffer = LineBuffer()
+        for y in 0..<3 {
+            let row = try XCTUnwrap(grid.screenChars(atLineNumber: Int32(y)))
+            row[0].code = UInt16(65 + y)
+            row[3].code = UInt16(EOL_SOFT)
+        }
+        for step in 0..<8 {
+            _ = grid.scrollWholeScreenUp(into: buffer, unlimitedScrollback: true)
+            let first = try XCTUnwrap(grid.immutableScreenChars(atLineNumber: 0))
+            let last = try XCTUnwrap(grid.screenChars(atLineNumber: 2))
+            XCTAssertEqual(first[0].code, UInt16(66 + step))
+            XCTAssertEqual(first[3].code, UInt16(EOL_SOFT))
+            XCTAssertEqual(last[0].code, 0)
+            XCTAssertEqual(last[3].code, UInt16(EOL_HARD))
+            last[0].code = UInt16(68 + step)
+            last[3].code = UInt16(EOL_SOFT)
+        }
+    }
+
+    func testGridSyncAcrossAllSourceAndDestinationWrapPoints() throws {
+        let size = VT100GridSize(width: 4, height: 5)
+        let source = try XCTUnwrap(VT100Grid(size: size, delegate: nil))
+        let destination = try XCTUnwrap(VT100Grid(size: size, delegate: nil))
+        let buffer = LineBuffer()
+        for _ in 0..<size.height {
+            for y in 0..<size.height {
+                let row = try XCTUnwrap(source.screenChars(atLineNumber: y))
+                row[0].code = UInt16(65 + y)
+                row[Int(size.width)].code = UInt16(y % 2)
+            }
+            source.markAllCharsDirty(false, updateTimestamps: false)
+            for _ in 0..<size.height {
+                destination.copyDirty(from: source, didScroll: true)
+                for y in 0..<size.height {
+                    let row = try XCTUnwrap(destination.immutableScreenChars(atLineNumber: y))
+                    XCTAssertEqual(row[0].code, UInt16(65 + y))
+                    XCTAssertEqual(row[Int(size.width)].code, UInt16(y % 2))
+                }
+                _ = destination.scrollWholeScreenUp(into: buffer, unlimitedScrollback: true)
+            }
+            _ = source.scrollWholeScreenUp(into: buffer, unlimitedScrollback: true)
+        }
+    }
+
+    func testRotatedGridCopyAndDVRRowsSurviveResize() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSize(width: 4, height: 3), delegate: nil))
+        append(strings: ["aa\n", "bb\n", "cc\n", "dd"], toGrid: grid, lineBuffer: LineBuffer())
+        let copy = try XCTUnwrap(grid.copy())
+        let rows = try XCTUnwrap(grid.orderedLines() as? [NSData])
+        XCTAssertEqual(rows.count, 3)
+        let first = try XCTUnwrap(rows.first)
+        XCTAssertEqual(first.length, MemoryLayout<screen_char_t>.stride * 5)
+        let original = grid.screenChars(atLineNumber: 0)!
+        XCTAssertEqual(original[0].code, 98)
+        original[0].code = 90
+        XCTAssertEqual(copy.immutableScreenChars(atLineNumber: 0)[0].code, 98)
+        grid.size = VT100GridSize(width: 8, height: 2)
+        XCTAssertEqual(first.bytes.assumingMemoryBound(to: screen_char_t.self)[0].code, 90)
+        XCTAssertEqual(grid.immutableScreenChars(atLineNumber: 0)[0].code, 0)
+        XCTAssertEqual(copy.immutableScreenChars(atLineNumber: 2)[0].code, 100)
+    }
+
+    func testArchiveRowsAreIndependentAndInvalidStridesAreRejected() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSize(width: 3, height: 2), delegate: nil))
+        append(strings: ["xyz"], toGrid: grid, lineBuffer: LineBuffer())
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        grid.encode(encoder)
+        var archive = try XCTUnwrap(encoder.mutableDictionary as? [AnyHashable: Any])
+        let rows = try XCTUnwrap(archive["lines v2"] as? [Data])
+        grid.screenChars(atLineNumber: 0)[0].code = 65
+        for key in ["lines v3", "lines v2", "lines"] {
+            archive["lines v3"] = nil
+            archive["lines v2"] = nil
+            archive[key] = rows
+            let restored = try XCTUnwrap(VT100Grid(dictionary: archive, delegate: nil))
+            XCTAssertEqual(restored.immutableScreenChars(atLineNumber: 0)[0].code, 120)
+            restored.screenChars(atLineNumber: 0)[0].code = 90
+            archive[key] = [rows[0]]
+            XCTAssertNil(VT100Grid(dictionary: archive, delegate: nil))
+            archive[key] = [rows[0], Data(rows[1].dropLast())]
+            XCTAssertNil(VT100Grid(dictionary: archive, delegate: nil))
+        }
+    }
+
     func testContentGeneration_preservedByCopy() {
         let lineBuffer = LineBuffer()
         let grid = VT100Grid(size: VT100GridSize(width: 4, height: 4), delegate: nil)!

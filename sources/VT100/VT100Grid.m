@@ -32,9 +32,10 @@ static NSString *const kGridSizeKey = @"Size";
 
 #define MEDIAN(min_, mid_, max_) MAX(MIN(mid_, max_), min_)
 
-@interface VT100Grid ()
-@property(nonatomic, readonly) NSArray *lines;  // Warning: not in order found on screen!
-@end
+// Every physical row ends with one continuation cell outside the visible columns.
+static inline NSUInteger VT100GridRowBytes(int width) {
+    return ((NSUInteger)width + 1) * sizeof(screen_char_t);
+}
 
 // Content generation for restorable-state delta encoding. A grid is re-saved
 // only when this value changes, so idle grids (e.g. background tabs with no
@@ -75,8 +76,11 @@ static void VT100GridSetMinimumContentGeneration(int64_t minValue) {
 
 @implementation VT100Grid {
     VT100GridSize size_;
-    int screenTop_;  // Index into lines_ and dirty_ of first line visible in the grid.
-    NSMutableArray<NSMutableData *> *lines_;  // Array of NSMutableData. Each data has size_.width+1 screen_char_t's.
+    int screenTop_;  // First visible physical row in both the cell and metadata rings.
+    // Fixed length for the lifetime of this allocation. Resizing replaces the slab.
+    NSMutableData *cellStorage_;
+    screen_char_t *cells_;
+    NSArray<NSData *> *dvrRows_;  // Lazily created views into the physical rows.
     NSMutableArray<VT100LineInfo *> *lineInfos_;  // Array of VT100LineInfo.
     __weak id<VT100GridDelegate> delegate_;
     VT100GridCoord cursor_;
@@ -108,7 +112,6 @@ static void VT100GridSetMinimumContentGeneration(int64_t minValue) {
 @synthesize scrollRegionRows = scrollRegionRows_;
 @synthesize scrollRegionCols = scrollRegionCols_;
 @synthesize useScrollRegionCols = useScrollRegionCols_;
-@synthesize lines = lines_;
 @synthesize savedDefaultChar = savedDefaultChar_;
 @synthesize cursor = cursor_;
 @synthesize delegate = delegate_;
@@ -136,36 +139,38 @@ static void VT100GridSetMinimumContentGeneration(int64_t minValue) {
                 return nil;
             }
         }
-        [self setSize:[NSDictionary castFrom:dictionary[@"size"]].gridSize];
-        assert(size_.width > 0 && size_.height > 0);
-        
-        NSMutableDictionary<NSNumber *, iTermExternalAttributeIndex *> *migrationIndexes = nil;
-        if (dictionary[@"lines v3"]) {
-            // 3.5.0beta6+ path
-            lines_ = [[NSArray castFrom:dictionary[@"lines v3"]] mutableCopy];
-        } else if (dictionary[@"lines v2"]) {
-            // 3.5.0beta3+ path
-            lines_ = [[[NSArray castFrom:dictionary[@"lines v2"]] mapWithBlock:^id _Nonnull(NSData *data) {
-                return [data migrateV2ToV3];
-            }] mutableCopy];
-        } else if (dictionary[@"lines"]) {
-            // Migration code path for v1 -> v3 - upgrade legacy_screen_char_t.
-            NSArray<NSData *> *legacyLines = [NSArray castFrom:dictionary[@"lines"]];
-            if (!legacyLines) {
+        const VT100GridSize size = [NSDictionary castFrom:dictionary[@"size"]].gridSize;
+        const BOOL version3 = dictionary[@"lines v3"] != nil;
+        const BOOL version2 = !version3 && dictionary[@"lines v2"] != nil;
+        NSArray<NSData *> *rows = [NSArray castFrom:dictionary[@"lines v3"] ?: dictionary[@"lines v2"] ?: dictionary[@"lines"]];
+        if (size.width <= 0 || size.height <= 0 || rows.count != size.height) {
+            return nil;
+        }
+        // All three encodings use the same stride. Check before migrating or
+        // allocating so a partial row cannot shift the following rows.
+        const NSUInteger rowBytes = VT100GridRowBytes(size.width);
+        for (id row in rows) {
+            if (![row isKindOfClass:NSData.class] || [row length] != rowBytes) {
                 return nil;
             }
-            lines_ = [[NSMutableArray alloc] init];
-            migrationIndexes = [NSMutableDictionary dictionary];
-            [legacyLines enumerateObjectsUsingBlock:^(NSData * _Nonnull legacyData, NSUInteger idx, BOOL * _Nonnull stop) {
-                iTermExternalAttributeIndex *migrationIndex = nil;
-                [lines_ addObject:[[legacyData migrateV1ToV3:&migrationIndex] mutableCopy]];
-                if (migrationIndex) {
-                    migrationIndexes[@(idx)] = migrationIndex;
-                }
-            }];
         }
-        if (!lines_) {
-            return nil;
+        [self setSize:size];
+        NSMutableDictionary<NSNumber *, iTermExternalAttributeIndex *> *migrationIndexes = nil;
+        if (!version3 && !version2) {
+            migrationIndexes = [NSMutableDictionary dictionary];
+        }
+        for (int i = 0; i < size.height; i++) {
+            NSData *row = rows[i];
+            if (migrationIndexes) {
+                iTermExternalAttributeIndex *index = nil;
+                row = [row migrateV1ToV3:&index];
+                if (index) {
+                    migrationIndexes[@(i)] = index;
+                }
+            } else if (version2) {
+                row = [row migrateV2ToV3];
+            }
+            memcpy((uint8_t *)cells_ + i * rowBytes, row.bytes, rowBytes);
         }
 
         // Deprecated: migration code path. Modern dicts have `metadata` instead.
@@ -234,14 +239,6 @@ static void VT100GridSetMinimumContentGeneration(int64_t minValue) {
     _knownDWCFreeLines = 0;
 }
 
-- (NSMutableData *)lineDataAtLineNumber:(int)lineNumber {
-    if (lineNumber >= 0 && lineNumber < size_.height) {
-        return [lines_ objectAtIndex:(screenTop_ + lineNumber) % size_.height];
-    } else {
-        return nil;
-    }
-}
-
 - (iTermImmutableMetadata)immutableMetadataAtLineNumber:(int)lineNumber {
     return iTermMetadataMakeImmutable([self metadataAtLineNumber:lineNumber]);
 }
@@ -279,8 +276,8 @@ NS_INLINE screen_char_t *VT100GridScreenCharsAtLine(VT100Grid *self, int lineNum
 #if DEBUG
     assert(lineNumber >= 0);
 #endif
-    const int i = (self->screenTop_ + lineNumber) % self->size_.height;
-    return self->lines_[i].mutableBytes;
+    const NSUInteger i = ((NSUInteger)self->screenTop_ + lineNumber) % self->size_.height;
+    return self->cells_ + i * ((NSUInteger)self->size_.width + 1);
 }
 
 - (const screen_char_t *)immutableScreenCharsAtLineNumber:(int)lineNumber {
@@ -913,7 +910,7 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
         const int line = height - i - 1;
         screen_char_t *chars = VT100GridScreenCharsAtLine(self, line);
         if (!first) {
-            [self clearLineDataBytes:chars count:width];
+            [self clearLineDataBytes:chars width:width];
             first = chars;
         } else {
             memcpy(chars, first, (width + 1) * sizeof(screen_char_t));
@@ -953,14 +950,9 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
     screenTop_ = (screenTop_ + 1) % size_.height;
     _haveScrolled = YES;
     // Empty contents of last line on screen.
-    NSMutableData *lastLineData = [self lineDataAtLineNumber:(size_.height - 1)];
-    if (lastLineData) {  // This if statement is just to quiet the analyzer.
-        [self clearLineDataBytes:lastLineData.mutableBytes count:lastLineData.length / sizeof(screen_char_t)];
-        const int i = VT100GridLineInfoIndex(self, size_.height - 1);
-        if (i >= 0) {
-            [lineInfos_[i] resetMetadata];
-        }
-    }
+    const int last = size_.height - 1;
+    [self clearLineDataBytes:VT100GridScreenCharsAtLine(self, last) width:size_.width];
+    [[self lineInfoAtLineNumber:last] resetMetadata];
 
     // Mark new line at bottom of screen dirty and update its timestamp.
     [self markCharsDirty:YES
@@ -1225,7 +1217,7 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
     int left = MAX(0, range.start.x);
     for (int y = MAX(0, range.start.y); y <= MIN(range.end.y, size_.height - 1); y++) {
         const int right = MAX(left, y == range.end.y ? range.end.x : size_.width);
-        screen_char_t *line = [self lineDataAtLineNumber:y].mutableBytes;
+        screen_char_t *line = VT100GridScreenCharsAtLine(self, y);
         iTermExternalAttributeIndex *eaIndex = [self externalAttributesOnLine:y createIfNeeded:NO];
         [self markCharsDirty:YES inRun:VT100GridRunMake(left, y, right - left)];
         for (int x = left; x < right; x++) {
@@ -1468,21 +1460,38 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
                       to:VT100GridCoordMake(self.size.width - 1, line)];
 }
 
-- (void)copyDirtyFromGrid:(VT100Grid *)otherGrid  didScroll:(BOOL)didScroll {
+// The two rings can wrap at different rows. Copy up to the next wrap
+// in either ring, so even a rotated full screen takes at most three copies.
+- (void)copyAllCellsFromGrid:(VT100Grid *)source {
+    const NSUInteger stride = VT100GridRowBytes(size_.width);
+    const int height = size_.height;
+    for (int y = 0; y < height; ) {
+        const int src = VT100GridLineInfoIndex(source, y);
+        const int dst = VT100GridLineInfoIndex(self, y);
+        const int count = MIN(height - y, height - MAX(src, dst));
+        memcpy((uint8_t *)cells_ + dst * stride, (const uint8_t *)source->cells_ + src * stride, count * stride);
+        y += count;
+    }
+}
+
+- (void)copyDirtyFromGrid:(VT100Grid *)otherGrid didScroll:(BOOL)didScroll {
     if (otherGrid == self) {
         return;
     }
     [self resetDWCFreeCount];
-    const BOOL sizeChanged = !VT100GridSizeEquals(self.size, otherGrid.size);
+    const BOOL copyAll = didScroll || !VT100GridSizeEquals(self.size, otherGrid.size);
     [self setSize:otherGrid.size];
+    if (copyAll) {
+        [self copyAllCellsFromGrid:otherGrid];
+    }
     for (int i = 0; i < size_.height; i++) {
         const VT100GridRange dirtyRange = [otherGrid dirtyRangeForLine:i];
-        if (didScroll || sizeChanged || dirtyRange.length > 0) {
-            screen_char_t *dest = [self screenCharsAtLineNumber:i];
-            const screen_char_t *source = [otherGrid immutableScreenCharsAtLineNumber:i];
-            memmove(dest,
-                    source,
-                    sizeof(screen_char_t) * (size_.width + 1));
+        if (copyAll || dirtyRange.length > 0) {
+            if (!copyAll) {
+                memcpy(VT100GridScreenCharsAtLine(self, i),
+                       VT100GridScreenCharsAtLine(otherGrid, i),
+                       VT100GridRowBytes(size_.width));
+            }
             iTermMetadata metadata = iTermMetadataCopy([otherGrid metadataAtLineNumber:i]);
             [self setMetadata:metadata forLineNumber:i];
             iTermMetadataRelease(metadata);
@@ -2737,11 +2746,29 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
 }
 
 - (NSArray *)orderedLines {
-    NSMutableArray *array = [NSMutableArray array];
-    for (int i = 0; i < size_.height; i++) {
-        [array addObject:[self lineDataAtLineNumber:i]];
+    // DVR reads synchronously. Retain the slab (never the grid) so even a row
+    // kept across a resize has a valid backing store.
+    if (!dvrRows_) {
+        NSMutableData *storage = cellStorage_;
+        const NSUInteger stride = VT100GridRowBytes(size_.width);
+        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:size_.height];
+        for (int y = 0; y < size_.height; y++) {
+            void *bytes = (uint8_t *)cells_ + y * stride;
+            NSData *row = [[NSData alloc] initWithBytesNoCopy:bytes length:stride deallocator:^(void *p, NSUInteger n) {
+                (void)storage;
+            }];
+            [rows addObject:row];
+        }
+        dvrRows_ = [rows copy];
     }
-    return array;
+    if (!screenTop_) {
+        return dvrRows_;
+    }
+    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:size_.height];
+    for (int y = 0; y < size_.height; y++) {
+        [ordered addObject:dvrRows_[VT100GridLineInfoIndex(self, y)]];
+    }
+    return ordered;
 }
 
 - (NSArray<VT100LineInfo *> *)orderedLineInfos {
@@ -2835,10 +2862,12 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
     NSArray<NSArray *> *metadata = [[self orderedLineInfos] mapWithBlock:^id(VT100LineInfo *anObject) {
         return anObject.encodedMetadata;
     }];
-    NSArray<NSData *> *lines = [[NSArray sequenceWithRange:NSMakeRange(0, size_.height)] mapWithBlock:^id(NSNumber *i) {
-        // The encoder can retain these rows after the next grid update.
-        return [[self lineDataAtLineNumber:i.intValue] copy];
-    }];
+    // The encoder can retain these rows after the next grid update.
+    const NSUInteger stride = VT100GridRowBytes(size_.width);
+    NSMutableArray<NSData *> *lines = [NSMutableArray arrayWithCapacity:size_.height];
+    for (int y = 0; y < size_.height; y++) {
+        [lines addObject:[NSData dataWithBytes:VT100GridScreenCharsAtLine(self, y) length:stride]];
+    }
     NSArray<NSData *> *legacyLines = [lines mapEnumeratedWithBlock:^id(NSUInteger i, NSData *modernData, BOOL *stop) {
         return [modernData legacyScreenCharArrayWithExternalAttributes:[self externalAttributesOnLine:i createIfNeeded:NO]];
     }];
@@ -2866,8 +2895,7 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
                     block:(void (^NS_NOESCAPE)(VT100GridCoord, screen_char_t *, iTermExternalAttribute **, BOOL *))block {
     [self resetDWCFreeCount];
     for (int y = MAX(0, rect.origin.y); y < MIN(size_.height, rect.origin.y + rect.size.height); y++) {
-        NSMutableData *data = [self lineDataAtLineNumber:y];
-        screen_char_t *line = (screen_char_t *)data.mutableBytes;
+        screen_char_t *line = VT100GridScreenCharsAtLine(self, y);
         iTermExternalAttributeIndex *eaIndex = [self externalAttributesOnLine:y
                                                                createIfNeeded:NO];
         const int left = MAX(0, rect.origin.x);
@@ -2894,8 +2922,7 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
 
 - (void)enumerateCellsInRect:(VT100GridRect)rect block:(void (^)(VT100GridCoord, screen_char_t, iTermExternalAttribute *, BOOL *))block {
     for (int y = MAX(0, rect.origin.y); y < MIN(size_.height, rect.origin.y + rect.size.height); y++) {
-        NSMutableData *data = [self lineDataAtLineNumber:y];
-        screen_char_t *line = (screen_char_t *)data.mutableBytes;
+        screen_char_t *line = VT100GridScreenCharsAtLine(self, y);
         iTermExternalAttributeIndex *eaIndex = [self externalAttributesOnLine:y
                                                                createIfNeeded:NO];
         const int left = MAX(0, rect.origin.x);
@@ -3014,20 +3041,20 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
 
 #pragma mark - Private
 
-- (NSMutableArray *)linesWithSize:(VT100GridSize)size {
-    NSMutableArray *lines = [[NSMutableArray alloc] init];
-    for (int i = 0; i < size.height; i++) {
-        [lines addObject:[[self defaultLineOfWidth:size.width] mutableCopy]];
+- (void)allocateRowsWithSize:(VT100GridSize)size {
+    const NSUInteger stride = VT100GridRowBytes(size.width);
+    ITAssertWithMessage(size.width >= 0 && size.height >= 0 && stride && (NSUInteger)size.height <= NSUIntegerMax / stride,
+                        @"Invalid grid dimensions %@", VT100GridSizeDescription(size));
+    dvrRows_ = nil;
+    screenTop_ = 0;
+    cellStorage_ = [NSMutableData dataWithLength:stride * size.height];
+    cells_ = cellStorage_.mutableBytes;
+    lineInfos_ = [NSMutableArray arrayWithCapacity:size.height];
+    const void *blank = [self defaultLineOfWidth:size.width].bytes;
+    for (int y = 0; y < size.height; y++) {
+        memcpy((uint8_t *)cells_ + y * stride, blank, stride);
+        [lineInfos_ addObject:[[VT100LineInfo alloc] initWithWidth:size.width]];
     }
-    return lines;
-}
-
-- (NSMutableArray *)lineInfosWithSize:(VT100GridSize)size {
-    NSMutableArray *dirty = [NSMutableArray array];
-    for (int i = 0; i < size.height; i++) {
-        [dirty addObject:[[VT100LineInfo alloc] initWithWidth:size_.width]];
-    }
-    return dirty;
 }
 
 - (NSMutableData *)lineOfWidth:(int)width filledWithChar:(screen_char_t)c {
@@ -3040,7 +3067,7 @@ externalAttributeIndex:(iTermExternalAttributeIndex *)ea {
 }
 
 static const screen_char_t *VT100GridDefaultLine(VT100Grid *self, int width) {
-    size_t length = (width + 1) * sizeof(screen_char_t);
+    const NSUInteger length = VT100GridRowBytes(width);
 
     screen_char_t *existingCache = (screen_char_t *)[self->cachedDefaultLine_ mutableBytes];
     screen_char_t currentDefaultChar = self->_defaultChar;
@@ -3054,7 +3081,7 @@ static const screen_char_t *VT100GridDefaultLine(VT100Grid *self, int width) {
     NSMutableData *line = [NSMutableData dataWithLength:length];
 
     self->cachedDefaultLine_ = nil;
-    [self clearLineDataBytes:line.mutableBytes count:line.length / sizeof(screen_char_t)];
+    [self clearLineDataBytes:line.mutableBytes width:width];
     self->cachedDefaultLine_ = line;
 
     return line.bytes;
@@ -3092,12 +3119,13 @@ static const screen_char_t *VT100GridDefaultLine(VT100Grid *self, int width) {
     }
 }
 
-- (void)clearLineDataBytes:(screen_char_t *)dest count:(NSInteger)length {
+- (void)clearLineDataBytes:(screen_char_t *)dest width:(int)width {
     const screen_char_t c = _defaultChar;
-    for (int i = 0; i < length; i++) {
+    for (int i = 0; i < width; i++) {
         dest[i] = c;
     }
-    dest[length].code = EOL_HARD;
+    dest[width] = c;
+    dest[width].code = EOL_HARD;
 }
 
 // Returns number of lines dropped from line buffer because it exceeded its size (always 0 or 1).
@@ -3190,8 +3218,7 @@ static const screen_char_t *VT100GridDefaultLine(VT100Grid *self, int width) {
         DLog(@"Grid for %@ resized to %@", self.delegate, VT100GridSizeDescription(newSize));
         size_ = newSize;
         VT100GridDidChangeContent(&_contentGeneration);
-        lines_ = [self linesWithSize:newSize];
-        lineInfos_ = [self lineInfosWithSize:newSize];
+        [self allocateRowsWithSize:newSize];
 
         scrollRegionRows_.location = MIN(scrollRegionRows_.location, size_.height - 1);
         scrollRegionRows_.length = MIN(scrollRegionRows_.length,
@@ -3539,13 +3566,15 @@ static void DumpBuf(screen_char_t* p, int n) {
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    VT100Grid *theCopy = [[VT100Grid alloc] initWithSize:size_
-                                                delegate:delegate_];
-    theCopy->lines_ = [[NSMutableArray alloc] init];
-    for (NSObject *line in lines_) {
-        [theCopy->lines_ addObject:[line mutableCopy]];
-    }
-    theCopy->lineInfos_ = [[NSMutableArray alloc] init];
+    // Allocate the copy directly, without first filling a throwaway blank grid.
+    VT100Grid *theCopy = [[VT100Grid allocWithZone:zone] init];
+    theCopy->delegate_ = delegate_;
+    theCopy->size_ = size_;
+    theCopy->_preferredCursorPosition = VT100GridCoordMake(-1, -1);
+    theCopy->_bidiDirty = YES;
+    theCopy->cellStorage_ = [[NSMutableData alloc] initWithBytes:cells_ length:cellStorage_.length];
+    theCopy->cells_ = theCopy->cellStorage_.mutableBytes;
+    theCopy->lineInfos_ = [NSMutableArray arrayWithCapacity:lineInfos_.count];
     for (VT100LineInfo *line in lineInfos_) {
         [theCopy->lineInfos_ addObject:[line copy]];
     }
