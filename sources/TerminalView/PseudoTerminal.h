@@ -3,7 +3,6 @@
 #import "Autocomplete.h"
 #import "FutureMethods.h"
 #import "ITAddressBookMgr.h"
-#import "iTermBroadcastInputHelper.h"
 #import "iTermController.h"
 #import "iTermPresentationController.h"
 #import "iTermPopupWindowController.h"

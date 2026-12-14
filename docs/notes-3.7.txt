@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Keep broadcast input in the sender’s group
+  when switching tabs.
 - Quick Look in the SSH file picker skips
   failed downloads and keeps same-named files
   separate. Changing the selection cancels

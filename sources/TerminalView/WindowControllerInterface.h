@@ -2,10 +2,18 @@
 
 #import <Cocoa/Cocoa.h>
 #import "ITAddressBookMgr.h"
-#import "iTermBroadcastInputHelper.h"
 #import "ProfileModel.h"
 #import "PTYTabDelegate.h"
 #import "PTYWindow.h"
+
+extern NSString *const iTermBroadcastDomainsDidChangeNotification;
+
+typedef NS_ENUM(NSInteger, BroadcastMode) {
+    BROADCAST_OFF,
+    BROADCAST_TO_ALL_PANES,
+    BROADCAST_TO_ALL_TABS,
+    BROADCAST_CUSTOM
+};
 
 @class iTermPopupWindowController;
 @class iTermRestorableSession;
@@ -354,16 +362,17 @@
 
 // Indicates if a session participates in input broadcasting.
 - (BOOL)broadcastInputToSession:(PTYSession *)session fromSessionWithGUID:(NSString *)sender;
+- (void)broadcastScrollToEnd:(PTYSession *)sender;
 - (BOOL)sessionIsBroadcastSource:(PTYSession *)session;
 
 // Toggles broadcasting to a single session.
 - (void)toggleBroadcastingInputToSession:(PTYSession *)session;
 
-// Call writeTask: for each session's shell with the given data.
-- (void)sendInputToAllSessions:(NSString *)string
-                      encoding:(NSStringEncoding)optionalEncoding
-                 forceEncoding:(BOOL)forceEncoding;
-- (void)broadcastScrollToEnd:(PTYSession *)sender;
+// Returns YES when this window delivered the input, including to the sender.
+- (BOOL)broadcastInput:(NSString *)string
+           fromSession:(PTYSession *)session
+              encoding:(NSStringEncoding)optionalEncoding
+         forceEncoding:(BOOL)forceEncoding;
 
 - (iTermRestorableSession *)restorableSessionForSession:(PTYSession *)session;
 

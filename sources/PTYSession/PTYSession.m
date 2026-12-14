@@ -2887,13 +2887,13 @@ ITERM_WEAKLY_REFERENCEABLE
         }];
     }
     // Check if we want to send this input to all the sessions.
-    if (canBroadcast && [[_delegate realParentWindow] broadcastInputToSession:self fromSessionWithGUID:self.guid]) {
-        // Ask the parent window to write to the other tasks.
-        DLog(@"Passing input to window to broadcast it. Won't send in this call.");
-        [[_delegate realParentWindow] sendInputToAllSessions:string
-                                                    encoding:optionalEncoding
-                                               forceEncoding:forceEncoding];
-    } else if (!_exited) {
+    if (canBroadcast && [[_delegate realParentWindow] broadcastInput:string
+                                                        fromSession:self
+                                                           encoding:optionalEncoding
+                                                      forceEncoding:forceEncoding]) {
+        return;
+    }
+    if (!_exited) {
         // Send to only this session
         if (canBroadcast) {
             // It happens that canBroadcast coincides with explicit user input. This is less than
@@ -3085,16 +3085,12 @@ ITERM_WEAKLY_REFERENCEABLE
         reporting:(BOOL)reporting {
     NSStringEncoding encoding = forceEncoding ? optionalEncoding : _screen.terminalEncoding;
     if (self.tmuxMode == TMUX_CLIENT || _conductor.handlesKeystrokes) {
-        if (canBroadcast && [[_delegate realParentWindow] broadcastInputToSession:self fromSessionWithGUID:self.guid]) {
-            [[_delegate realParentWindow] sendInputToAllSessions:string
-                                                        encoding:optionalEncoding
-                                                   forceEncoding:forceEncoding];
-        } else if (_conductor.handlesKeystrokes) {
-            [_conductor sendKeys:[string dataUsingEncoding:encoding]];
-        } else {
-            assert(self.tmuxMode == TMUX_CLIENT);
-            [[_tmuxController gateway] sendKeys:string
-                                   toWindowPane:self.tmuxPane];
+        const BOOL sent = canBroadcast && [[_delegate realParentWindow] broadcastInput:string
+                                                                           fromSession:self
+                                                                              encoding:optionalEncoding
+                                                                         forceEncoding:forceEncoding];
+        if (!sent) {
+            [self writeTaskNoBroadcast:string encoding:encoding forceEncoding:forceEncoding reporting:reporting];
         }
         [self didSendKeystrokeToTmuxClient];
         return;
@@ -8559,14 +8555,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)isBroadcastingAsReceiver:(BOOL)asReceiver {
-    const BOOL belongsToDomain = [[_delegate realParentWindow] broadcastInputToSession:self fromSessionWithGUID:nil];
-    const BOOL isSender = [[_delegate realParentWindow] broadcastInputToSession:self fromSessionWithGUID:self.guid];
-    if (asReceiver) {
-        // We will receive what is broadcast
-        return belongsToDomain;
-    }
-    // We will send and receive.
-    return belongsToDomain && isSender;
+    return [[_delegate realParentWindow] broadcastInputToSession:self
+                                            fromSessionWithGUID:asReceiver ? nil : self.guid];
 }
 
 - (BOOL)textViewIsMaximized {

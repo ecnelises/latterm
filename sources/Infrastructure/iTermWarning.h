@@ -76,8 +76,8 @@ typedef void(^iTermWarningActionBlock)(iTermWarningSelection);
 + (void)clearSavedSelectionForIdentifier:(NSString *)identifier;
 
 // Tests can use this to prevent warning popups.
-+ (void)setWarningHandler:(id<iTermWarningHandler>)handler;
-+ (id<iTermWarningHandler>)warningHandler;
++ (void)setWarningHandler:(nullable id<iTermWarningHandler>)handler;
++ (nullable id<iTermWarningHandler>)warningHandler;
 + (BOOL)showingWarning;
 // Nil if nothing saved, otherwise an iTermWarningSelection.
 + (NSNumber * _Nullable)conditionalSavedSelectionForIdentifier:(NSString *)identifier;

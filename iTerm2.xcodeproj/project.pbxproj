@@ -2206,8 +2206,6 @@
 		A6D463EB2404482D005D073D /* iTermAlphaBlendingHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = A6D463E92404482D005D073D /* iTermAlphaBlendingHelper.m */; };
 		A6D4E1872F25A408008DF9BC /* iTermSessionDirectoryTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D4E1862F25A408008DF9BC /* iTermSessionDirectoryTracker.swift */; };
 		A6D5724127BCDAA1002E6E9F /* CharacterAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D5724027BCDAA1002E6E9F /* CharacterAttributes.swift */; };
-		A6D5985121B78B9700B59C94 /* iTermBroadcastInputHelper.h in Headers */ = {isa = PBXBuildFile; fileRef = A6D5984F21B78B9700B59C94 /* iTermBroadcastInputHelper.h */; };
-		A6D5985221B78B9700B59C94 /* iTermBroadcastInputHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = A6D5985021B78B9700B59C94 /* iTermBroadcastInputHelper.m */; };
 		A6D693EC2E416AC6005E9AFE /* PointerControllerDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D693EB2E416AC2005E9AFE /* PointerControllerDelegate.swift */; };
 		A6D693ED2E416C82005E9AFE /* PointerController.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D8255FF146881EC007CAE78 /* PointerController.m */; };
 		A6D693FE2E41B9AF005E9AFE /* SFSymbolEnum.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D693FB2E41B9AF005E9AFE /* SFSymbolEnum.generated.swift */; };
@@ -5020,8 +5018,6 @@
 		A6D4E1862F25A408008DF9BC /* iTermSessionDirectoryTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermSessionDirectoryTracker.swift; sourceTree = "<group>"; };
 		A6D5724027BCDAA1002E6E9F /* CharacterAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterAttributes.swift; sourceTree = "<group>"; };
 		A6D5724227BCE06C002E6E9F /* iTermTextDataSource.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermTextDataSource.h; sourceTree = "<group>"; };
-		A6D5984F21B78B9700B59C94 /* iTermBroadcastInputHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermBroadcastInputHelper.h; sourceTree = "<group>"; };
-		A6D5985021B78B9700B59C94 /* iTermBroadcastInputHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermBroadcastInputHelper.m; sourceTree = "<group>"; };
 		A6D693EB2E416AC2005E9AFE /* PointerControllerDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerControllerDelegate.swift; sourceTree = "<group>"; };
 		A6D693FA2E41B9AF005E9AFE /* SFSymbolEnum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SFSymbolEnum.swift; sourceTree = "<group>"; };
 		A6D693FB2E41B9AF005E9AFE /* SFSymbolEnum.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SFSymbolEnum.generated.swift; sourceTree = "<group>"; };
@@ -9432,8 +9428,6 @@
 		A6CD8B5C2F984799003EA0C1 /* InputBroadcasting */ = {
 			isa = PBXGroup;
 			children = (
-				A6D5984F21B78B9700B59C94 /* iTermBroadcastInputHelper.h */,
-				A6D5985021B78B9700B59C94 /* iTermBroadcastInputHelper.m */,
 				A6180D7621A883860073F219 /* iTermBroadcastPasswordHelper.h */,
 				A6180D7721A883860073F219 /* iTermBroadcastPasswordHelper.m */,
 				1F18DF2F94C5A41748AC8ADB /* TerminalWindowBroadcast.swift */,
@@ -10288,7 +10282,6 @@
 				A65429AB20C4880300CE71B1 /* iTermSessionFactory.h in Headers */,
 				537BFDD52101B2500098C91F /* iTermStatusBarCPUUtilizationComponent.h in Headers */,
 				A699507721E33827009916BC /* iTermRawKeyMapper.h in Headers */,
-				A6D5985121B78B9700B59C94 /* iTermBroadcastInputHelper.h in Headers */,
 				A6725AD623D63B7A001CA48A /* iTermProfileModelJournal.h in Headers */,
 				A653F6AC24D122440062377E /* iTermRestorableStateDriver.h in Headers */,
 				A6F718BB226596DB0053488E /* PTYTextView+ARC.h in Headers */,
@@ -11992,7 +11985,6 @@
 				A664AE782C55A6B800A6807A /* iTermModernKeyMapper.swift in Sources */,
 				5365207A21433F7A003C58FD /* iTermGitPoller.m in Sources */,
 				A615829C2E5E6F8F0094B718 /* MovingHistogram.swift in Sources */,
-				A6D5985221B78B9700B59C94 /* iTermBroadcastInputHelper.m in Sources */,
 				A6A9839D27E7BD7C003319D1 /* OnePasswordTokenRequester.swift in Sources */,
 				A65FF3C220F18547008BD0AE /* iTermMiniSearchFieldViewController.m in Sources */,
 				A6A73D4C27C80517002E4CCA /* NSString+CommonAdditions.m in Sources */,

@@ -7,7 +7,6 @@
 #import "Coprocess.h"
 #import "FakeWindow.h"
 #import "FutureMethods.h"
-#import "FutureMethods.h"
 #import "ITAddressBookMgr.h"
 #import "NSAlert+iTerm.h"
 #import "NSAppearance+iTerm.h"
@@ -18,9 +17,7 @@
 #import "NSImage+iTerm.h"
 #import "NSResponder+iTerm.h"
 #import "NSScreen+iTerm.h"
-#import "NSScreen+iTerm.h"
 #import "NSScroller+iTerm.h"
-#import "NSSet+iTerm.h"
 #import "NSStringITerm.h"
 #import "NSView+RecursiveDescription.h"
 #import "NSView+iTerm.h"
@@ -32,7 +29,6 @@
 #import "PSMTabStyle.h"
 #import "PSMYosemiteTabStyle.h"
 #import "PTYScrollView.h"
-#import "PTYSession.h"
 #import "PTYSession.h"
 #import "PTYTab.h"
 #import "PTYTabView.h"
@@ -60,7 +56,6 @@
 #import "iTermModalSheetRunner.h"
 #import "iTermApplication.h"
 #import "iTermApplicationDelegate.h"
-#import "iTermBroadcastInputHelper.h"
 #import "iTermBuiltInFunctions.h"
 #import "iTermColorPresets.h"
 #import "iTermController.h"
@@ -121,6 +116,7 @@
 
 @class QLPreviewPanel;
 
+NSString *const iTermBroadcastDomainsDidChangeNotification = @"iTermBroadcastDomainsDidChangeNotification";
 NSString *const kCurrentSessionDidChange = @"kCurrentSessionDidChange";
 NSString *const kTerminalWindowControllerWasCreatedNotification = @"kTerminalWindowControllerWasCreatedNotification";
 NSString *const iTermDidDecodeWindowRestorableStateNotification = @"iTermDidDecodeWindowRestorableStateNotification";
@@ -254,7 +250,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Time since 1970 of last window resize
     double lastResizeTime_;
 
-    iTermBroadcastInputHelper *_broadcastInputHelper;
+    TerminalWindowBroadcast *_inputBroadcast;
     
     NSTimeInterval findCursorStartTime_;
 
@@ -568,8 +564,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Force the nib to load
     [self window];
     self.windowType = windowType;
-    _broadcastInputHelper = [[iTermBroadcastInputHelper alloc] init];
-    _broadcastInputHelper.delegate = self;
+    _inputBroadcast = [[TerminalWindowBroadcast alloc] initWithTerminal:self];
 
     NSScreen *screen = [self anchorToScreenNumber:screenNumber];
 
@@ -1016,7 +1011,7 @@ ITERM_WEAKLY_REFERENCEABLE
         [[iTermController sharedInstance] setCurrentTerminal:nil];
     }
     [self cleanUpTabColorPicker];
-    _broadcastInputHelper = nil;
+    _inputBroadcast = nil;
     _windowPositioner = nil;
     [autocompleteView shutdown];
     [pbHistoryView shutdown];
@@ -1110,7 +1105,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)toggleBroadcastingToCurrentSession:(id)sender {
-    [_broadcastInputHelper toggleSession:self.currentSession.guid];
+    [_inputBroadcast toggleSession:self.currentSession];
 }
 
 - (void)notifyTmuxOfWindowResize {
@@ -2745,40 +2740,38 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSArray<PTYSession *> *)broadcastSessions {
-    return [self broadcastRecipientsForHelper:_broadcastInputHelper];
+    return _inputBroadcast.currentGroup;
 }
 
-- (void)sendInputToAllSessions:(NSString *)string
-                      encoding:(NSStringEncoding)optionalEncoding
-                 forceEncoding:(BOOL)forceEncoding {
-    for (PTYSession *aSession in [self broadcastSessions]) {
-        if (![aSession isTmuxGateway]) {
-            // Broadcast input is the user typing into every one of these panes.
-            [aSession noteUserInput];
-            [aSession writeTaskNoBroadcast:string encoding:optionalEncoding forceEncoding:forceEncoding reporting:NO];
-        }
+- (BOOL)broadcastInput:(NSString *)string
+           fromSession:(PTYSession *)session
+              encoding:(NSStringEncoding)optionalEncoding
+         forceEncoding:(BOOL)forceEncoding {
+    NSArray<PTYSession *> *recipients = [_inputBroadcast recipientsFor:session];
+    for (PTYSession *recipient in recipients) {
+        [recipient noteUserInput];
+        [recipient writeTaskNoBroadcast:string encoding:optionalEncoding forceEncoding:forceEncoding reporting:NO];
     }
+    return recipients.count > 0;
 }
 
 - (void)broadcastScrollToEnd:(PTYSession *)sender {
-    NSArray<PTYSession *> *sessions = [self broadcastSessions];
-    if (sessions.count == 0 && sender != nil) {
-        sessions = @[ sender ];
+    if (!sender) {
+        return;
     }
-    for (PTYSession *aSession in sessions) {
-        [aSession.textview scrollEnd];
-        [(PTYScrollView *)[aSession.textview enclosingScrollView] detectUserScroll];
+    NSArray<PTYSession *> *sessions = [_inputBroadcast recipientsFor:sender];
+    for (PTYSession *session in sessions.count ? sessions : @[ sender ]) {
+        [session.textview scrollEnd];
+        [(PTYScrollView *)session.textview.enclosingScrollView detectUserScroll];
     }
 }
 
 - (BOOL)broadcastInputToSession:(PTYSession *)session fromSessionWithGUID:(NSString *)sender {
-    return [_broadcastInputHelper shouldBroadcastToSessionWithID:session.guid
-                                             fromSessionWithGUID:sender];
+    return [_inputBroadcast includes:session from:sender];
 }
 
 - (BOOL)sessionIsBroadcastSource:(PTYSession *)session {
-    return ([_broadcastInputHelper.sources containsObject:session.guid] &&  // Is a source
-            [_broadcastInputHelper shouldBroadcastToSessionWithID:session.guid fromSessionWithGUID:nil]); // Belongs to a domain
+    return [_inputBroadcast isSource:session];
 }
 
 + (void)drawArrangementPreview:(NSDictionary*)terminalArrangement
@@ -8828,25 +8821,20 @@ typedef struct {
 }
 
 - (BroadcastMode)broadcastMode {
-    return _broadcastInputHelper.broadcastMode;
+    return _inputBroadcast.broadcastMode;
 }
 
 - (void)setBroadcastingSessions:(NSArray<NSArray<PTYSession *> *> *)domains {
-    NSSet<NSSet<NSString *> *> *stringDomains = [NSSet setWithArray:[domains mapWithBlock:^id(NSArray<PTYSession *> *sessions) {
-        return [NSSet setWithArray:[sessions mapWithBlock:^id(PTYSession *session) {
-            return session.guid;
-        }]];
-    }]];
-    _broadcastInputHelper.broadcastDomains = stringDomains;
+    [_inputBroadcast setGroups:domains];
 }
 
 - (void)setBroadcastMode:(BroadcastMode)mode {
     RLog(@"setBroadcastMode:%@ self=%@", @(mode), self);
-    _broadcastInputHelper.broadcastMode = mode;
+    _inputBroadcast.broadcastMode = mode;
 }
 
 - (void)toggleBroadcastingInputToSession:(PTYSession *)session {
-    [_broadcastInputHelper toggleSession:session.guid];
+    [_inputBroadcast toggleSession:session];
 }
 
 - (void)setSplitSelectionMode:(BOOL)mode excludingSession:(PTYSession *)session move:(BOOL)move {
@@ -10349,19 +10337,15 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     } else if ([item action] == @selector(toggleBroadcastingToCurrentSession:)) {
         result = ![[self currentSession] exited];
     } else if (item.action == @selector(enableSendInputToAllTabs:)) {
-        item.state = (_broadcastInputHelper.broadcastMode == BROADCAST_TO_ALL_TABS) ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = (_inputBroadcast.broadcastMode == BROADCAST_TO_ALL_TABS) ? NSControlStateValueOn : NSControlStateValueOff;
     } else if (item.action == @selector(enableSendInputToAllPanes:)) {
-        item.state = (_broadcastInputHelper.broadcastMode == BROADCAST_TO_ALL_PANES) ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = (_inputBroadcast.broadcastMode == BROADCAST_TO_ALL_PANES) ? NSControlStateValueOn : NSControlStateValueOff;
     } else if (item.action == @selector(disableBroadcasting:)) {
-        item.state = (_broadcastInputHelper.broadcastMode == BROADCAST_OFF) ? NSControlStateValueOn : NSControlStateValueOff;
+        item.state = (_inputBroadcast.broadcastMode == BROADCAST_OFF) ? NSControlStateValueOn : NSControlStateValueOff;
     } else if (item.action == @selector(toggleBroadcastSource:)) {
-        if (!self.currentSession.exited && [_broadcastInputHelper shouldBroadcastToSessionWithID:self.currentSession.guid
-                                                                             fromSessionWithGUID:nil]) {
-            item.state = [_broadcastInputHelper.sources containsObject:self.currentSession.guid] ? NSControlStateValueOn : NSControlStateValueOff;
-            item.enabled = YES;
-        } else {
-            item.enabled = NO;
-        }
+        PTYSession *session = self.currentSession;
+        item.enabled = !session.exited && [_inputBroadcast includes:session from:nil];
+        item.state = [_inputBroadcast isSource:session] ? NSControlStateValueOn : NSControlStateValueOff;
     } else if ([item action] == @selector(runCoprocess:)) {
         result = ![[self currentSession] hasCoprocess];
     } else if ([item action] == @selector(stopCoprocess:)) {
@@ -10598,65 +10582,20 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
                                                         object:nil];
 }
 
-// Turn on/off sending of input to all sessions. This causes a bunch of UI
-// to update in addition to flipping the flag.
 - (IBAction)enableSendInputToAllPanes:(id)sender {
-    if (_broadcastInputHelper.broadcastMode == BROADCAST_TO_ALL_PANES) {
-        [self setBroadcastMode:BROADCAST_OFF];
-        return;
-    }
-    [self setBroadcastMode:BROADCAST_TO_ALL_PANES];
-
-    // Post a notification to reload menus
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowBecameKey"
-                                                        object:self
-                                                      userInfo:nil];
-    [self setWindowTitle];
+    [self setBroadcastMode:self.broadcastMode == BROADCAST_TO_ALL_PANES ? BROADCAST_OFF : BROADCAST_TO_ALL_PANES];
 }
 
 - (IBAction)toggleBroadcastSource:(id)sender {
-    PTYSession *session = self.currentSession;
-    NSString *sessionID = session.guid;
-
-    // Start by removing every session in this domain from broadcast sources.
-    NSSet<NSString *> *sources = _broadcastInputHelper.sources;
-    const BOOL wasSender = [sources containsObject:sessionID];
-    NSSet<NSString *> *domainMembers = [_broadcastInputHelper domainContainingSession:sessionID];
-    sources = [sources it_setBySubtractingSet:domainMembers];
-
-    if (!wasSender) {
-        // Make this session the sender.
-        sources = [sources setByAddingObject:self.currentSession.guid];
-    }
-    session.variablesScope.isBroadcastSource = !wasSender;
-
-    _broadcastInputHelper.sources = sources;
+    [_inputBroadcast toggleSource];
 }
 
 - (IBAction)disableBroadcasting:(id)sender {
     [self setBroadcastMode:BROADCAST_OFF];
-
-    // Post a notification to reload menus
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowBecameKey"
-                                                        object:self
-                                                      userInfo:nil];
-    [self setWindowTitle];
 }
 
-// Turn on/off sending of input to all sessions. This causes a bunch of UI
-// to update in addition to flipping the flag.
 - (IBAction)enableSendInputToAllTabs:(id)sender {
-    if (_broadcastInputHelper.broadcastMode == BROADCAST_TO_ALL_TABS) {
-        [self setBroadcastMode:BROADCAST_OFF];
-        return;
-    }
-    [self setBroadcastMode:BROADCAST_TO_ALL_TABS];
-
-    // Post a notification to reload menus
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowBecameKey"
-                                                        object:self
-                                                      userInfo:nil];
-    [self setWindowTitle];
+    [self setBroadcastMode:self.broadcastMode == BROADCAST_TO_ALL_TABS ? BROADCAST_OFF : BROADCAST_TO_ALL_TABS];
 }
 
 // Push size changes to all sessions so they are all as large as possible while
