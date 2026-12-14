@@ -38,17 +38,18 @@
 #import "NSColor+iTerm.h"
 #import "NSMutableData+iTerm.h"
 #import "PTYTextView.h"
-#import <stdatomic.h>
 
-@interface iTermMetalDriverAsyncContext : NSObject
+// One explicit draw. Only a submitted frame enters the group, so a skipped
+// draw completes immediately. Results are published before leaving the group.
+@interface iTermMetalDrawRequest : NSObject
 @property (nonatomic, strong) dispatch_group_t group;
-@property (nonatomic) BOOL aborted;
-@property (nonatomic) int count;
+@property (nonatomic) BOOL capture;
+@property (nonatomic) BOOL succeeded;
+@property (nonatomic, strong) id<MTLTexture> texture;
 @end
 
-@implementation iTermMetalDriverAsyncContext
+@implementation iTermMetalDrawRequest
 @end
-
 
 @implementation iTermMetalCursorInfo
 @end
@@ -101,7 +102,6 @@ typedef struct {
 // a call to setNeedsDisplay: will be made after this duration. It is reset to INFINITY when a draw
 // is not needed.
 @property (atomic) NSTimeInterval needsDrawAfterDuration;
-@property (atomic) BOOL waitingOnSynchronousDraw;
 @property (nonatomic, readonly) iTermMetalDriverMainThreadState *mainThreadState;
 @end
 
@@ -140,10 +140,6 @@ typedef struct {
     iTermCopyOffscreenRenderer *_copyOffscreenRenderer;
     iTermTexturePool *_fullSizeTexturePool;
 
-    // Written on _queue in didComplete:, read on main thread after dispatch_group_wait.
-    id<MTLTexture> _capturedTexture;
-    BOOL _captureNextFrame;
-
     // The command Queue from which we'll obtain command buffers
     id<MTLCommandQueue> _commandQueue;
     iTermMetalDriverMainThreadState _mainThreadState;
@@ -163,6 +159,7 @@ typedef struct {
 
     // @synchronized(self)
     NSMutableArray *_currentFrames;
+    dispatch_group_t _nextFrameRetired;
     NSTimeInterval _startTime;
     MovingAverage *_fpsMovingAverage;
     NSTimeInterval _lastFrameTime;
@@ -173,10 +170,8 @@ typedef struct {
     MovingAverage *_currentDrawableTime;
     NSInteger _maxFramesInFlight;
 
-    // For client-driven calls through drawAsynchronouslyInView, this will
-    // be nonnil and holds the state needed by those calls. Will bet set to nil if the frame will
-    // be drawn by reallyDrawInMTKView:.
-    iTermMetalDriverAsyncContext *_context;
+    // Main thread only, consumed synchronously by drawInMetalView:.
+    iTermMetalDrawRequest *_pendingRequest;
 #if ENABLE_UNFAMILIAR_TEXTURE_WORKAROUND
     // Used to work around a bug where presentDrawable: sometimes doesn't work. It only seems to
     // happen with a never-before-seen texture. Holds weak refs to drawables' textures.
@@ -390,16 +385,10 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
     const NSTimeInterval dt = now - _lastFrameStartTime;
     _lastFrameStartTime = now;
 
-    iTermMetalDriverAsyncContext *context = _context;
-    BOOL ok = [self reallyDrawInMTKView:view startToStartTime:dt];
-    context.aborted = !ok;
-    if (_context && context) {
-        // Explicit draw call (drawSynchronously or drawAsynchronously) that failed.
-        dispatch_group_leave(context.group);
-        _context = nil;
-    }
-
-    if (!context && !ok) {
+    iTermMetalDrawRequest *request = _pendingRequest;
+    _pendingRequest = nil;
+    const BOOL ok = [self reallyDrawInMTKView:view startToStartTime:dt request:request];
+    if (!request && !ok) {
         // Was a system-initiated draw that failed. Try again later.
         [view setNeedsDisplay:YES];
     }
@@ -447,46 +436,67 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
     return _maxFramesInFlight;
 }
 
-- (iTermMetalDriverAsyncContext *)newContextForDrawInView:(iTermMetalView *)view count:(int)count {
-    iTermMetalDriverAsyncContext *context = [[iTermMetalDriverAsyncContext alloc] init];
-    _context = context;
-    context.count = count;
-    context.group = dispatch_group_create();
-    dispatch_group_enter(context.group);
+- (iTermMetalDrawRequest *)drawInView:(iTermMetalView *)view capture:(BOOL)capture {
+    iTermMetalDrawRequest *request = [[iTermMetalDrawRequest alloc] init];
+    request.group = dispatch_group_create();
+    request.capture = capture;
+    _pendingRequest = request;
     [view draw];
-
-    return context;
+    // A throttled or detached view may not have called the delegate.
+    _pendingRequest = nil;
+    return request;
 }
 
 - (void)drawAsynchronouslyInView:(iTermMetalView *)view completion:(void (^)(BOOL))completion {
-    static _Atomic int count;
-    int thisCount = atomic_fetch_add_explicit(&count, 1, memory_order_relaxed);
-    DLog(@"Start asynchronous draw of %@ count=%d", view, thisCount);
-    iTermMetalDriverAsyncContext *context = [self newContextForDrawInView:view count:count];
-    dispatch_group_notify(context.group, dispatch_get_main_queue(), ^{
-        DLog(@"Asynchronous draw of %@ completed count=%d", view, thisCount);
-        completion(!context.aborted);
+    iTermMetalDrawRequest *request = [self drawInView:view capture:NO];
+    dispatch_group_notify(request.group, dispatch_get_main_queue(), ^{
+        completion(request.succeeded);
     });
 }
 
-- (id<MTLTexture>)drawAndCaptureInView:(iTermMetalView *)view {
-    _capturedTexture = nil;
-    _captureNextFrame = YES;
-
-    iTermMetalDriverAsyncContext *context = [self newContextForDrawInView:view count:0];
-
-    while (dispatch_group_wait(context.group, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC)) != 0) {
+- (BOOL)waitForDrawGroup:(dispatch_group_t)group until:(NSTimeInterval)deadline {
+    while (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC)) != 0) {
+        if (NSProcessInfo.processInfo.systemUptime >= deadline) {
+            return NO;
+        }
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
                                  beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
+    return YES;
+}
 
-    if (context.aborted) {
-        _capturedTexture = nil;
+- (id<MTLTexture>)drawAndCaptureInView:(iTermMetalView *)view {
+    // A capture has no display tick to retry a dropped frame. Wait before
+    // taking the snapshot, allowing the normal display path to keep running.
+    // Recheck capacity after each retirement and fall back if the GPU stalls.
+    const NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 2;
+    for (;;) {
+        if (NSProcessInfo.processInfo.systemUptime >= deadline) {
+            RLog(@"Metal capture timed out retrying for a slot");
+            return nil;
+        }
+        dispatch_group_t retired;
+        @synchronized(self) {
+            if (_currentFrames.count < [self maximumNumberOfFramesInFlight]) {
+                break;
+            }
+            if (!_nextFrameRetired) {
+                _nextFrameRetired = dispatch_group_create();
+                dispatch_group_enter(_nextFrameRetired);
+            }
+            retired = _nextFrameRetired;
+        }
+        if (![self waitForDrawGroup:retired until:deadline]) {
+            RLog(@"Metal capture timed out waiting for frame retirement");
+            return nil;
+        }
+    }
+    iTermMetalDrawRequest *request = [self drawInView:view capture:YES];
+    if (![self waitForDrawGroup:request.group until:deadline]) {
+        RLog(@"Metal capture timed out waiting for GPU completion");
         return nil;
     }
-    id<MTLTexture> result = _capturedTexture;
-    _capturedTexture = nil;
-    return result;
+    return request.texture;
 }
 
 - (void)expireNonASCIIGlyphs {
@@ -519,7 +529,9 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
     return captureDescriptor;
 }
 
-- (BOOL)reallyDrawInMTKView:(nonnull iTermMetalView *)view startToStartTime:(NSTimeInterval)startToStartTime {
+- (BOOL)reallyDrawInMTKView:(nonnull iTermMetalView *)view
+         startToStartTime:(NSTimeInterval)startToStartTime
+                  request:(iTermMetalDrawRequest *)request {
     DLog(@"Draw in %@ for %@", view, self.dataSource);
     // Read the advanced setting once per frame to ensure consistent behavior throughout the frame.
     const BOOL useSynchronizedDrawing = [iTermAdvancedSettingsModel metalSynchronizedDrawing];
@@ -554,7 +566,21 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
         return NO;
     }
 
+    // Only the main thread submits frames. Check capacity before copying the
+    // screen and allocating per-frame rendering state for a draw we'd drop.
+    @synchronized(self) {
+        const NSInteger framesInFlight = _currentFrames.count;
+        if (framesInFlight >= [self maximumNumberOfFramesInFlight]) {
+            DLog(@"  abort: busy (dropped %@%%, number in flight: %d)", @((_dropped * 100)/_total), (int)framesInFlight);
+            DLog(@"  current frames:\n%@", _currentFrames);
+            _dropped++;
+            [self rescheduleAfterFailure];
+            return NO;
+        }
+    }
+
     iTermMetalFrameData *frameData = [self newFrameDataForView:view];
+    frameData.drawRequest = request;
     frameData.useSynchronizedDrawing = useSynchronizedDrawing;
     if (useSynchronizedDrawing) {
         // Create helper on main thread; it captures iTermMetalLayerBox (thread-safe)
@@ -562,21 +588,9 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
         frameData.drawableAcquisitionHelper = [view createDrawableAcquisitionHelper];
     }
     DLog(@"allocated metal frame %@", frameData);
-    if (VT100GridSizeEquals(frameData.gridSize, VT100GridSizeMake(0, 0))) {
+    if (!frameData || VT100GridSizeEquals(frameData.gridSize, VT100GridSizeMake(0, 0))) {
         DLog(@"  abort: 0x0 grid");
         return NO;
-    }
-
-    @synchronized(self) {
-        const NSInteger framesInFlight = _currentFrames.count;
-        const BOOL shouldDrop = (framesInFlight >= [self maximumNumberOfFramesInFlight]);
-        if (shouldDrop) {
-            DLog(@"  abort: busy (dropped %@%%, number in flight: %d)", @((_dropped * 100)/_total), (int)framesInFlight);
-            DLog(@"  current frames:\n%@", _currentFrames);
-            _dropped++;
-            [self rescheduleAfterFailure];
-            return NO;
-        }
     }
 
     if (_total > 1) {
@@ -615,11 +629,9 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
         [_currentFrames addObject:frameData];
     }
 
-    frameData.group = _context.group;
-    if (frameData.group) {
-        DLog(@"Frame %@ has a group. The context's count is %d", frameData, _context.count);
+    if (request) {
+        dispatch_group_enter(request.group);
     }
-    _context = nil;
 
     void (^block)(void) = ^{
         NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -938,7 +950,7 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
 - (void)acquireScarceResources:(iTermMetalFrameData *)frameData view:(iTermMetalView *)view {
     const NSTimeInterval timeout = 1.0 / 60.0;
 
-    if (_captureNextFrame) {
+    if (frameData.drawRequest.capture) {
         // Render to an offscreen texture only — no drawable or presentation needed.
         [frameData measureTimeForStat:iTermMetalFrameDataStatMtGetRenderPassDescriptor ofBlock:^{
             frameData.renderPassDescriptor = [frameData newRenderPassDescriptorWithLabel:@"Offscreen capture texture"
@@ -958,8 +970,7 @@ panelReservationPoints:(CGFloat)panelReservationPoints {
         }];
 
     } else {
-        const BOOL synchronousDraw = (_context.group != nil);
-        frameData.deferCurrentDrawable = frameData.useSynchronizedDrawing && !synchronousDraw;
+        frameData.deferCurrentDrawable = frameData.useSynchronizedDrawing && !frameData.drawRequest;
         if (!frameData.deferCurrentDrawable) {
             NSTimeInterval duration = [frameData measureTimeForStat:iTermMetalFrameDataStatMtGetCurrentDrawable ofBlock:^{
                 frameData.destinationDrawable = [view currentDrawableWithTimeout:timeout];
@@ -2074,7 +2085,7 @@ extraIdentifyingInfoForIcon:button.extraIdentifyingInfoForIcon];
     __block BOOL shouldCopyToDrawable = NO;
     [frameData measureTimeForStat:iTermMetalFrameDataStatPqBlockOnSynchronousGetDrawable ofBlock:^{
         // Get a drawable and then copy to it.
-        if (!self.waitingOnSynchronousDraw && frameData.drawableAcquisitionHelper) {
+        if (frameData.drawableAcquisitionHelper) {
             // Acquire drawable directly on private queue using the helper that was
             // created on the main thread. The helper captures iTermMetalLayerBox
             // (thread-safe) and doesn't touch NSView.
@@ -2207,10 +2218,6 @@ extraIdentifyingInfoForIcon:button.extraIdentifyingInfoForIcon];
 - (BOOL)didComplete:(BOOL)completed withFrameData:(iTermMetalFrameData *)frameData {
     DLog(@"did complete (completed=%@) %@", @(completed), frameData);
     if (!completed) {
-        if (_captureNextFrame && frameData.destinationTexture) {
-            _capturedTexture = frameData.destinationTexture;
-            _captureNextFrame = NO;
-        }
         DLog(@"first time completed %@", frameData);
         if (frameData.debugInfo) {
             DLog(@"have debug info %@", frameData);
@@ -2270,14 +2277,24 @@ extraIdentifyingInfoForIcon:button.extraIdentifyingInfoForIcon];
     @synchronized(self) {
         frameData.status = @"retired";
         [_currentFrames removeObject:frameData];
+        if (_nextFrameRetired) {
+            dispatch_group_leave(_nextFrameRetired);
+            _nextFrameRetired = nil;
+        }
     }
     [self dispatchAsyncToPrivateQueue:^{
         [self scheduleDrawIfNeededInView:frameData.view];
     }];
 
-    if (frameData.group) {
-        DLog(@"finished draw with group of frame %@", frameData);
-        dispatch_group_leave(frameData.group);
+    iTermMetalDrawRequest *request = frameData.drawRequest;
+    if (request) {
+        request.succeeded = frameData.commandBuffer.status == MTLCommandBufferStatusCompleted;
+        if (request.capture && request.succeeded) {
+            request.texture = frameData.destinationTexture;
+        } else if (request.capture) {
+            RLog(@"Metal capture failed: %@", frameData.commandBuffer.error);
+        }
+        dispatch_group_leave(request.group);
     }
 }
 

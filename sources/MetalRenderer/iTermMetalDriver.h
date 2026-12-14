@@ -205,12 +205,12 @@ panelReservationPoints:(CGFloat)panelReservationPoints;
 // Draw and return immediately, calling completion block after GPU's completion
 // block is called.
 // enableSetNeedsDisplay should be NO.
-// The arg to completion is YES on success and NO if the draw was aborted for lack of resources.
+// Completion receives NO if the view skipped the draw or the frame failed.
 - (void)drawAsynchronouslyInView:(iTermMetalView *)view completion:(void (^)(BOOL))completion;
 - (void)expireNonASCIIGlyphs;
 
 // Draw a frame and return the rendered texture. Uses the debug/offscreen rendering path
-// so the destination texture is CPU-readable. Blocks until the GPU finishes.
+// so the destination texture is CPU-readable. Returns nil on failure or timeout.
 - (nullable id<MTLTexture>)drawAndCaptureInView:(iTermMetalView *)view;
 
 @end

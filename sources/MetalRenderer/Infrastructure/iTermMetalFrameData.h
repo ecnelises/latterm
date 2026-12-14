@@ -115,6 +115,7 @@ extern void iTermMetalFrameDataStatsBundleAdd(iTermPreciseTimerStats *dest, iTer
 @protocol iTermMetalDriverDataSourcePerFrameState;
 @class iTermMetalBufferPoolContext;
 @class iTermMetalDebugInfo;
+@class iTermMetalDrawRequest;
 @class iTermMetalRendererTransientState;
 @class iTermMetalRowData;
 @class iTermTexturePool;
@@ -155,7 +156,7 @@ extern void iTermMetalFrameDataStatsBundleAdd(iTermPreciseTimerStats *dest, iTer
 @property (nonatomic, readonly) iTermCellRenderConfiguration *cellConfiguration;
 @property (nonatomic, strong, nullable) id<MTLCommandBuffer> commandBuffer;
 @property (nonatomic, strong, nullable) id<MTLRenderCommandEncoder> renderEncoder;
-@property (nonatomic, strong, nullable) dispatch_group_t group;  // nonnil implies synchronous
+@property (nonatomic, strong, nullable) iTermMetalDrawRequest *drawRequest;
 @property (nonatomic) BOOL useSynchronizedDrawing;  // Cached value of advanced setting
 @property (nonatomic) BOOL deferCurrentDrawable;
 // Helper to acquire drawable from any thread and validate context before presentation.

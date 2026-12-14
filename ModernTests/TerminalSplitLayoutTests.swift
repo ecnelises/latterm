@@ -111,6 +111,112 @@ final class TerminalSplitLayoutTests: XCTestCase {
         }
     }
 
+    func testLiveShellPanesKeepBroadcastOutputAndMetalFramesIsolated() throws {
+        try withMetalEnabled {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let terminal = fixture.terminal
+            let tab = try XCTUnwrap(terminal.currentTab())
+            let first = try XCTUnwrap(tab.activeSession)
+            let right = fixture.split(first, vertically: true)
+            let panes = [first, fixture.split(first, vertically: false),
+                         right, fixture.split(right, vertically: false)]
+            fixture.window.layoutIfNeeded()
+            tab.updateUseMetal()
+            terminal.setBroadcastingSessions([Array(panes.prefix(2)), Array(panes.suffix(2))])
+
+            // No interactive startup files or command evaluation. The second read
+            // is a barrier: duplicated broadcasts would displace the end marker.
+            let script = #"""
+            test -t 0 && test -t 1 && /bin/stty -echo || exit 1
+            printf 'ready\n'
+            read -rt 60 token || exit 1
+            for ((i=0; i<512; i++)); do
+                printf '\033[48;2;%sm%s-%s-%04d\033[0m\n' "$2" "$1" "$token" "$i"
+            done
+            read -rt 60 end || exit 1
+            printf '%s\n' "$end"
+            read -rt 60 quit
+            """#
+            let colors = ["255;0;0", "0;255;0", "0;0;255", "255;255;0"]
+            for (index, pane) in panes.enumerated() {
+                pane.shell.launch(withPath: "/bin/bash",
+                                  arguments: ["--noprofile", "--norc", "-c", script, "pane", "\(index)", colors[index]],
+                                  environment: ["BASH_ENV": "/dev/null", "PWD": NSTemporaryDirectory()],
+                                  customShell: "/bin/bash", gridSize: pane.screen.size, viewSize: pane.screen.viewSize,
+                                  maybeScaleFactor: fixture.window.backingScaleFactor, isUTF8: true, completion: {})
+            }
+
+            defer { for pane in panes { pane.writeTaskNoBroadcast("quit\n") } }
+
+            // Allocator diagnostics from the test host may precede the first marker.
+            @MainActor func received(_ marker: String) -> Bool {
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    MainActor.assumeIsolated {
+                        panes.allSatisfy { pane in
+                            pane.sync()
+                            let screen = pane.screen
+                            let count = screen.numberOfLines()
+                            let visible = screen.numberOfScrollbackLines()..<count
+                            return visible.contains {
+                                screen.screenCharArray(forLine: $0).stringValue == marker
+                            }
+                        }
+                    }
+                }, object: nil)
+                return XCTWaiter().wait(for: [ready], timeout: 15) == .completed
+            }
+            guard received("ready") else { return XCTFail("Not all PTYs became ready") }
+            let action = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "left\n",
+                                                                        escaping: .none, applyMode: .broadcasting))
+            first.perform(action, event: nil)
+            right.writeTask("right\n")
+            for pane in panes { pane.writeTaskNoBroadcast("end\n") }
+            guard received("end") else { return XCTFail("Missing or displaced end marker") }
+            let displayed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                MainActor.assumeIsolated {
+                    panes.allSatisfy { $0.view?.metalView?.alphaValue == 1 && $0.textview?.suppressDrawing == true }
+                }
+            }, object: nil)
+            wait(for: [displayed], timeout: 15)
+            for (index, pane) in panes.enumerated() {
+                let token = index < 2 ? "left" : "right"
+                let end = pane.screen.numberOfLines() - 2
+                let start = end - 512
+                guard start > 0 else { return XCTFail("Incomplete scrollback") }
+                XCTAssertEqual(pane.screen.screenCharArray(forLine: start - 1).stringValue, "ready")
+                for row in 0..<512 {
+                    let line = pane.screen.screenCharArray(forLine: start + Int32(row))
+                    XCTAssertEqual(line.stringValue, "\(index)-\(token)-" + String(format: "%04d", row))
+                }
+                XCTAssertTrue(pane.useMetal)
+                pane.updateMetalDriver()
+                try checkMetalCapture(try XCTUnwrap(pane.view), index: index)
+            }
+        }
+    }
+
+    private func checkMetalCapture(_ view: SessionView, index: Int) throws {
+        let image = try XCTUnwrap(view.drawMetalFrameToImage(), "Pane \(index)")
+        let metal = try XCTUnwrap(view.metalView)
+        XCTAssertEqual(image.size, metal.convertFromBacking(NSRect(origin: .zero, size: metal.drawableSize)).size)
+        let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        var samples = [0, 0, 0, 0]
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 8) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: 8) {
+                guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
+                if r > max(g, b) + 0.25 { samples[0] += 1 }
+                if g > max(r, b) + 0.25 { samples[1] += 1 }
+                if b > max(r, g) + 0.25 { samples[2] += 1 }
+                if min(r, g) > b + 0.25 { samples[3] += 1 }
+            }
+        }
+        XCTAssertGreaterThan(samples[index], 3, "Pane \(index) colors: \(samples)")
+        XCTAssertEqual(samples[index], samples.max(), "Pane \(index) colors: \(samples)")
+    }
+
     func testSixVisiblePanesKeepTheirMetalSurfaces() throws {
         try withMetalEnabled {
             let fixture = TerminalWindowTestFixture()

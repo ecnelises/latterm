@@ -2634,42 +2634,20 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
     [self.delegate legacyView:legacyView drawRect:dirtyRect];
 }
 
-// Returns a CGImage from the Metal offscreen texture. Caller must CGImageRelease.
-- (CGImageRef)newCGImageFromMetalCapture {
-    id<MTLTexture> texture = [_driver drawAndCaptureInView:_metalView];
-    if (!texture) {
-        return NULL;
-    }
-    NSUInteger width = texture.width;
-    NSUInteger height = texture.height;
-    NSUInteger bytesPerRow = width * 4;
-    NSMutableData *storage = [NSMutableData dataWithLength:bytesPerRow * height];
-    [texture getBytes:storage.mutableBytes
-          bytesPerRow:bytesPerRow
-           fromRegion:MTLRegionMake2D(0, 0, width, height)
-          mipmapLevel:0];
-
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(
-        storage.mutableBytes, width, height, 8, bytesPerRow, colorSpace,
-        (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(colorSpace);
-    if (!ctx) {
-        return NULL;
-    }
-    CGImageRef cgImage = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
-    return cgImage;
-}
-
 - (NSImage *)drawMetalFrameToImage {
-    CGImageRef cgImage = [self newCGImageFromMetalCapture];
+    // The driver can process window events while waiting for the GPU.
+    iTermMTKView *view = _metalView;
+    id<MTLTexture> texture = [_driver drawAndCaptureInView:view];
+    if (!texture || view != _metalView) {
+        return nil;
+    }
+    CGColorSpaceRef colorSpace = view.colorspace ?: NSColorSpace.it_defaultColorSpace.CGColorSpace;
+    CGImageRef cgImage = [iTermTexture newImageFromTexture:texture colorSpace:colorSpace];
     if (!cgImage) {
         return nil;
     }
-    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage
-                                                 size:NSMakeSize(CGImageGetWidth(cgImage) / 2.0,
-                                                                 CGImageGetHeight(cgImage) / 2.0)];
+    NSSize size = [view convertSizeFromBacking:NSMakeSize(texture.width, texture.height)];
+    NSImage *image = [[NSImage alloc] initWithCGImage:cgImage size:size];
     CGImageRelease(cgImage);
     return image;
 }
