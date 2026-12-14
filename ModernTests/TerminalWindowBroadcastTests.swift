@@ -41,6 +41,51 @@ final class TerminalWindowBroadcastTests: XCTestCase {
         XCTAssertEqual(secondPeer.writes, ["foreground"])
     }
 
+    func testBindingSendsTextAndBytesOncePerTarget() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let first = try XCTUnwrap(terminal.currentSession())
+        let peer = try addRecorder(to: first, in: terminal)
+        terminal.setBroadcastingSessions([[first, peer]])
+
+        func send(_ key: KEY_ACTION, _ value: String, _ scope: iTermActionApplyMode) throws {
+            let action = try XCTUnwrap(iTermKeyBindingAction.withAction(key, parameter: value,
+                                                                        escaping: .none, applyMode: scope))
+            first.perform(action, event: nil)
+        }
+        try send(.ACTION_TEXT, "plain", .currentSession)
+        try send(.ACTION_TEXT, "group", .broadcasting)
+        try send(.ACTION_HEX_CODE, "0x41 0xff", .allInTab)
+        try send(.ACTION_ESCAPE_SEQUENCE, "[A", .allInWindow)
+        try send(.ACTION_SEND_C_QM_BACKSPACE, "", .broadcasting)
+        try send(.ACTION_VIM_TEXT_NO_BROADCAST, "private", .currentSession)
+        XCTAssertEqual(peer.writes, ["plain", "group", "Aÿ", "\u{1b}[A", "\u{7f}"])
+    }
+
+    func testBindingTargetsTheOriginatingGroupAndStaysWithinExplicitScope() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let first = try XCTUnwrap(terminal.currentSession())
+        let peer = try addRecorder(to: first, in: terminal)
+        let other = fixture.addTab()
+        let otherPeer = try addRecorder(to: other, in: terminal)
+        terminal.setBroadcastingSessions([[first, peer], [other, otherPeer]])
+        let broadcast = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "group",
+                                                                       escaping: .none, applyMode: .broadcasting))
+        first.perform(broadcast, event: nil)
+        XCTAssertEqual(peer.writes, ["group"])
+        XCTAssertTrue(otherPeer.writes.isEmpty)
+
+        terminal.setBroadcastingSessions([[first, peer, otherPeer]])
+        let tab = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "tab",
+                                                                 escaping: .none, applyMode: .allInTab))
+        first.perform(tab, event: nil)
+        XCTAssertEqual(peer.writes, ["group", "tab"])
+        XCTAssertTrue(otherPeer.writes.isEmpty)
+    }
+
     func testScrollToEndDoesNotMoveAnotherGroup() throws {
         let fixture = TerminalWindowTestFixture()
         defer { fixture.close() }

@@ -83,10 +83,8 @@ import Carbon
             return focused?.delegate?.sessions() ?? []
         case .broadcasting:
             guard let focused else { return [] }
-            guard let window = focused.delegate?.realParentWindow(), window.broadcastMode() != .BROADCAST_OFF else {
-                return [focused]
-            }
-            return window.broadcastSessions()
+            let recipients = focused.delegate?.realParentWindow()?.broadcastRecipients(for: focused) ?? []
+            return recipients.isEmpty ? [focused] : recipients
         @unknown default:
             return []
         }
@@ -182,11 +180,18 @@ import Carbon
 
     private static func sendInput(_ action: iTermKeyBindingAction,
                                   to session: PTYSession & PTYSessionKeyBindingResponder) {
+        // Explicit scopes already enumerated their targets. Letting each target
+        // broadcast again would repeat the input and could reach unrelated tabs.
+        let broadcast = action.applyMode == .currentSession
         switch action.keyAction {
-        case .ACTION_ESCAPE_SEQUENCE: session.sendEscapeSequence(action.parameter)
-        case .ACTION_HEX_CODE: session.sendHexCode(action.parameter)
-        case .ACTION_TEXT: session.sendText(action.parameter, escaping: action.escaping)
-        case .ACTION_VIM_TEXT: session.sendText(action.parameter, escaping: action.vimEscaping)
+        case .ACTION_ESCAPE_SEQUENCE:
+            session.sendEscapeSequence(action.parameter, broadcast: broadcast)
+        case .ACTION_HEX_CODE:
+            session.sendHexCode(action.parameter, broadcast: broadcast)
+        case .ACTION_TEXT:
+            session.sendText(action.parameter, escaping: action.escaping, broadcast: broadcast)
+        case .ACTION_VIM_TEXT:
+            session.sendText(action.parameter, escaping: action.vimEscaping, broadcast: broadcast)
         case .ACTION_VIM_TEXT_NO_BROADCAST:
             guard !action.parameter.isEmpty else { return }
             session.noteUserInput()
@@ -195,7 +200,7 @@ import Carbon
                           canBroadcast: false, reporting: false)
         case .ACTION_SEND_SNIPPET:
             if let snippet = iTermSnippetsModel.sharedInstance().snippet(withActionKey: action.parameter) {
-                session.sendText(snippet.value, escaping: snippet.escaping)
+                session.sendText(snippet.value, escaping: snippet.escaping, broadcast: broadcast)
             }
         case .ACTION_COMPOSE:
             session.composerManager.show(withCommand: action.parameter)
@@ -207,7 +212,7 @@ import Carbon
             session.launchCoprocess(withCommand: action.parameter)
         case .ACTION_SEND_C_H_BACKSPACE, .ACTION_SEND_C_QM_BACKSPACE:
             let byte: UInt8 = action.keyAction == .ACTION_SEND_C_H_BACKSPACE ? 0x08 : 0x7f
-            session.writeLatin1EncodedData(Data([byte]), broadcastAllowed: true, reporting: false)
+            session.sendKeyBytes(Data([byte]), broadcast: broadcast)
         default:
             break
         }
@@ -353,5 +358,33 @@ import Carbon
         if let menu = NSApp.mainMenu, select(in: menu) { return }
         DLog("Failed to find a menu item for \(NSStringFromSelector(selector))")
         NSSound.beep()
+    }
+}
+
+extension PTYSession {
+    @objc func sendText(_ text: String, escaping: iTermSendTextEscaping, broadcast: Bool) {
+        guard !exited, !text.isEmpty else { return }
+        let escaped = iTermKeyBindingAction.escapedText(text, mode: escaping)
+        if broadcast {
+            writeTask(escaped)
+        } else {
+            noteUserInput()
+            writeTaskNoBroadcast(escaped)
+        }
+    }
+
+    @objc func sendEscapeSequence(_ text: String, broadcast: Bool) {
+        guard !text.isEmpty else { return }
+        sendText("\u{1b}" + text, escaping: .none, broadcast: broadcast)
+    }
+
+    @objc func sendHexCode(_ codes: String, broadcast: Bool) {
+        guard !exited, !codes.isEmpty else { return }
+        sendKeyBytes(NSString.data(forHexCodes: codes), broadcast: broadcast)
+    }
+
+    fileprivate func sendKeyBytes(_ data: Data, broadcast: Bool) {
+        if !broadcast { noteUserInput() }
+        writeLatin1EncodedData(data, broadcastAllowed: broadcast, reporting: false)
     }
 }

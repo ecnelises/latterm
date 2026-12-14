@@ -2747,7 +2747,7 @@ ITERM_WEAKLY_REFERENCEABLE
            fromSession:(PTYSession *)session
               encoding:(NSStringEncoding)optionalEncoding
          forceEncoding:(BOOL)forceEncoding {
-    NSArray<PTYSession *> *recipients = [_inputBroadcast recipientsFor:session];
+    NSArray<PTYSession *> *recipients = [self broadcastRecipientsForSession:session];
     for (PTYSession *recipient in recipients) {
         [recipient noteUserInput];
         [recipient writeTaskNoBroadcast:string encoding:optionalEncoding forceEncoding:forceEncoding reporting:NO];
@@ -2755,11 +2755,15 @@ ITERM_WEAKLY_REFERENCEABLE
     return recipients.count > 0;
 }
 
+- (NSArray<PTYSession *> *)broadcastRecipientsForSession:(PTYSession *)sender {
+    return [_inputBroadcast recipientsFor:sender] ?: @[];
+}
+
 - (void)broadcastScrollToEnd:(PTYSession *)sender {
     if (!sender) {
         return;
     }
-    NSArray<PTYSession *> *sessions = [_inputBroadcast recipientsFor:sender];
+    NSArray<PTYSession *> *sessions = [self broadcastRecipientsForSession:sender];
     for (PTYSession *session in sessions.count ? sessions : @[ sender ]) {
         [session.textview scrollEnd];
         [(PTYScrollView *)session.textview.enclosingScrollView detectUserScroll];

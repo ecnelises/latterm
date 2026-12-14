@@ -362,6 +362,8 @@ typedef NS_ENUM(NSInteger, BroadcastMode) {
 
 // Indicates if a session participates in input broadcasting.
 - (BOOL)broadcastInputToSession:(PTYSession *)session fromSessionWithGUID:(NSString *)sender;
+- (NSArray<PTYSession *> *)broadcastRecipientsForSession:(PTYSession *)sender
+    NS_SWIFT_NAME(broadcastRecipients(for:));
 - (void)broadcastScrollToEnd:(PTYSession *)sender;
 - (BOOL)sessionIsBroadcastSource:(PTYSession *)session;
 

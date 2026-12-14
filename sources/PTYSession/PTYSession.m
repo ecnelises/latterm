@@ -9399,35 +9399,17 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     _delegate = nil;
 }
 
-- (void)sendEscapeSequence:(NSString *)text
-{
-    if (_exited) {
-        return;
-    }
-    if ([text length] > 0) {
-        NSString *aString = [NSString stringWithFormat:@"\e%@", text];
-        [self writeTask:aString];
-    }
-}
-
-- (NSData *)dataForHexCodes:(NSString *)codes {
-    return [NSString dataForHexCodes:codes];
+- (void)sendEscapeSequence:(NSString *)text {
+    [self sendEscapeSequence:text broadcast:YES];
 }
 
 - (void)sendHexCode:(NSString *)codes {
-    if (_exited) {
-        return;
-    }
-    if ([codes length]) {
-        [self writeLatin1EncodedData:[self dataForHexCodes:codes]
-                    broadcastAllowed:YES
-                           reporting:NO];
-    }
+    [self sendHexCode:codes broadcast:YES];
 }
 
 - (void)openAdvancedPasteWithText:(NSString *)text escaping:(iTermSendTextEscaping)escaping {
     DLog(@"openAdvancedPasteWithText:%@ escaping:%@", text, @(escaping));
-    NSString *escaped = [self escapedText:text mode:escaping];
+    NSString *escaped = [iTermKeyBindingAction escapedText:text mode:escaping];
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
     [pasteboard declareTypes:@[ NSPasteboardTypeString ] owner:self];
     [pasteboard setString:escaped forType:NSPasteboardTypeString];
@@ -9435,29 +9417,12 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)openComposerWithString:(NSString *)text escaping:(iTermSendTextEscaping)escaping {
-    NSString *escaped = [self escapedText:text mode:escaping];
+    NSString *escaped = [iTermKeyBindingAction escapedText:text mode:escaping];
     [self.composerManager showOrAppendToDropdownWithString:escaped];
 }
 
 - (void)sendText:(NSString *)text escaping:(iTermSendTextEscaping)escaping {
-    DLog(@"sendText:%@ escaping:%@",
-         text,
-         @(escaping));
-    if (_exited) {
-        DLog(@"Already exited");
-        return;
-    }
-    if (![text isKindOfClass:[NSString class]]) {
-        DLog(@"Not a string: %@", text);
-    }
-    if ([text length] == 0) {
-        return;
-    }
-    [self writeTask:[self escapedText:text mode:escaping]];
-}
-
-- (NSString *)escapedText:(NSString *)text mode:(iTermSendTextEscaping)escaping {
-    return [iTermKeyBindingAction escapedText:text mode:escaping];
+    [self sendText:text escaping:escaping broadcast:YES];
 }
 
 - (void)sendTextSlowly:(NSString *)text {
