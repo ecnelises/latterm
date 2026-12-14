@@ -10,21 +10,19 @@ import XCTest
 import iTerm2SharedARC
 
 class PerformanceTests: XCTestCase {
-    private var session = FakeSession()
-    private let ptyReader = DispatchQueue(label: "PerformanceTests.ptyReader")
+    private let ptyReader = DispatchQueue(label: "PerformanceTests.ptyReader", attributes: .concurrent)
 
-    private func screen(width: Int32, height: Int32) -> VT100Screen {
-        let screen = VT100Screen()
-        session = FakeSession()
-        session.screen = screen
+    private func makeSession() -> FakeSession {
+        let session = FakeSession()
+        let screen = session.screen
         screen.delegate = session
         screen.performBlock(joinedThreads: { _, mutableState, _ in
             mutableState.terminalEnabled = true
             mutableState.terminal!.termType = "xterm"
             mutableState.maxScrollbackLines = 100_000
-            screen.destructivelySetScreenWidth(width, height: height, mutableState: mutableState)
+            screen.destructivelySetScreenWidth(120, height: 50, mutableState: mutableState)
         })
-        return screen
+        return session
     }
 
     private func makeMixedToken(_ string: String) -> VT100Token {
@@ -58,36 +56,42 @@ class PerformanceTests: XCTestCase {
     // Feed PTY-sized reads to the production parser and token executor. A join
     // alone can interrupt a partially executed batch, so wait until all input
     // bytes have been accounted for before taking the main-thread snapshot.
-    private func write(_ data: Data, to screen: VT100Screen) {
-        let drained = expectation(description: "Executed the complete PTY stream")
-        var executed = 0
-        session.onExecutorUpdate = { update in
-            guard update.numberOfBytesExecutedTotal > 0 else { return }
-            executed += update.numberOfBytesExecutedTotal
-            if executed == data.count {
-                drained.fulfill()
-            }
-        }
-        ptyReader.async {
-            data.withUnsafeBytes { raw in
-                let bytes = raw.bindMemory(to: CChar.self)
-                var offset = 0
-                while offset < bytes.count {
-                    let length = min(16 * 1024, bytes.count - offset)
-                    screen.threadedReadTask(UnsafeMutablePointer(mutating: bytes.baseAddress! + offset),
-                                            length: Int32(length))
-                    offset += length
+    private func write(_ streams: [(FakeSession, Data)]) {
+        let completions = streams.map { session, data in
+            let drained = expectation(description: "Executed the complete PTY stream")
+            let screen = session.screen
+            let expected = data.count
+            var executed = 0
+            session.onExecutorUpdate = { update in
+                guard update.numberOfBytesExecutedTotal > 0 else { return }
+                executed += update.numberOfBytesExecutedTotal
+                if executed >= expected {
+                    XCTAssertEqual(executed, expected)
+                    drained.fulfill()
                 }
             }
+            ptyReader.async {
+                data.withUnsafeBytes { raw in
+                    let bytes = raw.bindMemory(to: CChar.self)
+                    for offset in stride(from: 0, to: bytes.count, by: 16 * 1024) {
+                        let length = min(16 * 1024, bytes.count - offset)
+                        screen.threadedReadTask(UnsafeMutablePointer(mutating: bytes.baseAddress! + offset),
+                                                length: Int32(length))
+                    }
+                }
+            }
+            return drained
         }
-        wait(for: [drained], timeout: 60)
-        session.onExecutorUpdate = nil
-        XCTAssertEqual(executed, data.count)
-        screen.performLightweightBlock(joinedThreads: { state in
-            _ = screen.synchronize(withConfig: self.session.configuration,
-                                   expect: nil, checkTriggers: .none,
-                                   resetOverflow: false, mutableState: state)
-        })
+        wait(for: completions, timeout: 60)
+        for (session, _) in streams {
+            session.onExecutorUpdate = nil
+            let screen = session.screen
+            screen.performLightweightBlock(joinedThreads: { state in
+                _ = screen.synchronize(withConfig: session.configuration,
+                                       expect: nil, checkTriggers: .none,
+                                       resetOverflow: false, mutableState: state)
+            })
+        }
     }
 
     private func measureOutput(line: String,
@@ -96,9 +100,10 @@ class PerformanceTests: XCTestCase {
                                verify: (ScreenCharArray) -> Void) {
         let data = Data((prefix + String(repeating: line + "\r\n", count: lines)).utf8)
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
-            let terminal = self.screen(width: 120, height: 50)
+            let session = self.makeSession()
+            let terminal = session.screen
             self.startMeasuring()
-            self.write(data, to: terminal)
+            self.write([(session, data)])
             self.stopMeasuring()
             XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
             verify(terminal.screenCharArray(forLine: Int32(lines / 2)))
@@ -109,6 +114,32 @@ class PerformanceTests: XCTestCase {
     func testPTYPlainTextThroughput() {
         measureOutput(line: String(repeating: "abcdefghij", count: 10), lines: 16_384) { row in
             XCTAssertEqual(row.line[99].code, 106) // j
+        }
+    }
+
+    // Same total bytes as the plain-text sample, split across four independent
+    // readers. Distinct row contents catch cross-pane delivery or lost output.
+    func testPTYConcurrentPaneThroughput() {
+        let lines = 4_096
+        let markers = Array("ABCD".utf8)
+        let streams = markers.map { marker in
+            let row = String(repeating: Character(UnicodeScalar(marker)), count: 100) + "\r\n"
+            return Data(String(repeating: row, count: lines).utf8)
+        }
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+            let panes = streams.map { (self.makeSession(), $0) }
+            self.startMeasuring()
+            self.write(panes)
+            self.stopMeasuring()
+            for ((session, _), marker) in zip(panes, markers) {
+                let screen = session.screen
+                XCTAssertEqual(screen.numberOfLines(), Int32(lines + 1))
+                for row in [0, lines / 2, lines - 1] {
+                    let line = screen.screenCharArray(forLine: Int32(row))
+                    XCTAssertEqual(line.line[0].code, UInt16(marker))
+                    XCTAssertEqual(line.line[99].code, UInt16(marker))
+                }
+            }
         }
     }
 
@@ -139,8 +170,9 @@ class PerformanceTests: XCTestCase {
         let line = String(repeating: "abcdefghij", count: 10) + "\r\n"
         let data = Data(String(repeating: line, count: lines).utf8)
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
-            let terminal = self.screen(width: 120, height: 50)
-            self.write(data, to: terminal)
+            let session = self.makeSession()
+            let terminal = session.screen
+            self.write([(session, data)])
             XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
             self.startMeasuring()
             terminal.size = VT100GridSizeMake(60, 40)
@@ -174,12 +206,13 @@ class PerformanceTests: XCTestCase {
 
     private func measureScreenSynchronization(prepare: (VT100Screen) -> Void) {
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
-            let terminal = self.screen(width: 120, height: 50)
+            let session = self.makeSession()
+            let terminal = session.screen
             prepare(terminal)
             self.startMeasuring()
             for _ in 0..<256 {
                 terminal.performLightweightBlock(joinedThreads: { state in
-                    _ = terminal.synchronize(withConfig: self.session.configuration,
+                    _ = terminal.synchronize(withConfig: session.configuration,
                                              expect: nil, checkTriggers: .none,
                                              resetOverflow: false, mutableState: state)
                 })
@@ -193,15 +226,15 @@ class PerformanceTests: XCTestCase {
     // terminal on each sample so accumulated scrollback cannot bias timings.
     private func measureGang(_ append: (VT100ScreenMutableState) -> Void) {
         measure(metrics: [XCTClockMetric()], options: sampleOptions) {
-            let terminal = self.screen(width: 120, height: 50)
+            let session = self.makeSession()
             self.startMeasuring()
-            terminal.performBlock(joinedThreads: { _, state, _ in
+            session.screen.performBlock(joinedThreads: { _, state, _ in
                 for _ in 0..<100 {
                     append(state)
                 }
             })
             self.stopMeasuring()
-            XCTAssertEqual(terminal.numberOfLines(), 10_001)
+            XCTAssertEqual(session.screen.numberOfLines(), 10_001)
         }
     }
 
@@ -231,7 +264,7 @@ class PerformanceTests: XCTestCase {
 // MARK: - FakeSession
 
 class FakeSession: NSObject, VT100ScreenDelegate {
-    var screen: VT100Screen?
+    let screen = VT100Screen()
     var configuration = VT100MutableScreenConfiguration()
     var selection = iTermSelection()
 
@@ -270,8 +303,8 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenExecutorDidUpdate(_ update: VT100ScreenTokenExecutorUpdate) {
         onExecutorUpdate?(update)
     }
-    func screenSwitchToSharedState() -> VT100ScreenState { screen!.switchToSharedState() }
-    func screenRestore(_ state: VT100ScreenState) { screen?.restore(state) }
+    func screenSwitchToSharedState() -> VT100ScreenState { screen.switchToSharedState() }
+    func screenRestore(_ state: VT100ScreenState) { screen.restore(state) }
     func screenConfiguration() -> VT100MutableScreenConfiguration { configuration }
     func screenSyncExpect(_ mutableState: VT100ScreenMutableState) {}
     func screenOfferToDisableTriggersInInteractiveApps() {}
@@ -389,7 +422,6 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenNeedsRedraw() {}
     func screenScheduleRedrawSoon() {}
     func screenUpdateDisplay(_ redraw: Bool) {
-        guard let screen else { return }
         _ = screen.synchronize(withConfig: configuration, expect: nil,
                                checkTriggers: .none, resetOverflow: false,
                                mutableState: screen.mutableState)
