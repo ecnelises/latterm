@@ -220,8 +220,17 @@ class ComposerTextView: MultiCursorTextView {
 
     private var suggestionRange = NSRange(location: 0, length: 0)
 
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        commonInit()
+    }
+
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        commonInit()
+    }
+
+    private func commonInit() {
         isContinuousSpellCheckingEnabled = false
         isGrammarCheckingEnabled = false
         isAutomaticLinkDetectionEnabled = false

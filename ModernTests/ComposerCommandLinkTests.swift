@@ -14,34 +14,22 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class ComposerCommandLinkTests: XCTestCase {
-    private var topLevelObjects: NSArray?
     private var textView: ComposerTextView!
-
-    private func findComposer(in view: NSView) -> ComposerTextView? {
-        if let composer = view as? ComposerTextView {
-            return composer
-        }
-        for subview in view.subviews {
-            if let composer = findComposer(in: subview) {
-                return composer
-            }
-        }
-        return nil
-    }
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        // The real composer text view comes from this nib; it has no other initializer.
-        let nib = try XCTUnwrap(NSNib(nibNamed: "iTermStatusBarLargeComposerViewController",
-                                      bundle: Bundle(for: ComposerTextView.self)))
-        XCTAssertTrue(nib.instantiate(withOwner: nil, topLevelObjects: &topLevelObjects))
-        let views = (topLevelObjects as? [Any] ?? []).compactMap { $0 as? NSView }
-        textView = try XCTUnwrap(views.lazy.compactMap { self.findComposer(in: $0) }.first)
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 610, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = true
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        textView = ComposerTextView(frame: NSRect(x: 0, y: 0, width: 610, height: 242),
+                                    textContainer: textContainer)
     }
 
     override func tearDown() {
         textView = nil
-        topLevelObjects = nil
         super.tearDown()
     }
 

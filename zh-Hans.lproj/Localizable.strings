@@ -2715,3 +2715,7 @@
 "Move to Applications Folder" = "移到“应用程序”文件夹";
 "Do Not Move" = "不移动";
 "Could not move to Applications folder" = "无法移到“应用程序”文件夹";
+
+/* Composer */
+"Describes how to use the composer." = "说明如何使用命令编辑框。";
+"Press ⇧↩\U00a0to send." = "按 ⇧↩\U00a0发送。";

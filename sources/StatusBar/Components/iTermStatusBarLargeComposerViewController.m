@@ -22,10 +22,10 @@
 #import "iTermTextPopoverViewController.h"
 
 @interface iTermComposerView : NSView<NSMenuItemValidation>
+@property (nonatomic, weak) NSTextView *textView;
 @end
 @implementation iTermComposerView {
     NSView *_backgroundView;
-    IBOutlet NSTextView *_textView;
 }
 
 // I have no idea at all why I have to do this, but I tried everything and it's the only way for
@@ -93,8 +93,90 @@
     iTermTextPopoverViewController *_popoverVC;
 }
 
-- (void)awakeFromNib {
-    [super awakeFromNib];
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)loadView {
+    iTermComposerView *rootView = [[iTermComposerView alloc] initWithFrame:NSMakeRect(0, 0, 620, 272)];
+    rootView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    _scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(5, 19, 610, 242)];
+    _scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _scrollView.borderType = NSNoBorder;
+    _scrollView.drawsBackground = NO;
+    _scrollView.contentView.drawsBackground = NO;
+    _scrollView.hasHorizontalScroller = NO;
+    _scrollView.hasVerticalScroller = NO;
+    _scrollView.horizontalLineScroll = 10;
+    _scrollView.horizontalPageScroll = 10;
+    _scrollView.verticalLineScroll = 10;
+    _scrollView.verticalPageScroll = 10;
+
+    NSTextStorage *textStorage = [[NSTextStorage alloc] init];
+    NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
+    NSTextContainer *textContainer = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(610, FLT_MAX)];
+    textContainer.widthTracksTextView = YES;
+    [layoutManager addTextContainer:textContainer];
+    [textStorage addLayoutManager:layoutManager];
+
+    iTermComposerTextView *textView = [[iTermComposerTextView alloc] initWithFrame:NSMakeRect(0, 0, 610, 242)
+                                                                     textContainer:textContainer];
+    textView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    textView.drawsBackground = NO;
+    textView.backgroundColor = [NSColor clearColor];
+    textView.importsGraphics = NO;
+    textView.richText = NO;
+    textView.verticallyResizable = YES;
+    textView.horizontallyResizable = NO;
+    textView.minSize = NSMakeSize(0, 242);
+    textView.maxSize = NSMakeSize(FLT_MAX, FLT_MAX);
+    textView.allowsUndo = YES;
+    textView.automaticTextCompletionEnabled = NO;
+    textView.delegate = self;
+
+    _scrollView.documentView = textView;
+    self.textView = textView;
+    rootView.textView = textView;
+    [rootView addSubview:_scrollView];
+
+    _accessories = [[NSView alloc] initWithFrame:NSMakeRect(5, -1, 605, 27)];
+    _accessories.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+
+    _help = [[NSButton alloc] initWithFrame:NSMakeRect(-1, 5, 16, 17)];
+    _help.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _help.bezelStyle = NSBezelStyleHelpButton;
+    _help.title = @"";
+    _help.controlSize = NSControlSizeMini;
+    _help.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeMini]];
+    _help.toolTip = NSLocalizedString(@"Describes how to use the composer.", @"Composer help button tooltip");
+    _help.keyEquivalent = @"/";
+    _help.keyEquivalentModifierMask = NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    _help.target = self;
+    _help.action = @selector(help:);
+    [_accessories addSubview:_help];
+
+    _sendTip = [NSTextField labelWithString:NSLocalizedString(@"Press ⇧↩\u00a0to send.", @"Composer send tip")];
+    _sendTip.frame = NSMakeRect(446, 6, 159, 14);
+    _sendTip.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _sendTip.alignment = NSTextAlignmentRight;
+    _sendTip.lineBreakMode = NSLineBreakByTruncatingTail;
+    _sendTip.font = [NSFont controlContentFontOfSize:11];
+    _sendTip.textColor = [NSColor labelColor];
+    _sendTip.drawsBackground = NO;
+    _sendTip.focusRingType = NSFocusRingTypeNone;
+    [_accessories addSubview:_sendTip];
+
+    [rootView addSubview:_accessories];
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     self.textView.textColor = [NSColor textColor];
     self.textView.insertionPointColor = [NSColor textColor];
     self.textView.font = [NSFont fontWithName:@"Menlo" size:11];

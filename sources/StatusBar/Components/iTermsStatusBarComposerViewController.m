@@ -35,6 +35,9 @@ static NSString *const iTermComposerComboBoxDidBecomeFirstResponder = @"iTermCom
 
 @end
 
+@interface iTermComposerComboBoxCell: NSComboBoxCell
+@end
+
 @implementation iTermsStatusBarComposerViewController {
     BOOL _open;
     BOOL _wantsReload;
@@ -42,7 +45,55 @@ static NSString *const iTermComposerComboBoxDidBecomeFirstResponder = @"iTermCom
     IBOutlet NSButton *_button;
 }
 
-- (void)awakeFromNib {
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView {
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 22)];
+    rootView.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    _comboBox = [[iTermComposerComboBox alloc] initWithFrame:NSMakeRect(1, -1, 178, 22)];
+    _comboBox.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    iTermComposerComboBoxCell *cell = [[iTermComposerComboBoxCell alloc] initTextCell:@""];
+    _comboBox.cell = cell;
+    _comboBox.controlSize = NSControlSizeSmall;
+    _comboBox.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+    cell.scrollable = YES;
+    _comboBox.lineBreakMode = NSLineBreakByClipping;
+    _comboBox.selectable = YES;
+    _comboBox.editable = YES;
+    cell.sendsActionOnEndEditing = YES;
+    _comboBox.bezeled = YES;
+    _comboBox.bezelStyle = NSTextFieldSquareBezel;
+    _comboBox.focusRingType = NSFocusRingTypeNone;
+    _comboBox.placeholderString = NSLocalizedString(@"Command", @"Status bar composer placeholder");
+    _comboBox.drawsBackground = YES;
+    _comboBox.textColor = [NSColor controlTextColor];
+    _comboBox.backgroundColor = [NSColor textBackgroundColor];
+    _comboBox.completes = NO;
+    _comboBox.numberOfVisibleItems = 5;
+    _comboBox.delegate = self;
+    _comboBox.target = self;
+    _comboBox.action = @selector(send:);
+    [rootView addSubview:_comboBox];
+
+    _button = [[NSButton alloc] initWithFrame:NSMakeRect(180, 2, 20, 20)];
+    _button.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    _button.bezelStyle = NSBezelStyleTexturedRounded;
+    _button.controlSize = NSControlSizeSmall;
+    _button.imagePosition = NSImageOnly;
+    _button.imageScaling = NSImageScaleProportionallyDown;
+    _button.image = [NSImage it_imageNamed:@"StatusBarComposerExpand" forClass:self.class];
+    _button.target = self;
+    _button.action = @selector(revealComposer:);
+    [rootView addSubview:_button];
+
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     if (PSMShouldExtendTransparencyIntoMinimalTabBar()) {
         NSRect frame = _comboBox.frame;
         frame.origin.y += PSMShouldExtendTransparencyIntoMinimalTabBar() ? 0.5 : 0;
@@ -162,9 +213,6 @@ doCommandBySelector:(SEL)commandSelector {
     }
 }
 
-@end
-
-@interface iTermComposerComboBoxCell: NSComboBoxCell
 @end
 
 @implementation iTermComposerComboBoxCell

@@ -131,7 +131,11 @@ static NSString *const iTermMinimalComposerViewHeightUserDefaultsKey = @"Compose
 }
 
 - (instancetype)init {
-    self = [super initWithNibName:NSStringFromClass(self.class) bundle:[NSBundle bundleForClass:self.class]];
+    return [self initWithNibName:nil bundle:nil];
+}
+
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
         [[iTermUserDefaults userDefaults] registerDefaults:@{ iTermMinimalComposerViewHeightUserDefaultsKey: @135 }];
         _manualHeight = [[iTermUserDefaults userDefaults] doubleForKey:iTermMinimalComposerViewHeightUserDefaultsKey];
@@ -139,7 +143,65 @@ static NSString *const iTermMinimalComposerViewHeightUserDefaultsKey = @"Compose
     return self;
 }
 
-- (void)awakeFromNib {
+- (void)loadView {
+    _largeComposerViewController = [[iTermStatusBarLargeComposerViewController alloc] init];
+    _largeComposerViewController.delegate = self;
+
+    iTermMinimalComposerView *rootView = [[iTermMinimalComposerView alloc] initWithFrame:NSMakeRect(0, 0, 573, 312)];
+    rootView.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    rootView.delegate = self;
+
+    _separator = [[NSView alloc] initWithFrame:NSMakeRect(0, 311, 573, 1)];
+    _separator.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    [rootView addSubview:_separator];
+
+    _wrapper = [[NSView alloc] initWithFrame:NSMakeRect(9, 9, 555, 294)];
+    _wrapper.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    _vev = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 555, 294)];
+    _vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _vev.wantsLayer = YES;
+    _vev.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    _vev.material = NSVisualEffectMaterialSheet;
+    _vev.state = NSVisualEffectStateFollowsWindowActiveState;
+    [_wrapper addSubview:_vev];
+
+    _containerView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 555, 294)];
+    _containerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [_wrapper addSubview:_containerView];
+
+    [rootView addSubview:_wrapper];
+
+    _topDragHandle = [[iTermDragHandleView alloc] initWithFrame:NSMakeRect(10, 302, 552, 10)];
+    _topDragHandle.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    _topDragHandle.isVertical = YES;
+    _topDragHandle.delegate = self;
+    [rootView addSubview:_topDragHandle];
+
+    _bottomDragHandle = [[iTermDragHandleView alloc] initWithFrame:NSMakeRect(8, 6, 553, 10)];
+    _bottomDragHandle.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    _bottomDragHandle.isVertical = YES;
+    _bottomDragHandle.delegate = self;
+    [rootView addSubview:_bottomDragHandle];
+
+    _closeButton = [[NSButton alloc] initWithFrame:NSMakeRect(541, 280, 24, 23)];
+    _closeButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    _closeButton.bezelStyle = NSBezelStyleShadowlessSquare;
+    _closeButton.bordered = NO;
+    _closeButton.imagePosition = NSImageOnly;
+    _closeButton.image = [NSImage it_imageNamed:@"TabClose_Front" forClass:self.class];
+    _closeButton.alternateImage = [NSImage it_imageNamed:@"TabClose_Front_Pressed" forClass:self.class];
+    [_closeButton setButtonType:NSButtonTypeMomentaryChange];
+    _closeButton.keyEquivalent = @"\x1b";
+    _closeButton.target = self;
+    _closeButton.action = @selector(performClose:);
+    [rootView addSubview:_closeButton];
+
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     [_containerView addSubview:_largeComposerViewController.view];
     _containerView.autoresizesSubviews = YES;
 

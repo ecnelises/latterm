@@ -87,6 +87,10 @@ open class MultiCursorTextView: NSTextView {
     private var settingMultiCursorSelectedRanges = false
     private let tabStop = 4
 
+    public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+    }
+
     required public init?(coder: NSCoder) {
         super.init(coder: coder)
     }

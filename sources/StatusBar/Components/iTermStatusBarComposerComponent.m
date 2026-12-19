@@ -79,7 +79,7 @@
 
 - (iTermsStatusBarComposerViewController *)viewController {
     if (!_viewController) {
-        _viewController = [[iTermsStatusBarComposerViewController alloc] initWithNibName:@"iTermsStatusBarComposerViewController" bundle:[NSBundle bundleForClass:self.class]];
+        _viewController = [[iTermsStatusBarComposerViewController alloc] init];
         _viewController.delegate = self;
         // Give the session a chance to finish initializing and then reload data.
         dispatch_async(dispatch_get_main_queue(), ^{
