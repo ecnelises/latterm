@@ -181,9 +181,6 @@
 #include <unistd.h>
 #import <CoreFoundation/CoreFoundation.h>
 
-static const NSInteger kMinimumUnicodeVersion = 8;
-static const NSInteger kMaximumUnicodeVersion = 9;
-
 NSString *const PTYSessionDidRepairSavedArrangement = @"PTYSessionDidRepairSavedArrangement";
 
 NSString *const PTYSessionCreatedNotification = @"PTYSessionCreatedNotification";
@@ -457,7 +454,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
 
     // Moving average of time between bell rings
     PTYSessionBell *_bellMonitor;
-    BOOL _suppressAllOutput;
 
     // Session should auto-restart after the pipe breaks.
     BOOL _shouldRestart;
@@ -467,9 +463,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
 
     // Cached advanced setting
     NSTimeInterval _idleTime;
-
-    // Current unicode version.
-    NSInteger _unicodeVersion;
 
     // Touch bar labels for function keys.
     PTYSessionKeyLabels *_keyLabelState;
@@ -4946,7 +4939,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)setUnicodeVersion:(NSInteger)version {
-    _unicodeVersion = version;
+    _swiftState.terminalPolicyCoordinator.unicodeVersion = version;
     _tmuxController.unicodeVersion = version;
     [[NSNotificationCenter defaultCenter] postNotificationName:iTermUnicodeVersionDidChangeNotification
                                                         object:nil];
@@ -7170,7 +7163,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     // through -setTmuxController:, so republish here. See -setTmuxController:.
     [_nameController formattingDescriptorDidChange];
     _tmuxController.ambiguousIsDoubleWidth = _treatAmbiguousWidthAsDoubleWidth;
-    _tmuxController.unicodeVersion = _unicodeVersion;
+    _tmuxController.unicodeVersion = _swiftState.terminalPolicyCoordinator.unicodeVersion;
 
     // We intentionally don't send anything to tmux yet. We wait to get a
     // begin-end pair from it to make sure everything is cool (we have a legit
@@ -8643,7 +8636,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewSuppressingAllOutput {
-    return _suppressAllOutput;
+    return _swiftState.terminalPolicyCoordinator.suppressAllOutput;
 }
 
 - (BOOL)textViewIsZoomedIn {
@@ -8705,7 +8698,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (NSInteger)textViewUnicodeVersion {
-    return _unicodeVersion;
+    return _swiftState.terminalPolicyCoordinator.unicodeVersion;
 }
 
 - (void)textViewDidRefresh {
@@ -10814,7 +10807,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
                                 YES,                                // DECSCUSR0
                                 YES,                                // unicode
                                 _treatAmbiguousWidthAsDoubleWidth,  // ambiguousWide
-                                _unicodeVersion,                    // unicodeVersion
+                                _swiftState.terminalPolicyCoordinator.unicodeVersion,  // unicodeVersion
                                 YES,                                // titleStacks
                                 YES,                                // titleSetting
                                 YES,                                // bracketedPaste
@@ -10933,7 +10926,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)updateConfigurationFields {
     BOOL dirty = [_config updateSessionWithGuid:_guid
-                                 unicodeVersion:_unicodeVersion
+                                 unicodeVersion:_swiftState.terminalPolicyCoordinator.unicodeVersion
                                     doubleWidth:self.treatAmbiguousWidthAsDoubleWidth
                                            tmux:self.isTmuxClient
                                         logging:_logging.enabled
@@ -10971,68 +10964,25 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 
 - (void)setSuppressAllOutput:(BOOL)suppressAllOutput {
-    _suppressAllOutput = suppressAllOutput;
-    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        mutableState.suppressAllOutput = suppressAllOutput;
-    }];
+    [_swiftState.terminalPolicyCoordinator updateSuppressAllOutput:suppressAllOutput];
 }
 
 - (void)resumeOutputIfNeeded {
-    if (_suppressAllOutput) {
-        // If all output was being suppressed and you hit a key, stop it but ignore bells for a few
-        // seconds until we can process any that are in the pipeline.
-        self.suppressAllOutput = NO;
-        [_bellMonitor didResumeOutput];
-    }
+    [_swiftState.terminalPolicyCoordinator resumeOutputIfNeeded];
 }
 
-// Called when a bell is to be run. Applies rate limiting and kicks off the bell indicators
-// (notifications, flashing lights, sounds) per user preference.
 - (void)screenActivateBellAudibly:(BOOL)audibleBell
                           visibly:(BOOL)flashBell
                     showIndicator:(BOOL)showBellIndicator
                             quell:(BOOL)quell {
-    self.variablesScope.bellCount = @(self.variablesScope.bellCount.integerValue + 1);
-    if ([_bellMonitor shouldIgnoreAudible:audibleBell visible:flashBell]) {
-        return;
-    }
-    if (_eventTriggerEvaluator.hasBellReceivedTrigger) {
-        [_eventTriggerEvaluator bellReceived];
-    }
-    BOOL notified = NO;
-    if (quell) {
-        DLog(@"Quell bell");
-    } else {
-        if (audibleBell) {
-            notified = YES;
-            DLog(@"Beep: ring audible bell");
-            NSBeep();
-        }
-        if (showBellIndicator) {
-            notified = YES;
-            [self setBell:YES];
-        }
-        if (flashBell) {
-            notified = YES;
-            [self screenFlashImage:kiTermIndicatorBell];
-        }
-    }
-    if ([[_delegate realParentWindow] incrementBadge]) {
-        notified = YES;
-    }
-    if (notified && !NSApp.isActive && [iTermAdvancedSettingsModel bounceOnInactiveBell]) {
-        DLog(@"request user attention");
-        [NSApp requestUserAttention:NSCriticalRequest];
-    }
+    [_swiftState.terminalPolicyCoordinator screenActivateBellAudibly:audibleBell
+                                                             visibly:flashBell
+                                                       showIndicator:showBellIndicator
+                                                               quell:quell];
 }
 
 - (NSString *)profileName {
-    NSString *guid = _profile[KEY_ORIGINAL_GUID] ?: _profile[KEY_GUID];
-    Profile *profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-    if (profile) {
-        return profile[KEY_NAME];
-    }
-    return _profile[KEY_NAME];
+    return [_swiftState.terminalPolicyCoordinator profileName];
 }
 
 // MARK: - Directory Tracking Forwarding Properties
@@ -11096,12 +11046,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)screenAllowTitleSetting {
-    NSNumber *n = _profile[KEY_ALLOW_TITLE_SETTING];
-    if (!n) {
-        return YES;
-    } else {
-        return [n boolValue];
-    }
+    return [_swiftState.terminalPolicyCoordinator screenAllowTitleSetting];
 }
 
 - (void)didUpdateCurrentDirectory:(NSString *)newPath {
@@ -11110,57 +11055,27 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenDidDetectShell:(NSString *)shell {
-    NSString *name = self.currentHost.usernameAndHostname;
-    if (name && shell) {
-        self.hostnameToShell[name] = shell;
-    }
-    if (shell) {
-        [self.variablesScope setValue:shell forVariableNamed:iTermVariableKeyShell];
-    }
+    [_swiftState.terminalPolicyCoordinator screenDidDetectShell:shell];
 }
 
 - (NSString *)bestGuessAtUserShellWithPath:(BOOL)withPath {
-    if (withPath) {
-        return [ITAddressBookMgr customShellForProfile:self.profile] ?: [iTermOpenDirectory userShell] ?: @"/bin/zsh";
-    }
-    NSString *full = [[self.variablesScope valueForVariableName:iTermVariableKeyShell] lastPathComponent] ?: [ITAddressBookMgr customShellForProfile:self.profile] ?: [[iTermOpenDirectory userShell] lastPathComponent] ?: @"zsh";
-    return [full lastPathComponent];
+    return [_swiftState.terminalPolicyCoordinator bestGuessAtUserShellWithPath:withPath];
 }
 
 - (NSString *)bestGuessAtUName {
-    NSString *name = self.currentHost.usernameAndHostname;
-    NSString *unameString = nil;
-    if (name) {
-        unameString = _conductor.uname;
-    }
-    if (!unameString) {
-        struct utsname utsname = { 0 };
-        if (uname(&utsname)) {
-            return @"Darwin";
-        }
-        unameString = [NSString stringWithUTF8String:utsname.sysname];
-    }
-    return unameString;
+    return [_swiftState.terminalPolicyCoordinator bestGuessAtUName];
 }
 
 - (BOOL)screenShouldReduceFlicker {
-    return [iTermProfilePreferences boolForKey:KEY_REDUCE_FLICKER inProfile:self.profile];
+    return [_swiftState.terminalPolicyCoordinator screenShouldReduceFlicker];
 }
 
 - (NSInteger)screenUnicodeVersion {
-    return _unicodeVersion;
+    return _swiftState.terminalPolicyCoordinator.unicodeVersion;
 }
 
 - (void)screenSetUnicodeVersion:(NSInteger)unicodeVersion {
-    if (unicodeVersion == 0) {
-        // Set to default value
-        unicodeVersion = [[iTermProfilePreferences defaultObjectForKey:KEY_UNICODE_VERSION] integerValue];
-    }
-    if (unicodeVersion >= kMinimumUnicodeVersion &&
-        unicodeVersion <= kMaximumUnicodeVersion &&
-        unicodeVersion != [iTermProfilePreferences integerForKey:KEY_UNICODE_VERSION inProfile:self.profile]) {
-        [self setSessionSpecificProfileValues:@{ KEY_UNICODE_VERSION: @(unicodeVersion) }];
-    }
+    [_swiftState.terminalPolicyCoordinator screenSetUnicodeVersion:unicodeVersion];
 }
 
 - (NSDictionary<NSString *, NSString *> *)keyLabels {
@@ -11188,22 +11103,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenSendModifiersDidChange {
-    if (_screen.terminalKeyReportingFlags != 0) {
-        return;
-    }
-    const BOOL allowed = [iTermProfilePreferences boolForKey:KEY_ALLOW_MODIFY_OTHER_KEYS
-                                                   inProfile:self.profile];
-    if (!allowed) {
-        return;
-    }
-    const int modifyOtherKeysMode = _screen.terminalSendModifiers[4].intValue;
-    if (modifyOtherKeysMode == 1) {
-        self.keyMappingMode = iTermKeyMappingModeModifyOtherKeys1;
-    } else if (modifyOtherKeysMode == 2) {
-        self.keyMappingMode = iTermKeyMappingModeModifyOtherKeys2;
-    } else {
-        self.keyMappingMode = iTermKeyMappingModeStandard;
-    }
+    [_swiftState.terminalPolicyCoordinator screenSendModifiersDidChange];
 }
 
 - (void)screenDidResetKeyReportingLocally {
@@ -11214,29 +11114,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenKeyReportingFlagsDidChange:(BOOL)wholeValueReplaced {
-    // Recorded ahead of the profile gate below so it stays correct for profiles that don't allow
-    // modifyOtherKeys. See 13032.
-    [_shellCommands.keyReportingDetector keyReportingFlagsDidChangeWithWholeValueReplaced:wholeValueReplaced];
-
-    const BOOL allowed = [iTermProfilePreferences boolForKey:KEY_ALLOW_MODIFY_OTHER_KEYS
-                                                   inProfile:self.profile];
-    if (!allowed) {
-        return;
-    }
-    if (_screen.terminalKeyReportingFlags == 0) {
-        [self screenSendModifiersDidChange];
-        return;
-    }
-    // If key reporting mode was just enabled (e.g., by the shell after SSH ended),
-    // dismiss any pending offer to reset it since it's now legitimately enabled.
-    [self.naggingController dismissKeyReportingModeOffer];
-    const BOOL profileWantsTickit = [iTermProfilePreferences boolForKey:KEY_USE_LIBTICKIT_PROTOCOL
-                                                              inProfile:self.profile];
-    if ((_screen.terminalKeyReportingFlags & VT100TerminalKeyReportingFlagsDisambiguateEscape) || profileWantsTickit) {
-        self.keyMappingMode = iTermKeyMappingModeCSIu;
-    } else {
-        self.keyMappingMode = iTermKeyMappingModeStandard;
-    }
+    [_swiftState.terminalPolicyCoordinator screenKeyReportingFlagsDidChange:wholeValueReplaced];
 }
 
 - (void)screenTerminalAttemptedPasteboardAccess {
@@ -11244,17 +11122,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (NSString *)stringValueOfVariable:(NSString *)name {
-    if (!name) {
-        return nil;
-    }
-    id value = [self.variablesScope valueForVariableName:name];
-    if ([NSString castFrom:value]) {
-        return value;
-    } else if ([value respondsToSelector:@selector(stringValue)]) {
-        return [value stringValue];
-    } else {
-        return nil;
-    }
+    return [_swiftState.terminalPolicyCoordinator stringValueOfVariable:name];
 }
 
 - (void)screenReportFocusWillChangeTo:(BOOL)reportFocus {
@@ -11289,19 +11157,12 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)screenSoftAlternateScreenModeDidChangeTo:(BOOL)enabled
                                 showingAltScreen:(BOOL)showing {
-    _textview.marginColorAllowed = showing;
-    [self.processInfoProvider setNeedsUpdate:YES];
-    [self.tmuxForegroundJobMonitor updateOnce];
-    [self.variablesScope setValue:@(showing)
-                 forVariableNamed:iTermVariableKeySessionShowingAlternateScreen];
+    [_swiftState.terminalPolicyCoordinator screenSoftAlternateScreenModeDidChangeTo:enabled
+                                                                   showingAltScreen:showing];
 }
 
 - (void)screenReportKeyUpDidChange:(BOOL)reportKeyUp {
-    if (reportKeyUp) {
-        self.keyMappingMode = iTermKeyMappingModeRaw;
-    } else {
-        self.keyMappingMode = iTermKeyMappingModeStandard;
-    }
+    [_swiftState.terminalPolicyCoordinator screenReportKeyUpDidChange:reportKeyUp];
 }
 
 #pragma mark - Announcements
@@ -12679,6 +12540,62 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 - (void)sendFocusReportGained:(BOOL)gained {
     // This is not considered reporting because it's not in response to a remote request.
     [self writeLatin1EncodedData:[_screen.terminalOutput reportFocusGained:gained] broadcastAllowed:NO reporting:NO];
+}
+
+#pragma mark - Wave 7 Coordinator Bridges
+
+- (VT100TerminalKeyReportingFlags)screenTerminalKeyReportingFlags {
+    return _screen.terminalKeyReportingFlags;
+}
+
+- (int)screenModifyOtherKeysMode {
+    return _screen.terminalSendModifiers[4].intValue;
+}
+
+- (iTermKeyMappingMode)sessionKeyMappingMode {
+    return _keyMappingMode;
+}
+
+- (void)setSessionKeyMappingMode:(iTermKeyMappingMode)sessionKeyMappingMode {
+    self.keyMappingMode = sessionKeyMappingMode;
+}
+
+- (NSString *)conductorUName {
+    return _conductor.uname;
+}
+
+- (BOOL)hasBellReceivedTrigger {
+    return _eventTriggerEvaluator.hasBellReceivedTrigger;
+}
+
+- (void)setScreenSuppressAllOutput:(BOOL)suppress {
+    [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
+        mutableState.suppressAllOutput = suppress;
+    }];
+}
+
+- (void)notifyBellMonitorDidResumeOutput {
+    [_bellMonitor didResumeOutput];
+}
+
+- (BOOL)bellMonitorShouldIgnoreAudible:(BOOL)audible visible:(BOOL)visible {
+    return [_bellMonitor shouldIgnoreAudible:audible visible:visible];
+}
+
+- (void)fireBellReceivedTrigger {
+    [_eventTriggerEvaluator bellReceived];
+}
+
+- (void)flashBellIndicator {
+    [self screenFlashImage:kiTermIndicatorBell];
+}
+
+- (void)recordKeyReportingFlagsDidChangeWithWholeValueReplaced:(BOOL)wholeValueReplaced {
+    [_shellCommands.keyReportingDetector keyReportingFlagsDidChangeWithWholeValueReplaced:wholeValueReplaced];
+}
+
+- (void)refreshTmuxForegroundJobMonitor {
+    [self.tmuxForegroundJobMonitor updateOnce];
 }
 
 @end

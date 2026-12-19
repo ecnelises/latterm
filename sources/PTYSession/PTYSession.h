@@ -1326,6 +1326,21 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)recordFocusReportDate:(NSDate *)date;
 - (void)sendFocusReportGained:(BOOL)gained;
 
+#pragma mark - Wave 7 Coordinator Bridges
+
+@property(nonatomic, readonly) VT100TerminalKeyReportingFlags screenTerminalKeyReportingFlags;
+@property(nonatomic, readonly) int screenModifyOtherKeysMode;
+@property(nonatomic) iTermKeyMappingMode sessionKeyMappingMode;
+@property(nonatomic, readonly, nullable) NSString *conductorUName;
+@property(nonatomic, readonly) BOOL hasBellReceivedTrigger;
+- (void)setScreenSuppressAllOutput:(BOOL)suppress;
+- (void)notifyBellMonitorDidResumeOutput;
+- (BOOL)bellMonitorShouldIgnoreAudible:(BOOL)audible visible:(BOOL)visible;
+- (void)fireBellReceivedTrigger;
+- (void)flashBellIndicator;
+- (void)recordKeyReportingFlagsDidChangeWithWholeValueReplaced:(BOOL)wholeValueReplaced;
+- (void)refreshTmuxForegroundJobMonitor;
+
 @end
 
 NS_ASSUME_NONNULL_END
