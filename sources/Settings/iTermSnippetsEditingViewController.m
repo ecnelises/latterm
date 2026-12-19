@@ -6,6 +6,7 @@
 //
 
 #import "iTermSnippetsEditingViewController.h"
+#import "SFSymbolEnum/SFSymbolEnum.h"
 
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermEditSnippetWindowController.h"
@@ -49,8 +50,142 @@ static NSString *const iTermSnippetsEditingPasteboardType = @"com.googlecode.ite
     iTermEditSnippetWindowController *_windowController;
 }
 
-- (void)awakeFromNib {
-    [super awakeFromNib];
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView {
+    iTermSnippetsEditingView *rootView = [[iTermSnippetsEditingView alloc] initWithFrame:NSMakeRect(0, 0, 852, 351)];
+    rootView.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    _searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 309, 787, 22)];
+    _searchField.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _searchField.wantsLayer = YES;
+    _searchField.focusRingType = NSFocusRingTypeNone;
+    _searchField.usesSingleLineMode = YES;
+    _searchField.bezelStyle = NSTextFieldRoundedBezel;
+    _searchField.cell.scrollable = YES;
+    _searchField.lineBreakMode = NSLineBreakByClipping;
+    _searchField.editable = YES;
+    _searchField.selectable = YES;
+    _searchField.delegate = self;
+    [rootView addSubview:_searchField];
+
+    NSButton *helpButton = [[NSButton alloc] initWithFrame:NSMakeRect(809, 307, 25, 25)];
+    helpButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    helpButton.bezelStyle = NSBezelStyleHelpButton;
+    helpButton.title = @"";
+    helpButton.target = self;
+    helpButton.action = @selector(help:);
+    [rootView addSubview:helpButton];
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 52, 812, 254)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.verticalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.usesPredominantAxisScrolling = NO;
+
+    _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 810, 227)];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.allowsExpansionToolTips = YES;
+    _tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    _tableView.allowsMultipleSelection = YES;
+    _tableView.autosaveTableColumns = NO;
+    _tableView.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    _tableView.intercellSpacing = NSMakeSize(3, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
+    _tableView.headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 810, 25)];
+
+    _titleColumn = [[NSTableColumn alloc] initWithIdentifier:@"title"];
+    _titleColumn.width = 216;
+    _titleColumn.minWidth = 40;
+    _titleColumn.maxWidth = 1000;
+    _titleColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    _titleColumn.title = NSLocalizedString(@"Title", @"Settings table column");
+    [_tableView addTableColumn:_titleColumn];
+
+    _valueColumn = [[NSTableColumn alloc] initWithIdentifier:@"value"];
+    _valueColumn.width = 550;
+    _valueColumn.minWidth = 40;
+    _valueColumn.maxWidth = 1000;
+    _valueColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    _valueColumn.title = NSLocalizedString(@"Text", @"Settings table column");
+    [_tableView addTableColumn:_valueColumn];
+
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    scrollView.documentView = _tableView;
+    [rootView addSubview:scrollView];
+
+    NSButton *addButton = [[NSButton alloc] initWithFrame:NSMakeRect(20, 22, 21, 23)];
+    addButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    addButton.bezelStyle = NSBezelStyleSmallSquare;
+    addButton.bordered = YES;
+    addButton.image = [NSImage imageNamed:NSImageNameAddTemplate];
+    addButton.imagePosition = NSImageOnly;
+    addButton.imageScaling = NSImageScaleProportionallyDown;
+    addButton.target = self;
+    addButton.action = @selector(add:);
+    [rootView addSubview:addButton];
+
+    _removeButton = [[NSButton alloc] initWithFrame:NSMakeRect(40, 22, 21, 23)];
+    _removeButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _removeButton.bezelStyle = NSBezelStyleSmallSquare;
+    _removeButton.bordered = YES;
+    _removeButton.image = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    _removeButton.imagePosition = NSImageOnly;
+    _removeButton.imageScaling = NSImageScaleProportionallyDown;
+    _removeButton.keyEquivalent = @"\b";
+    _removeButton.target = self;
+    _removeButton.action = @selector(remove:);
+    [rootView addSubview:_removeButton];
+
+    _editButton = [[NSButton alloc] initWithFrame:NSMakeRect(60, 22, 49, 23)];
+    _editButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _editButton.bezelStyle = NSBezelStyleSmallSquare;
+    _editButton.bordered = YES;
+    _editButton.title = NSLocalizedString(@"Edit", @"Settings action");
+    _editButton.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    _editButton.target = self;
+    _editButton.action = @selector(edit:);
+    [rootView addSubview:_editButton];
+
+    _importButton = [[NSButton alloc] initWithFrame:NSMakeRect(784, 20, 20, 28)];
+    _importButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _importButton.bezelStyle = NSBezelStyleSmallSquare;
+    _importButton.bordered = YES;
+    _importButton.image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolSquareAndArrowDown)
+                                    accessibilityDescription:NSLocalizedString(@"Import…", @"Settings action")];
+    _importButton.imagePosition = NSImageOnly;
+    _importButton.imageScaling = NSImageScaleProportionallyDown;
+    _importButton.target = self;
+    _importButton.action = @selector(import:);
+    [rootView addSubview:_importButton];
+
+    _exportButton = [[NSButton alloc] initWithFrame:NSMakeRect(804, 20, 20, 28)];
+    _exportButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _exportButton.bezelStyle = NSBezelStyleSmallSquare;
+    _exportButton.bordered = YES;
+    _exportButton.image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolSquareAndArrowUp)
+                                    accessibilityDescription:NSLocalizedString(@"Export…", @"Settings action")];
+    _exportButton.imagePosition = NSImageOnly;
+    _exportButton.imageScaling = NSImageScaleProportionallyDown;
+    _exportButton.target = self;
+    _exportButton.action = @selector(export:);
+    [rootView addSubview:_exportButton];
+
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     NSMenu *menu = [[NSMenu alloc] init];
     menu.delegate = self;
     [menu addItem:[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Duplicate", @"Snippet action")

@@ -1122,7 +1122,6 @@
 		A635F1E92507621A008C3038 /* iTermSnippetsEditingViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */; };
 		A635F1EB2507621A008C3038 /* iTermSnippetsEditingViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */; };
 		A635F1EF2507621A008C3038 /* iTermSnippetsEditingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A635F1E72507621A008C3038 /* iTermSnippetsEditingViewController.m */; };
-		A635F1F02507621A008C3038 /* iTermSnippetsEditingViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A635F1E82507621A008C3038 /* iTermSnippetsEditingViewController.xib */; };
 		A636C3B12288887600A83E2F /* iTermResourceLimitsHelper.h in Headers */ = {isa = PBXBuildFile; fileRef = A636C3AF2288887600A83E2F /* iTermResourceLimitsHelper.h */; };
 		A636C3B22288887600A83E2F /* iTermResourceLimitsHelper.c in Sources */ = {isa = PBXBuildFile; fileRef = A636C3B02288887600A83E2F /* iTermResourceLimitsHelper.c */; };
 		A636C3B522891BD900A83E2F /* StatusBarIconNoBattery.png in Resources */ = {isa = PBXBuildFile; fileRef = A636C3B322891BD800A83E2F /* StatusBarIconNoBattery.png */; };
@@ -4033,7 +4032,6 @@
 		A635F1DF250761F9008C3038 /* iTermActionsEditingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermActionsEditingViewController.m; sourceTree = "<group>"; };
 		A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermSnippetsEditingViewController.h; sourceTree = "<group>"; };
 		A635F1E72507621A008C3038 /* iTermSnippetsEditingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermSnippetsEditingViewController.m; sourceTree = "<group>"; };
-		A635F1E82507621A008C3038 /* iTermSnippetsEditingViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermSnippetsEditingViewController.xib; sourceTree = "<group>"; };
 		A636C3AF2288887600A83E2F /* iTermResourceLimitsHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermResourceLimitsHelper.h; sourceTree = "<group>"; };
 		A636C3B02288887600A83E2F /* iTermResourceLimitsHelper.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = iTermResourceLimitsHelper.c; sourceTree = "<group>"; };
 		A636C3B322891BD800A83E2F /* StatusBarIconNoBattery.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = StatusBarIconNoBattery.png; path = images/StatusBarIcons/StatusBarIconNoBattery.png; sourceTree = "<group>"; };
@@ -8247,7 +8245,6 @@
 				A6C20CB725F6CA8C0086B09C /* iTermSlider.m */,
 				A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */,
 				A635F1E72507621A008C3038 /* iTermSnippetsEditingViewController.m */,
-				A635F1E82507621A008C3038 /* iTermSnippetsEditingViewController.xib */,
 				A61E51422F98978000EB2B55 /* iTermTriggersPanel.xib */,
 				A6F718CC2266E71E0053488E /* iTermUserDefaults.h */,
 				A6F718CD2266E71E0053488E /* iTermUserDefaults.m */,
@@ -10912,7 +10909,6 @@
 				A6F7A725213CB143004DE961 /* StatusBarIconHost.png in Resources */,
 				A6350298229B5F620042B779 /* YosemiteAddTab.png in Resources */,
 				53C5650821B8CDF5002B3167 /* PowerlineSolidLeftArrow.pdf in Resources */,
-				A635F1F02507621A008C3038 /* iTermSnippetsEditingViewController.xib in Resources */,
 				A686A11E1C86AA930024C2DE /* DeadForDarkTheme@2x.png in Resources */,
 				A6F7A710213CB143004DE961 /* StatusBarIconFolder@2x.png in Resources */,
 				1D6A5FDF140D7AA000DE19F8 /* IBarCursorXMR.png in Resources */,
