@@ -303,7 +303,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     iTermVariables *_userVariables;
 
-    BOOL _anyPaneIsTransparent;
+    TerminalWindowAppearanceCoordinator *_appearanceCoordinator;
     BOOL _windowDidResize;
     iTermSuppressMakeCurrentTerminal _suppressMakeCurrentTerminal;
     BOOL _deallocing;
@@ -312,12 +312,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     BOOL _inWindowDidMove;
     TerminalWindowSwipeCoordinator *_swipeCoordinator;
 
-    // Work around a macOS bug. If you set the window's appearance to light when creating a new
-    // lion full screen window while a lion full screen window is key then a bogus black window
-    // is created on the primary display. Issue 8842.
-    BOOL _deferSetAppearance;
-    BOOL _haveDesiredAppearance;
-    NSAppearance *_desiredAppearance;
     CGFloat _backingScaleFactor;
 
     // When restoring an arrangement with lots of tabs, updating object counts is slow because it
@@ -380,6 +374,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _tmuxCoordinator = [[TerminalWindowTmuxCoordinator alloc] initWithTerminal:self];
         _titleCoordinator = [[TerminalWindowTitleCoordinator alloc] initWithTerminal:self];
         _rightExtraCoordinator = [[TerminalWindowRightExtraCoordinator alloc] initWithTerminal:self];
+        _appearanceCoordinator = [[TerminalWindowAppearanceCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -503,7 +498,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     _proxyIconOrderEnforcer = [[iTermOrderEnforcer alloc] init];
     _toggleFullScreenModeCompletionBlocks = [[NSMutableArray alloc] init];
     _windowWasJustCreated = YES;
-    _deferSetAppearance = YES;
+    _appearanceCoordinator.deferSetAppearance = YES;
     _sizeLocked = [iTermProfilePreferences boolForKey:KEY_LOCK_WINDOW_SIZE_AUTOMATICALLY inProfile:profile];
     __weak __typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1000,6 +995,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _fieldEditor = nil;
     [_rightExtraCoordinator invalidate];
     _rightExtraCoordinator = nil;
+    _appearanceCoordinator = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
     _fullScreenPromise = nil;
     _fullScreenEnteredSeal = nil;
@@ -4584,43 +4580,39 @@ ITERM_WEAKLY_REFERENCEABLE
     return [NSDate it_timeSinceBoot] - _creationTime;
 }
 
+- (BOOL)isExitingLionFullscreen {
+    return exitingLionFullscreen_;
+}
+
+- (BOOL)rawUseTransparency {
+    return useTransparency_;
+}
+
+- (void)setRawUseTransparency:(BOOL)rawUseTransparency {
+    useTransparency_ = rawUseTransparency;
+}
+
+- (void)clearRestoreUseTransparency {
+    restoreUseTransparency_ = NO;
+}
+
 // This takes care of updating the metal state
 - (void)updateUseTransparency {
-    iTermApplicationDelegate *itad = [iTermApplication.sharedApplication delegate];
-    [itad updateUseTransparencyMenuItem];
-    for (PTYSession* aSession in [self allSessions]) {
-        [aSession useTransparencyDidChange];
-        [[aSession view] setNeedsDisplay:YES];
-        [[aSession textview] requestDelegateRedraw];
-    }
-    [self haveTransparentPaneDidChange];
+    [_appearanceCoordinator updateUseTransparency];
 }
 
 - (void)haveTransparentPaneDidChange {
-    [[self currentTab] recheckBlur];
-    [self updateTabColors];  // Updates the window's background color as a side-effect
-    [self updateForTransparency:self.ptyWindow];
-    [_contentView invalidateAutomaticTabBarBackingHiding];
-    [_contentView setCurrentSessionAlpha:self.currentSession.textview.transparencyAlpha];
+    [_appearanceCoordinator haveTransparentPaneDidChange];
 }
 
 - (IBAction)toggleUseTransparency:(id)sender
 {
-    useTransparency_ = !useTransparency_;
-    [self updateUseTransparency];
-    [_contentView setNeedsDisplay:YES];
-    for (PTYSession *session in self.currentTab.sessions) {
-        [session setNeedsDisplay:YES];
-    }
-    restoreUseTransparency_ = NO;
+    [_appearanceCoordinator toggleUseTransparency];
 }
 
 - (BOOL)useTransparency
 {
-    if ([self lionFullScreen]) {
-        return NO;
-    }
-    return useTransparency_;
+    return [_appearanceCoordinator useTransparency];
 }
 
 // Returns YES if a change was made.
@@ -4813,51 +4805,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)updateForTransparency:(NSWindow<PTYWindow> *)window {
-    BOOL shouldEnableShadow = NO;
-    switch (self.windowType) {
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            if (!exitingLionFullscreen_) {
-                window.hasShadow = NO;
-            }
-            return;
-
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-            shouldEnableShadow = YES;
-            break;
-    }
-    if ([self anyPaneIsTransparent] != _anyPaneIsTransparent) {
-        _anyPaneIsTransparent = [self anyPaneIsTransparent];
-        [self repositionWidgets];
-    }
-    if ([iTermPreferences perPaneBackgroundImage]) {
-        self.contentView.backgroundImage.hidden = YES;
-    } else {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        self.contentView.backgroundImage.hidden = (self.contentView.backgroundImage.image == nil);
-        const CGFloat transparency = 1 - self.currentSession.textview.transparencyAlpha;
-        self.contentView.backgroundImage.transparency = transparency;
-        self.contentView.backgroundImage.blend = self.currentSession.desiredBlend;
-        [CATransaction commit];
-    }
-    if (shouldEnableShadow) {
-        window.hasShadow = YES;
-    }
+    [_appearanceCoordinator updateForTransparency:window];
 }
 
 - (BOOL)tabBarShouldBeVisibleEvenWhenOnLoan {
@@ -6553,112 +6501,31 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)setBackgroundColor:(nullable NSColor *)backgroundColor {
-    [self setMojaveBackgroundColor:backgroundColor];
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermWindowAppearanceDidChange object:self.window];
+    [_appearanceCoordinator setBackgroundColor:backgroundColor];
 }
 
 - (BOOL)anyPaneIsTransparent {
-    if ([iTermPreferences perPaneBackgroundImage] || self.currentSession.backgroundImage == nil) {
-        // Panes can have separate transparency settings
-        return [self.currentTab.sessions anyWithBlock:^BOOL(PTYSession *session) {
-            return session.textview.transparencyAlpha < 1;
-        }];
-    }
-
-    // All panes share a transparency setting
-    return self.currentSession.textview.transparencyAlpha < 1;
+    return [_appearanceCoordinator anyPaneIsTransparent];
 }
 
 - (void)disableDeferSetAppearance {
-    _deferSetAppearance = NO;
-    if (_haveDesiredAppearance) {
-        [self safeSetAppearance:_desiredAppearance];
-    }
+    [_appearanceCoordinator disableDeferSetAppearance];
 }
 
 - (void)safeSetAppearance:(NSAppearance *)appearance {
-    if (_deferSetAppearance) {
-        RLog(@"Defer set appearance to %@", appearance.name);
-        _haveDesiredAppearance = YES;
-        _desiredAppearance = appearance;
-        return;
-    }
-    RLog(@"Immediately set appearance to %@", appearance.name);
-    self.window.appearance = appearance;
+    [_appearanceCoordinator safeSetAppearance:appearance];
 }
 
 - (void)setMojaveBackgroundColor:(nullable NSColor *)backgroundColor {
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_MINIMAL:
-            [self safeSetAppearance:nil];
-            break;
-
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-            [self safeSetAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
-            break;
-
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            [self safeSetAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
-            break;
-    }
-    self.window.backgroundColor = self.anyPaneIsTransparent ? [[NSColor clearColor] colorWithAlphaComponent:0.01] : [NSColor windowBackgroundColor];
-    self.window.titlebarAppearsTransparent = [self titleBarShouldAppearTransparent];  // Keep it from showing content from other windows behind it. Issue 7108.
+    [_appearanceCoordinator setMojaveBackgroundColor:backgroundColor];
 }
 
 - (BOOL)titleBarShouldAppearTransparent {
-    switch (self.windowType) {
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            return [PseudoTerminal titleBarShouldAppearTransparentForWindowType:self.savedWindowType];
-            break;
-
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-            return [PseudoTerminal titleBarShouldAppearTransparentForWindowType:self.windowType];
-    }
+    return [_appearanceCoordinator titleBarShouldAppearTransparent];
 }
 
 + (BOOL)titleBarShouldAppearTransparentForWindowType:(iTermWindowType)windowType {
-    switch (iTermThemedWindowType(windowType)) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            break;
-
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return YES;
-    }
-    return NO;
+    return [TerminalWindowAppearanceCoordinator titleBarShouldAppearTransparentForWindowType:windowType];
 }
 
 
@@ -10823,69 +10690,41 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)updateBackgroundImage {
-    if ([iTermPreferences perPaneBackgroundImage]) {
-        return;
-    }
-    [self setSharedBackgroundImage:self.currentSession.backgroundImage
-                              mode:self.currentSession.backgroundImageMode
-                   backgroundColor:self.currentSession.processedBackgroundColor];
+    [_appearanceCoordinator updateBackgroundImage];
 }
 
 - (void)tab:(PTYTab *)tab
 setBackgroundImage:(iTermImageWrapper *)image
        mode:(iTermBackgroundImageMode)imageMode
 backgroundColor:(NSColor *)backgroundColor {
-    if (tab != self.currentTab) {
-        RLog(@"Inactive tab tried to set the background image. Ignore it.");
-        return;
-    }
-    if ([iTermPreferences perPaneBackgroundImage]) {
-        RLog(@"Using per-pane backbround images. Ignore.");
-        return;
-    }
-    [self setSharedBackgroundImage:image mode:imageMode backgroundColor:backgroundColor];
+    [_appearanceCoordinator tab:tab
+             setBackgroundImage:image
+                           mode:imageMode
+                backgroundColor:backgroundColor];
 }
 
 - (void)setSharedBackgroundImage:(iTermImageWrapper *)image
                             mode:(iTermBackgroundImageMode)imageMode
                  backgroundColor:(NSColor *)backgroundColor {
-    RLog(@"setSharedBackgroundImage:%@", image);
-    _contentView.backgroundImage.image = image;
-    _contentView.backgroundImage.contentMode = imageMode;
-    _contentView.backgroundImage.backgroundColor = backgroundColor;
-    _contentView.backgroundImage.hidden = (image == nil);
-    for (PTYSession *session in self.allSessions) {
-        [session.view setNeedsDisplay:YES];
-    }
+    [_appearanceCoordinator setSharedBackgroundImage:image
+                                                mode:imageMode
+                                     backgroundColor:backgroundColor];
 }
 
 - (iTermImageWrapper *)tabBackgroundImage {
-    return self.currentSession.backgroundImage;
+    return [_appearanceCoordinator tabBackgroundImage];
 }
 
 - (iTermBackgroundImageMode)tabBackgroundImageMode {
-    return self.currentSession.backgroundImageMode;
+    return [_appearanceCoordinator tabBackgroundImageMode];
 }
 
 - (CGFloat)tabBlend {
-    return self.currentSession.desiredBlend;
+    return [_appearanceCoordinator tabBlend];
 }
 
 - (void)tabActiveSessionDidUpdatePreferencesFromProfile:(PTYTab *)tab {
-    if ([iTermPreferences perPaneBackgroundImage]) {
-        return;
-    }
-    if (!tab.activeSession.backgroundImage) {
-        return;
-    }
-    if (tab == self.currentTab) {
-        // Update background color views
-        for (PTYSession *session in tab.sessions) {
-            [session invalidateBlend];
-        }
-        // Update top-level image view
-        [self updateForTransparency:self.ptyWindow];
-    }
+    [_appearanceCoordinator tabActiveSessionDidUpdatePreferencesFromProfile:tab];
 }
 
 - (BOOL)tabIsSwiping {

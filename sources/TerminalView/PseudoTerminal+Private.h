@@ -180,6 +180,9 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (iTermVariableScope *)windowGenericScope;
 - (NSString *)currentTabTitleOverrideFormat;
 - (void)fitWindowToIdealizedTabsPreservingHeight:(BOOL)preserveHeight;
+@property(nonatomic, readonly) BOOL isExitingLionFullscreen;
+@property(nonatomic, assign) BOOL rawUseTransparency;
+- (void)clearRestoreUseTransparency;
 
 @end
 

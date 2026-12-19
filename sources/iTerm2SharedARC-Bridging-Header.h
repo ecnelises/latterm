@@ -310,3 +310,5 @@
 #import "TmuxLayoutParser.h"
 #import "iTermSessionTitleBuiltInFunction.h"
 #import "iTermVariableHistory.h"
+#import "iTermImageView.h"
+#import "NSWindow+iTerm.h"
