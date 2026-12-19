@@ -213,6 +213,7 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
     // Miscellaneous
 
     TerminalWindowBorderAndChromeCoordinator *_borderAndChromeCoordinator;
+    TerminalWindowMenuValidationCoordinator *_menuValidationCoordinator;
 
     // This prevents recursive resizing.
     BOOL _resizeInProgressFlag;
@@ -313,6 +314,7 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
         _tabChromeCoordinator = [[TerminalWindowTabChromeCoordinator alloc] initWithTerminal:self];
         _screenAndMoveCoordinator = [[TerminalWindowScreenAndMoveCoordinator alloc] initWithTerminal:self];
         _borderAndChromeCoordinator = [[TerminalWindowBorderAndChromeCoordinator alloc] initWithTerminal:self];
+        _menuValidationCoordinator = [[TerminalWindowMenuValidationCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -922,6 +924,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _screenAndMoveCoordinator = nil;
     [_borderAndChromeCoordinator clearFieldEditor];
     _borderAndChromeCoordinator = nil;
+    _menuValidationCoordinator = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
@@ -8815,292 +8818,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 // Returns true if the given menu item is selectable.
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if (_layoutLocked) {
-        const SEL action = [item action];
-        if (action == @selector(closeCurrentTab:) ||
-            action == @selector(closeCurrentSession:) ||
-            action == @selector(closeTabContextualMenuAction:) ||
-            action == @selector(splitVertically:) ||
-            action == @selector(splitHorizontally:) ||
-            action == @selector(openSplitHorizontallySheet:) ||
-            action == @selector(openSplitVerticallySheet:) ||
-            action == @selector(moveTabLeft:) ||
-            action == @selector(moveTabRight:) ||
-            action == @selector(moveTabToNewWindow:) ||
-            action == @selector(moveTabToNewWindowContextualMenuAction:) ||
-            action == @selector(moveSessionToWindow:) ||
-            action == @selector(moveSessionToTab:) ||
-            action == @selector(duplicateTab:) ||
-            action == @selector(newTabToTheRight:) ||
-            action == @selector(closeOtherTabs:) ||
-            action == @selector(closeTabsToTheRight:)) {
-            return NO;
-        }
-    }
-    BOOL result = YES;
-    if ([item action] == @selector(detachTmux:) ||
-        [item action] == @selector(newTmuxWindow:) ||
-        [item action] == @selector(newTmuxTab:) ||
-        [item action] == @selector(forceDetachTmux:)) {
-        return [[iTermController sharedInstance] haveTmuxConnection];
-    } else if (item.action == @selector(closeCurrentTab:)) {
-        return YES;
-    } else if (item.action == @selector(toggleTmuxPausePane:)) {
-        const BOOL ok = (self.currentSession.isTmuxClient &&
-                         self.currentSession.tmuxController.gateway.pauseModeEnabled);
-        if (ok) {
-            item.state = self.currentSession.tmuxPaused ? NSControlStateValueOn : NSControlStateValueOff;
-        }
-        return ok;
-    } else if ([item action] == @selector(setDefaultToolbeltWidth:)) {
-        return _contentView.shouldShowToolbelt;
-    } else if ([item action] == @selector(toggleToolbeltVisibility:)) {
-        [item setState:_contentView.shouldShowToolbelt ? NSControlStateValueOn : NSControlStateValueOff];
-        return [iTermToolbeltView numberOfVisibleTools] > 0;
-    } else if ([item action] == @selector(toggleNotifyOnStatusChange:)) {
-        const BOOL armed = [[iTermNotifyOnStatusChangeController instance] isWindowArmedForGuid:self.terminalGuid];
-        [item setState:armed ? NSControlStateValueOn : NSControlStateValueOff];
-        return YES;
-    } else if ([item action] == @selector(toggleSizeLocked:)) {
-        [item setState:_sizeLocked ? NSControlStateValueOn : NSControlStateValueOff];
-        return self.windowTypeSupportsSizeLock;
-    } else if ([item action] == @selector(toggleLayoutLocked:)) {
-        [item setState:_layoutLocked ? NSControlStateValueOn : NSControlStateValueOff];
-        return YES;
-    } else if ([item action] == @selector(moveSessionToWindow:)) {
-        if (self.currentSession.locked) {
-            return NO;
-        }
-        result = ([[self allSessions] count] > 1);
-    } else if ([item action] == @selector(moveSessionToTab:)) {
-        if (self.currentSession.locked) {
-            return NO;
-        }
-        result = [self tabForSession:self.currentSession].sessions.count > 1;
-    } else if ([item action] == @selector(openSplitHorizontallySheet:) ||
-               [item action] == @selector(openSplitVerticallySheet:)) {
-        result = ![[self currentTab] isTmuxTab];
-    } else if ([item action] == @selector(jumpToSavedScrollPosition:)) {
-        result = [self hasSavedScrollPosition];
-    } else if ([item action] == @selector(editTabTitle:)) {
-        return self.numberOfTabs > 0;
-    } else if ([item action] == @selector(moveTabLeft:)) {
-        result = [_contentView.tabView numberOfTabViewItems] > 1;
-    } else if ([item action] == @selector(moveTabRight:)) {
-        result = [_contentView.tabView numberOfTabViewItems] > 1;
-    } else if ([item action] == @selector(toggleBroadcastingToCurrentSession:)) {
-        result = ![[self currentSession] exited];
-    } else if (item.action == @selector(enableSendInputToAllTabs:)) {
-        item.state = (_inputBroadcast.broadcastMode == BROADCAST_TO_ALL_TABS) ? NSControlStateValueOn : NSControlStateValueOff;
-    } else if (item.action == @selector(enableSendInputToAllPanes:)) {
-        item.state = (_inputBroadcast.broadcastMode == BROADCAST_TO_ALL_PANES) ? NSControlStateValueOn : NSControlStateValueOff;
-    } else if (item.action == @selector(disableBroadcasting:)) {
-        item.state = (_inputBroadcast.broadcastMode == BROADCAST_OFF) ? NSControlStateValueOn : NSControlStateValueOff;
-    } else if (item.action == @selector(toggleBroadcastSource:)) {
-        PTYSession *session = self.currentSession;
-        item.enabled = !session.exited && [_inputBroadcast includes:session from:nil];
-        item.state = [_inputBroadcast isSource:session] ? NSControlStateValueOn : NSControlStateValueOff;
-    } else if ([item action] == @selector(runCoprocess:)) {
-        result = ![[self currentSession] hasCoprocess];
-    } else if ([item action] == @selector(stopCoprocess:)) {
-        result = [[self currentSession] hasCoprocess];
-    } else if ([item action] == @selector(startStopLogging:)) {
-        PTYSession *session = self.currentSession;
-        if (!session || session.exited) {
-            item.state = NSControlStateValueOff;
-            return NO;
-        }
-        item.state = session.logging ? NSControlStateValueOn : NSControlStateValueOff;
-        return YES;
-    } else if ([item action] == @selector(irPrev:)) {
-        result = ![[self currentSession] liveSession] && [[self currentSession] canInstantReplayPrev];
-    } else if ([item action] == @selector(irNext:)) {
-        result = [[self currentSession] canInstantReplayNext];
-    } else if ([item action] == @selector(toggleCursorGuide:)) {
-        PTYSession *session = [self currentSession];
-        [item setState:session.highlightCursorLine ? NSControlStateValueOn : NSControlStateValueOff];
-        result = YES;
-    } else if ([item action] == @selector(editSessionNote:)) {
-        PTYSession *session = [self currentSession];
-        [item setState:session.view.isSessionNoteVisible ? NSControlStateValueOn : NSControlStateValueOff];
-        return session != nil;
-    } else if ([item action] == @selector(toggleShowClippings:)) {
-        PTYSession *session = [self currentSession];
-        [item setState:(session != nil && session.clippingsVisible) ? NSControlStateValueOn : NSControlStateValueOff];
-        return session != nil;
-    } else if ([item action] == @selector(toggleSelectionRespectsSoftBoundaries:)) {
-        [item setState:[[iTermController sharedInstance] selectionRespectsSoftBoundaries] ? NSControlStateValueOn : NSControlStateValueOff];
-        result = YES;
-    } else if ([item action] == @selector(toggleAutoComposer:)) {
-        result = YES;
-        if ([item respondsToSelector:@selector(setState:)]) {
-            [item setState:[iTermPreferences boolForKey:kPreferenceAutoComposer] ? NSControlStateValueOn : NSControlStateValueOff];
-        }
-    } else if ([item action] == @selector(toggleAlertOnNextMark:)) {
-        PTYSession *currentSession = [self currentSession];
-        if ([item respondsToSelector:@selector(setState:)]) {
-            [item setState:currentSession.alertOnNextMark ? NSControlStateValueOn : NSControlStateValueOff];
-        }
-        result = (currentSession != nil);
-    } else if (item.action == @selector(nextMark:) || item.action == @selector(previousMark:)) {
-        NSResponder *firstResponder = self.window.firstResponder;
-        const BOOL isTextView = [firstResponder isKindOfClass:[NSTextView class]];
-        result = !isTextView;
-    } else if ([item action] == @selector(selectPaneUp:) ||
-               [item action] == @selector(selectPaneDown:) ||
-               [item action] == @selector(selectPaneLeft:) ||
-               [item action] == @selector(selectPaneRight:)) {
-        result = ([[[self currentTab] sessions] count] > 1);
-    } else if ([item action] == @selector(closeCurrentSession:)) {
-        NSWindowController* controller = [[NSApp keyWindow] windowController];
-        if (controller) {
-            // Any object whose window controller implements this selector is closed by
-            // cmd-w: pseudoterminal (closes a pane), preferences, bookmarks
-            // window. Notably, not expose, various modal windows, etc.
-            result = [controller respondsToSelector:@selector(closeCurrentSession:)];
-        } else {
-            result = NO;
-        }
-    } else if ([item action] == @selector(restartSession:)) {
-        return [[self currentSession] isRestartable];
-    } else if ([item action] == @selector(duplicateSession:)) {
-        return [[self currentSession] tmuxMode] == TMUX_NONE;
-    } else if ([item action] == @selector(resetCharset:)) {
-        result = ![[[self currentSession] screen] allCharacterSetPropertiesHaveDefaultValues];
-    } else if ([item action] == @selector(movePaneDividerDown:)) {
-        return [[self currentTab] canMoveCurrentSessionDividerBy:1
-                                                    horizontally:NO];
-    } else if ([item action] == @selector(movePaneDividerUp:)) {
-        return [[self currentTab] canMoveCurrentSessionDividerBy:-1
-                                                    horizontally:NO];
-    } else if ([item action] == @selector(movePaneDividerRight:)) {
-        return [[self currentTab] canMoveCurrentSessionDividerBy:1
-                                                    horizontally:YES];
-    } else if ([item action] == @selector(movePaneDividerLeft:)) {
-        return [[self currentTab] canMoveCurrentSessionDividerBy:-1
-                                                    horizontally:YES];
-    } else if ([item action] == @selector(duplicateTab:)) {
-        return ![[self currentTab] isTmuxTab];
-    } else if ([item action] == @selector(saveTabAsWindowArrangement:)) {
-        return YES;
-    } else if ([item action] == @selector(zoomOnSelection:)) {
-        return ![self inInstantReplay] && [[self currentSession] hasSelection];
-    } else if ([item action] == @selector(jumpToSelection:)) {
-        return self.currentSession.hasSelection;
-    } else if ([item action] == @selector(findPrevious:) ||
-               [item action] == @selector(findNext:) ||
-               [item action] == @selector(findUrls:)) {
-        result = ([self currentSession] != nil);
-    } else if ([item action] == @selector(openSelection:)) {
-        result = [[self currentSession] hasSelection];
-    } else if ([item action] == @selector(zoomOut:)) {
-        return self.currentSession.textViewIsZoomedIn || self.currentSession.textViewIsFiltered;
-    } else if (item.action == @selector(captureNextMetalFrame:)) {
-        const BOOL enabled = self.currentSession.canProduceMetalFramecap;
-        if (!self.isMetalCaptureEnabled) {
-            item.title = NSLocalizedString(@"Enable GPU Frame Capture", @"Menu item title");
-        } else {
-            item.title = NSLocalizedString(@"Capture GPU Frame", @"Menu item title");
-        }
-        return enabled;
-    } else if (item.action == @selector(exportRecording:)) {
-        return !self.currentSession.screen.dvr.empty;
-    } else if (item.action == @selector(toggleSizeChangesAffectProfile:)) {
-        item.state = [iTermPreferences boolForKey:kPreferenceKeySizeChangesAffectProfile] ? NSControlStateValueOn : NSControlStateValueOff;
-        return YES;
-    } else if (item.action == @selector(performClose:)) {
-        return YES;
-    } else if (item.action == @selector(changeTabColorToMenuAction:)) {
-        iTermTabColorMenuItem *colorMenuItem = [iTermTabColorMenuItem castFrom:item];
-        colorMenuItem.colorsView.currentColor = self.currentSession.tabColor;
-        return self.currentSession != nil;
-    } else if (item.action == @selector(setWindowStyle:)) {
-        iTermWindowType normalized = iTermWindowTypeNormalized(self.windowType);
-        // For backward compatibility the main menu still makes a distinction between full-width/height
-        // and non-full-width/height edge-attached windows. This tries to map between that legacy
-        // concept and the present interpretation, which is more flexible.
-        switch (normalized) {
-            case WINDOW_TYPE_TOP_CELLS:
-            case WINDOW_TYPE_TOP_PERCENTAGE:
-                if (round(_percentage.width) == 100.0) {
-                    normalized = WINDOW_TYPE_TOP_PERCENTAGE;
-                } else {
-                    normalized = WINDOW_TYPE_TOP_CELLS;
-                }
-                break;
-            case WINDOW_TYPE_BOTTOM_CELLS:
-            case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                if (round(_percentage.width) == 100.0) {
-                    normalized = WINDOW_TYPE_BOTTOM_PERCENTAGE;
-                } else {
-                    normalized = WINDOW_TYPE_BOTTOM_CELLS;
-                }
-                break;
-            case WINDOW_TYPE_LEFT_CELLS:
-            case WINDOW_TYPE_LEFT_PERCENTAGE:
-                if (round(_percentage.height) == 100.0) {
-                    normalized =WINDOW_TYPE_LEFT_PERCENTAGE;
-                } else {
-                    normalized = WINDOW_TYPE_LEFT_CELLS;
-                }
-                break;
-            case WINDOW_TYPE_RIGHT_CELLS:
-            case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                if (round(_percentage.height) == 100.0) {
-                    normalized = WINDOW_TYPE_RIGHT_PERCENTAGE;
-                } else {
-                    normalized = WINDOW_TYPE_RIGHT_CELLS;
-                }
-                break;
-            default:
-                break;
-        }
-        item.state = (normalized == item.tag) ? NSControlStateValueOn : NSControlStateValueOff;
-        return YES;
-    } else if (item.action == @selector(enableAllTriggers:)) {
-        return [[self currentSession] anyTriggerCanBeEnabled];
-    } else if (item.action == @selector(disableAllTriggers:)) {
-        return [[self currentSession] anyTriggerCanBeDisabled];
-    } else if (item.action == @selector(toggleTriggerEnabled:)) {
-        return YES;
-    } else if (item.action == @selector(clearScrollbackBuffer:)) {
-        return self.currentSession.screen.numberOfScrollbackLines > 0;
-    } else if (item.action == @selector(clearToLastMark:)) {
-        return self.currentSession.screen.lastMark != nil;
-    } else if (item.action == @selector(clearToStartOfSelection:)) {
-        return self.currentSession.hasSelection;
-    } else if (item.action == @selector(clearInstantReplay:)) {
-        return (![[self currentSession] liveSession] &&
-                self.currentSession.screen.dvr.canClear);
-    } else if (item.action == @selector(compose:)) {
-        return self.currentSession != nil && !self.currentSession.shouldShowAutoComposer;
-    } else if (item.action == @selector(reset:)) {
-        return self.currentSession != nil;
-    } else if (item.action == @selector(addNamedMark:)) {
-        return self.currentSession != nil;
-    } else if (item.action == @selector(annotateSelection:)) {
-        return self.currentSession.hasSelection;
-    } else if (item.action == @selector(clearBuffer:) ||
-               item.action == @selector(clearScrollbackBuffer:) ||
-               item.action == @selector(clearToStartOfSelection:) ||
-               item.action == @selector(clearToLastMark:) ||
-               item.action == @selector(toggleCursorGuide:) ||
-               item.action == @selector(findCursor:) ||
-               item.action == @selector(filter:) ||
-               item.action == @selector(saveScrollPosition:) ||
-               item.action == @selector(jumpToSavedScrollPosition:) ||
-               item.action == @selector(addNoteAtCursor:) ||
-               item.action == @selector(nextAnnotation:) ||
-               item.action == @selector(previousAnnotation:) ||
-               item.action == @selector(clearBuffer:)) {
-        return self.currentSession != nil;
-    } else if (item.action == @selector(moveTabToNewWindow:)) {
-        return [_contentView.tabView numberOfTabViewItems] > 1;
-    } else if (item.action == @selector(exitWorkgroup:)) {
-        return self.currentSession.workgroupInstance != nil;
-    }
-
-    return result;
+    return [_menuValidationCoordinator validateMenuItem:item];
 }
 
 - (IBAction)mergeAllWindows:(id)sender {
@@ -10140,6 +9858,28 @@ backgroundColor:(NSColor *)backgroundColor {
 
 - (BOOL)currentSessionUsesLegacyScroller {
     return self.currentSession.view.scrollview.isLegacyScroller;
+}
+
+- (BOOL)isLayoutLocked {
+    return _layoutLocked;
+}
+
+- (double)windowPercentageWidth {
+    return _percentage.width;
+}
+
+- (double)windowPercentageHeight {
+    return _percentage.height;
+}
+
+- (TerminalWindowBroadcast *)windowInputBroadcast {
+    return _inputBroadcast;
+}
+
+- (BOOL)validateTabColorMenuItem:(NSMenuItem *)item {
+    iTermTabColorMenuItem *colorMenuItem = [iTermTabColorMenuItem castFrom:item];
+    colorMenuItem.colorsView.currentColor = self.currentSession.tabColor;
+    return self.currentSession != nil;
 }
 
 - (void)setWindowBackgroundColor:(NSColor *)color {

@@ -13,6 +13,7 @@
 @class iTermWindowShortcutLabelTitlebarAccessoryViewController;
 @class iTermTitlebarAccessoryNanny;
 @class iTermWindowInitialPositioner;
+@class TerminalWindowBroadcast;
 
 // Constants for saved window arrangement key names.
 extern NSString *const TERMINAL_ARRANGEMENT_OLD_X_ORIGIN;
@@ -216,6 +217,13 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (BOOL)currentSessionUsesLegacyScroller;
 - (void)updateProxyIconVisibility;
 - (void)setWindowBackgroundColor:(NSColor *)color;
+- (BOOL)isLayoutLocked;
+- (BOOL)isMetalCaptureEnabled;
+- (double)windowPercentageWidth;
+- (double)windowPercentageHeight;
+- (TerminalWindowBroadcast *)windowInputBroadcast;
+- (PTYTab *)tabForSession:(PTYSession *)session;
+- (BOOL)validateTabColorMenuItem:(NSMenuItem *)item;
 
 @end
 

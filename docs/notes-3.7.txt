@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Extract menu item validation into Swift
+  TerminalWindowMenuValidationCoordinator.
 - Extract session geometry and bindings into
   PTYSessionGeometryAndBindingsCoordinator.
 - Extract input buffering, queues, and attention
