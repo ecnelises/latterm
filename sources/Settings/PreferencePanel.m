@@ -1266,7 +1266,7 @@ andEditComponentWithIdentifier:(NSString *)identifier
     }
     [self showScrimIfNeeded];
     if (!_serpWindowController) {
-        _serpWindowController = [[iTermPreferencesSearchEngineResultsWindowController alloc] initWithWindowNibName:@"iTermPreferencesSearchEngineResultsWindowController"];
+        _serpWindowController = [[iTermPreferencesSearchEngineResultsWindowController alloc] init];
         _serpWindowController.delegate = self;
     }
     _serpWindowController.documents = [self searchResults];

@@ -1126,8 +1126,7 @@
 }
 
 - (void)testSearchResultsShowEmptyStateAndReturnActivatesFirstMatch {
-    iTermPreferencesSearchEngineResultsWindowController *results = [[iTermPreferencesSearchEngineResultsWindowController alloc]
-        initWithWindowNibName:@"iTermPreferencesSearchEngineResultsWindowController"];
+    iTermPreferencesSearchEngineResultsWindowController *results = [[iTermPreferencesSearchEngineResultsWindowController alloc] init];
     SettingsSearchDelegate *delegate = [[SettingsSearchDelegate alloc] init];
     results.delegate = delegate;
     (void)results.window;
@@ -1214,8 +1213,7 @@
 }
 
 - (void)testSearchResultsFitScreenEdgesAndRecoverTheirHeightAndScrollPosition {
-    iTermPreferencesSearchEngineResultsWindowController *results = [[iTermPreferencesSearchEngineResultsWindowController alloc]
-        initWithWindowNibName:@"iTermPreferencesSearchEngineResultsWindowController"];
+    iTermPreferencesSearchEngineResultsWindowController *results = [[iTermPreferencesSearchEngineResultsWindowController alloc] init];
     iTermPreferencesSearchDocument *document = [iTermPreferencesSearchDocument
         documentWithDisplayName:@"Font" identifier:@"Font" keywordPhrases:@[]];
     NSMutableArray *documents = [NSMutableArray array];

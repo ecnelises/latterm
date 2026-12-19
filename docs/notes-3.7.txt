@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Build the settings search results panel in
+  AppKit without a XIB.
 - Build the status bar, large, and minimal
   composer views in AppKit without XIBs.
 - Replace LetsMove with a native Swift

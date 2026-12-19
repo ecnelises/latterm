@@ -7,7 +7,7 @@
 
 #import "iTermPreferencesSearchEngineResultsWindowController.h"
 
-@interface iTermPreferencesSearchEngineResultsWindowController ()<NSTableViewDelegate, NSTableViewDataSource>
+@interface iTermPreferencesSearchEngineResultsWindowController ()<NSTableViewDelegate, NSTableViewDataSource, NSWindowDelegate>
 
 @end
 
@@ -17,14 +17,85 @@
     BOOL _updatingDocuments;
 }
 
-- (void)windowDidLoad {
+- (instancetype)init {
+    const NSRect contentRect = NSMakeRect(196, 240, 479, 270);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:contentRect
+                                                styleMask:NSWindowStyleMaskBorderless
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    self = [super initWithWindow:panel];
+    if (self) {
+        [self configureWindowAndSubviews];
+    }
+    return self;
+}
+
+- (instancetype)initWithWindowNibName:(NSNibName)windowNibName {
+    return [self init];
+}
+
+- (void)configureWindowAndSubviews {
+    NSPanel *panel = (NSPanel *)self.window;
+    panel.restorable = NO;
+    panel.releasedWhenClosed = NO;
+    panel.opaque = NO;
+    panel.backgroundColor = [NSColor clearColor];
+    panel.delegate = self;
+
+    NSView *contentView = panel.contentView;
+    contentView.wantsLayer = YES;
+
+    _visualEffectView = [[NSVisualEffectView alloc] initWithFrame:contentView.bounds];
+    _visualEffectView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _visualEffectView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _visualEffectView.material = NSVisualEffectMaterialContentBackground;
-    self.window.opaque = NO;
-    self.window.backgroundColor = [NSColor clearColor];
+    _visualEffectView.state = NSVisualEffectStateFollowsWindowActiveState;
+    [contentView addSubview:_visualEffectView];
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:_visualEffectView.bounds];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.drawsBackground = NO;
+    scrollView.contentView.drawsBackground = NO;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.verticalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.usesPredominantAxisScrolling = NO;
+
+    _tableView = [[NSTableView alloc] initWithFrame:scrollView.contentView.bounds];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.allowsExpansionToolTips = YES;
+    _tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    _tableView.allowsColumnReordering = NO;
+    _tableView.allowsColumnResizing = NO;
+    _tableView.allowsMultipleSelection = NO;
+    _tableView.allowsTypeSelect = NO;
+    _tableView.headerView = nil;
     _tableView.rowHeight = 52;
     _tableView.intercellSpacing = NSMakeSize(0, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
     _tableView.accessibilityLabel = NSLocalizedString(@"Settings search results", @"Settings search");
     _tableView.accessibilityIdentifier = @"SettingsSearchResults";
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    _tableView.target = self;
+    _tableView.action = @selector(action:);
+
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"result"];
+    column.width = 474;
+    column.minWidth = 40;
+    column.maxWidth = 1000;
+    column.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    [_tableView addTableColumn:column];
+
+    scrollView.documentView = _tableView;
+    [_visualEffectView addSubview:scrollView];
+
     [self updateFrameAndAlpha];
 }
 
