@@ -279,12 +279,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // because the window's state is a shambles.
     BOOL doNotSetRestorableState_;
 
-    // If set, then hiding the toolbelt should shrink the window by the toolbelt's width.
-    BOOL hidingToolbeltShouldResizeWindow_;
-
-    // If set, prevents hidingToolbeltShouldResizeWindow_ from getting its value inferred based on
-    // the window's frame.
-    BOOL hidingToolbeltShouldResizeWindowInitialized_;
+    TerminalWindowToolbeltCoordinator *_toolbeltCoordinator;
 
     iTermTabBarAccessoryViewController *_titleBarAccessoryTabBarViewController;
 
@@ -408,6 +403,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _passwordSheet = [[TerminalPasswordSheet alloc] initWithTerminal:self];
         _coprocessSheet = [[TerminalCoprocessSheet alloc] initWithTerminal:self];
         _swipeCoordinator = [[TerminalWindowSwipeCoordinator alloc] initWithTerminal:self];
+        _toolbeltCoordinator = [[TerminalWindowToolbeltCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -691,7 +687,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     _resizeInProgressFlag = NO;
 
-    hidingToolbeltShouldResizeWindow_ = NO;
     // hidingToolbeltShouldResizeWindow_ can only be set to the right value after the window's frame
     // has been established. The window is always fiddled with (e.g., adding tabs) after this call
     // returns, so we'll do it on the next spin of the runloop.
@@ -962,20 +957,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 }
 
 - (void)finishToolbeltInitialization {
-    // If the right edge of the window is "near" the right edge of the screen, then hiding an
-    // initially visible toolbelt should not resize the window, the theory being that the user
-    // wanted the window to be near the right edge of the screen. This will probably sow confusion
-    // but may cause more good than harm. We'll see how loud they yell.
-    if (!hidingToolbeltShouldResizeWindowInitialized_) {
-        BOOL rightEdgeOfWindowIsNearRightEdgeOfScreen;
-        CGFloat distanceFromRightEdgeOfWindowToRightEdgeOfScreen = fabs(NSMaxX(self.window.frame) - NSMaxX(self.window.screen.visibleFrame));
-        rightEdgeOfWindowIsNearRightEdgeOfScreen = (distanceFromRightEdgeOfWindowToRightEdgeOfScreen < 10);
-        hidingToolbeltShouldResizeWindow_ = !rightEdgeOfWindowIsNearRightEdgeOfScreen;
-
-        // This isn't really necessary since this method isn't called a second time, but just to be
-        // safe we'll set it.
-        hidingToolbeltShouldResizeWindowInitialized_ = YES;
-    }
+    [_toolbeltCoordinator finishToolbeltInitialization];
 }
 
 ITERM_WEAKLY_REFERENCEABLE
@@ -1037,6 +1019,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _proxyIconOrderEnforcer = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
+    _toolbeltCoordinator = nil;
     _fieldEditor = nil;
     _rightExtraJoiner = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
@@ -1117,7 +1100,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)shouldShowToolbelt {
-    return _contentView.shouldShowToolbelt;
+    return [_toolbeltCoordinator shouldShowToolbelt];
 }
 
 - (BOOL)windowIsAnimatingSize {
@@ -1125,45 +1108,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)hideToolbelt {
-    if (_contentView.shouldShowToolbelt) {
-        [self toggleToolbeltVisibility:nil];
-    }
+    [_toolbeltCoordinator hideToolbelt];
 }
 
 - (IBAction)setDefaultToolbeltWidth:(id)sender {
-    [iTermPreferences setFloat:_contentView.toolbelt.frame.size.width
-                        forKey:kPreferenceKeyDefaultToolbeltWidth];
+    [_toolbeltCoordinator setDefaultToolbeltWidth];
 }
 
 - (BOOL)showToolbeltNotFullScreen {
-    BOOL didResizeWindow = NO;
-    // Tweak the window's frame to avoid shrinking content, if possible.
-    NSRect windowFrame = self.window.frame;
-    windowFrame.size.width += _contentView.toolbeltWidth;
-    NSRect screenFrame = self.window.screen.visibleFrame;
-    CGFloat rightLimit = NSMaxX(screenFrame);
-    CGFloat overage = NSMaxX(windowFrame) - rightLimit;
-    if (overage > 0) {
-        // Compensate by making the toolbelt a little smaller, unless that would make it too
-        // small.
-        if (_contentView.toolbeltWidth - overage > 100) {
-            windowFrame.size.width -= overage;
-            const NSSize decorationSize = [self windowDecorationSize];
-            const CGFloat viewWidth = windowFrame.size.width - decorationSize.width;
-            const CGFloat proposedToolbeltWidth = _contentView.toolbeltWidth - overage;
-            const CGFloat desiredNonToolbeltWidth = windowFrame.size.width - proposedToolbeltWidth;
-            _contentView.toolbeltWidth = MIN([_contentView maximumToolbeltWidthForViewWidth:viewWidth],
-                                             proposedToolbeltWidth);
-            windowFrame.size.width = desiredNonToolbeltWidth + _contentView.toolbeltWidth;
-            overage = 0;
-        }
-    }
-    if (overage <= 0 && !NSEqualRects(self.window.frame, windowFrame)) {
-        didResizeWindow = YES;
-        [self.window setFrame:windowFrame display:YES];
-    }
-    hidingToolbeltShouldResizeWindow_ = didResizeWindow;
-    return didResizeWindow;
+    return [_toolbeltCoordinator showToolbeltNotFullScreen];
 }
 
 - (IBAction)toggleToolbeltVisibility:(id)sender {
@@ -1171,32 +1124,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)toggleToolbeltVisibilityWithSideEffects:(BOOL)sideEffects {
-    _contentView.shouldShowToolbelt = !_contentView.shouldShowToolbelt;
-    BOOL didResizeWindow = NO;
-    if (_contentView.shouldShowToolbelt) {
-        if (![self anyFullScreen]) {
-            didResizeWindow = [self showToolbeltNotFullScreen];
-        }
-
-        [self refreshTools];
-    } else {
-        if (![self anyFullScreen] && hidingToolbeltShouldResizeWindow_) {
-            NSRect windowFrame = self.window.frame;
-            windowFrame.size.width -= _contentView.toolbeltWidth;
-            didResizeWindow = YES;
-            [self.window setFrame:windowFrame display:YES];
-        }
-    }
-
-    if (!didResizeWindow) {
-        [self repositionWidgets];
-        [self notifyTmuxOfWindowResize];
-    }
-    if (sideEffects) {
-        [[self uniqueTmuxControllers] enumerateObjectsUsingBlock:^(TmuxController *controller, NSUInteger idx, BOOL * _Nonnull stop) {
-            [controller savePerWindowSettings];
-        }];
-    }
+    [_toolbeltCoordinator toggleToolbeltVisibilityWithSideEffects:sideEffects];
 }
 
 - (IBAction)toggleNotifyOnStatusChange:(id)sender {
@@ -3445,8 +3373,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_contentView setToolbeltProportions:arrangement[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS]];
     [_contentView.toolbelt restoreFromState:arrangement[TERMINAL_ARRANGEMENT_TOOLBELT]];
 
-    hidingToolbeltShouldResizeWindow_ = [arrangement[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] boolValue];
-    hidingToolbeltShouldResizeWindowInitialized_ = YES;
+    [_toolbeltCoordinator restoreArrangementStateWithHidingToolbeltShouldResizeWindow:[arrangement[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] boolValue]];
 
     if (arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH]) {
         const CGFloat savedWidth = [arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] doubleValue];
@@ -3687,7 +3614,7 @@ ITERM_WEAKLY_REFERENCEABLE
     result[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS] = _contentView.toolbelt.proportions;
     result[TERMINAL_ARRANGEMENT_TOOLBELT] = _contentView.toolbelt.restorableState;
     result[TERMINAL_ARRANGEMENT_TITLE_OVERRIDE] = self.scope.windowTitleOverrideFormat;
-    result[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] = @(hidingToolbeltShouldResizeWindow_);
+    result[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] = @(_toolbeltCoordinator.hidingToolbeltShouldResizeWindow);
     result[TERMINAL_ARRANGEMENT_INITIAL_PROFILE] = _initialProfile;
     if (_hotkeyWindowType == iTermHotkeyWindowTypeNone) {
         result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @([NSScreen.screens indexOfObjectIdenticalTo:self.window.screen]);
@@ -4092,17 +4019,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (CGFloat)growToolbeltBy:(CGFloat)diff {
-    CGFloat before = _contentView.toolbeltWidth;
-    _contentView.toolbeltWidth = _contentView.toolbeltWidth + diff;
-    [_contentView constrainToolbeltWidth];
-    [self repositionWidgets];
-    return _contentView.toolbeltWidth - before;
+    return [_toolbeltCoordinator growToolbeltBy:diff];
 }
 
 - (void)toolbeltDidFinishGrowing {
-    // Fixes issue 4323. During live dragging it's fine to just resize the
-    // visible tab, but when you're done they all must be in sync.
-    [self fitTabsToWindow];
+    [_toolbeltCoordinator toolbeltDidFinishGrowing];
 }
 
 - (void)canonicalize {
@@ -11499,33 +11420,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 #pragma mark - Toolbelt
 
 - (void)updateToolbeltAppearance {
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL: {
-            NSAppearance *appearance;
-            if (self.minimalTabStyleBackgroundColor.isDark) {
-                appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-            } else {
-                appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-            }
-            _contentView.toolbelt.appearance = appearance;
-            if (!self.useSeparateStatusbarsPerPane) {
-                self.contentView.statusBarViewController.view.appearance = appearance;
-            }
-            break;
-        }
-            
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-        case TAB_STYLE_COMPACT:
-            _contentView.toolbelt.appearance = nil;
-            if (!self.useSeparateStatusbarsPerPane) {
-                self.contentView.statusBarViewController.view.appearance = nil;
-            }
-            break;
-    }
+    [_toolbeltCoordinator updateToolbeltAppearance];
 }
 
 - (void)toolbeltApplyActionToCurrentSession:(iTermAction *)action {
@@ -11533,30 +11428,23 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (pid_t)toolbeltCurrentShellProcessId {
-    return self.currentSession.variablesScope.effectiveRootPid.intValue;
+    return [_toolbeltCoordinator currentShellProcessId];
 }
 
 - (id<ProcessInfoProvider>)toolbeltCurrentShellProcessInfoProvider {
-    return self.currentSession.processInfoProvider;
+    return [_toolbeltCoordinator currentShellProcessInfoProvider];
 }
 
 - (iTermSessionNoteModel *)toolbeltCurrentSessionNoteModel {
-    return self.currentSession.sessionNoteModel;
+    return [_toolbeltCoordinator currentSessionNoteModel];
 }
 
 - (iTermSessionNoteModel *)toolbeltEnsureCurrentSessionNoteModel {
-    PTYSession *session = self.currentSession;
-    if (!session) {
-        return nil;
-    }
-    if (!session.sessionNoteModel) {
-        session.sessionNoteModel = [[iTermSessionNoteModel alloc] init];
-    }
-    return session.sessionNoteModel;
+    return [_toolbeltCoordinator ensureCurrentSessionNoteModel];
 }
 
 - (NSArray<NSString *> *)currentSnippetTags {
-    return [iTermProfilePreferences objectForKey:KEY_SNIPPETS_FILTER inProfile:self.currentSession.profile];
+    return [_toolbeltCoordinator currentSnippetTags];
 }
 
 #pragma mark - Quick Look panel support

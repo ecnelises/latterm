@@ -157,6 +157,10 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (void)hideStandardWindowButtonsAndTitlebarAccessories;
 - (NSArray *)screenConfiguration;
 - (void)safelySetSessionSize:(PTYSession*)aSession rows:(int)rows columns:(int)columns;
+- (void)repositionWidgets;
+- (NSColor *)minimalTabStyleBackgroundColor;
+- (NSArray<TmuxController *> *)uniqueTmuxControllers;
+- (BOOL)useSeparateStatusbarsPerPane;
 
 @end
 

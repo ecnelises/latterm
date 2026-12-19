@@ -299,6 +299,7 @@
 #import "PTYSplitView.h"
 #import "iTermSwipeTracker.h"
 #import "iTermSquash.h"
+#import "iTermRootTerminalView.h"
 #import "iTermStatusBarKnobCheckboxViewController.h"
 #import "iTermStatusBarKnobColorViewController.h"
 #import "iTermStatusBarKnobNumericViewController.h"
