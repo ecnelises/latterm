@@ -124,7 +124,7 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 @property (nonatomic, retain) NSCustomTouchBarItem *tabsTouchBarItem;
 @property(nonatomic, readonly) BOOL wellFormed;
 @property(nonatomic, readwrite) BOOL isReplacingWindow;
-@property(nonatomic, copy) NSString *swipeIdentifier;
+@property(nonatomic, readonly, copy) NSString *swipeIdentifier;
 
 // Called when entering fullscreen has finished.
 // Used to make restoring fullscreen windows work on 10.11.

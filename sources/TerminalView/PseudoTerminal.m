@@ -335,7 +335,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     iTermOrderEnforcer *_proxyIconOrderEnforcer;
     BOOL _restorableStateInvalid;
     BOOL _inWindowDidMove;
-    NSView *_swipeContainerView;
+    TerminalWindowSwipeCoordinator *_swipeCoordinator;
 
     // Work around a macOS bug. If you set the window's appearance to light when creating a new
     // lion full screen window while a lion full screen window is key then a bogus black window
@@ -407,6 +407,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _displayLayout = [[TerminalWindowDisplayLayout alloc] initWithTerminal:self];
         _passwordSheet = [[TerminalPasswordSheet alloc] initWithTerminal:self];
         _coprocessSheet = [[TerminalCoprocessSheet alloc] initWithTerminal:self];
+        _swipeCoordinator = [[TerminalWindowSwipeCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -1034,7 +1035,8 @@ ITERM_WEAKLY_REFERENCEABLE
     _methods = nil;
     _screenConfigurationAtTimeOfForceFrame = nil;
     _proxyIconOrderEnforcer = nil;
-    _swipeIdentifier = nil;
+    [_swipeCoordinator invalidate];
+    _swipeCoordinator = nil;
     _fieldEditor = nil;
     _rightExtraJoiner = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
@@ -11646,7 +11648,7 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (BOOL)tabIsSwiping {
-    return _swipeContainerView != nil;
+    return _swipeCoordinator.isSwiping;
 }
 
 - (void)tabActiveSessionDidResize:(PTYTab *)tab {
@@ -11718,87 +11720,32 @@ backgroundColor:(NSColor *)backgroundColor {
 
 #pragma mark - iTermSwipeHandler
 
+- (NSString *)swipeIdentifier {
+    return _swipeCoordinator.swipeIdentifier;
+}
+
 - (BOOL)swipeHandlerShouldBeginNewSwipe {
-    return self.tabs.count > 1;
+    return [_swipeCoordinator shouldBeginNewSwipe];
 }
 
 - (id)swipeHandlerBeginSessionAtOffset:(CGFloat)offset identifier:(nonnull id)identifier {
     RLog(@"swipeHandlerBeginSessionAtOffset:%@ identifier:%@", @(offset), identifier);
-
-    assert(!_swipeContainerView);
-    self.swipeIdentifier = identifier;
-    
-    NSRect frame = NSZeroRect;
-    frame.origin.x = offset;
-    frame.size.width = self.tabs.firstObject.realRootView.frame.size.width * self.tabs.count;
-    frame.size.height = self.tabs.firstObject.realRootView.frame.size.height;
-    _swipeContainerView = [[NSView alloc] initWithFrame:frame];
-    [self updateUseMetalInAllTabs];
-    const CGFloat width = self.swipeHandlerParameters.width;
-    
-    [self.tabs enumerateObjectsUsingBlock:^(PTYTab * _Nonnull tab, NSUInteger idx, BOOL * _Nonnull stop) {
-        NSView *view = tab.realRootView;
-        NSRect frame = view.frame;
-        frame.origin.x = idx * width;
-        frame.origin.y = 0;
-        frame.size.width = width;
-        NSView *clipView = [[NSView alloc] initWithFrame:frame];
-        [clipView addSubview:view];
-        view.frame = clipView.bounds;
-        [_swipeContainerView addSubview:clipView];
-    }];
-    [self.contentView.tabView addSubview:_swipeContainerView];
-    
-    return @{};
+    return [_swipeCoordinator beginSessionAtOffset:offset identifier:identifier];
 }
 
 - (iTermSwipeHandlerParameters)swipeHandlerParameters {
-    return (iTermSwipeHandlerParameters){
-        .count = self.tabs.count,
-        .currentIndex = [self.tabs indexOfObject:self.currentTab],
-        .width = NSWidth(_contentView.tabView.frame)
-    };
-}
-
-- (CGFloat)truncatedSwipeOffset:(CGFloat)x {
-    const iTermSwipeHandlerParameters params = self.swipeHandlerParameters;
-    const CGFloat maxWiggle = params.width * 0.25;
-    const CGFloat upperBound = MAX(0, ((NSInteger)params.count) - 1) * params.width;
-    return iTermSquash(x, upperBound, maxWiggle);
+    return [_swipeCoordinator parameters];
 }
 
 - (void)swipeHandlerSetOffset:(CGFloat)rawOffset forSession:(id)session {
     RLog(@"setOffset:%@ forSession:%@", @(rawOffset), session);
-
-    NSRect frame = _swipeContainerView.frame;
-    const CGFloat offset = -[self truncatedSwipeOffset:-rawOffset];
-    frame.origin.x = offset;
-    
-    RLog(@"_swipeContainerView.frame=%@", NSStringFromRect(frame));
-    _swipeContainerView.frame = frame;
-    
+    [_swipeCoordinator setOffset:rawOffset forSession:session];
     DLog(@"After setting frame:\n%@", [self.window.contentView iterm_recursiveDescription]);
 }
 
 - (void)swipeHandlerEndSession:(id)session atIndex:(NSInteger)index {
     RLog(@"swipeHandlerEndSession:%@ atIndex:%@", session, @(index));
-    self.swipeIdentifier = nil;
-    [_contentView.tabView addSubview:self.currentTab.realRootView];
-    self.currentTab.realRootView.frame = _contentView.tabView.bounds;
-    [_swipeContainerView removeFromSuperview];
-    [self updateUseMetalInAllTabs];
-    _swipeContainerView = nil;
-    if (index == NSNotFound) {
-        [self.tabView selectTabViewItem:self.currentTab.tabViewItem];
-        return;
-    }
-    if (index >= 0 && index < self.tabs.count) {
-        [self.tabView selectTabViewItemAtIndex:index];
-    } else if (self.tabs.count) {
-        [self.tabView selectLastTabViewItem:nil];
-    }
-    [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
-    [[self currentTab] recheckBlur];
+    [_swipeCoordinator endSession:session atIndex:index];
 }
 
 #pragma mark - iTermGraphCodable
