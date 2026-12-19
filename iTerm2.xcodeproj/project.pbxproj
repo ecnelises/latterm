@@ -768,6 +768,7 @@
 		E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */; };
 		E7A310222F00000100000001 /* PTYSessionFindCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */; };
 		E7A310242F00000100000001 /* PTYSessionViewBridgeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */; };
+		B7C41D9E5A308F22C6D14F0F /* PTYSessionFocusAndGraphicCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
 		A61ED2A620E99DCD0035BECD /* iTermStatusBarClockComponent.m in Sources */ = {isa = PBXBuildFile; fileRef = A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */; };
 		A61ED2A920E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */; };
@@ -3693,6 +3694,7 @@
 		E7A310152F00000100000001 /* PTYSessionInputModeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionInputModeCoordinator.swift; sourceTree = "<group>"; };
 		E7A310172F00000100000001 /* PTYSessionProfileAndLoggingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionProfileAndLoggingCoordinator.swift; sourceTree = "<group>"; };
 		E7A310192F00000100000001 /* PTYSessionDisplayCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionDisplayCoordinator.swift; sourceTree = "<group>"; };
+		B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionFocusAndGraphicCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionEchoProbeCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionInteractionCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
@@ -8560,6 +8562,7 @@
 				E7A310152F00000100000001 /* PTYSessionInputModeCoordinator.swift */,
 				E7A310172F00000100000001 /* PTYSessionProfileAndLoggingCoordinator.swift */,
 				E7A310192F00000100000001 /* PTYSessionDisplayCoordinator.swift */,
+				B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */,
 				E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */,
 				E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */,
 				E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */,
@@ -11894,6 +11897,7 @@
 				E7A310162F00000100000001 /* PTYSessionInputModeCoordinator.swift in Sources */,
 				E7A310182F00000100000001 /* PTYSessionProfileAndLoggingCoordinator.swift in Sources */,
 				E7A3101A2F00000100000001 /* PTYSessionDisplayCoordinator.swift in Sources */,
+				B7C41D9E5A308F22C6D14F0F /* PTYSessionFocusAndGraphicCoordinator.swift in Sources */,
 				E7A3101C2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift in Sources */,
 				E7A3101E2F00000100000001 /* PTYSessionInteractionCoordinator.swift in Sources */,
 				E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */,

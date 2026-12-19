@@ -1317,6 +1317,15 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)setFilterProgress:(double)progress;
 - (void)clearTailFindController;
 
+#pragma mark - Wave 6 Coordinator Bridges
+
+@property(nonatomic, readonly) BOOL sessionExited;
+@property(nonatomic, readonly, nullable) NSString *tmuxForegroundJobLastValue;
+@property(nonatomic, readonly) BOOL terminalReportsFocus;
+- (BOOL)textViewOrComposerIsFirstResponder;
+- (void)recordFocusReportDate:(NSDate *)date;
+- (void)sendFocusReportGained:(BOOL)gained;
+
 @end
 
 NS_ASSUME_NONNULL_END

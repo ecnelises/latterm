@@ -316,3 +316,5 @@
 #import "Autocomplete.h"
 #import "iTermFindCursorView.h"
 #import "PseudoTerminal+TouchBar.h"
+#import "iTermGraphicSource.h"
+#import "iTermCacheableImage.h"

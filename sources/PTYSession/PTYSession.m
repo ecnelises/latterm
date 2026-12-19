@@ -421,9 +421,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // updated when this is set to nil.
     TerminalClipboardCapture *_terminalClipboard;
 
-    // Does the terminal think this session is focused?
-    BOOL _focused;
-
     iTermTailFindController *_tailFindController;
 
     TmuxGateway *_tmuxGateway;
@@ -525,9 +522,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // menu. nil if tmux has not reported one we recognize.
     iTermTmuxPaneKeyMode *_tmuxPaneKeyMode;
 
-    iTermGraphicSource *_graphicSource;
     iTermVariableReference *_jobPidRef;
-    iTermCacheableImage *_customIcon;
 
     id<iTermKeyMapper> _keyMapper;
     iTermKeyMappingMode _keyMappingMode;
@@ -559,9 +554,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     TriggerController *_triggerWindowController;
     iTermEventTriggerEvaluator *_eventTriggerEvaluator;
 
-    // If positive focus reports will not be sent.
-    NSInteger _disableFocusReporting;
-
     BOOL _initializationFinished;
     BOOL _needsJiggle;
 
@@ -576,9 +568,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // (unique ID, hostname)
     NSMutableData *_sshWriteQueue;
     BOOL _jiggleUponAttach;
-
-    // Are we currently enqueuing the bytes to write a focus report?
-    BOOL _reportingFocus;
 
     NSMutableArray<NSString *> *_commandQueue;
     NSMutableArray<iTermSSHReconnectionInfo *> *_pendingJumps;
@@ -742,7 +731,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         _metalGlue.screen = _screen;
         _metaFrustrationDetector = [[iTermMetaFrustrationDetector alloc] init];
         _metaFrustrationDetector.delegate = _swiftState.inputModeCoordinator;
-        _graphicSource = [[iTermGraphicSource alloc] init];
         _commandQueue = [[NSMutableArray alloc] init];
         _alertOnMarksinOffscreenSessions = [iTermPreferences boolForKey:kPreferenceKeyAlertOnMarksInOffscreenSessions];
         _pendingPublishRequests = [[NSMutableArray alloc] init];
@@ -2937,7 +2925,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (newline) {
         _activityInfo.lastNewline = [NSDate it_timeSinceBoot];
     }
-    if (!_reportingFocus) {
+    if (!_swiftState.focusAndGraphicCoordinator.reportingFocus) {
         self.lastNonFocusReportingWrite = [NSDate date];
     }
     [_shell writeTask:data];
@@ -4645,53 +4633,27 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)shouldShowTabGraphic {
-    return [self shouldShowTabGraphicForProfile:self.profile];
+    return [_swiftState.focusAndGraphicCoordinator shouldShowTabGraphic];
 }
 
 - (BOOL)shouldShowTabGraphicForProfile:(Profile *)profile {
-    const iTermProfileIcon icon = [iTermProfilePreferences unsignedIntegerForKey:KEY_ICON inProfile:profile];
-    return icon != iTermProfileIconNone;
+    return [_swiftState.focusAndGraphicCoordinator shouldShowTabGraphicForProfile:profile];
 }
 
 - (NSImage *)tabGraphic {
-    return [self tabGraphicForProfile:self.profile];
+    return [_swiftState.focusAndGraphicCoordinator tabGraphic];
 }
 
 - (NSImage *)tabGraphicForProfile:(Profile *)profile {
-    const iTermProfileIcon icon = [iTermProfilePreferences unsignedIntegerForKey:KEY_ICON inProfile:profile];
-    switch (icon) {
-        case iTermProfileIconNone:
-            return nil;
-
-        case iTermProfileIconAutomatic:
-            if (self.isTmuxClient) {
-                [_graphicSource updateImageForJobName:self.tmuxForegroundJobMonitor.lastValue
-                                              enabled:[self shouldShowTabGraphicForProfile:profile]];
-            } else {
-                [_graphicSource updateImageForProcessID:[self.variablesScope.effectiveRootPid intValue]
-                                                enabled:[self shouldShowTabGraphicForProfile:profile]
-                                    processInfoProvider:self.processInfoProvider];
-            }
-            return _graphicSource.image;
-
-        case iTermProfileIconCustom:
-            return [self customIconImageForProfile:profile];
-    }
-
-    DLog(@"Unexpected icon setting %@", @(icon));
-    return nil;
+    return [_swiftState.focusAndGraphicCoordinator tabGraphicForProfile:profile];
 }
 
 - (NSImage *)customIconImage {
-    return [self customIconImageForProfile:self.profile];
+    return [_swiftState.focusAndGraphicCoordinator customIconImage];
 }
 
 - (NSImage *)customIconImageForProfile:(Profile *)profile {
-    if (!_customIcon) {
-        _customIcon = [[iTermCacheableImage alloc] init];
-    }
-    NSString *path = [iTermProfilePreferences stringForKey:KEY_ICON_PATH inProfile:profile];
-    return [_customIcon imageAtPath:path ofSize:NSMakeSize(16, 16) flipped:NO];
+    return [_swiftState.focusAndGraphicCoordinator customIconImageForProfile:profile];
 }
 
 - (NSString *)windowTitle {
@@ -6821,56 +6783,15 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 }
 
 - (void)performBlockWithoutFocusReporting:(void (^NS_NOESCAPE)(void))block {
-    [self incrementDisableFocusReporting:1];
-    block();
-    [self incrementDisableFocusReporting:-1];
+    [_swiftState.focusAndGraphicCoordinator performBlockWithoutFocusReporting:block];
 }
 
 - (void)incrementDisableFocusReporting:(NSInteger)delta {
-    DLog(@"delta=%@ count %@->%@\n%@", @(delta), @(_disableFocusReporting), @(_disableFocusReporting + delta), self);
-    _disableFocusReporting += delta;
-    if (_disableFocusReporting == 0) {
-        [self setFocused:[self textViewOrComposerIsFirstResponder]];
-    }
+    [_swiftState.focusAndGraphicCoordinator incrementDisableFocusReporting:delta];
 }
 
 - (void)setFocused:(BOOL)focused {
-    DLog(@"setFocused:%@ self=%@", @(focused), self);
-    if (_disableFocusReporting) {
-        DLog(@"Focus reporting disabled");
-        return;
-    }
-    if ([self.delegate sessionPasswordManagerWindowIsOpen]) {
-        DLog(@"Password manager window is open");
-        return;
-    }
-    if (focused == _focused) {
-        DLog(@"No change");
-        return;
-    }
-    if (_alertOnMarksinOffscreenSessions && [self.delegate hasMaximizedPane]) {
-        DLog(@"Sync because _alertOnMarksinOffscreenSessions and maximized");
-        [self sync];
-    }
-    if (self.isTmuxGateway) {
-        DLog(@"Is tmux gateway");
-        return;
-    }
-    _focused = focused;
-    if (_screen.terminalReportFocus) {
-        DLog(@"Will report focus");
-        _reportingFocus = YES;
-        self.lastFocusReportDate = [NSDate date];
-        // This is not considered reporting because it's not in response to a remote request.
-        [self writeLatin1EncodedData:[_screen.terminalOutput reportFocusGained:focused] broadcastAllowed:NO reporting:NO];
-        _reportingFocus = NO;
-    }
-    if (focused && [self isTmuxClient]) {
-        DLog(@"Tell tmux about focus change");
-        [_tmuxController selectPane:self.tmuxPane];
-        [self.delegate sessionDidReportSelectedTmuxPane:self];
-    }
-    [self.textview requestDelegateRedraw];
+    [_swiftState.focusAndGraphicCoordinator updateFocused:focused];
 }
 
 - (BOOL)wantsContentChangedNotification {
@@ -7093,10 +7014,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)setCurrentForegroundJobNameForTmux:(NSString *)command {
-    if ([_graphicSource updateImageForJobName:command enabled:[self shouldShowTabGraphic]]) {
-        [self.delegate sessionDidChangeGraphic:self shouldShow:self.shouldShowTabGraphic image:self.tabGraphic];
-    }
-    [self.delegate sessionJobDidChange:self];
+    [_swiftState.focusAndGraphicCoordinator updateGraphicForTmuxForegroundJob:command];
 }
 
 - (void)tmuxWindowTitleDidChange {
@@ -9709,7 +9627,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (PTYSessionResizePermission)screenShouldInitiateWindowResize {
-    return [self terminalResizePermissionWhenFocused:_focused];
+    return [self terminalResizePermissionWhenFocused:_swiftState.focusAndGraphicCoordinator.focused];
 }
 
 - (void)screenResizeToWidth:(int)width height:(int)height {
@@ -12328,75 +12246,11 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)jobPidDidChange {
-    // Avoid requesting an update before we know the name because doing so delays updating it when
-    // we finally get the name since it's rate-limited.
-    if (self.shell.pid > 0 || [[[self variablesScope] valueForVariableName:@"jobName"] length] > 0) {
-        [self.processInfoProvider setNeedsUpdate:YES];
-    }
-    if ([_graphicSource updateImageForProcessID:self.shell.pid enabled:[self shouldShowTabGraphic] processInfoProvider:self.processInfoProvider]) {
-        [self.delegate sessionDidChangeGraphic:self shouldShow:self.shouldShowTabGraphic image:self.tabGraphic];
-    }
-    [self.delegate sessionJobDidChange:self];
+    [_swiftState.focusAndGraphicCoordinator jobPidDidChange];
 }
 
 - (void)graphicSourceDidReload:(NSNotification *)notification {
-    // The icon/color maps changed (e.g. a settings-sync import). Recompute this session's icon from
-    // its current job so the change is visible without waiting for the next foreground-job change.
-    //
-    // Only an Automatic-icon session resolves its tab graphic from _graphicSource (see
-    // -tabGraphicForProfile:): iTermProfileIconNone shows nothing and Custom shows a fixed image.
-    // Skip the expensive process-tree walk and redundant redraw for those modes.
-    const iTermProfileIcon icon = [iTermProfilePreferences unsignedIntegerForKey:KEY_ICON inProfile:self.profile];
-    if (icon != iTermProfileIconAutomatic) {
-        return;
-    }
-    if (_exited) {
-        // An exited-but-on-screen session keeps its last positive effectiveRootPid (it's only assigned
-        // while !_exited and never cleared), so the rootPid <= 0 guard below can't catch it. Recomputing
-        // from the dead pid resolves to a nil image and would blank the icon the tab is still showing;
-        // leave the current icon, matching the intent of that guard.
-        return;
-    }
-    // Mirror the branching in -tabGraphicForProfile:: tmux clients resolve by foreground job name
-    // (self.shell.pid is the local client, not the remote job), everyone else by the root pid.
-    const BOOL enabled = [self shouldShowTabGraphic];
-    BOOL changed;
-    if (self.isTmuxClient) {
-        NSString *jobName = self.tmuxForegroundJobMonitor.lastValue;
-        if (jobName.length == 0) {
-            // The monitor hasn't reported a foreground job yet; recomputing with a nil name would
-            // blank the existing tab icon. Leave the current icon until the next job update.
-            return;
-        }
-        changed = [_graphicSource updateImageForJobName:jobName enabled:enabled];
-    } else {
-        NSNumber *rootPid = self.variablesScope.effectiveRootPid;
-        if (rootPid == nil || rootPid.intValue <= 0) {
-            // No known root pid (e.g. mid-teardown); recomputing with pid 0 resolves to a nil image
-            // and would blank an existing tab graphic. Leave the current icon, symmetric to the tmux
-            // guard above.
-            return;
-        }
-        if (enabled && [self.processInfoProvider deepestForegroundJobForPid:rootPid.intValue] == nil) {
-            // The process tree for this live pid isn't populated in the cache yet. This notification is
-            // posted synchronously during a settings-sync import (often at launch), when process trees
-            // may not be resolved; recomputing now would resolve to a nil image and blank a
-            // correctly-displaying icon. Leave the current icon until the next foreground-job change,
-            // symmetric to the tmux and rootPid guards above. (When !enabled a nil image is the intended
-            // result - the tab graphic is off - so skip this guard and let the blank apply. The lookup
-            // is a cheap cached-dict read, so doing it here plus inside updateImageForProcessID: is fine.)
-            return;
-        }
-        changed = [_graphicSource updateImageForProcessID:rootPid.intValue
-                                                  enabled:enabled
-                                      processInfoProvider:self.processInfoProvider];
-    }
-    if (changed) {
-        // Pass the image _graphicSource just computed above rather than self.tabGraphic: for this gated
-        // case (Automatic icon, non-browser) -tabGraphicForProfile: would only re-run the same
-        // deepestForegroundJobForPid + ancestor walk a second time and return this very image.
-        [self.delegate sessionDidChangeGraphic:self shouldShow:enabled image:_graphicSource.image];
-    }
+    [_swiftState.focusAndGraphicCoordinator graphicSourceDidReload];
 }
 
 #pragma mark - iTermEchoProbeDelegate
@@ -12802,6 +12656,29 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)clearTabStatus {
     [_swiftState.profileAndLoggingCoordinator clearTabStatus];
+}
+
+#pragma mark - Wave 6 Coordinator Bridges
+
+- (BOOL)sessionExited {
+    return _exited;
+}
+
+- (NSString *)tmuxForegroundJobLastValue {
+    return self.tmuxForegroundJobMonitor.lastValue;
+}
+
+- (BOOL)terminalReportsFocus {
+    return _screen.terminalReportFocus;
+}
+
+- (void)recordFocusReportDate:(NSDate *)date {
+    self.lastFocusReportDate = date;
+}
+
+- (void)sendFocusReportGained:(BOOL)gained {
+    // This is not considered reporting because it's not in response to a remote request.
+    [self writeLatin1EncodedData:[_screen.terminalOutput reportFocusGained:gained] broadcastAllowed:NO reporting:NO];
 }
 
 @end
