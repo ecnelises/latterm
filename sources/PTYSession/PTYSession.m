@@ -433,12 +433,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // Decides whether a command left the kitty keyboard protocol enabled behind it. See 13032.
     PTYSessionShellCommands *_shellCommands;
 
-    NSTimeInterval _timeOfLastScheduling;
-
-    // Previous updateDisplay timer's timeout period (not the actual duration,
-    // but the kXXXTimerIntervalSec value).
-    NSTimeInterval _lastTimeout;
-
     // In order to correctly draw a tiled background image, we must first draw
     // it into an image the size of the session view, and then blit from it
     // onto the background of whichever view needs a background. This ensures
@@ -524,9 +518,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
 
     TerminalSessionPrinter *_printer;
 
-    // When this is true, changing the font size does not cause the window size to change.
-    BOOL _windowAdjustmentDisabled;
-
     // To debug a problem where a session is divorced but its guid is not in the sessions instance profile model.
     NSString *_divorceDecree;
 
@@ -540,14 +531,11 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // make repairs.
     NSString *_arrangementGUID;
 
-    VT100GridSize _savedGridSize;
-
     iTermActivityInfo _activityInfo;
     TriggerController *_triggerWindowController;
     iTermEventTriggerEvaluator *_eventTriggerEvaluator;
 
     BOOL _initializationFinished;
-    BOOL _needsJiggle;
 
     // Have we finished loading the address book and color map initially?
     BOOL _profileInitialized;
@@ -558,7 +546,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermSSHState _sshState;
     // (unique ID, hostname)
     NSMutableData *_sshWriteQueue;
-    BOOL _jiggleUponAttach;
 
     NSMutableArray<iTermSSHReconnectionInfo *> *_pendingJumps;
 
@@ -569,7 +556,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     NSMutableArray<iTermTmuxOptionMonitor *> *_userTmuxOptionMonitors;
     iTermExpectation *_composerClearTurdDetector;
 
-    NSDictionary<NSString *, iTermExpressionObserver *> *_bindings;
     BOOL _preferencesLoaded;
 }
 
@@ -1258,8 +1244,8 @@ ITERM_WEAKLY_REFERENCEABLE
     PTYSession *aSession = [[PTYSession alloc] initSynthetic:NO];
     aSession.foundingArrangement = [arrangement dictionaryByRemovingObjectForKey:SESSION_ARRANGEMENT_CONTENTS];
     aSession.view = sessionView;
-    aSession->_savedGridSize = VT100GridSizeMake(MAX(1, [arrangement[SESSION_ARRANGEMENT_COLUMNS] intValue]),
-                                                 MAX(1, [arrangement[SESSION_ARRANGEMENT_ROWS] intValue]));
+    aSession.swiftState.geometryAndBindingsCoordinator.savedGridSize = VT100GridSizeMake(MAX(1, [arrangement[SESSION_ARRANGEMENT_COLUMNS] intValue]),
+                                                                                         MAX(1, [arrangement[SESSION_ARRANGEMENT_ROWS] intValue]));
     [sessionView setFindDriverDelegate:aSession];
     // set our preferences
     [aSession setProfile:theBookmark];
@@ -1690,7 +1676,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // if possible since there won't be any content. We aren't typically attached yet so set
     // jiggleUponAttach to force it to happen eventually.
     [self jiggle];
-    _jiggleUponAttach = YES;
+    _swiftState.geometryAndBindingsCoordinator.jiggleUponAttach = YES;
     [self.naggingController didRestoreOrphan];
 }
 
@@ -1836,7 +1822,7 @@ ITERM_WEAKLY_REFERENCEABLE
             [self->_shell.winSizeController setGridSize:self->_screen.size
                                                viewSize:self->_screen.viewSize
                                             scaleFactor:self.backingScaleFactor];
-            if (self->_jiggleUponAttach) {
+            if (self->_swiftState.geometryAndBindingsCoordinator.jiggleUponAttach) {
                 [self->_shell.winSizeController forceJiggle];
             }
             completion();
@@ -1861,7 +1847,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (size.height <= 0) {
         size.height = 1;
     }
-    _savedGridSize = size;
+    _swiftState.geometryAndBindingsCoordinator.savedGridSize = size;
     self.lastResize = [NSDate timeIntervalSinceReferenceDate];
     DLog(@"Set session %@ to %@", self, VT100GridSizeDescription(size));
     DLog(@"Before, range of visible lines is %@", VT100GridRangeDescription(_textview.rangeOfVisibleLines));
@@ -4311,14 +4297,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                  forWindowPane:self.tmuxPane];
     }
 
-    NSDictionary *bindings = [NSDictionary castFrom:[iTermProfilePreferences objectForKey:KEY_BINDINGS inProfile:aDict]];
-    DLog(@"bindings=%@", bindings);
-    if (bindings) {
-        [self removeBindings];
-        [self makeBindings:bindings];
-    } else {
-        _bindings = nil;
-    }
+    [_swiftState.geometryAndBindingsCoordinator updateBindingsFromProfile:aDict];
     [self.delegate sessionDidChangeGraphic:self
                                 shouldShow:[self shouldShowTabGraphicForProfile:aDict]
                                      image:[self tabGraphicForProfile:aDict]];
@@ -4328,39 +4307,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)removeBindings {
-    for (iTermExpressionObserver *observer in _bindings.allValues) {
-        [observer invalidate];
-    }
-    _bindings = nil;
+    [_swiftState.geometryAndBindingsCoordinator removeBindings];
 }
 
 - (void)makeBindings:(NSDictionary *)bindings {
-    iTermVariableScope *myScope = [self variablesScope];
-    __weak __typeof(self) weakSelf = self;
-    _bindings = [bindings mapValuesWithBlock:^id(NSString *key, NSString *expression) {
-        DLog(@"Add expression observer for key %@ with expression %@", key, expression);
-        iTermExpressionObserver *ss = [[iTermExpressionObserver alloc] initWithString:expression
-                                                                                 scope:myScope
-                                                                    sideEffectsAllowed:NO
-                                                                              observer:^NSString *(id valueWithPlaceholders, NSError *error) {
-            // Evaluate again allowing side-effects. Importantly, this always runs its callback
-            // after a spin of the runloop. It is not safe at this time to change the profile
-            // because this could be called by a VT100ScreenMutableState side effect but because
-            // of the forced asynchronicity of the completion block below it is safe to call
-            // boundVariableDidChange:value: there.
-            DLog(@"Re-evaluate with side effects for key %@, expression %@", key, expression);
-            [iTermExpressionEvaluator evaluateExpression:expression
-                                                 timeout:30
-                                      sideEffectsAllowed:YES
-                                                   scope:myScope
-                                              completion:^(id value, NSError *error, NSSet<NSString *> *missingValues) {
-                DLog(@"value=%@ error=%@ missingValues=%@", value, error, missingValues);
-                [weakSelf boundVariableDidChange:key value:value];
-            }];
-            return valueWithPlaceholders;
-        }];
-        return ss;
-    }];
+    [_swiftState.geometryAndBindingsCoordinator makeBindings:bindings];
 }
 
 - (iTermStatusBarViewController *)statusBarViewController {
@@ -5642,8 +5593,8 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)setActive:(BOOL)active {
-    DLog(@"setActive:%@ timerRunning=%@ updateTimer.isValue=%@ lastTimeout=%f session=%@",
-         @(active), @(_timerRunning), @(_cadenceController.updateTimerIsValid), _lastTimeout, self);
+    DLog(@"setActive:%@ timerRunning=%@ updateTimer.isValue=%@ session=%@",
+         @(active), @(_timerRunning), @(_cadenceController.updateTimerIsValid), self);
     _active = active;
     _activityInfo.lastActivity = [NSDate it_timeSinceBoot];
     [_cadenceController changeCadenceIfNeeded];
@@ -5706,7 +5657,7 @@ ITERM_WEAKLY_REFERENCEABLE
           horizontalSpacing:horizontalSpacing
             verticalSpacing:verticalSpacing];
     DLog(@"Line height is now %f", [_textview lineHeight]);
-    [_delegate sessionDidChangeFontSize:self adjustWindow:!_windowAdjustmentDisabled];
+    [_delegate sessionDidChangeFontSize:self adjustWindow:!_swiftState.geometryAndBindingsCoordinator.windowAdjustmentDisabled];
     [_composerManager updateFont];
     [_view.title invalidateTitleFont];
     DLog(@"After:\n%@", [window.contentView iterm_recursiveDescription]);
@@ -7326,7 +7277,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (VT100GridSize)savedGridSize {
-    return _savedGridSize;
+    return _swiftState.geometryAndBindingsCoordinator.savedGridSize;
 }
 
 - (void)setSessionTmuxMode:(PTYSessionTmuxMode)tmuxMode {
@@ -8814,31 +8765,13 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)setNeedsJiggle:(BOOL)needsJiggle {
     DLog(@"setNeedsJiggle:%@", @(needsJiggle));
-    if (!_initializationFinished) {
-        DLog(@"Uninitialized");
-        return;
-    }
-    if (_needsJiggle == needsJiggle) {
-        DLog(@"Unchanged");
-        return;
-    }
-    DLog(@"%@", [NSThread callStackSymbols]);
-    _needsJiggle = needsJiggle;
-    if (!needsJiggle) {
-        return;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self jiggleIfNeeded];
-    });
+    [_swiftState.geometryAndBindingsCoordinator setNeedsJiggle:needsJiggle
+                                        initializationFinished:_initializationFinished];
 }
 
 - (void)jiggleIfNeeded {
     DLog(@"jiggleIfNeeded");
-    if (!_needsJiggle) {
-        return;
-    }
-    _needsJiggle = NO;
-    [self jiggle];
+    [_swiftState.geometryAndBindingsCoordinator jiggleIfNeeded];
 }
 
 - (void)textViewProcessedBackgroundColorDidChange {
@@ -10069,10 +10002,10 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         [dict setObject:theName forKey:KEY_NAME];
     }
 
-    _windowAdjustmentDisabled = !adjustWindow;
+    _swiftState.geometryAndBindingsCoordinator.windowAdjustmentDisabled = !adjustWindow;
     [self setProfile:dict];
     [self setPreferencesFromAddressBookEntry:dict];
-    _windowAdjustmentDisabled = NO;
+    _swiftState.geometryAndBindingsCoordinator.windowAdjustmentDisabled = NO;
     _originalProfile = [newProfile copy];
     [self remarry];
     if (preserveName) {
@@ -12396,10 +12329,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)withWindowAdjustmentDisabled:(void (^NS_NOESCAPE)(void))block {
-    const BOOL saved = _windowAdjustmentDisabled;
-    _windowAdjustmentDisabled = YES;
-    block();
-    _windowAdjustmentDisabled = saved;
+    [_swiftState.geometryAndBindingsCoordinator withWindowAdjustmentDisabled:block];
 }
 
 - (BOOL)inLiveResize {
@@ -12538,6 +12468,14 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)beginFlashingFullScreenIndicator {
     [_textview.indicatorsHelper beginFlashingFullScreen];
+}
+
+- (void)performJiggle {
+    [self jiggle];
+}
+
+- (void)notifyBoundVariableDidChange:(NSString *)key value:(nullable id)value {
+    [self boundVariableDidChange:key value:value];
 }
 
 @end

@@ -26,7 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
                    timeout:(NSTimeInterval)timeout
         sideEffectsAllowed:(BOOL)sideEffectsAllowed
                      scope:(iTermVariableScope *)scope
-                completion:(void (^)(id value, NSError *error, NSSet<NSString *> *missingValues))completion;
+                completion:(void (^)(id _Nullable value,
+                                     NSError * _Nullable error,
+                                     NSSet<NSString *> * _Nullable missingValues))completion;
 
 
 - (instancetype)initWithParsedExpression:(iTermParsedExpression *)parsedExpression

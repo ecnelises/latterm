@@ -1349,6 +1349,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)showTextViewFireworks;
 - (void)beginFlashingFullScreenIndicator;
 - (void)requestRedraw;
+- (void)performJiggle;
+- (void)notifyBoundVariableDidChange:(NSString *)key value:(nullable id)value;
 
 @end
 
