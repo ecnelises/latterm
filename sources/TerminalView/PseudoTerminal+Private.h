@@ -224,6 +224,7 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (TerminalWindowBroadcast *)windowInputBroadcast;
 - (PTYTab *)tabForSession:(PTYSession *)session;
 - (BOOL)validateTabColorMenuItem:(NSMenuItem *)item;
+- (NSAppearance *)preferredTabContextMenuAppearance;
 
 @end
 

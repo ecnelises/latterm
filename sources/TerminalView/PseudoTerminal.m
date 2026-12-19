@@ -214,6 +214,7 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
 
     TerminalWindowBorderAndChromeCoordinator *_borderAndChromeCoordinator;
     TerminalWindowMenuValidationCoordinator *_menuValidationCoordinator;
+    TerminalWindowTabContextMenuCoordinator *_tabContextMenuCoordinator;
 
     // This prevents recursive resizing.
     BOOL _resizeInProgressFlag;
@@ -315,6 +316,7 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
         _screenAndMoveCoordinator = [[TerminalWindowScreenAndMoveCoordinator alloc] initWithTerminal:self];
         _borderAndChromeCoordinator = [[TerminalWindowBorderAndChromeCoordinator alloc] initWithTerminal:self];
         _menuValidationCoordinator = [[TerminalWindowMenuValidationCoordinator alloc] initWithTerminal:self];
+        _tabContextMenuCoordinator = [[TerminalWindowTabContextMenuCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -925,6 +927,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_borderAndChromeCoordinator clearFieldEditor];
     _borderAndChromeCoordinator = nil;
     _menuValidationCoordinator = nil;
+    _tabContextMenuCoordinator = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
@@ -5816,158 +5819,8 @@ ITERM_WEAKLY_REFERENCEABLE
     return YES;
 }
 
-- (NSMenu *)tabView:(NSTabView *)tabView menuForTabViewItem:(NSTabViewItem *)tabViewItem
-{
-    NSMenuItem *item;
-    NSMenu *rootMenu = [[NSMenu alloc] init];
-    if (self.window.ptyWindow.it_terminalWindowUseMinimalStyle) {
-        NSColor *bgColor = [self.window.ptyWindow it_terminalWindowDecorationBackgroundColor];
-        NSAppearanceName appearanceName = bgColor.perceivedBrightness < 0.5 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-        rootMenu.appearance = [NSAppearance appearanceNamed:appearanceName];
-    } else {
-        rootMenu.appearance = self.window.appearance;
-    }
-
-    // Create a menu with a submenu to navigate between tabs if there are more than one
-    if ([_contentView.tabView numberOfTabViewItems] > 1) {
-        NSMenu *tabMenu = [[NSMenu alloc] initWithTitle:@""];
-        NSUInteger count = 1;
-        for (NSTabViewItem *aTabViewItem in [_contentView.tabView tabViewItems]) {
-            NSString *title = [NSString stringWithFormat:@"%@ #%ld", [aTabViewItem label], (unsigned long)count++];
-            item = [[NSMenuItem alloc] initWithTitle:title
-                                               action:@selector(selectTab:)
-                                        keyEquivalent:@""];
-            [item setRepresentedObject:[aTabViewItem identifier]];
-            [item setTarget:_contentView.tabView];
-            [tabMenu addItem:item];
-        }
-
-        [rootMenu addItemWithTitle:NSLocalizedString(@"Select", @"Menu item title")
-                            action:nil
-                     keyEquivalent:@""];
-        [rootMenu setSubmenu:tabMenu forItem:[rootMenu itemAtIndex:0]];
-        [rootMenu addItem: [NSMenuItem separatorItem]];
-   }
-
-    // add tasks
-    const PSMTabPosition tabPosition = [iTermPreferences intForKey:kPreferenceKeyTabPosition];
-    NSString *newTabTitle = (tabPosition == PSMTab_LeftTab || tabPosition == PSMTab_RightTab) ? NSLocalizedString(@"New Tab Below", @"Menu item title") : NSLocalizedString(@"New Tab to the Right", @"Menu item title");
-    item = [[NSMenuItem alloc] initWithTitle:newTabTitle
-                                       action:@selector(newTabToTheRight:)
-                                keyEquivalent:@""];
-    [item setRepresentedObject:tabViewItem];
-    [rootMenu addItem:item];
-
-    item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Edit Session…", @"Menu item title")
-                                       action:@selector(editSession:)
-                                keyEquivalent:@""];
-    [item setRepresentedObject:tabViewItem];
-    [rootMenu addItem:item];
-
-    item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Close Tab", @"Menu item title")
-                                       action:@selector(closeTabContextualMenuAction:)
-                                keyEquivalent:@""];
-    [item setRepresentedObject:tabViewItem];
-    [rootMenu addItem:item];
-
-    PTYTab *theTab = [tabViewItem identifier];
-    if (![theTab isTmuxTab]) {
-        item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Duplicate Tab", @"Menu item title")
-                                           action:@selector(duplicateTab:)
-                                    keyEquivalent:@""];
-        [item setRepresentedObject:tabViewItem];
-        [rootMenu addItem:item];
-    }
-
-    item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Save Tab as Window Arrangement", @"Menu item title")
-                                       action:@selector(saveTabAsWindowArrangement:)
-                                keyEquivalent:@""];
-    [item setRepresentedObject:tabViewItem];
-    [rootMenu addItem:item];
-
-    if ([_contentView.tabView numberOfTabViewItems] > 1 && !theTab.isPinned) {
-        item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Move to New Window", @"Menu item title")
-                                           action:@selector(moveTabToNewWindowContextualMenuAction:)
-                                    keyEquivalent:@""];
-        [item setRepresentedObject:tabViewItem];
-        [rootMenu addItem:item];
-    }
-
-    {
-        // Check if there are unpinned tabs eligible for "Close Other" / "Close to the Right".
-        BOOL hasUnpinnedOther = NO;
-        BOOL hasUnpinnedToRight = NO;
-        BOOL pastTarget = NO;
-        for (PTYTab *t in self.tabs) {
-            if (t == theTab) {
-                pastTarget = YES;
-                continue;
-            }
-            if (!t.isPinned) {
-                hasUnpinnedOther = YES;
-                if (pastTarget) {
-                    hasUnpinnedToRight = YES;
-                }
-            }
-        }
-
-        if (hasUnpinnedOther) {
-            item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Close Other Tabs", @"Menu item title")
-                                               action:@selector(closeOtherTabs:)
-                                        keyEquivalent:@""];
-            [item setRepresentedObject:tabViewItem];
-            [rootMenu addItem:item];
-        }
-
-        if (hasUnpinnedToRight) {
-            NSString *title;
-            const PSMTabPosition tabPosition = [iTermPreferences intForKey:kPreferenceKeyTabPosition];
-            if (tabPosition == PSMTab_LeftTab || tabPosition == PSMTab_RightTab) {
-                title = NSLocalizedString(@"Close Tabs Below", @"Menu item title");
-            } else {
-                title = NSLocalizedString(@"Close Tabs to the Right", @"Menu item title");
-            }
-            item = [[NSMenuItem alloc] initWithTitle:title
-                                               action:@selector(closeTabsToTheRight:)
-                                        keyEquivalent:@""];
-            [item setRepresentedObject:tabViewItem];
-            [rootMenu addItem:item];
-        }
-    }
-
-    // pin/unpin tab (not available for tmux tabs)
-    if (![theTab isTmuxTab]) {
-        [rootMenu addItem:[NSMenuItem separatorItem]];
-        NSString *pinTitle = theTab.isPinned ? NSLocalizedString(@"Unpin Tab", @"Menu item title") : NSLocalizedString(@"Pin Tab", @"Menu item title");
-        item = [[NSMenuItem alloc] initWithTitle:pinTitle
-                                           action:@selector(togglePinTab:)
-                                    keyEquivalent:@""];
-        [item setRepresentedObject:tabViewItem];
-        [rootMenu addItem:item];
-    }
-
-    // add label
-    [rootMenu addItem: [NSMenuItem separatorItem]];
-    NSSize tabColorViewSize = [ColorsMenuItemView preferredSize];
-    ColorsMenuItemView *labelTrackView = [[ColorsMenuItemView alloc]
-                                              initWithFrame:NSMakeRect(0, 0, tabColorViewSize.width, tabColorViewSize.height)];
-    PTYTab *tab = [tabViewItem identifier];
-    labelTrackView.currentColor = tab.activeSession.tabColor;
-    labelTrackView.delegate = self;
-    item = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Tab Color", @"Menu item title")
-                                       action:@selector(changeTabColorToMenuAction:)
-                                keyEquivalent:@""];
-    [item setView:labelTrackView];
-    [item setRepresentedObject:tabViewItem];
-    _tabViewItemForColorPicker = tabViewItem;
-    [rootMenu addItem:item];
-    rootMenu.minimumWidth = tabColorViewSize.width;
-
-    for (NSMenuItem *item in rootMenu.itemArray) {
-        item.target = self;
-    }
-
-    return rootMenu;
+- (NSMenu *)tabView:(NSTabView *)tabView menuForTabViewItem:(NSTabViewItem *)tabViewItem {
+    return [_tabContextMenuCoordinator menuForTabViewItem:tabViewItem];
 }
 
 - (TerminalTabBarView *)tabView:(NSTabView *)aTabView
@@ -9880,6 +9733,15 @@ backgroundColor:(NSColor *)backgroundColor {
     iTermTabColorMenuItem *colorMenuItem = [iTermTabColorMenuItem castFrom:item];
     colorMenuItem.colorsView.currentColor = self.currentSession.tabColor;
     return self.currentSession != nil;
+}
+
+- (NSAppearance *)preferredTabContextMenuAppearance {
+    if (self.window.ptyWindow.it_terminalWindowUseMinimalStyle) {
+        NSColor *bgColor = [self.window.ptyWindow it_terminalWindowDecorationBackgroundColor];
+        NSAppearanceName appearanceName = [TerminalWindowTabContextMenuCoordinator minimalMenuAppearanceNameForPerceivedBrightness:bgColor.perceivedBrightness];
+        return [NSAppearance appearanceNamed:appearanceName];
+    }
+    return self.window.appearance;
 }
 
 - (void)setWindowBackgroundColor:(NSColor *)color {
