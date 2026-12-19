@@ -427,7 +427,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     PTYSessionTmuxMode _tmuxMode;
     // This is the write end of a pipe for tmux clients. The read end is in TaskNotifier.
     NSFileHandle *_tmuxClientWritePipe;
-    NSInteger _requestAttentionId;  // Last request-attention identifier
 
     PTYSessionCommandSelection *_commandSelection;
 
@@ -561,10 +560,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     NSMutableData *_sshWriteQueue;
     BOOL _jiggleUponAttach;
 
-    NSMutableArray<NSString *> *_commandQueue;
     NSMutableArray<iTermSSHReconnectionInfo *> *_pendingJumps;
-
-    NSMutableArray<NSData *> *_dataQueue;
 
     BOOL _promptStateAllowsAutoComposer;
     NSArray<ScreenCharArray *> *_desiredComposerPrompt;
@@ -572,12 +568,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     PTYSessionReportRecovery *_reportRecovery;
     NSMutableArray<iTermTmuxOptionMonitor *> *_userTmuxOptionMonitors;
     iTermExpectation *_composerClearTurdDetector;
-
-    // Disables short-lived session warning so the user can read the error.
-    BOOL _execDidFail;
-
-    // Buffer input?
-    BOOL _buffering;
 
     NSDictionary<NSString *, iTermExpressionObserver *> *_bindings;
     BOOL _preferencesLoaded;
@@ -721,7 +711,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         _metalGlue.screen = _screen;
         _metaFrustrationDetector = [[iTermMetaFrustrationDetector alloc] init];
         _metaFrustrationDetector.delegate = _swiftState.inputModeCoordinator;
-        _commandQueue = [[NSMutableArray alloc] init];
         _pendingPublishRequests = [[NSMutableArray alloc] init];
 
         // This is a placeholder. When the profile is set it will get updated.
@@ -2624,7 +2613,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if ([[self textview] isFindingCursor]) {
         [[self textview] endFindCursor];
     }
-    if (_exited && !_shortLivedSingleUse && !_execDidFail) {
+    if (_exited && !_shortLivedSingleUse && !_swiftState.inputQueueCoordinator.execDidFail) {
         [self _maybeWarnAboutShortLivedSessions];
     }
     if (self.tmuxMode == TMUX_CLIENT) {
@@ -2889,12 +2878,10 @@ ITERM_WEAKLY_REFERENCEABLE
             [_sshWriteQueue appendData:data];
             return;
         }
-        if ((_buffering || _screen.sendingIsBlocked || _bracketedPastePending > 0) && !reporting) {
+        if ([_swiftState.inputQueueCoordinator shouldDeferWriteWithBracketedPastePending:_bracketedPastePending
+                                                                               reporting:reporting]) {
             DLog(@"Defer write of %@", [data stringWithEncoding:NSUTF8StringEncoding]);
-            if (!_dataQueue) {
-                _dataQueue = [[NSMutableArray alloc] init];
-            }
-            [_dataQueue addObject:data];
+            [_swiftState.inputQueueCoordinator enqueueData:data];
         } else {
             DLog(@"Write immediately: %@", [data stringWithEncoding:NSUTF8StringEncoding]);
             [self writeData:data];
@@ -3477,7 +3464,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (_shortLivedSingleUse) {
         return;
     }
-    [self.naggingController sessionEndedWithExecFailure:_execDidFail];
+    [self.naggingController sessionEndedWithExecFailure:_swiftState.inputQueueCoordinator.execDidFail];
 }
 
 - (BOOL)isRestartable {
@@ -4245,7 +4232,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (!_preferencesLoaded) {
         self.locked = [iTermProfilePreferences boolForKey:KEY_DEFAULT_PANE_LOCKED inProfile:aDict];
         _preferencesLoaded = YES;
-        _buffering = [iTermProfilePreferences boolForKey:KEY_BUFFER_BY_DEFAULT inProfile:aDict];
+        _swiftState.inputQueueCoordinator.buffering = [iTermProfilePreferences boolForKey:KEY_BUFFER_BY_DEFAULT inProfile:aDict];
     }
     self.endAction = [iTermProfilePreferences unsignedIntegerForKey:KEY_SESSION_END_ACTION inProfile:aDict];
     [self setTreatAmbiguousWidthAsDoubleWidth:[iTermProfilePreferences boolForKey:KEY_AMBIGUOUS_DOUBLE_WIDTH
@@ -4681,7 +4668,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)resetForRelaunch {
-    _execDidFail = NO;
+    _swiftState.inputQueueCoordinator.execDidFail = NO;
     [_screen performBlockWithJoinedThreads:^(VT100Terminal *terminal,
                                              VT100ScreenMutableState *mutableState,
                                              id<VT100ScreenDelegate> delegate) {
@@ -8655,7 +8642,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewIsBufferingInput {
-    return _buffering;
+    return _swiftState.inputQueueCoordinator.buffering;
 }
 
 - (BOOL)textViewInPinnedHotkeyWindow {
@@ -9754,11 +9741,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)sendDataQueue {
     DLog(@"called");
-    for (NSData *data in _dataQueue) {
-        DLog(@"Send deferred write of %@", [data stringWithEncoding:NSUTF8StringEncoding]);
-        [self writeData:data];
-    }
-    [_dataQueue removeAllObjects];
+    [_swiftState.inputQueueCoordinator sendDataQueue];
 }
 
 // Called when the expectation for the first chunk of a bracketed paste is ready.
@@ -9766,9 +9749,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 - (void)bracketedPasteDidExpect {
     _bracketedPastePending -= 1;
     DLog(@"new count=%@", @(_bracketedPastePending));
-    if (_bracketedPastePending == 0 && !_buffering && !_screen.sendingIsBlocked) {
-        [self sendDataQueue];
-    }
+    [_swiftState.inputQueueCoordinator flushDataQueueIfReadyWithBracketedPastePending:_bracketedPastePending];
 }
 
 - (NSRect)screenWindowFrame {
@@ -9972,9 +9953,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)screenDidAddMark:(id<iTermMark>)newMark alert:(BOOL)alert completion:(void (^)(void))completion {
     [self updateNavigationPositionForMark:newMark];
-    if (_commandQueue.count) {
-        NSString *command = [_commandQueue firstObject];
-        [_commandQueue removeObjectAtIndex:0];
+    NSString *command = [_swiftState.inputQueueCoordinator dequeueNextCommand];
+    if (command) {
         [self sendCommand:command];
     }
     __weak __typeof(self) weakSelf = self;
@@ -10308,24 +10288,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenRequestAttention:(VT100AttentionRequestType)request {
-    switch (request) {
-        case VT100AttentionRequestTypeFireworks:
-            [_textview showFireworks];
-            break;
-        case VT100AttentionRequestTypeStopBouncingDockIcon:
-            [NSApp cancelUserAttentionRequest:_requestAttentionId];
-            break;
-        case VT100AttentionRequestTypeStartBouncingDockIcon:
-            _requestAttentionId =
-            [NSApp requestUserAttention:NSCriticalRequest];
-            break;
-        case VT100AttentionRequestTypeBounceOnceDockIcon:
-            [NSApp requestUserAttention:NSInformationalRequest];
-            break;
-        case VT100AttentionRequestTypeFlash:
-            [_textview.indicatorsHelper beginFlashingFullScreen];
-            break;
-    }
+    [_swiftState.inputQueueCoordinator screenRequestAttention:request];
 }
 
 - (void)screenDidTryToUseDECRQCRA {
@@ -12191,7 +12154,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)enqueueComposerCommand:(NSString *)command {
-    [_commandQueue addObject:[command copy]];
+    [_swiftState.inputQueueCoordinator enqueueCommand:command];
 }
 
 - (void)logCookedComposerCommand:(NSString *)trimmedCommand {
@@ -12256,7 +12219,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)screenExecDidFail {
-    _execDidFail = YES;
+    _swiftState.inputQueueCoordinator.execDidFail = YES;
 }
 
 - (void)screenResizeResilientCoordinates:(VT100GridAbsCoord(^ _Nonnull)(VT100GridAbsCoord))convert {
@@ -12330,7 +12293,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 #pragma mark - Triggers Bridge
 
 - (BOOL)buffering {
-    return _buffering;
+    return _swiftState.inputQueueCoordinator.buffering;
 }
 
 - (NSArray<NSDictionary *> *)triggerProfileDicts {
@@ -12342,11 +12305,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)toggleBufferInput {
-    _buffering = !_buffering;
-    [self requestRedraw];
-    if (!_screen.sendingIsBlocked && !_buffering) {
-        [self sendDataQueue];
-    }
+    [_swiftState.inputQueueCoordinator toggleBufferInput];
 }
 
 #pragma mark - iTermTriggerSideEffectExecutor
@@ -12561,6 +12520,24 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
     [_swiftState.objectMethodsCoordinator runCoprocessWithCompletion:^(id output, NSError *error) {}
                                                          commandLine:commandLine
                                                                 mute:@YES];
+}
+
+#pragma mark - Wave 8 Coordinator Bridges
+
+- (BOOL)screenSendingIsBlocked {
+    return _screen.sendingIsBlocked;
+}
+
+- (void)writeQueuedInputData:(NSData *)data {
+    [self writeData:data];
+}
+
+- (void)showTextViewFireworks {
+    [_textview showFireworks];
+}
+
+- (void)beginFlashingFullScreenIndicator {
+    [_textview.indicatorsHelper beginFlashingFullScreen];
 }
 
 @end

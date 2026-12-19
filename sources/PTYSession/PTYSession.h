@@ -1342,6 +1342,14 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)refreshTmuxForegroundJobMonitor;
 - (void)runFileDropCoprocessWithCommandLine:(NSString *)commandLine;
 
+#pragma mark - Wave 8 Coordinator Bridges
+
+@property(nonatomic, readonly) BOOL screenSendingIsBlocked;
+- (void)writeQueuedInputData:(NSData *)data;
+- (void)showTextViewFireworks;
+- (void)beginFlashingFullScreenIndicator;
+- (void)requestRedraw;
+
 @end
 
 NS_ASSUME_NONNULL_END

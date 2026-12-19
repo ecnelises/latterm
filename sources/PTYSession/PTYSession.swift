@@ -151,6 +151,7 @@ class PTYSessionSwiftState: NSObject {
     @objc let focusAndGraphicCoordinator: PTYSessionFocusAndGraphicCoordinator
     @objc let terminalPolicyCoordinator: PTYSessionTerminalPolicyCoordinator
     @objc let alertAndSubscriberCoordinator: PTYSessionAlertAndSubscriberCoordinator
+    @objc let inputQueueCoordinator: PTYSessionInputQueueCoordinator
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -173,6 +174,7 @@ class PTYSessionSwiftState: NSObject {
         self.focusAndGraphicCoordinator = PTYSessionFocusAndGraphicCoordinator(session: session)
         self.terminalPolicyCoordinator = PTYSessionTerminalPolicyCoordinator(session: session)
         self.alertAndSubscriberCoordinator = PTYSessionAlertAndSubscriberCoordinator(session: session)
+        self.inputQueueCoordinator = PTYSessionInputQueueCoordinator(session: session)
         super.init()
     }
 }
