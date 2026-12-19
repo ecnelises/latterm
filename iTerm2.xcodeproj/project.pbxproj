@@ -1159,7 +1159,6 @@
 		A63F409F183F3AF5003A6A6D /* VT100LineInfo.h in Headers */ = {isa = PBXBuildFile; fileRef = A63F409D183F3AF5003A6A6D /* VT100LineInfo.h */; };
 		A63F40A4183F3B78003A6A6D /* LineBlock.h in Headers */ = {isa = PBXBuildFile; fileRef = A63F40A2183F3B78003A6A6D /* LineBlock.h */; };
 		A63F40A9183F3CED003A6A6D /* LineBufferHelpers.h in Headers */ = {isa = PBXBuildFile; fileRef = A63F40A7183F3CED003A6A6D /* LineBufferHelpers.h */; };
-		A640486E29BFCB6C0063C34A /* SpecialExceptionsWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A640486D29BFCB640063C34A /* SpecialExceptionsWindowController.xib */; };
 		A640487229BFCBCB0063C34A /* SpecialExceptionsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A640487129BFCBCB0063C34A /* SpecialExceptionsWindowController.swift */; };
 		A640487529C147A10063C34A /* CRUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = A640487429C147A10063C34A /* CRUD.swift */; };
 		A6405C092D7E4771007A6A39 /* iTermImageWell.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D0318271A42563A00932107 /* iTermImageWell.m */; };
@@ -4075,7 +4074,6 @@
 		A63F40A3183F3B78003A6A6D /* LineBlock.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = LineBlock.m; sourceTree = "<group>"; tabWidth = 4; };
 		A63F40A7183F3CED003A6A6D /* LineBufferHelpers.h */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = LineBufferHelpers.h; sourceTree = "<group>"; tabWidth = 4; };
 		A63F40A8183F3CED003A6A6D /* LineBufferHelpers.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = LineBufferHelpers.m; sourceTree = "<group>"; tabWidth = 4; };
-		A640486D29BFCB640063C34A /* SpecialExceptionsWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = SpecialExceptionsWindowController.xib; sourceTree = "<group>"; };
 		A640487129BFCBCB0063C34A /* SpecialExceptionsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpecialExceptionsWindowController.swift; sourceTree = "<group>"; };
 		A640487429C147A10063C34A /* CRUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CRUD.swift; sourceTree = "<group>"; };
 		A6405C0A2D7F64CA007A6A39 /* JSONPrettyPrinter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSONPrettyPrinter.swift; sourceTree = "<group>"; };
@@ -8272,7 +8270,6 @@
 				1D24C2C3142FEACF006B246F /* SmartSelectionController.h */,
 				1D24C2C4142FEACF006B246F /* SmartSelectionController.m */,
 				A640487129BFCBCB0063C34A /* SpecialExceptionsWindowController.swift */,
-				A640486D29BFCB640063C34A /* SpecialExceptionsWindowController.xib */,
 				A6EC808C282A28F500493544 /* SSHConfigurationWindowController.swift */,
 				1D31BC63142D33CA001F7ECB /* TriggerController.h */,
 				1D31BC64142D33CA001F7ECB /* TriggerController.m */,
@@ -10952,7 +10949,6 @@
 				1D48B286165F362B000046EE /* TabClose_Front@2x.png in Resources */,
 				1D48B28C165F3669000046EE /* TabClose_Front_Pressed.png in Resources */,
 				A67F619B214395B70093940A /* graphic_php@2x.png in Resources */,
-				A640486E29BFCB6C0063C34A /* SpecialExceptionsWindowController.xib in Resources */,
 				A66F52CA2106F6F100571168 /* gitup.png in Resources */,
 				A6A3D190281663EE00C0C9E0 /* extensions.json in Resources */,
 				5308BF90228283CE004BECAC /* StatusBarIconBattery@2x.png in Resources */,
@@ -11166,8 +11162,6 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/sources/MainMenu/MainMenu.xib",
-				"$(SRCROOT)/sources/Settings/SpecialExceptionsWindowController.xib",
-				"$(SRCROOT)/zh-Hans.lproj/SpecialExceptionsWindowController.strings",
 				"$(SRCROOT)/sources/Settings/iTermEditKeyActionWindowController.xib",
 				"$(SRCROOT)/zh-Hans.lproj/iTermEditKeyActionWindowController.strings",
 				"$(SRCROOT)/zh-Hans.lproj/InfoPlist.strings",
@@ -11180,8 +11174,6 @@
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MainMenu.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/MainMenu.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/SpecialExceptionsWindowController.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/SpecialExceptionsWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/iTermEditKeyActionWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/iTermEditKeyActionWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh_CN.lproj",
@@ -11192,7 +11184,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\nxcrun ibtool --compile \"$english_destination/iTermEditKeyActionWindowController.nib\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$destination/iTermEditKeyActionWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermEditKeyActionWindowController.strings\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$english_destination/SpecialExceptionsWindowController.nib\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\nxcrun ibtool --compile \"$destination/SpecialExceptionsWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/SpecialExceptionsWindowController.strings\" \"${SRCROOT}/sources/Settings/SpecialExceptionsWindowController.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\" \"${resources_root}/iTermTriggersPanel.nib\" \"$english_destination/iTermTriggersPanel.nib\" \"$destination/iTermTriggersPanel.nib\"\n";
+			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\nxcrun ibtool --compile \"$english_destination/iTermEditKeyActionWindowController.nib\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$destination/iTermEditKeyActionWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermEditKeyActionWindowController.strings\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\" \"${resources_root}/iTermTriggersPanel.nib\" \"$english_destination/iTermTriggersPanel.nib\" \"$destination/iTermTriggersPanel.nib\" \"${resources_root}/SpecialExceptionsWindowController.nib\" \"$english_destination/SpecialExceptionsWindowController.nib\" \"$destination/SpecialExceptionsWindowController.nib\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

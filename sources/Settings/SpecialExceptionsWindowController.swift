@@ -76,13 +76,13 @@ enum SpecialExceptionRangePreset: CaseIterable {
 
 @objc
 class SpecialExceptionEntryEditorWindowController: NSWindowController, NSTextFieldDelegate, AffordanceDelegate {
-    @IBOutlet weak var start: NSTextField!
-    @IBOutlet weak var end: NSTextField!
-    @IBOutlet weak var ok: NSButton!
-    @IBOutlet weak var compositeView: BetterFontPicker.FontPickerCompositeView!
-    @IBOutlet weak var preview: NSTextView!
-    @IBOutlet weak var hasDestination: NSButton!
-    @IBOutlet weak var destination: NSTextField!
+    private(set) var start: NSTextField!
+    private(set) var end: NSTextField!
+    private(set) var ok: NSButton!
+    private(set) var compositeView: BetterFontPicker.FontPickerCompositeView!
+    private(set) var preview: NSTextView!
+    private(set) var hasDestination: NSButton!
+    private(set) var destination: NSTextField!
 
     private var affordance: Affordance { compositeView.affordance }
     weak var delegate: SpecialExceptionEntryEditorWindowControllerDelegate?
@@ -96,7 +96,150 @@ class SpecialExceptionEntryEditorWindowController: NSWindowController, NSTextFie
         }
     }
 
-    override func awakeFromNib() {
+    convenience init() {
+        self.init(window: nil)
+        loadWindow()
+        windowDidLoad()
+    }
+
+    override func loadWindow() {
+        let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .utilityWindow, .docModalWindow]
+        let panel = iTermFocusablePanel(contentRect: NSRect(x: 173, y: 115, width: 382, height: 271),
+                                        styleMask: styleMask,
+                                        backing: .buffered,
+                                        defer: false)
+        panel.title = NSLocalizedString("Edit Special Exception", comment: "Font rule editor")
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        panel.autorecalculatesKeyViewLoop = false
+        panel.allowsToolTipsWhenApplicationIsInactive = false
+
+        let contentView = panel.contentView!
+
+        let useLabel = NSTextField(labelWithString: NSLocalizedString("Use Code Points", comment: "Font rule editor"))
+        useLabel.frame = NSRect(x: 18, y: 233, width: 105, height: 16)
+        useLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        useLabel.alignment = .right
+        useLabel.focusRingType = .none
+        contentView.addSubview(useLabel)
+
+        start = NSTextField(frame: NSRect(x: 130, y: 230, width: 100, height: 21))
+        start.autoresizingMask = [.maxXMargin, .minYMargin]
+        start.focusRingType = .none
+        start.isEditable = true
+        start.isSelectable = true
+        start.isBezeled = true
+        start.bezelStyle = .squareBezel
+        start.drawsBackground = true
+        start.placeholderString = "U+xxx"
+        start.tag = 0
+        start.cell?.sendsActionOnEndEditing = true
+        start.delegate = self
+        contentView.addSubview(start)
+
+        let toLabel = NSTextField(labelWithString: NSLocalizedString("to", comment: "Font rule editor"))
+        toLabel.frame = NSRect(x: 237, y: 233, width: 17, height: 16)
+        toLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        toLabel.focusRingType = .none
+        contentView.addSubview(toLabel)
+
+        end = NSTextField(frame: NSRect(x: 262, y: 230, width: 100, height: 21))
+        end.autoresizingMask = [.maxXMargin, .minYMargin]
+        end.focusRingType = .none
+        end.isEditable = true
+        end.isSelectable = true
+        end.isBezeled = true
+        end.bezelStyle = .squareBezel
+        end.drawsBackground = true
+        end.placeholderString = "U+xxx"
+        end.tag = 1
+        end.cell?.sendsActionOnEndEditing = true
+        end.delegate = self
+        contentView.addSubview(end)
+
+        let fontLabel = NSTextField(labelWithString: NSLocalizedString("Of Font:", comment: "Font rule editor"))
+        fontLabel.frame = NSRect(x: 18, y: 204, width: 54, height: 16)
+        fontLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        fontLabel.alignment = .right
+        fontLabel.focusRingType = .none
+        contentView.addSubview(fontLabel)
+
+        compositeView = BetterFontPicker.FontPickerCompositeView(frame: NSRect(x: 78, y: 197, width: 284, height: 25))
+        compositeView.autoresizingMask = [.maxXMargin, .minYMargin]
+        contentView.addSubview(compositeView)
+
+        hasDestination = NSButton(checkboxWithTitle: NSLocalizedString("For characters starting at", comment: "Font rule editor"),
+                                  target: self,
+                                  action: #selector(haveDestinationDidChange(_:)))
+        hasDestination.frame = NSRect(x: 18, y: 170, width: 180, height: 18)
+        hasDestination.autoresizingMask = [.maxXMargin, .minYMargin]
+        hasDestination.state = .on
+        contentView.addSubview(hasDestination)
+
+        destination = NSTextField(frame: NSRect(x: 200, y: 168, width: 162, height: 21))
+        destination.autoresizingMask = [.maxXMargin, .minYMargin]
+        destination.focusRingType = .none
+        destination.isEditable = true
+        destination.isSelectable = true
+        destination.isBezeled = true
+        destination.bezelStyle = .squareBezel
+        destination.drawsBackground = true
+        destination.placeholderString = "U+xxx"
+        destination.tag = 1
+        destination.cell?.sendsActionOnEndEditing = true
+        destination.delegate = self
+        contentView.addSubview(destination)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 20, y: 60, width: 342, height: 100))
+        scrollView.autoresizingMask = [.maxXMargin, .minYMargin]
+        scrollView.borderType = .lineBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.contentView.drawsBackground = false
+
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 340, height: CGFloat.greatestFiniteMagnitude))
+        textContainer.widthTracksTextView = true
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        preview = NSTextView(frame: NSRect(x: 0, y: 0, width: 340, height: 98), textContainer: textContainer)
+        preview.autoresizingMask = [.width, .height]
+        preview.wantsLayer = true
+        preview.isEditable = false
+        preview.isRichText = false
+        preview.importsGraphics = false
+        preview.isVerticallyResizable = true
+        preview.minSize = NSSize(width: 340, height: 98)
+        preview.maxSize = NSSize(width: 404, height: 10_000_000)
+        preview.backgroundColor = .textBackgroundColor
+        preview.insertionPointColor = .textColor
+        scrollView.documentView = preview
+        contentView.addSubview(scrollView)
+
+        let cancelButton = NSButton(title: NSLocalizedString("Cancel", comment: "Cancel"),
+                                    target: self,
+                                    action: #selector(cancel(_:)))
+        cancelButton.frame = NSRect(x: 242, y: 13, width: 76, height: 32)
+        cancelButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        contentView.addSubview(cancelButton)
+
+        ok = NSButton(title: NSLocalizedString("OK", comment: "Confirm"),
+                      target: self,
+                      action: #selector(ok(_:)))
+        ok.frame = NSRect(x: 316, y: 13, width: 53, height: 32)
+        ok.autoresizingMask = [.maxXMargin, .minYMargin]
+        ok.bezelStyle = .rounded
+        ok.keyEquivalent = "\r"
+        contentView.addSubview(ok)
+
+        window = panel
+    }
+
+    override func windowDidLoad() {
+        super.windowDidLoad()
         // CJK and other script fonts are not necessarily tagged as fixed pitch.
         // Terminal cell metrics still come from the primary profile font.
         compositeView.mode = .normal
@@ -386,11 +529,11 @@ class SpecialExceptionsWindow: NSPanel {
 
 @objc
 final class SpecialExceptionsWindowController: NSWindowController {
-    @IBOutlet weak var tableView: CompetentTableView!
-    @IBOutlet weak var addRemove: NSSegmentedControl!
-    @IBOutlet weak var editorWindowController: SpecialExceptionEntryEditorWindowController!
-    @IBOutlet weak var installNerdBundleButton: NSButton!
-    @IBOutlet weak var progressIndicator: NSProgressIndicator!
+    private(set) var tableView: CompetentTableView!
+    private(set) var addRemove: NSSegmentedControl!
+    private(set) var editorWindowController: SpecialExceptionEntryEditorWindowController!
+    private(set) var installNerdBundleButton: NSButton!
+    private(set) var progressIndicator: NSProgressIndicator!
 
     private(set) var config: FontTable.Config!
     private(set) var crud: CRUDTableViewController<SpecialExceptionsWindowController>!
@@ -399,16 +542,171 @@ final class SpecialExceptionsWindowController: NSWindowController {
 
     @objc
     static func create(configString: String?) -> SpecialExceptionsWindowController {
-        let instance = SpecialExceptionsWindowController(windowNibName: "SpecialExceptionsWindowController")
+        let instance = SpecialExceptionsWindowController(window: nil)
         instance.config = FontTable.Config(string: configString ?? "") ?? FontTable.Config(entries: [])
+        instance.loadWindow()
+        instance.windowDidLoad()
         return instance
     }
 
-    override var windowNibPath: String? {
-        SettingsLocalization.nibPath("SpecialExceptionsWindowController")
+    override func loadWindow() {
+        let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .utilityWindow, .docModalWindow]
+        let panel = SpecialExceptionsWindow(contentRect: NSRect(x: 196, y: 240, width: 554, height: 382),
+                                            styleMask: styleMask,
+                                            backing: .buffered,
+                                            defer: false)
+        panel.title = NSLocalizedString("Character Fonts", comment: "Font editor")
+        panel.titlebarAppearsTransparent = true
+        panel.isRestorable = false
+        panel.hidesOnDeactivate = true
+        panel.autorecalculatesKeyViewLoop = false
+        panel.allowsToolTipsWhenApplicationIsInactive = false
+
+        let contentView = panel.contentView!
+        contentView.wantsLayer = true
+
+        let descriptionLabel = NSTextField(labelWithString: NSLocalizedString("Choose fonts for Unicode ranges or scripts; terminal cell widths stay unchanged.", comment: "Font editor"))
+        descriptionLabel.frame = NSRect(x: 18, y: 351, width: 368, height: 11)
+        descriptionLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        descriptionLabel.alignment = .center
+        descriptionLabel.controlSize = .mini
+        descriptionLabel.font = .systemFont(ofSize: NSFont.systemFontSize(for: .mini))
+        descriptionLabel.focusRingType = .none
+        contentView.addSubview(descriptionLabel)
+
+        let presetButton = NSButton(title: NSLocalizedString("Add Preset…", comment: "Font editor"),
+                                    target: self,
+                                    action: #selector(addPreset(_:)))
+        presetButton.frame = NSRect(x: 394, y: 346, width: 140, height: 32)
+        presetButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        presetButton.bezelStyle = .rounded
+        contentView.addSubview(presetButton)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 20, y: 65, width: 514, height: 278))
+        scrollView.autoresizingMask = [.width, .minYMargin]
+        scrollView.borderType = .bezelBorder
+        scrollView.autohidesScrollers = true
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.usesPredominantAxisScrolling = false
+        scrollView.horizontalLineScroll = 24
+        scrollView.horizontalPageScroll = 10
+        scrollView.verticalLineScroll = 24
+        scrollView.verticalPageScroll = 10
+
+        tableView = CompetentTableView(frame: NSRect(x: 0, y: 0, width: 512, height: 276))
+        tableView.autoresizingMask = [.width, .height]
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        tableView.allowsColumnReordering = false
+        tableView.allowsColumnResizing = false
+        tableView.autosaveTableColumns = false
+        tableView.rowHeight = 24
+        tableView.rowSizeStyle = .default
+        tableView.headerView = nil
+        tableView.intercellSpacing = NSSize(width: 17, height: 0)
+        tableView.backgroundColor = .controlBackgroundColor
+        tableView.gridColor = .gridColor
+
+        let startCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("start"))
+        startCol.width = 64
+        startCol.minWidth = 10
+        startCol.maxWidth = CGFloat.greatestFiniteMagnitude
+        startCol.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        let endCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("end"))
+        endCol.width = 64
+        endCol.minWidth = 10
+        endCol.maxWidth = CGFloat.greatestFiniteMagnitude
+        endCol.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        let fontCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("font"))
+        fontCol.width = 338
+        fontCol.minWidth = 10
+        fontCol.maxWidth = CGFloat.greatestFiniteMagnitude
+        fontCol.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        tableView.addTableColumn(startCol)
+        tableView.addTableColumn(endCol)
+        tableView.addTableColumn(fontCol)
+        scrollView.documentView = tableView
+        contentView.addSubview(scrollView)
+
+        addRemove = NSSegmentedControl(images: [NSImage(named: NSImage.addTemplateName)!,
+                                                NSImage(named: NSImage.removeTemplateName)!],
+                                       trackingMode: .momentary,
+                                       target: nil,
+                                       action: nil)
+        addRemove.frame = NSRect(x: 17, y: 19, width: 71, height: 24)
+        addRemove.autoresizingMask = [.maxXMargin, .minYMargin]
+        addRemove.setWidth(32, forSegment: 0)
+        addRemove.setWidth(32, forSegment: 1)
+        addRemove.setTag(0, forSegment: 0)
+        addRemove.setTag(1, forSegment: 1)
+        contentView.addSubview(addRemove)
+
+        let shareImage = NSImage(systemSymbolName: SFSymbol.squareAndArrowUp.rawValue,
+                                 accessibilityDescription: "Export") ?? NSImage()
+        let shareButton = NSButton(image: shareImage, target: self, action: #selector(share(_:)))
+        shareButton.frame = NSRect(x: 93, y: 21, width: 19, height: 24)
+        shareButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        shareButton.bezelStyle = .shadowlessSquare
+        shareButton.isBordered = false
+        shareButton.imagePosition = .imageOnly
+        shareButton.imageScaling = .scaleProportionallyUpOrDown
+        contentView.addSubview(shareButton)
+
+        let importImage = NSImage(systemSymbolName: SFSymbol.squareAndArrowDown.rawValue,
+                                  accessibilityDescription: "Import") ?? NSImage()
+        let importButton = NSButton(image: importImage, target: self, action: #selector(importExceptions(_:)))
+        importButton.frame = NSRect(x: 115, y: 21, width: 19, height: 24)
+        importButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        importButton.bezelStyle = .shadowlessSquare
+        importButton.isBordered = false
+        importButton.imagePosition = .imageOnly
+        importButton.imageScaling = .scaleProportionallyUpOrDown
+        contentView.addSubview(importButton)
+
+        progressIndicator = NSProgressIndicator(frame: NSRect(x: 141, y: 22, width: 16, height: 16))
+        progressIndicator.autoresizingMask = [.maxXMargin, .minYMargin]
+        progressIndicator.style = .spinning
+        progressIndicator.controlSize = .small
+        progressIndicator.maxValue = 100
+        progressIndicator.isIndeterminate = true
+        progressIndicator.isHidden = true
+        contentView.addSubview(progressIndicator)
+
+        installNerdBundleButton = NSButton(title: NSLocalizedString("Install Nerd Font Bundle…", comment: "Font editor"),
+                                           target: self,
+                                           action: #selector(installNerdFontBundle(_:)))
+        installNerdBundleButton.frame = NSRect(x: 193, y: 13, width: 190, height: 32)
+        installNerdBundleButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        installNerdBundleButton.bezelStyle = .rounded
+        contentView.addSubview(installNerdBundleButton)
+
+        let cancelButton = NSButton(title: NSLocalizedString("Cancel", comment: "Cancel"),
+                                    target: self,
+                                    action: #selector(cancel(_:)))
+        cancelButton.frame = NSRect(x: 393, y: 13, width: 76, height: 32)
+        cancelButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        contentView.addSubview(cancelButton)
+
+        let okButton = NSButton(title: NSLocalizedString("OK", comment: "Confirm"),
+                                target: self,
+                                action: #selector(ok(_:)))
+        okButton.frame = NSRect(x: 481, y: 13, width: 53, height: 32)
+        okButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        okButton.bezelStyle = .rounded
+        okButton.keyEquivalent = "\r"
+        contentView.addSubview(okButton)
+
+        editorWindowController = SpecialExceptionEntryEditorWindowController()
+        window = panel
     }
 
     override func windowDidLoad() {
+        super.windowDidLoad()
         crud = CRUDTableViewController(tableView: tableView,
                                        addRemove: addRemove,
                                        schema: CRUDSchema(columns: [CRUDColumn(type: .string),
