@@ -2736,3 +2736,8 @@
 "Working Directory for New Tabs" = "新标签页的工作目录";
 "Working Directory for New Split Panes" = "新分屏的工作目录";
 "Reuse previous session’s directory" = "沿用上一个会话的目录";
+
+/* Triggers panel */
+"Use interpolated strings for parameters" = "参数使用插值字符串";
+"Copy to Profile" = "拷贝到配置方案";
+"Select one trigger to view or edit" = "选择一个触发器以查看或编辑";

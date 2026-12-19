@@ -44,6 +44,7 @@
 #import "StopTrigger.h"
 #import "iTermHyperlinkTrigger.h"
 #import "Trigger.h"
+#import "SFSymbolEnum/SFSymbolEnum.h"
 #import <ColorPicker/ColorPicker.h>
 
 static NSString *const kiTermTriggerControllerPasteboardType =
@@ -145,7 +146,7 @@ NSString *const kStatusTextComboBoxIdentifier = @"kStatusTextComboBoxIdentifier"
 
 @end
 
-@interface TriggerController() <iTermTriggerParameterController, iTermTriggerDelegate, iTermTriggersPanelViewDelegate>
+@interface TriggerController() <iTermTriggerParameterController, iTermTriggerDelegate, iTermTriggersPanelViewDelegate, NSWindowDelegate>
 // Keeps the color well whose popover is currently open from getting
 // deallocated. It may get removed from the view hierarchy but we need it to
 // continue existing so we can get the color out of it.
@@ -173,15 +174,198 @@ NSString *const kStatusTextComboBoxIdentifier = @"kStatusTextComboBoxIdentifier"
 }
 
 - (instancetype)init {
-    self = [self initWithWindowNibPath:[iTermSettingsLocalization nibPath:@"iTermTriggersPanel"] owner:self];
+    self = [super initWithWindow:nil];
     if (self) {
         [self loadTriggers];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(reloadAllProfiles:)
                                                      name:kReloadAllProfiles
                                                    object:nil];
+        [self loadWindow];
+        [self windowDidLoad];
     }
     return self;
+}
+
+- (void)loadWindow {
+    NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
+                                   NSWindowStyleMaskClosable |
+                                   NSWindowStyleMaskMiniaturizable |
+                                   NSWindowStyleMaskResizable |
+                                   NSWindowStyleMaskUtilityWindow |
+                                   NSWindowStyleMaskDocModalWindow);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(162, 123, 940, 382)
+                                                styleMask:styleMask
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    panel.title = NSLocalizedString(@"Triggers", @"Triggers panel title");
+    panel.minSize = NSMakeSize(804, 356);
+    panel.hidesOnDeactivate = YES;
+    panel.autorecalculatesKeyViewLoop = NO;
+    panel.allowsToolTipsWhenApplicationIsInactive = NO;
+    panel.delegate = self;
+    panel.accessibilityIdentifier = @"triggersPanel";
+
+    iTermTriggersPanelView *contentView = [[iTermTriggersPanelView alloc] initWithFrame:NSMakeRect(0, 0, 940, 382)];
+    contentView.delegate = self;
+    panel.contentView = contentView;
+
+    NSTextField *titleLabel = [NSTextField labelWithString:NSLocalizedString(@"Triggers", @"Triggers panel title")];
+    titleLabel.frame = NSMakeRect(18, 351, 62, 17);
+    titleLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    titleLabel.font = [NSFont boldSystemFontOfSize:[NSFont systemFontSize]];
+    titleLabel.lineBreakMode = NSLineBreakByClipping;
+    titleLabel.focusRingType = NSFocusRingTypeNone;
+    [contentView addSubview:titleLabel];
+
+    NSSplitView *splitView = [[NSSplitView alloc] initWithFrame:NSMakeRect(20, 60, 901, 283)];
+    splitView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    splitView.vertical = YES;
+    splitView.dividerStyle = NSSplitViewDividerStyleThin;
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 436, 283)];
+    scrollView.autoresizingMask = NSViewMinXMargin | NSViewWidthSizable | NSViewHeightSizable | NSViewMaxYMargin;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.usesPredominantAxisScrolling = NO;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalLineScroll = 19;
+    scrollView.verticalPageScroll = 10;
+
+    _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 434, 281)];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.columnAutoresizingStyle = NSTableViewSequentialColumnAutoresizingStyle;
+    _tableView.style = NSTableViewStyleFullWidth;
+    _tableView.usesAlternatingRowBackgroundColors = YES;
+    _tableView.allowsColumnReordering = NO;
+    _tableView.allowsColumnResizing = NO;
+    _tableView.autosaveTableColumns = NO;
+    _tableView.intercellSpacing = NSMakeSize(3, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
+
+    _regexColumn = [[NSTableColumn alloc] init];
+    _regexColumn.width = 422;
+    _regexColumn.minWidth = 40;
+    _regexColumn.maxWidth = 10000;
+    _regexColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    _regexColumn.headerCell.title = NSLocalizedString(@"Regular Expression", @"Triggers column title");
+    _regexColumn.headerCell.alignment = NSTextAlignmentLeft;
+    _regexColumn.headerCell.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextFieldCell *dataCell = [[NSTextFieldCell alloc] initTextCell:@""];
+    dataCell.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    dataCell.editable = YES;
+    dataCell.selectable = YES;
+    dataCell.lineBreakMode = NSLineBreakByTruncatingTail;
+    dataCell.alignment = NSTextAlignmentLeft;
+    dataCell.textColor = [NSColor controlTextColor];
+    dataCell.backgroundColor = [NSColor controlBackgroundColor];
+    _regexColumn.dataCell = dataCell;
+    [_tableView addTableColumn:_regexColumn];
+    _tableView.dataSource = (id<NSTableViewDataSource>)self;
+    _tableView.delegate = (id<NSTableViewDelegate>)self;
+    scrollView.documentView = _tableView;
+    [splitView addSubview:scrollView];
+
+    _detailViewContainer = [[NSView alloc] initWithFrame:NSMakeRect(437, 0, 464, 283)];
+    _detailViewContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _noTriggerSelected = [NSTextField labelWithString:NSLocalizedString(@"Select one trigger to view or edit", @"Triggers empty selection hint")];
+    _noTriggerSelected.frame = NSMakeRect(20, 161, 424, 24);
+    _noTriggerSelected.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    _noTriggerSelected.alignment = NSTextAlignmentCenter;
+    _noTriggerSelected.lineBreakMode = NSLineBreakByClipping;
+    _noTriggerSelected.focusRingType = NSFocusRingTypeNone;
+    [_detailViewContainer addSubview:_noTriggerSelected];
+    [splitView addSubview:_detailViewContainer];
+
+    [splitView adjustSubviews];
+    [contentView addSubview:splitView];
+
+    NSButton *addButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameAddTemplate]
+                                             target:self
+                                             action:@selector(addTrigger:)];
+    addButton.frame = NSMakeRect(18, 22, 24, 24);
+    addButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    addButton.bezelStyle = NSBezelStyleShadowlessSquare;
+    addButton.bordered = YES;
+    addButton.imagePosition = NSImageOnly;
+    addButton.imageScaling = NSImageScaleProportionallyDown;
+    [contentView addSubview:addButton];
+
+    _removeTriggerButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameRemoveTemplate]
+                                              target:self
+                                              action:@selector(removeTrigger:)];
+    _removeTriggerButton.frame = NSMakeRect(41, 22, 24, 24);
+    _removeTriggerButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _removeTriggerButton.bezelStyle = NSBezelStyleShadowlessSquare;
+    _removeTriggerButton.bordered = YES;
+    _removeTriggerButton.imagePosition = NSImageOnly;
+    _removeTriggerButton.imageScaling = NSImageScaleProportionallyDown;
+    _removeTriggerButton.enabled = NO;
+    _removeTriggerButton.keyEquivalent = @"\x08";
+    [contentView addSubview:_removeTriggerButton];
+
+    _shareButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameShareTemplate]
+                                      target:self
+                                      action:@selector(share:)];
+    _shareButton.frame = NSMakeRect(68, 19, 24, 33);
+    _shareButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _shareButton.bezelStyle = NSBezelStyleRounded;
+    _shareButton.imagePosition = NSImageOnly;
+    _shareButton.imageScaling = NSImageScaleProportionallyDown;
+    [contentView addSubview:_shareButton];
+
+    NSImage *importImage = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolSquareAndArrowDown)
+                                     accessibilityDescription:@"Import"];
+    NSButton *importButton = [NSButton buttonWithImage:importImage
+                                                target:self
+                                                action:@selector(import:)];
+    importButton.frame = NSMakeRect(92, 19, 24, 33);
+    importButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    importButton.bezelStyle = NSBezelStyleRounded;
+    importButton.imagePosition = NSImageOnly;
+    importButton.imageScaling = NSImageScaleProportionallyDown;
+    [contentView addSubview:importButton];
+
+    _interpolatedStringParameters =
+        [NSButton checkboxWithTitle:NSLocalizedString(@"Use interpolated strings for parameters", @"Triggers interpolated strings option")
+                             target:self
+                             action:@selector(toggleUseInterpolatedStrings:)];
+    _interpolatedStringParameters.frame = NSMakeRect(132, 25, 265, 18);
+    _interpolatedStringParameters.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _interpolatedStringParameters.state = NSControlStateValueOn;
+    [contentView addSubview:_interpolatedStringParameters];
+
+    NSButton *helpButton = [NSButton buttonWithTitle:@""
+                                              target:self
+                                              action:@selector(help:)];
+    helpButton.frame = NSMakeRect(416, 20, 25, 25);
+    helpButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    helpButton.bezelStyle = NSBezelStyleHelpButton;
+    [contentView addSubview:helpButton];
+
+    _updateProfileButton = [NSButton buttonWithTitle:NSLocalizedString(@"Copy to Profile", @"Triggers copy to profile button")
+                                              target:self
+                                              action:@selector(copyToProfile:)];
+    _updateProfileButton.frame = NSMakeRect(688, 20, 124, 32);
+    _updateProfileButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _updateProfileButton.bezelStyle = NSBezelStyleRounded;
+    _updateProfileButton.hidden = YES;
+    [contentView addSubview:_updateProfileButton];
+
+    NSButton *closeButton = [NSButton buttonWithTitle:NSLocalizedString(@"Close", @"Triggers close button")
+                                               target:self
+                                               action:@selector(closeTriggersSheet:)];
+    closeButton.frame = NSMakeRect(824, 20, 96, 32);
+    closeButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    closeButton.bezelStyle = NSBezelStyleRounded;
+    closeButton.keyEquivalent = @"\r";
+    [contentView addSubview:closeButton];
+
+    self.window = panel;
 }
 
 - (void)loadTriggers {
@@ -266,11 +450,13 @@ NSString *const kStatusTextComboBoxIdentifier = @"kStatusTextComboBoxIdentifier"
               }];
 }
 
-- (void)awakeFromNib {
+- (void)windowDidLoad {
+    [super windowDidLoad];
     [_tableView registerForDraggedTypes:@[ kiTermTriggerControllerPasteboardType ]];
     _tableView.doubleAction = @selector(doubleClick:);
     _tableView.target = self;
     _tableView.rowHeight = 21;
+    _removeTriggerButton.enabled = self.hasSelection;
     [self updateCopyToProfileButtonVisibility];
     [self updateUseInterpolatedStringParametersState];
     [self updateShareButtonEnabled];
