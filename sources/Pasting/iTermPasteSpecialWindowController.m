@@ -7,6 +7,7 @@
 //
 
 #import "iTermPasteSpecialWindowController.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermModalSheetRunner.h"
 
 #import "iTermAdvancedSettingsModel.h"
@@ -103,8 +104,23 @@
                forceEscapeSymbols:(BOOL)forceEscapeSymbols
                             shell:(NSString *)shell
                          encoding:(NSStringEncoding)encoding {
-    self = [super initWithWindowNibName:@"iTermPasteSpecialWindow"];
+    NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
+                                   NSWindowStyleMaskClosable |
+                                   NSWindowStyleMaskResizable);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(401, 97, 501, 615)
+                                                   styleMask:styleMask
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.title = @"Window";
+    window.minSize = NSMakeSize(501, 567);
+    window.hidesOnDeactivate = YES;
+    window.autorecalculatesKeyViewLoop = NO;
+    window.allowsToolTipsWhenApplicationIsInactive = NO;
+    window.releasedWhenClosed = NO;
+
+    self = [super initWithWindow:window];
     if (self) {
+        [self buildWindowUI];
         _shell = [shell lastPathComponent];
         _index = -1;
         _bracketingEnabled = bracketingEnabled;
@@ -150,11 +166,106 @@
         self.delayBetweenChunks = delayBetweenChunks;
         _pasteSpecialViewController = [[iTermPasteSpecialViewController alloc] init];
         _pasteSpecialViewController.delegate = self;
+        [self configureLoadedWindow];
     }
     return self;
 }
 
-- (void)awakeFromNib {
+- (void)buildWindowUI {
+    NSView *contentView = self.window.contentView;
+    contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    _itemList = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(18, 572, 466, 26) pullsDown:NO];
+    _itemList.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    _itemList.target = self;
+    _itemList.action = @selector(selectItem:);
+    [contentView addSubview:_itemList];
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 460, 461, 110)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = NO;
+    scrollView.usesPredominantAxisScrolling = NO;
+    scrollView.horizontalLineScroll = 10;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalLineScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.contentView.drawsBackground = NO;
+
+    NSTextStorage *textStorage = [[NSTextStorage alloc] init];
+    NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
+    NSTextContainer *textContainer = [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(459, CGFLOAT_MAX)];
+    textContainer.widthTracksTextView = YES;
+    [layoutManager addTextContainer:textContainer];
+    [textStorage addLayoutManager:layoutManager];
+    _preview = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 459, 108) textContainer:textContainer];
+    _preview.autoresizingMask = NSViewWidthSizable;
+    _preview.verticallyResizable = YES;
+    _preview.horizontallyResizable = NO;
+    _preview.minSize = NSMakeSize(459, 108);
+    _preview.maxSize = NSMakeSize(1e7, 1e7);
+    _preview.importsGraphics = NO;
+    _preview.usesFontPanel = YES;
+    _preview.usesRuler = YES;
+    _preview.usesFindPanel = YES;
+    _preview.allowsUndo = YES;
+    _preview.layoutManager.allowsNonContiguousLayout = YES;
+    _preview.insertionPointColor = [NSColor controlTextColor];
+    scrollView.documentView = _preview;
+    [contentView addSubview:scrollView];
+
+    _statsLabel = [NSTextField labelWithString:@""];
+    _statsLabel.frame = NSMakeRect(18, 435, 465, 17);
+    _statsLabel.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _statsLabel.lineBreakMode = NSLineBreakByClipping;
+    _statsLabel.focusRingType = NSFocusRingTypeNone;
+    [contentView addSubview:_statsLabel];
+
+    _pasteSpecialViewContainer = [[NSView alloc] initWithFrame:NSMakeRect(20, 44, 461, 383)];
+    _pasteSpecialViewContainer.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+    [contentView addSubview:_pasteSpecialViewContainer];
+
+    iTermTerminalModeEnclosure *durationEnclosure =
+        [[iTermTerminalModeEnclosure alloc] initWithFrame:NSMakeRect(20, 20, 225, 17)];
+    durationEnclosure.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    NSTextField *durationTitle = [NSTextField labelWithString:@"Minimum duration:"];
+    durationTitle.frame = NSMakeRect(-2, 0, 120, 17);
+    durationTitle.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    durationTitle.lineBreakMode = NSLineBreakByClipping;
+    durationTitle.focusRingType = NSFocusRingTypeNone;
+    [durationEnclosure addSubview:durationTitle];
+
+    _estimatedDuration = [NSTextField labelWithString:@""];
+    _estimatedDuration.frame = NSMakeRect(122, 0, 105, 17);
+    _estimatedDuration.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _estimatedDuration.lineBreakMode = NSLineBreakByClipping;
+    _estimatedDuration.focusRingType = NSFocusRingTypeNone;
+    [durationEnclosure addSubview:_estimatedDuration];
+    _terminalModeEnclosure = durationEnclosure;
+    [contentView addSubview:_terminalModeEnclosure];
+
+    NSButton *cancelButton = [NSButton buttonWithTitle:@"Cancel"
+                                                target:self
+                                                action:@selector(cancel:)];
+    cancelButton.frame = NSMakeRect(311, 11, 83, 32);
+    cancelButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    cancelButton.bezelStyle = NSBezelStyleRounded;
+    cancelButton.keyEquivalent = @"\x1b";
+    [contentView addSubview:cancelButton];
+
+    NSButton *pasteButton = [NSButton buttonWithTitle:@"Paste"
+                                               target:self
+                                               action:@selector(ok:)];
+    pasteButton.frame = NSMakeRect(406, 11, 75, 32);
+    pasteButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    pasteButton.bezelStyle = NSBezelStyleRounded;
+    pasteButton.keyEquivalent = @"\r";
+    pasteButton.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [contentView addSubview:pasteButton];
+}
+
+- (void)configureLoadedWindow {
     const CGFloat heightBefore = _pasteSpecialViewController.view.frame.size.height;
     [_pasteSpecialViewController applyTerminalLayout];
     const CGFloat heightAfter = _pasteSpecialViewController.view.frame.size.height;
