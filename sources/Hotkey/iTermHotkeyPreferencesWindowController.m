@@ -43,6 +43,10 @@
     return [super initWithWindow:nil];
 }
 
+- (NSNibName)windowNibName {
+    return NSStringFromClass([self class]);
+}
+
 - (void)loadWindow {
     NSWindowStyleMask mainStyle = (NSWindowStyleMaskTitled |
                                    NSWindowStyleMaskClosable |

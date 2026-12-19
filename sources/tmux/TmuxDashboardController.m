@@ -52,6 +52,14 @@
     return [super initWithWindow:nil];
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (NSNibName)windowNibName {
+    return @"TmuxDashboard";
+}
+
 - (void)loadWindow {
     NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
                                    NSWindowStyleMaskClosable |
