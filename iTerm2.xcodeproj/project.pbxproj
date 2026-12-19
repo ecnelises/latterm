@@ -770,6 +770,7 @@
 		E7A310242F00000100000001 /* PTYSessionViewBridgeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F0F /* PTYSessionFocusAndGraphicCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F15 /* PTYSessionTerminalPolicyCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F16 /* PTYSessionTerminalPolicyCoordinator.swift */; };
+		B7C41D9E5A308F22C6D14F17 /* PTYSessionAlertAndSubscriberCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F18 /* PTYSessionAlertAndSubscriberCoordinator.swift */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
 		A61ED2A620E99DCD0035BECD /* iTermStatusBarClockComponent.m in Sources */ = {isa = PBXBuildFile; fileRef = A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */; };
 		A61ED2A920E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */; };
@@ -3701,6 +3702,7 @@
 		E7A310192F00000100000001 /* PTYSessionDisplayCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionDisplayCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionFocusAndGraphicCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F16 /* PTYSessionTerminalPolicyCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionTerminalPolicyCoordinator.swift; sourceTree = "<group>"; };
+		B7C41D9E5A308F22C6D14F18 /* PTYSessionAlertAndSubscriberCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionAlertAndSubscriberCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionEchoProbeCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionInteractionCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
@@ -8572,6 +8574,7 @@
 				E7A310192F00000100000001 /* PTYSessionDisplayCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F10 /* PTYSessionFocusAndGraphicCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F16 /* PTYSessionTerminalPolicyCoordinator.swift */,
+				B7C41D9E5A308F22C6D14F18 /* PTYSessionAlertAndSubscriberCoordinator.swift */,
 				E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */,
 				E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */,
 				E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */,
@@ -11908,6 +11911,7 @@
 				E7A3101A2F00000100000001 /* PTYSessionDisplayCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F0F /* PTYSessionFocusAndGraphicCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F15 /* PTYSessionTerminalPolicyCoordinator.swift in Sources */,
+				B7C41D9E5A308F22C6D14F17 /* PTYSessionAlertAndSubscriberCoordinator.swift in Sources */,
 				E7A3101C2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift in Sources */,
 				E7A3101E2F00000100000001 /* PTYSessionInteractionCoordinator.swift in Sources */,
 				E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */,

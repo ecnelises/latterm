@@ -150,6 +150,7 @@ class PTYSessionSwiftState: NSObject {
     @objc let viewBridgeCoordinator: PTYSessionViewBridgeCoordinator
     @objc let focusAndGraphicCoordinator: PTYSessionFocusAndGraphicCoordinator
     @objc let terminalPolicyCoordinator: PTYSessionTerminalPolicyCoordinator
+    @objc let alertAndSubscriberCoordinator: PTYSessionAlertAndSubscriberCoordinator
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -171,6 +172,7 @@ class PTYSessionSwiftState: NSObject {
         self.viewBridgeCoordinator = PTYSessionViewBridgeCoordinator(session: session)
         self.focusAndGraphicCoordinator = PTYSessionFocusAndGraphicCoordinator(session: session)
         self.terminalPolicyCoordinator = PTYSessionTerminalPolicyCoordinator(session: session)
+        self.alertAndSubscriberCoordinator = PTYSessionAlertAndSubscriberCoordinator(session: session)
         super.init()
     }
 }

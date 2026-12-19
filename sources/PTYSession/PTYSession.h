@@ -1340,6 +1340,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)flashBellIndicator;
 - (void)recordKeyReportingFlagsDidChangeWithWholeValueReplaced:(BOOL)wholeValueReplaced;
 - (void)refreshTmuxForegroundJobMonitor;
+- (void)runFileDropCoprocessWithCommandLine:(NSString *)commandLine;
 
 @end
 

@@ -555,7 +555,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermUserDefaultsObserver *_disableTransparencyInKeyWindowObserver;
     VT100MutableScreenConfiguration *_config;
 
-    BOOL _profileDidChange;
     NSInteger _estimatedThroughput;
     iTermSSHState _sshState;
     // (unique ID, hostname)
@@ -565,8 +564,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     NSMutableArray<NSString *> *_commandQueue;
     NSMutableArray<iTermSSHReconnectionInfo *> *_pendingJumps;
 
-    // If true the session was just created and an offscreen mark alert would be annoying.
-    BOOL _temporarilySuspendOffscreenMarkAlerts;
     NSMutableArray<NSData *> *_dataQueue;
 
     BOOL _promptStateAllowsAutoComposer;
@@ -725,7 +722,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         _metaFrustrationDetector = [[iTermMetaFrustrationDetector alloc] init];
         _metaFrustrationDetector.delegate = _swiftState.inputModeCoordinator;
         _commandQueue = [[NSMutableArray alloc] init];
-        _alertOnMarksinOffscreenSessions = [iTermPreferences boolForKey:kPreferenceKeyAlertOnMarksInOffscreenSessions];
         _pendingPublishRequests = [[NSMutableArray alloc] init];
 
         // This is a placeholder. When the profile is set it will get updated.
@@ -858,7 +854,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         if (!synthetic) {
             [[NSNotificationCenter defaultCenter] postNotificationName:PTYSessionCreatedNotification object:self];
         }
-        _profileDidChange = YES;
+        _swiftState.alertAndSubscriberCoordinator.profileDidChange = YES;
         _config = [[VT100MutableScreenConfiguration alloc] init];
         [self sync];
         DLog(@"Done initializing new PTYSession %@", self);
@@ -2316,7 +2312,7 @@ ITERM_WEAKLY_REFERENCEABLE
          arrangementName,
          @(fromArrangement),
          self);
-    _temporarilySuspendOffscreenMarkAlerts = fromArrangement;
+    _swiftState.alertAndSubscriberCoordinator.temporarilySuspendOffscreenMarkAlerts = fromArrangement;
     self.program = command;
     self.customShell = customShell;
     self.environment = environment ?: @{};
@@ -5106,7 +5102,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [[_delegate realParentWindow] updateTabColors];
     [_delegate sessionDidUpdatePreferencesFromProfile:self];
     [_nameController setNeedsUpdate];
-    _profileDidChange = YES;
+    _swiftState.alertAndSubscriberCoordinator.profileDidChange = YES;
     [self sync];
 }
 
@@ -5889,24 +5885,27 @@ NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger = @"detecte
     }
 }
 
+- (BOOL)alertOnMarksinOffscreenSessions {
+    return _swiftState.alertAndSubscriberCoordinator.alertOnMarksInOffscreenSessions;
+}
+
+- (NSMutableArray<id<iTermContentSubscriber>> *)contentSubscribers {
+    return (NSMutableArray<id<iTermContentSubscriber>> *)_swiftState.alertAndSubscriberCoordinator.contentSubscribers;
+}
+
 - (void)alertOnMarksinOffscreenSessionsDidChange:(NSNotification *)notification {
     DLog(@"alertOnMarksinOffscreenSessionsDidChange for %@", self);
-    _alertOnMarksinOffscreenSessions = [iTermPreferences boolForKey:kPreferenceKeyAlertOnMarksInOffscreenSessions];
-    [self sync];
+    [_swiftState.alertAndSubscriberCoordinator alertOnMarksInOffscreenSessionsDidChange];
 }
 
 - (void)windowDidMiniaturize:(NSNotification *)notification {
     DLog(@"windowDidMiniaturize for %@", self);
-    if (_alertOnMarksinOffscreenSessions) {
-        [self sync];
-    }
+    [_swiftState.alertAndSubscriberCoordinator syncIfAlertingOnOffscreenMarks];
 }
 
 - (void)activeSpaceDidChange:(NSNotification *)notification {
     DLog(@"activeSpaceDidChange for %@", self);
-    if (_alertOnMarksinOffscreenSessions) {
-        [self sync];
-    }
+    [_swiftState.alertAndSubscriberCoordinator syncIfAlertingOnOffscreenMarks];
 }
 
 - (void)savedArrangementWasRepaired:(NSNotification *)notification {
@@ -7655,11 +7654,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)enableOffscreenMarkAlertsIfNeeded {
     DLog(@"enableOffscreenMarkAlertsIfNeeded %@", self);
-    if (_temporarilySuspendOffscreenMarkAlerts) {
-        DLog(@"_temporarilySuspendOffscreenMarkAlerts = NO for %@", self);
-        _temporarilySuspendOffscreenMarkAlerts = NO;
-        [self sync];
-    }
+    [_swiftState.alertAndSubscriberCoordinator enableOffscreenMarkAlertsIfNeeded];
 }
 
 - (BOOL)textViewShouldAcceptKeyDownEvent:(NSEvent *)event {
@@ -9983,7 +9978,10 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         [self sendCommand:command];
     }
     __weak __typeof(self) weakSelf = self;
-    [self deliverMarkAlert:newMark requested:alert suspended:_temporarilySuspendOffscreenMarkAlerts rearm:^{
+    [self deliverMarkAlert:newMark
+                 requested:alert
+                 suspended:_swiftState.alertAndSubscriberCoordinator.temporarilySuspendOffscreenMarkAlerts
+                     rearm:^{
         [weakSelf enableOffscreenMarkAlertsIfNeeded];
     } completion:completion];
 }
@@ -10941,9 +10939,9 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         return [self stringForKeyCode:keyCode flags:flags characters:characters charactersIgnoringModifiers:characters];
     }];
     const BOOL dark = NSApp.effectiveAppearance.it_isDark;
-    if (_profileDidChange || _config.darkMode != dark) {
+    if (_swiftState.alertAndSubscriberCoordinator.profileDidChange || _config.darkMode != dark) {
         [_config applyProfile:_profile ?: @{} name:[self profileName] dark:dark triggers:_eventTriggerEvaluator];
-        _profileDidChange = NO;
+        _swiftState.alertAndSubscriberCoordinator.profileDidChange = NO;
         dirty = YES;
     }
     const BOOL autoComposer = [iTermPreferences boolForKey:kPreferenceAutoComposer];
@@ -10958,8 +10956,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)shouldAlert {
-    return [self shouldAlertForMarkWhenOffscreenEnabled:_alertOnMarksinOffscreenSessions
-                                            suspended:_temporarilySuspendOffscreenMarkAlerts];
+    return [self shouldAlertForMarkWhenOffscreenEnabled:_swiftState.alertAndSubscriberCoordinator.alertOnMarksInOffscreenSessions
+                                            suspended:_swiftState.alertAndSubscriberCoordinator.temporarilySuspendOffscreenMarkAlerts];
 }
 
 
@@ -11573,16 +11571,12 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)enclosingTabWillBeDeselected {
     DLog(@"enclosingTabWillBeDeselected %@", self);
-    if (_alertOnMarksinOffscreenSessions) {
-        [self sync];
-    }
+    [_swiftState.alertAndSubscriberCoordinator syncIfAlertingOnOffscreenMarks];
 }
 
 - (void)enclosingTabDidBecomeSelected {
     DLog(@"enclosingTabDidBecomeSelected %@", self);
-    if (_alertOnMarksinOffscreenSessions) {
-        [self sync];
-    }
+    [_swiftState.alertAndSubscriberCoordinator syncIfAlertingOnOffscreenMarks];
 }
 
 - (BOOL)popupWindowShouldAvoidChangingWindowOrderOnClose {
@@ -11731,35 +11725,11 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewPasteFiles:(NSArray<NSString *> *)filenames {
-    NSString *swifty = [iTermAdvancedSettingsModel fileDropCoprocess];
-    if (swifty.length == 0) {
-        return NO;
-    }
-    iTermVariableScope *scope = [[self variablesScope] copy];
-    iTermVariables *frame = [[iTermVariables alloc] initWithContext:iTermVariablesSuggestionContextNone owner:self];
-    [scope addVariables:frame toScopeNamed:nil];
-    NSString *joinedFilenames = [filenames componentsJoinedByString:@" "];
-    [scope setValue:joinedFilenames forVariableNamed:@"filenames"];
-
-    iTermExpressionEvaluator *eval = [[iTermExpressionEvaluator alloc] initWithInterpolatedString:swifty
-                                                                                             scope:scope];
-    __weak __typeof(self) weakSelf = self;
-    [eval evaluateWithTimeout:5
-           sideEffectsAllowed:YES
-                   completion:^(iTermExpressionEvaluator * _Nonnull evaluator) {
-        if (![NSString castFrom:evaluator.value]) {
-            return;
-        }
-        [weakSelf.swiftState.objectMethodsCoordinator runCoprocessWithCompletion:^(id output, NSError *error){}
-                                                                    commandLine:evaluator.value
-                                                                           mute:@YES];
-    }];
-    return YES;
+    return [_swiftState.alertAndSubscriberCoordinator textViewPasteFiles:filenames];
 }
 
 - (BOOL)textViewIsOnLocalhost {
-    // If no remote host detected via shell integration, we're on localhost
-    return self.currentHost == nil || self.currentHost.isLocalhost;
+    return [_swiftState.alertAndSubscriberCoordinator textViewIsOnLocalhost];
 }
 
 - (void)textViewShowPasteOptionsForDroppedFiles:(NSArray<NSString *> *)filenames {
@@ -11771,9 +11741,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewShouldUseSelectedTextColor {
-    const BOOL dark = [NSApp effectiveAppearance].it_isDark;
-    NSString *key = iTermAmendedColorKey(KEY_USE_SELECTED_TEXT_COLOR, self.profile, dark);
-    return [iTermProfilePreferences boolForKey:key inProfile:self.profile];
+    return [_swiftState.alertAndSubscriberCoordinator textViewShouldUseSelectedTextColor];
 }
 
 - (BOOL)sessionViewTerminalIsFirstResponder {
@@ -11967,11 +11935,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)textViewSendCustomButtonCode:(int)code {
-    if (!self.terminalIsTrusted) {
-        return;
-    }
-    NSString *s = [NSString stringWithFormat:@"\033[?1337;%d~", code];
-    [self screenSendReportData:[s dataUsingEncoding:NSUTF8StringEncoding]];
+    [_swiftState.alertAndSubscriberCoordinator textViewSendCustomButtonCode:code];
 }
 
 - (void)textViewToggleBufferInput {
@@ -12086,18 +12050,13 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 #pragma mark - API
 
 - (void)addContentSubscriber:(id<iTermContentSubscriber>)contentSubscriber {
-    if (!_contentSubscribers) {
-        _contentSubscribers = [[NSMutableArray alloc] init];
-    }
     DLog(@"Add content subscriber %@\n%@", contentSubscriber, [NSThread callStackSymbols]);
-    [_contentSubscribers addObject:contentSubscriber];
-    [self sync];
+    [_swiftState.alertAndSubscriberCoordinator addContentSubscriber:contentSubscriber];
 }
 
 - (void)removeContentSubscriber:(id<iTermContentSubscriber>)contentSubscriber {
     DLog(@"Remove content subscriber %@\n%@", contentSubscriber, [NSThread callStackSymbols]);
-    [_contentSubscribers removeObject:contentSubscriber];
-    [self sync];
+    [_swiftState.alertAndSubscriberCoordinator removeContentSubscriber:contentSubscriber];
 }
 
 #pragma mark - Variable Change Handlers
@@ -12596,6 +12555,12 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)refreshTmuxForegroundJobMonitor {
     [self.tmuxForegroundJobMonitor updateOnce];
+}
+
+- (void)runFileDropCoprocessWithCommandLine:(NSString *)commandLine {
+    [_swiftState.objectMethodsCoordinator runCoprocessWithCompletion:^(id output, NSError *error) {}
+                                                         commandLine:commandLine
+                                                                mute:@YES];
 }
 
 @end
