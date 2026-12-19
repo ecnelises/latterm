@@ -225,8 +225,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // This prevents recursive resizing.
     BOOL _resizeInProgressFlag;
 
-    PasteboardHistoryWindowController* pbHistoryView;
-    AutocompleteView* autocompleteView;
+    TerminalWindowPopupAndGestureCoordinator *_popupAndGestureCoordinator;
 
     // Window number, used for keyboard shortcut to select a window.
     // This value is 0-based while the UI is 1-based.
@@ -240,14 +239,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     double lastResizeTime_;
 
     TerminalWindowBroadcast *_inputBroadcast;
-    
-    NSTimeInterval findCursorStartTime_;
-
-    // Accumulated pinch magnification amount.
-    double cumulativeMag_;
-
-    // Time of last magnification change.
-    NSTimeInterval lastMagChangeTime_;
 
     TerminalCoprocessSheet *_coprocessSheet;
 
@@ -282,14 +273,9 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     TerminalPasswordSheet *_passwordSheet;
 
-    // Keeps the touch bar from updating on every keypress which is distracting.
-    iTermRateLimitedIdleUpdate *_touchBarRateLimitedUpdate;
-    NSString *_previousTouchBarWord;
-
     BOOL _windowWasJustCreated;
 
     iTermSessionFactory *_sessionFactory;
-    BOOL _openingPopupWindow;
 
     // This is true if the user is dragging the window by the titlebar. It should not be set for
     // programmatic moves or moves because of disconnecting a display.
@@ -375,6 +361,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _titleCoordinator = [[TerminalWindowTitleCoordinator alloc] initWithTerminal:self];
         _rightExtraCoordinator = [[TerminalWindowRightExtraCoordinator alloc] initWithTerminal:self];
         _appearanceCoordinator = [[TerminalWindowAppearanceCoordinator alloc] initWithTerminal:self];
+        _popupAndGestureCoordinator = [[TerminalWindowPopupAndGestureCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -963,19 +950,14 @@ ITERM_WEAKLY_REFERENCEABLE
     [self cleanUpTabColorPicker];
     _inputBroadcast = nil;
     _windowPositioner = nil;
-    [autocompleteView shutdown];
-    [pbHistoryView shutdown];
-    pbHistoryView = nil;
-    autocompleteView = nil;
+    [_popupAndGestureCoordinator invalidate];
+    _popupAndGestureCoordinator = nil;
     lastArrangement_ = nil;
     _shortcutAccessoryViewController = nil;
     _titleBarAccessoryTabBarViewController = nil;
     _didEnterLionFullscreen = nil;
     _tabsTouchBarItem = nil;
     _passwordSheet = nil;
-    [_touchBarRateLimitedUpdate invalidate];
-    _touchBarRateLimitedUpdate = nil;
-    _previousTouchBarWord = nil;
     _sessionFactory = nil;
     _variables = nil;
     _scope = nil;
@@ -1103,12 +1085,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)popupWillClose:(iTermPopupWindowController *)popup {
-    if (popup == pbHistoryView) {
-        pbHistoryView = nil;
-    } else if (popup == autocompleteView) {
-        autocompleteView = nil;
-    }
-    [self.window makeKeyWindow];
+    [_popupAndGestureCoordinator popupWillClose:popup];
 }
 
 - (void)draggingDidBeginOrEnd:(NSNotification *)notification {
@@ -1330,28 +1307,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)magnifyWithEvent:(NSEvent *)event
 {
-    if ([iTermAdvancedSettingsModel pinchToChangeFontSizeDisabled]) {
-        return;
-    }
-    const double kMagTimeout = 0.2;
-    if ([[NSDate date] timeIntervalSinceDate:[NSDate dateWithTimeIntervalSince1970:lastMagChangeTime_]] > kMagTimeout) {
-        cumulativeMag_ = 0;
-    }
-    lastMagChangeTime_ = [[NSDate date] timeIntervalSince1970];
-
-    double factor = [event magnification];
-    cumulativeMag_ += factor;
-    int dir;
-    const double kMagnifyThreshold = 0.4 ;
-    if (cumulativeMag_ > kMagnifyThreshold) {
-        dir = 1;
-    } else if (cumulativeMag_ < -kMagnifyThreshold) {
-        dir = -1;
-    } else {
-        return;
-    }
-    cumulativeMag_ = 0;
-    [[self currentSession] changeFontSizeDirection:dir];
+    [_popupAndGestureCoordinator magnifyWithEvent:event];
 }
 
 - (void)swipeWithEvent:(NSEvent *)event
@@ -2001,11 +1957,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (IBAction)findCursor:(id)sender
 {
-    [[[self currentSession] textview] beginFindCursor:YES];
-    if (!(GetCurrentKeyModifiers() & cmdKey)) {
-        [[[self currentSession] textview] placeFindCursorOnAutoHide];
-    }
-    findCursorStartTime_ = [[NSDate date] timeIntervalSince1970];
+    [_popupAndGestureCoordinator beginFindCursorWithCommandKeyDown:(GetCurrentKeyModifiers() & cmdKey) != 0];
 }
 
 - (IBAction)toggleCursorGuide:(id)sender {
@@ -3334,8 +3286,7 @@ ITERM_WEAKLY_REFERENCEABLE
         [[self window] invalidateRestorableState];
     }
     // Close popups.
-    [pbHistoryView close];
-    [autocompleteView close];
+    [_popupAndGestureCoordinator closeAllPopups];
 
     [self disableBlur];
     // If a fullscreen window is closing, hide the menu bar unless it's only fullscreen because it's
@@ -3814,7 +3765,7 @@ ITERM_WEAKLY_REFERENCEABLE
         [[NSNotificationCenter defaultCenter] postNotificationName:iTermSwipeHandlerCancelSwipe
                                                             object:self.swipeIdentifier];
     }
-    if (_openingPopupWindow) {
+    if (_popupAndGestureCoordinator.isOpeningPopupWindow) {
         RLog(@"Ignoring it because we're opening a popup window now");
         return;
     }
@@ -3860,8 +3811,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_contentView.tabBarControl setFlashing:NO];
     _contentView.tabBarControl.cmdPressed = NO;
 
-    if ([[pbHistoryView window] isVisible] ||
-        [[autocompleteView window] isVisible]) {
+    if ([_popupAndGestureCoordinator hasVisiblePopup]) {
         return;
     }
 
@@ -5494,9 +5444,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [[[self currentSession] textview] aboutToHide];
     [self.currentTab willDeselectTab];
 
-    if ([[autocompleteView window] isVisible]) {
-        [autocompleteView close];
-    }
+    [_popupAndGestureCoordinator closeAutocompleteIfVisible];
 }
 
 - (void)enableBlur:(double)radius
@@ -6680,9 +6628,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)openPopupWindow:(iTermPopupWindowController *)popupWindowController {
-    _openingPopupWindow = YES;
-    [popupWindowController popWithDelegate:[self currentSession] inWindow:self.window];
-    _openingPopupWindow = NO;
+    [_popupAndGestureCoordinator openPopupWindow:popupWindowController];
 }
 
 #pragma mark - Instant replay and synthetic sessions
@@ -6878,23 +6824,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)openPasteHistory:(id)sender {
-    if (!pbHistoryView) {
-        pbHistoryView = [[PasteboardHistoryWindowController alloc] init];
-    }
-    [self openPopupWindow:pbHistoryView];
+    [_popupAndGestureCoordinator openPasteHistory];
 }
 
 - (IBAction)openAutocomplete:(id)sender {
-    if (!autocompleteView) {
-        autocompleteView = [[AutocompleteView alloc] init];
-    }
-    if ([[autocompleteView window] isVisible]) {
-        RLog(@"more");
-        [autocompleteView more];
-    } else {
-        RLog(@"Will open popup");
-        [self openPopupWindow:autocompleteView];
-    }
+    [_popupAndGestureCoordinator openAutocomplete];
 }
 
 - (BOOL)canSplitPaneVertically:(BOOL)isVertical withBookmark:(Profile *)theBookmark {
@@ -8896,18 +8830,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
     [_contentView.tabView cycleFlagsChanged:[theEvent it_modifierFlags]];
 
     NSUInteger modifierFlags = [theEvent it_modifierFlags];
-    if (!(modifierFlags & NSEventModifierFlagCommand) &&
-        [[[self currentSession] textview] isFindingCursor]) {
-        // The cmd key was let up while finding the cursor
-
-        if ([[NSDate date] timeIntervalSinceDate:[NSDate dateWithTimeIntervalSince1970:findCursorStartTime_]] > kFindCursorHoldTime) {
-            // The time for it to hide automatically has passed, so just hide it
-            [[[self currentSession] textview] endFindCursor];
-        } else {
-            // Hide it after the minimum time
-            [[[self currentSession] textview] placeFindCursorOnAutoHide];
-        }
-    }
+    [_popupAndGestureCoordinator handleFindCursorFlagsChangedWithModifierFlags:modifierFlags];
 
     _contentView.tabBarControl.cmdPressed = ((modifierFlags & NSEventModifierFlagCommand) == NSEventModifierFlagCommand);
 }
@@ -10393,12 +10316,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)sessionDidTerminate:(PTYSession *)session {
-    if (pbHistoryView.delegate == session) {
-        pbHistoryView.delegate = nil;
-    }
-    if (autocompleteView.delegate == session) {
-        autocompleteView.delegate = nil;
-    }
+    [_popupAndGestureCoordinator clearPopupDelegatesForSession:session];
     [[NSNotificationCenter defaultCenter] postNotificationName:kCurrentSessionDidChange object:nil];
     if ([[PreferencePanel sessionsInstance] isWindowLoaded]) {
         if ([iTermAdvancedSettingsModel pinEditSession] &&
@@ -10571,18 +10489,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)currentSessionWordAtCursorDidBecome:(NSString *)word {
-    if (word == _previousTouchBarWord || [word isEqualToString:_previousTouchBarWord]) {
-        return;
-    }
-    _previousTouchBarWord = [word copy];
-    if (_touchBarRateLimitedUpdate == nil) {
-        _touchBarRateLimitedUpdate = [[iTermRateLimitedIdleUpdate alloc] initWithName:@"Touch bar update word"
-                                                                      minimumInterval:0.5];
-    }
-    [_touchBarRateLimitedUpdate performRateLimitedBlock:^{
-        RLog(@"Called");
-        [self updateTouchBarWithWordAtCursor:word];
-    }];
+    [_popupAndGestureCoordinator currentSessionWordAtCursorDidBecome:word];
 }
 
 - (void)numberOfSessionsDidChangeInTab:(PTYTab *)tab {

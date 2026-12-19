@@ -312,3 +312,7 @@
 #import "iTermVariableHistory.h"
 #import "iTermImageView.h"
 #import "NSWindow+iTerm.h"
+#import "PasteboardHistory.h"
+#import "Autocomplete.h"
+#import "iTermFindCursorView.h"
+#import "PseudoTerminal+TouchBar.h"
