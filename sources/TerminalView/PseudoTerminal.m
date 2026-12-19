@@ -343,14 +343,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     iTermTextView *_fieldEditor;
     BOOL _needsCanonicalize;
 
-    iTermIdempotentOperationJoiner *_rightExtraJoiner;
-    // Total width the window was grown by to accommodate right-gutter panels
-    // (mirrors the toolbelt's hidingToolbeltShouldResizeWindow_ idea, but
-    // additive since multiple panels can show/hide independently). When a
-    // panel shrinks rightExtra, we undo at most this much window width — so
-    // sessions that pinned the window to the screen edge don't push the
-    // window away when their panel hides.
-    CGFloat _rightExtraWindowGrowthDelta;
+    TerminalWindowRightExtraCoordinator *_rightExtraCoordinator;
     BOOL _excursionPrevented;
 
 }
@@ -386,6 +379,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _toolbeltCoordinator = [[TerminalWindowToolbeltCoordinator alloc] initWithTerminal:self];
         _tmuxCoordinator = [[TerminalWindowTmuxCoordinator alloc] initWithTerminal:self];
         _titleCoordinator = [[TerminalWindowTitleCoordinator alloc] initWithTerminal:self];
+        _rightExtraCoordinator = [[TerminalWindowRightExtraCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -1004,7 +998,8 @@ ITERM_WEAKLY_REFERENCEABLE
     [_titleCoordinator invalidate];
     _titleCoordinator = nil;
     _fieldEditor = nil;
-    _rightExtraJoiner = nil;
+    [_rightExtraCoordinator invalidate];
+    _rightExtraCoordinator = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
     _fullScreenPromise = nil;
     _fullScreenEnteredSeal = nil;
@@ -1132,151 +1127,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)rightExtraDidChange {
-    if (!_rightExtraJoiner) {
-        _rightExtraJoiner = [iTermIdempotentOperationJoiner asyncJoiner:dispatch_get_main_queue()];
-    }
-    __weak __typeof(self) weakSelf = self;
-    [_rightExtraJoiner setNeedsUpdateWithBlock:^{
-        [weakSelf rightExtraDidChangeImpl];
-    }];
+    [_rightExtraCoordinator rightExtraDidChange];
 }
 
-// Symmetric resize for right-gutter panel show/hide. Mirrors the toolbelt's
-// "remember whether show grew the window, undo on hide" pattern so that
-// toggling clippings (or any other gutter panel) doesn't bloat the window
-// past the screen edge.
 - (void)rightExtraDidChangeImpl {
-    RLog(@"rightExtraDidChangeImpl");
-    // actualRightExtra/desiredRightExtra live on each SessionView; capture
-    // before updateSessionScrollbars syncs them so we can decide whether the
-    // window grow is even visible to the user. Resizing the window for a
-    // session the user can't see is confusing, so we skip it unless not
-    // growing would push some session to a non-positive cell-grid width.
-    const BOOL needsGrow = [self rightExtraChangeRequiresWindowGrow];
-    [self updateSessionScrollbars];
-    if ([self anyFullScreen]) {
-        [self fitTabsToWindow];
-        return;
-    }
-    if (!needsGrow) {
-        // The change is on a non-visible session and not big enough to crush
-        // its cell grid. Drop the window resize entirely (we don't try to
-        // catch up on tab switch — there's no hook for that, and growing the
-        // window when the user changes tabs would itself be jarring): the
-        // affected SessionView's cell grid will absorb the new rightExtra on
-        // the next layout pass. We accept that trade to avoid widening the
-        // window for something the user can't see.
-        [self fitTabsToWindow];
-        for (TmuxController *controller in [self uniqueTmuxControllers]) {
-            [controller fitLayoutToWindows];
-        }
-        return;
-    }
-    // Snapshot the current frame to compute how much we actually grew/shrunk.
-    const NSRect beforeFrame = self.window.frame;
-    NSScreen *screen = self.window.screen;
-    if (!screen) {
-        // Off-screen window: visibleFrame would return NSZeroRect, which
-        // would defeat the screen-edge clamp below. Fall back to a plain
-        // re-layout.
-        [self fitTabsToWindow];
-        return;
-    }
-    const NSRect screenFrame = screen.visibleFrame;
-
-    // Fast path: if the window is pinned to (or past) the screen's right
-    // edge and we haven't previously grown it, leave the frame alone. The
-    // tab content area absorbs the rightExtra change. This avoids a
-    // visible grow-then-shrink flicker for windows the user has zoomed
-    // (green-button) or dragged to fit the display. A 10pt slop matches
-    // -finishToolbeltInitialization's edge detection; a tight threshold
-    // (e.g. 0.5pt) misses windows that are off by a fraction of a pixel
-    // due to character-grid snapping.
-    const CGFloat distanceToRightEdge = NSMaxX(screenFrame) - NSMaxX(beforeFrame);
-    if (distanceToRightEdge < 10 && _rightExtraWindowGrowthDelta <= 0) {
-        [self fitTabsToWindow];
-        for (TmuxController *controller in [self uniqueTmuxControllers]) {
-            [controller fitLayoutToWindows];
-        }
-        return;
-    }
-
-    // Ask each tab for its ideal size (which reflects the new rightExtra)
-    // and size the window to fit. fitWindowToIdealizedTabsPreservingHeight:
-    // will grow or shrink the window to match.
-    [self fitWindowToIdealizedTabsPreservingHeight:YES];
-
-    // Correct the new frame so we honor:
-    //   - the screen's right edge: never push the window past it. The tab
-    //     content area absorbs the shortfall. Mirrors
-    //     -showToolbeltNotFullScreen, which shrinks the toolbelt rather
-    //     than growing the window past the screen.
-    //   - prior growth: only undo shrinkage up to what we previously grew,
-    //     so a window pinned to the edge before any panel was shown stays
-    //     pinned when panels toggle off.
-    NSRect correctedFrame = self.window.frame;
-    const CGFloat rawDelta = correctedFrame.size.width - beforeFrame.size.width;
-    CGFloat correctedDelta = rawDelta;
-    if (rawDelta > 0) {
-        const CGFloat overage = NSMaxX(correctedFrame) - NSMaxX(screenFrame);
-        if (overage > 0) {
-            correctedDelta = MAX(0, rawDelta - overage);
-        }
-    } else if (rawDelta < 0 && -rawDelta > _rightExtraWindowGrowthDelta) {
-        correctedDelta = -_rightExtraWindowGrowthDelta;
-    }
-    if (correctedDelta != rawDelta) {
-        correctedFrame.size.width = beforeFrame.size.width + correctedDelta;
-        [self.window setFrame:correctedFrame display:YES];
-    }
-    // Read back the actual width: -constrainFrameRect:toScreen:,
-    // content min/max size, and -canonicalFrameForScreen:windowFrame:preserveSize:
-    // can each adjust the frame between setFrame: and the realized
-    // window.frame, so the result may differ from correctedDelta.
-    // Accumulating the intended delta would let any discrepancy drift
-    // over many panel toggles and corrupt the shrink cap and edge anchor.
-    const CGFloat actualDelta = self.window.frame.size.width - beforeFrame.size.width;
-    _rightExtraWindowGrowthDelta += actualDelta;
-    if (_rightExtraWindowGrowthDelta < 0) {
-        _rightExtraWindowGrowthDelta = 0;
-    }
-
-    [self fitTabsToWindow];
-    for (TmuxController *controller in [self uniqueTmuxControllers]) {
-        [controller fitLayoutToWindows];
-    }
+    [_rightExtraCoordinator rightExtraDidChangeImpl];
 }
 
-// Decides whether the pending right-extra change should pull the window
-// wider. A session is "visible" when it lives in the current tab — split
-// panes are tiled, so an inactive split is still on screen. For visible
-// sessions any mismatch is enough; for non-visible ones we only force a
-// grow if PTYTab's minimum-session-size constraint (kVT100ScreenMinColumns
-// at the current font, plus margins, scrollbar, and rightExtra) would be
-// violated by leaving the view at its existing width. We pass
-// respectPinning:NO because pinning lets a SessionView's preferredWidth
-// override that floor, but for the safety check we want the column floor
-// to be the actual invariant.
 - (BOOL)rightExtraChangeRequiresWindowGrow {
-    PTYTab *currentTab = self.currentTab;
-    for (PTYSession *session in [self allSessions]) {
-        SessionView *view = session.view;
-        if (view.actualRightExtra == session.desiredRightExtra) {
-            continue;
-        }
-        if ([currentTab.sessions containsObject:session]) {
-            return YES;
-        }
-        PTYTab *tab = [self tabForSession:session];
-        if (!tab) {
-            continue;
-        }
-        const NSSize minSize = [tab _minSessionSize:view respectPinning:NO];
-        if (view.frame.size.width < minSize.width) {
-            return YES;
-        }
-    }
-    return NO;
+    return [_rightExtraCoordinator requiresWindowGrow];
 }
 
 - (void)tmuxFontDidChange:(NSNotification *)notification {

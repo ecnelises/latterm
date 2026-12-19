@@ -179,6 +179,7 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (BOOL)tabBarShouldBeVisible;
 - (iTermVariableScope *)windowGenericScope;
 - (NSString *)currentTabTitleOverrideFormat;
+- (void)fitWindowToIdealizedTabsPreservingHeight:(BOOL)preserveHeight;
 
 @end
 
