@@ -157,7 +157,7 @@ NS_ASSUME_NONNULL_BEGIN
     pid_t pid = [[self.scope valueForVariableName:iTermVariableKeySessionEffectiveSessionRootPid] integerValue];
     iTermJobTreeViewController *viewController = [[iTermJobTreeViewController alloc] initWithProcessID:pid
                                                                                    processInfoProvider:[self.delegate statusBarComponentProcessInfoProvider]];
-    // Must be set before -font, which loads the view and reads this in -awakeFromNib.
+    // Must be set before -font, which loads the view and reads this in -viewDidLoad.
     viewController.useGlassEffectView = YES;
     viewController.font = [self font];
     popover.contentViewController = viewController;

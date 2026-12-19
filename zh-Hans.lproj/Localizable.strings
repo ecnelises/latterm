@@ -2719,3 +2719,8 @@
 /* Composer */
 "Describes how to use the composer." = "说明如何使用命令编辑框。";
 "Press ⇧↩\U00a0to send." = "按 ⇧↩\U00a0发送。";
+
+/* Job tree */
+"Copy Command" = "拷贝命令";
+"Copy Process ID" = "拷贝进程 ID";
+"Notify on Termination" = "终止时通知";

@@ -220,7 +220,7 @@ static int gSignalsToList[] = {
 
 @end
 
-@interface iTermJobTreeViewController ()<iTermJobTreeOutlineViewDelegate, NSOutlineViewDataSource>
+@interface iTermJobTreeViewController ()<iTermJobTreeOutlineViewDelegate, NSOutlineViewDataSource, NSComboBoxDelegate>
 @end
 
 @interface iTermJobProxy : NSObject
@@ -293,7 +293,7 @@ static int gSignalsToList[] = {
 
 - (instancetype)initWithProcessID:(pid_t)pid
               processInfoProvider:(id<ProcessInfoProvider>)processInfoProvider {
-    self = [super initWithNibName:@"iTermJobTreeViewController" bundle:[NSBundle bundleForClass:[iTermJobTreeViewController class]]];
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _pid = pid;
         _animateChanges = YES;
@@ -331,7 +331,118 @@ static int gSignalsToList[] = {
     }
 }
 
-- (void)awakeFromNib {
+- (void)loadView {
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 266)];
+    rootView.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    NSVisualEffectView *vev = [[NSVisualEffectView alloc] initWithFrame:rootView.bounds];
+    vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    vev.material = NSVisualEffectMaterialMenu;
+    vev.state = NSVisualEffectStateFollowsWindowActiveState;
+    _vev = vev;
+    [rootView addSubview:vev];
+
+    const CGFloat toolbarHeight = self.toolbarHeight;
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,
+                                                                              toolbarHeight,
+                                                                              480,
+                                                                              MAX(0, 266 - toolbarHeight))];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSLineBorder;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.drawsBackground = NO;
+    scrollView.contentView.drawsBackground = NO;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.verticalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.usesPredominantAxisScrolling = NO;
+
+    iTermJobTreeOutlineView *outlineView = [[iTermJobTreeOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 480, 203)];
+    outlineView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    outlineView.allowsExpansionToolTips = YES;
+    outlineView.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    outlineView.allowsColumnReordering = NO;
+    outlineView.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    outlineView.indentationPerLevel = 16;
+    outlineView.intercellSpacing = NSMakeSize(3, 2);
+    outlineView.style = NSTableViewStyleInset;
+    outlineView.backgroundColor = [NSColor clearColor];
+    outlineView.gridColor = [NSColor gridColor];
+    outlineView.headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 480, 25)];
+
+    NSTableColumn *jobColumn = [[NSTableColumn alloc] initWithIdentifier:@"job"];
+    jobColumn.title = NSLocalizedString(@"Job", @"Job tree column header");
+    jobColumn.width = 350.5;
+    jobColumn.minWidth = 40;
+    jobColumn.maxWidth = 1000;
+    jobColumn.resizingMask = NSTableColumnAutoresizingMask;
+    [outlineView addTableColumn:jobColumn];
+    outlineView.outlineTableColumn = jobColumn;
+
+    NSTableColumn *pidColumn = [[NSTableColumn alloc] initWithIdentifier:@"pid"];
+    pidColumn.title = @"pid";
+    pidColumn.width = 114.5;
+    pidColumn.minWidth = 40;
+    pidColumn.maxWidth = 1000;
+    pidColumn.resizingMask = NSTableColumnAutoresizingMask;
+    [outlineView addTableColumn:pidColumn];
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *copyCommand = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Copy Command", @"Job tree context menu")
+                                                         action:@selector(copyJobName:)
+                                                  keyEquivalent:@""];
+    copyCommand.target = self;
+    [menu addItem:copyCommand];
+    NSMenuItem *copyPID = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Copy Process ID", @"Job tree context menu")
+                                                     action:@selector(copyProcessID:)
+                                              keyEquivalent:@""];
+    copyPID.target = self;
+    [menu addItem:copyPID];
+    NSMenuItem *notifyItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Notify on Termination", @"Job tree context menu")
+                                                        action:@selector(toggleNotifyOnTermination:)
+                                                 keyEquivalent:@""];
+    notifyItem.target = self;
+    [menu addItem:notifyItem];
+    outlineView.menu = menu;
+    outlineView.dataSource = self;
+    outlineView.delegate = self;
+    _outlineView = outlineView;
+
+    scrollView.documentView = outlineView;
+    [rootView addSubview:scrollView];
+
+    _signalContainer = [[NSView alloc] initWithFrame:NSMakeRect(163, self.controlsBottomMargin, 154, 22)];
+    _signalContainer.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+
+    signal_ = [[SignalPicker alloc] initWithFrame:NSMakeRect(0, 0, 129, 22)];
+    signal_.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    signal_.controlSize = NSControlSizeSmall;
+    signal_.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+    signal_.numberOfVisibleItems = 5;
+    signal_.delegate = self;
+    [_signalContainer addSubview:signal_];
+
+    kill_ = [[NSButton alloc] initWithFrame:NSMakeRect(137, 4, 17, 17)];
+    kill_.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    kill_.bezelStyle = NSBezelStyleShadowlessSquare;
+    kill_.bordered = NO;
+    kill_.imagePosition = NSImageOnly;
+    kill_.imageScaling = NSImageScaleProportionallyDown;
+    kill_.controlSize = NSControlSizeSmall;
+    kill_.target = self;
+    kill_.action = @selector(forceQuit:);
+    [_signalContainer addSubview:kill_];
+
+    [rootView addSubview:_signalContainer];
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     kill_.image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolPlay) accessibilityDescription:@"Clear"];
     _outlineView.style = NSTableViewStyleInset;
     _outlineView.backgroundColor = [NSColor clearColor];
