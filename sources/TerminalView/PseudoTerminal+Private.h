@@ -197,6 +197,14 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (void)openPartialAttachmentsForArrangement:(NSDictionary *)arrangement
                                      timeout:(void (^)(NSArray *))timeout
                                   completion:(void (^)(NSDictionary *))completion;
+- (BOOL)applyForceFrameIfNeeded;
+- (BOOL)shouldPreserveMiniaturizedFrame;
+- (BOOL)displayLayoutWindowChangedDisplay;
+- (void)displayLayoutParametersChanged;
+- (void)notifyViewsWindowDidMoveToScreen:(NSScreen *)screen;
+- (BOOL)windowPositionerIsAnchoredToScreen;
+- (void)clearWindowScreenAnchor;
+- (void)chaseAnchoredScreenIfNeeded;
 
 @end
 

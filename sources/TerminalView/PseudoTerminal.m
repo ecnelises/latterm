@@ -258,20 +258,13 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Number of tabs since last change.
     NSInteger _previousNumberOfTabs;
 
-    // Used to prevent infinite reentrancy in windowDidChangeScreen:.
-    BOOL _inWindowDidChangeScreen;
+    TerminalWindowScreenAndMoveCoordinator *_screenAndMoveCoordinator;
 
     TerminalPasswordSheet *_passwordSheet;
 
     BOOL _windowWasJustCreated;
 
     iTermSessionFactory *_sessionFactory;
-
-    // This is true if the user is dragging the window by the titlebar. It should not be set for
-    // programmatic moves or moves because of disconnecting a display.
-    BOOL _windowIsMoving;
-    NSInteger _screenBeforeMoving;
-    BOOL _constrainFrameAfterDeminiaturization;
 
     TerminalWindowTitleCoordinator *_titleCoordinator;
 
@@ -284,20 +277,12 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     iTermSuppressMakeCurrentTerminal _suppressMakeCurrentTerminal;
     BOOL _deallocing;
     TerminalWindowTabChromeCoordinator *_tabChromeCoordinator;
-    BOOL _inWindowDidMove;
     TerminalWindowSwipeCoordinator *_swipeCoordinator;
-
-    CGFloat _backingScaleFactor;
 
     // A disgusting hack. This is used to twiddle the titlebar separator style to force
     // the private method _updateDividerLayoutForController:animated: to be called so that we can
     // hide the divider between the title bar and its accessory view controller.
     iTermShouldHaveTitleSeparator _previousTerminalWindowShouldHaveTitlebarSeparator;
-
-    // When restoring a window, this keeps track of how the window's width needs to be adjusted in
-    // case scrollbar style has changed since the state was saved. It can be postiive or negative.
-    // The frame is modified by this amount when it is safe to do so.
-    CGFloat _widthAdjustment;
 
     TerminalWindowDisplayLayout *_displayLayout;
 
@@ -305,7 +290,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     // Issue 10551
     iTermTextView *_fieldEditor;
-    BOOL _needsCanonicalize;
 
     TerminalWindowRightExtraCoordinator *_rightExtraCoordinator;
     BOOL _excursionPrevented;
@@ -343,6 +327,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _popupAndGestureCoordinator = [[TerminalWindowPopupAndGestureCoordinator alloc] initWithTerminal:self];
         _restorationCoordinator = [[TerminalWindowRestorationCoordinator alloc] initWithTerminal:self];
         _tabChromeCoordinator = [[TerminalWindowTabChromeCoordinator alloc] initWithTerminal:self];
+        _screenAndMoveCoordinator = [[TerminalWindowScreenAndMoveCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -605,7 +590,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
            windowTypeForStyleMask:(windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN) ? windowType : savedWindowType
                  hotkeyWindowType:hotkeyWindowType
                      initialFrame:initialFrame];
-    _backingScaleFactor = self.window.backingScaleFactor;
+    _screenAndMoveCoordinator.backingScaleFactor = self.window.backingScaleFactor;
     _fullScreen = (windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN);
     iTermRootTerminalView *rootView =
         [[iTermRootTerminalView alloc] initWithFrame:[self.window.contentView frame]
@@ -949,6 +934,7 @@ ITERM_WEAKLY_REFERENCEABLE
     _screenConfigurationAtTimeOfForceFrame = nil;
     [_tabChromeCoordinator invalidate];
     _tabChromeCoordinator = nil;
+    _screenAndMoveCoordinator = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
@@ -1388,7 +1374,7 @@ ITERM_WEAKLY_REFERENCEABLE
 // Allow frame to go off-screen while hotkey window is sliding in or out.
 - (BOOL)terminalWindowShouldConstrainFrameToScreen {
     if ([self miniaturizedWindowShouldPreserveFrameUntilDeminiaturized]) {
-        _constrainFrameAfterDeminiaturization = YES;
+        [_screenAndMoveCoordinator markConstrainFrameAfterDeminiaturization];
         return NO;
     }
     iTermProfileHotKey *profileHotKey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
@@ -1572,11 +1558,7 @@ ITERM_WEAKLY_REFERENCEABLE
         RLog(@"Hit the backstop");
         [self moveToScreen:screen];
     }
-    if (_needsCanonicalize) {
-        RLog(@"moveToScreen finished so do deferred frame canonicalization");
-        [self canonicalizeWindowFrame];
-    }
-    _needsCanonicalize = NO;
+    [_screenAndMoveCoordinator canonicalizeIfNeeded];
 }
 
 - (PTYWindowTitleBarFlavor)ptyWindowTitleBarFlavor {
@@ -2861,11 +2843,12 @@ ITERM_WEAKLY_REFERENCEABLE
     if (arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH]) {
         const CGFloat savedWidth = [arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] doubleValue];
         const CGFloat preferredWidth = iTermScrollbarWidth();
-        // Set _widthAdjustment here because it will be used below in the call to
+        // Set width adjustment here because it will be used below in the call to
         // -rectByAdjustingWidth:.
-        _widthAdjustment = preferredWidth - savedWidth;
+        [_screenAndMoveCoordinator updateWidthAdjustmentForSavedScrollerWidth:savedWidth
+                                                               preferredWidth:preferredWidth];
         RLog(@"Computing scroller width adjustment. preferredWidth=%@ savedWidth=%@ adjustment=%@",
-              @(preferredWidth), @(savedWidth), @(_widthAdjustment));
+              @(preferredWidth), @(savedWidth), @(_screenAndMoveCoordinator.widthAdjustment));
     }
 
     {
@@ -2902,7 +2885,7 @@ ITERM_WEAKLY_REFERENCEABLE
                 RLog(@"Needs width adjustment and sanitization.");
                 frame = [PseudoTerminal sanitizedWindowFrame:[self rectByAdjustingWidth:rect]];
                 RLog(@"Set width adjustment to 0 for %@", self);
-                _widthAdjustment = 0;
+                [_screenAndMoveCoordinator clearWidthAdjustment];
                 break;
 
             case WINDOW_TYPE_BOTTOM_CELLS:
@@ -3136,11 +3119,7 @@ ITERM_WEAKLY_REFERENCEABLE
     } else {
         [self disableBlur];
     }
-    if (_constrainFrameAfterDeminiaturization) {
-        _constrainFrameAfterDeminiaturization = NO;
-        NSRect frame = [self.window constrainFrameRect:self.window.frame toScreen:self.window.screen];
-        [self.window setFrame:frame display:YES animate:NO];
-    }
+    [_screenAndMoveCoordinator constrainFrameAfterDeminiaturizationIfNeeded];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowDidDeminiaturize"
                                                         object:self
                                                       userInfo:nil];
@@ -3452,7 +3431,7 @@ ITERM_WEAKLY_REFERENCEABLE
 - (void)canonicalizeWindowFrame {
     PtyLog(@"canonicalizeWindowFrame %@\n%@", self, [NSThread callStackSymbols]);
     if (self.ptyWindow.it_isMovingScreen) {
-        _needsCanonicalize = YES;
+        [_screenAndMoveCoordinator markNeedsCanonicalize];
         RLog(@"Moving screens so don't canonicalize");
         return;
     }
@@ -3668,23 +3647,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)screenParametersDidChange {
     PtyLog(@"Screen parameters changed.");
-    [self canonicalizeWindowFrame];
-    if (self.window.backingScaleFactor != _backingScaleFactor) {
-        _backingScaleFactor = self.window.backingScaleFactor;
-        [self.currentTab bounceMetal];
-    }
-    [_displayLayout displayParametersChanged];
-    if ([iTermAdvancedSettingsModel chaseAnchoredScreen]) {
-        const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
-        if (_windowPositioner.isAnchoredToScreen && anchoredScreenNumber >= 0 && anchoredScreenNumber < NSScreen.screens.count) {
-            const NSInteger i = [[NSScreen screens] indexOfObject:self.window.screen];
-            if (i != anchoredScreenNumber) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self.ptyWindow it_moveToScreen:NSScreen.screens[anchoredScreenNumber]];
-                });
-            }
-        }
-    }
+    [_screenAndMoveCoordinator screenParametersDidChange];
 }
 
 - (void)windowOcclusionDidChange:(NSNotification *)notification {
@@ -4299,50 +4262,7 @@ ITERM_WEAKLY_REFERENCEABLE
          _screenConfigurationAtTimeOfForceFrame);
     DLog(@"%@",
          [NSThread callStackSymbols]);
-    if (!NSEqualRects(self.window.frame, _forceFrame) &&
-        !NSEqualRects(NSZeroRect, _forceFrame) &&
-        [NSDate it_timeSinceBoot] < _forceFrameUntil &&
-        [[self screenConfiguration] isEqual:_screenConfigurationAtTimeOfForceFrame]) {
-        RLog(@"Schedule a set frame");
-        NSRect rect = _forceFrame;
-        RLog(@"Setting frame due to force-frame to %@", NSStringFromRect(rect));
-        [self.window setFrame:rect display:YES animate:NO];
-        RLog(@"Returning early");
-        return;
-    } else {
-        RLog(@"Allowing screen change to go on");
-    }
-    BOOL canonicalize = ![self miniaturizedWindowShouldPreserveFrameUntilDeminiaturized];
-    // This gets called when any part of the window enters or exits the screen and
-    // appears to be spuriously called for nonnative fullscreen windows.
-    RLog(@"windowDidChangeScreen called. This is known to happen when the screen didn't really change! screen=%@",
-         self.window.screen);
-    if (canonicalize && !_inWindowDidChangeScreen) {
-        // Nicolas reported a bug where canonicalizeWindowFrame moved the window causing this to
-        // be called reentrantly, and eventually the stack overflowed. If we insist the window should
-        // be on screen A and the OS insists it should be on screen B, we'll never agree, so just
-        // try once.
-        _inWindowDidChangeScreen = YES;
-        [self canonicalizeWindowFrame];
-        _inWindowDidChangeScreen = NO;
-    } else {
-        RLog(@"** Re-entrant call to windowDidChangeScreen:! Not canonicalizing. **");
-    }
-    for (PTYSession *session in self.allSessions) {
-        [session updateMetalDriver];
-        [session.textview requestDelegateRedraw];
-        [session didChangeScreen:self.window.backingScaleFactor];
-    }
-    if ([_displayLayout windowChangedDisplay]) {
-        for (PTYTab *tab in self.tabs) {
-            [tab bounceMetal];
-        }
-    }
-    [self.contentView enumerateHierarchy:^(NSView *view) {
-        if ([view respondsToSelector:@selector(enclosingWindowDidMoveToScreen:)]) {
-            [(id<iTermViewScreenNotificationHandling>)view enclosingWindowDidMoveToScreen:self.window.screen];
-        }
-    }];
+    [_screenAndMoveCoordinator windowDidChangeScreen];
     RLog(@"Returning from windowDidChangeScreen:.");
 }
 
@@ -4379,42 +4299,19 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSArray *)screenConfiguration {
-    return [[NSScreen screens] mapWithBlock:^id(NSScreen *screen) {
-        return @{ @"frame": NSStringFromRect(screen.frame),
-                  @"visibleFrame": NSStringFromRect(screen.visibleFrame) };
-    }];
+    return [_screenAndMoveCoordinator screenConfiguration];
 }
 
 - (void)windowWillMove:(NSNotification *)notification {
     // AFAICT this is only called when you move the window by dragging it or double-click the title bar.
     RLog(@"Looks like the user started dragging the window.");
-    [self clearForceFrame];
-    _windowIsMoving = YES;
-    _screenBeforeMoving = [[NSScreen screens] indexOfObject:self.window.screen];
+    [_screenAndMoveCoordinator windowWillMove];
 }
 
 - (void)windowDidMove:(NSNotification *)notification {
     RLog(@"%@: Window %@ moved", self, self.window);
     DLog(@"Called from %@", [NSThread callStackSymbols]);
-    if (_inWindowDidMove) {
-        RLog(@"WARNING! Reentrant call to windowDidMove. Return early.");
-        return;
-    }
-    _inWindowDidMove = YES;
-    if (self.windowType == WINDOW_TYPE_MAXIMIZED || self.windowType == WINDOW_TYPE_COMPACT_MAXIMIZED) {
-        [self canonicalizeWindowFrame];
-    }
-    [self saveTmuxWindowOrigins];
-    if (_windowIsMoving && _windowPositioner.isAnchoredToScreen) {
-        NSInteger screenIndex = [[NSScreen screens] indexOfObject:self.window.screen];
-        if (screenIndex != _screenBeforeMoving) {
-            RLog(@"User appears to have dragged the window from screen %@ to screen %@. Removing screen anchor.", @(_screenBeforeMoving), @(screenIndex));
-            [_windowPositioner clearScreenAnchor];
-        }
-    }
-    _windowIsMoving = NO;
-    [self updateVariables];
-    _inWindowDidMove = NO;
+    [_screenAndMoveCoordinator windowDidMove];
 }
 
 - (void)windowDidResize:(NSNotification *)aNotification {
@@ -10445,57 +10342,71 @@ backgroundColor:(NSColor *)backgroundColor {
     return self.terminalGuid;
 }
 
+- (BOOL)applyForceFrameIfNeeded {
+    if (!NSEqualRects(self.window.frame, _forceFrame) &&
+        !NSEqualRects(NSZeroRect, _forceFrame) &&
+        [NSDate it_timeSinceBoot] < _forceFrameUntil &&
+        [[self screenConfiguration] isEqual:_screenConfigurationAtTimeOfForceFrame]) {
+        RLog(@"Setting frame due to force-frame to %@", NSStringFromRect(_forceFrame));
+        [self.window setFrame:_forceFrame display:YES animate:NO];
+        return YES;
+    }
+    return NO;
+}
+
+- (BOOL)shouldPreserveMiniaturizedFrame {
+    return [self miniaturizedWindowShouldPreserveFrameUntilDeminiaturized];
+}
+
+- (BOOL)displayLayoutWindowChangedDisplay {
+    return [_displayLayout windowChangedDisplay];
+}
+
+- (void)displayLayoutParametersChanged {
+    [_displayLayout displayParametersChanged];
+}
+
+- (void)notifyViewsWindowDidMoveToScreen:(NSScreen *)screen {
+    [self.contentView enumerateHierarchy:^(NSView *view) {
+        if ([view respondsToSelector:@selector(enclosingWindowDidMoveToScreen:)]) {
+            [(id<iTermViewScreenNotificationHandling>)view enclosingWindowDidMoveToScreen:screen];
+        }
+    }];
+}
+
+- (BOOL)windowPositionerIsAnchoredToScreen {
+    return _windowPositioner.isAnchoredToScreen;
+}
+
+- (void)clearWindowScreenAnchor {
+    [_windowPositioner clearScreenAnchor];
+}
+
+- (void)chaseAnchoredScreenIfNeeded {
+    if ([iTermAdvancedSettingsModel chaseAnchoredScreen]) {
+        const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
+        if (_windowPositioner.isAnchoredToScreen && anchoredScreenNumber >= 0 && anchoredScreenNumber < NSScreen.screens.count) {
+            const NSInteger i = [[NSScreen screens] indexOfObject:self.window.screen];
+            if (i != anchoredScreenNumber) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self.ptyWindow it_moveToScreen:NSScreen.screens[anchoredScreenNumber]];
+                });
+            }
+        }
+    }
+}
+
 #pragma mark - iTermRestorableWindowController
 
 - (void)didFinishRestoringWindow {
-    RLog(@"%@ widthAdjustment=%@", self, @(_widthAdjustment));
-    if (_widthAdjustment == 0) {
-        return;
-    }
-    RLog(@"windowType=%@", @(self.windowType));
-    NSRect rect = [self rectByAdjustingWidth:self.window.frame];
-    if (!NSEqualRects(rect, self.window.frame)) {
-        RLog(@"Change window frame for width adjustment");
-        [self.window setFrame:rect display:YES];
-        [self fitTabsToWindow];
-    }
-    
-    RLog(@"Set width adjustment to 0 for %@", self);
-    _widthAdjustment = 0;
+    RLog(@"%@ widthAdjustment=%@", self, @(_screenAndMoveCoordinator.widthAdjustment));
+    [_screenAndMoveCoordinator didFinishRestoringWindow];
 }
 
 - (NSRect)rectByAdjustingWidth:(NSRect)rect {
     RLog(@"%@: Computing width adjustment for window type %@ rect %@ widthAdjustment %@",
-         self, @(self.windowType), NSStringFromRect(rect), @(_widthAdjustment));
-    switch (self.windowType) {
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            RLog(@"No width adjustment because of window type");
-            return rect;
-            
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY: {
-            RLog(@"Will apply width adjustment of %@", @(_widthAdjustment));
-            rect.size.width += _widthAdjustment;
-            RLog(@"Return %@", NSStringFromRect(rect));
-            return rect;
-        }
-    }
-    assert(NO);
-    return rect;
+         self, @(self.windowType), NSStringFromRect(rect), @(_screenAndMoveCoordinator.widthAdjustment));
+    return [_screenAndMoveCoordinator rectByAdjustingWidth:rect];
 }
 
 @end
