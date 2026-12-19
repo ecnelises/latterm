@@ -24,7 +24,7 @@
 #import "PTYTab.h"
 #import "PseudoTerminal.h"
 
-@interface TmuxDashboardController ()<NSControlTextEditingDelegate>
+@interface TmuxDashboardController ()<NSControlTextEditingDelegate, NSTextFieldDelegate>
 
 - (void)tmuxControllerDetached:(NSNotification *)notification;
 - (TmuxController *)tmuxController;
@@ -49,7 +49,234 @@
 }
 
 - (instancetype)init {
-    return [super initWithWindowNibName:@"TmuxDashboard"];
+    return [super initWithWindow:nil];
+}
+
+- (void)loadWindow {
+    NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
+                                   NSWindowStyleMaskClosable |
+                                   NSWindowStyleMaskMiniaturizable |
+                                   NSWindowStyleMaskResizable);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 500, 576, 439)
+                                                   styleMask:styleMask
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.title = @"tmux Dashboard";
+    window.minSize = NSMakeSize(576, 378);
+    window.releasedWhenClosed = NO;
+
+    NSView *content = window.contentView;
+    sessionsTable_ = [[TmuxSessionsTable alloc] init];
+    windowsTable_ = [[TmuxWindowsTable alloc] init];
+
+    // Sessions table (left).
+    NSScrollView *sessionsScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 128, 210, 291)];
+    sessionsScroll.autoresizingMask = NSViewMaxXMargin | NSViewHeightSizable;
+    sessionsScroll.hasVerticalScroller = YES;
+    sessionsScroll.hasHorizontalScroller = YES;
+    sessionsScroll.autohidesScrollers = YES;
+    sessionsScroll.borderType = NSBezelBorder;
+
+    NSTableView *sessionsTV = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 217, 272)];
+    sessionsTV.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    sessionsTV.allowsMultipleSelection = NO;
+    sessionsTV.allowsEmptySelection = NO;
+    sessionsTV.columnAutoresizingStyle = NSTableViewNoColumnAutoresizing;
+    sessionsTV.intercellSpacing = NSMakeSize(3, 2);
+    sessionsTV.rowHeight = 17;
+
+    NSTableColumn *checkColumn = [[NSTableColumn alloc] initWithIdentifier:@"check"];
+    checkColumn.width = 18;
+    checkColumn.minWidth = 10;
+    checkColumn.editable = NO;
+    checkColumn.title = @"";
+    [sessionsTV addTableColumn:checkColumn];
+
+    NSTableColumn *nameColumn = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    nameColumn.width = 184;
+    nameColumn.minWidth = 40;
+    nameColumn.maxWidth = 1000;
+    nameColumn.title = @"Session";
+    [sessionsTV addTableColumn:nameColumn];
+
+    sessionsTV.dataSource = sessionsTable_;
+    sessionsTV.delegate = sessionsTable_;
+    sessionsScroll.documentView = sessionsTV;
+    [content addSubview:sessionsScroll];
+
+    // Windows table (right).
+    NSScrollView *windowsScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(239, 128, 317, 291)];
+    windowsScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    windowsScroll.hasVerticalScroller = YES;
+    windowsScroll.hasHorizontalScroller = YES;
+    windowsScroll.autohidesScrollers = YES;
+    windowsScroll.borderType = NSBezelBorder;
+
+    NSTableView *windowsTV = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 315, 272)];
+    windowsTV.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    windowsTV.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    windowsTV.intercellSpacing = NSMakeSize(3, 2);
+    windowsTV.rowHeight = 17;
+
+    NSTableColumn *windowColumn = [[NSTableColumn alloc] initWithIdentifier:@"window"];
+    windowColumn.width = 282;
+    windowColumn.minWidth = 10;
+    windowColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    windowColumn.title = @"Window";
+    [windowsTV addTableColumn:windowColumn];
+
+    windowsTV.dataSource = windowsTable_;
+    windowsTV.delegate = windowsTable_;
+    windowsScroll.documentView = windowsTV;
+    [content addSubview:windowsScroll];
+
+    // Connection picker & window search field.
+    connectionsButton_ = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(18, 95, 215, 26) pullsDown:NO];
+    connectionsButton_.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    connectionsButton_.target = self;
+    connectionsButton_.action = @selector(connectionSelectionDidChange:);
+    [content addSubview:connectionsButton_];
+
+    NSSearchField *searchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(238, 98, 318, 22)];
+    searchField.autoresizingMask = NSViewWidthSizable | NSViewMaxXMargin | NSViewMaxYMargin;
+    searchField.placeholderString = @"Search Windows";
+    searchField.sendsSearchStringImmediately = YES;
+    searchField.delegate = windowsTable_;
+    [content addSubview:searchField];
+
+    // Session buttons.
+    NSButton *addSessionButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(20, 68, 21, 23)
+                                                                     title:nil
+                                                                     image:[NSImage imageNamed:NSImageNameAddTemplate]
+                                                                    target:sessionsTable_
+                                                                    action:NSSelectorFromString(@"addSession:")];
+    [content addSubview:addSessionButton];
+
+    NSButton *removeSessionButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(40, 68, 21, 23)
+                                                                        title:nil
+                                                                        image:[NSImage imageNamed:NSImageNameRemoveTemplate]
+                                                                       target:sessionsTable_
+                                                                       action:NSSelectorFromString(@"removeSession:")];
+    [content addSubview:removeSessionButton];
+
+    NSButton *attachButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(60, 68, 92, 23)
+                                                                 title:@"Attach"
+                                                                 image:nil
+                                                                target:sessionsTable_
+                                                                action:NSSelectorFromString(@"attach:")];
+    [content addSubview:attachButton];
+
+    NSButton *detachButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(150, 68, 80, 23)
+                                                                 title:@"Detach"
+                                                                 image:nil
+                                                                target:sessionsTable_
+                                                                action:NSSelectorFromString(@"detach:")];
+    [content addSubview:detachButton];
+
+    // Window buttons.
+    NSButton *addWindowButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(239, 68, 21, 23)
+                                                                    title:nil
+                                                                    image:[NSImage imageNamed:NSImageNameAddTemplate]
+                                                                   target:windowsTable_
+                                                                   action:@selector(addWindow:)];
+    [content addSubview:addWindowButton];
+
+    NSButton *removeWindowButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(259, 68, 21, 23)
+                                                                       title:nil
+                                                                       image:[NSImage imageNamed:NSImageNameRemoveTemplate]
+                                                                      target:windowsTable_
+                                                                      action:@selector(removeWindow:)];
+    [content addSubview:removeWindowButton];
+
+    NSButton *openInTabsButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(279, 68, 101, 23)
+                                                                     title:@"Open in Tabs"
+                                                                     image:nil
+                                                                    target:windowsTable_
+                                                                    action:@selector(showInTabs:)];
+    [content addSubview:openInTabsButton];
+
+    NSButton *openInWindowsButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(379, 68, 130, 23)
+                                                                        title:@"Open in Windows"
+                                                                        image:nil
+                                                                       target:windowsTable_
+                                                                       action:@selector(showInWindows:)];
+    [content addSubview:openInWindowsButton];
+
+    NSButton *hideWindowButton = [self dashboardSmallSquareButtonWithFrame:NSMakeRect(508, 68, 47, 23)
+                                                                     title:@"Hide"
+                                                                     image:nil
+                                                                    target:windowsTable_
+                                                                    action:@selector(hideWindow:)];
+    [content addSubview:hideWindowButton];
+
+    // Bottom settings row.
+    _openDashboardIfHiddenWindows = [NSButton checkboxWithTitle:@"Open dashboard when attaching if there are hidden windows"
+                                                         target:self
+                                                         action:@selector(toggleOpenDashboardIfHiddenWindows:)];
+    _openDashboardIfHiddenWindows.frame = NSMakeRect(18, 45, 390, 18);
+    _openDashboardIfHiddenWindows.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    [content addSubview:_openDashboardIfHiddenWindows];
+
+    NSTextField *limitLabel = [NSTextField labelWithString:@"Don’t open windows when attaching if there are at least this many windows:"];
+    limitLabel.frame = NSMakeRect(18, 23, 462, 17);
+    limitLabel.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    [content addSubview:limitLabel];
+
+    setting_ = [[NSTextField alloc] initWithFrame:NSMakeRect(482, 21, 53, 22)];
+    setting_.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    setting_.bezeled = YES;
+    setting_.bezelStyle = NSTextFieldSquareBezel;
+    setting_.drawsBackground = YES;
+    setting_.editable = YES;
+    setting_.selectable = YES;
+    setting_.cell.scrollable = YES;
+    setting_.cell.sendsActionOnEndEditing = YES;
+    setting_.delegate = self;
+    [content addSubview:setting_];
+
+    stepper_ = [[NSStepper alloc] initWithFrame:NSMakeRect(540, 19, 19, 27)];
+    stepper_.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    stepper_.minValue = 0;
+    stepper_.maxValue = 100;
+    stepper_.continuous = YES;
+    stepper_.target = self;
+    stepper_.action = @selector(step:);
+    [content addSubview:stepper_];
+
+    [sessionsTable_ attachTableView:sessionsTV
+                        checkColumn:checkColumn
+                         nameColumn:nameColumn
+                       attachButton:attachButton
+                       detachButton:detachButton
+                       removeButton:removeSessionButton];
+    [windowsTable_ attachTableView:windowsTV
+                       searchField:searchField
+                   addWindowButton:addWindowButton
+                removeWindowButton:removeWindowButton
+                  openInTabsButton:openInTabsButton
+               openInWindowsButton:openInWindowsButton
+                  hideWindowButton:hideWindowButton];
+
+    self.window = window;
+}
+
+- (NSButton *)dashboardSmallSquareButtonWithFrame:(NSRect)frame
+                                            title:(NSString *)title
+                                            image:(NSImage *)image
+                                           target:(id)target
+                                           action:(SEL)action {
+    NSButton *button = [[NSButton alloc] initWithFrame:frame];
+    button.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    button.bezelStyle = NSBezelStyleSmallSquare;
+    button.buttonType = NSButtonTypeMomentaryPushIn;
+    button.title = title ?: @"";
+    if (image) {
+        button.image = image;
+        button.imagePosition = NSImageOnly;
+    }
+    button.target = target;
+    button.action = action;
+    return button;
 }
 
 - (void)windowDidLoad {

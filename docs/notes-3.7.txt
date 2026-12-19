@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Replace TmuxDashboard XIB with programmatic
+  AppKit window.
 - Replace HotkeyPreferences XIB with programmatic
   AppKit panels.
 - Extract tmux option and status monitors into

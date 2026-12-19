@@ -40,5 +40,11 @@
 - (void)setSessionObjects:(NSArray<iTermTmuxSessionObject *> *)names;
 - (void)selectSessionNumber:(int)number;
 - (void)endEditing;
+- (void)attachTableView:(NSTableView *)tableView
+            checkColumn:(NSTableColumn *)checkColumn
+             nameColumn:(NSTableColumn *)nameColumn
+           attachButton:(NSButton *)attachButton
+           detachButton:(NSButton *)detachButton
+           removeButton:(NSButton *)removeButton;
 
 @end

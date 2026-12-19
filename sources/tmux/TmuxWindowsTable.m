@@ -41,6 +41,25 @@ NSString *kWindowPasteboardType = @"com.googlecode.iterm2.kWindowPasteboardType"
     [tableView_ setDoubleAction:@selector(didDoubleClickTableView:)];
 }
 
+- (void)attachTableView:(NSTableView *)tableView
+            searchField:(NSSearchField *)searchField
+        addWindowButton:(NSButton *)addWindowButton
+     removeWindowButton:(NSButton *)removeWindowButton
+       openInTabsButton:(NSButton *)openInTabsButton
+    openInWindowsButton:(NSButton *)openInWindowsButton
+       hideWindowButton:(NSButton *)hideWindowButton {
+    tableView_ = tableView;
+    searchField_ = searchField;
+    addWindowButton_ = addWindowButton;
+    removeWindowButton_ = removeWindowButton;
+    openInTabsButton_ = openInTabsButton;
+    openInWindowsButton_ = openInWindowsButton;
+    hideWindowButton_ = hideWindowButton;
+    [tableView_ setDraggingSourceOperationMask:NSDragOperationLink forLocal:NO];
+    [tableView_ setTarget:self];
+    [tableView_ setDoubleAction:@selector(didDoubleClickTableView:)];
+}
+
 
 - (void)setDelegate:(id<TmuxWindowsTableProtocol>)delegate {
     delegate_ = delegate;

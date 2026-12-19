@@ -27,7 +27,7 @@ extern NSString *kWindowPasteboardType;
 
 @end
 
-@interface TmuxWindowsTable : NSObject <NSTableViewDelegate, NSTableViewDataSource>
+@interface TmuxWindowsTable : NSObject <NSTableViewDelegate, NSTableViewDataSource, NSSearchFieldDelegate>
 
 @property (nonatomic, assign) id<TmuxWindowsTableProtocol> delegate;
 
@@ -36,6 +36,13 @@ extern NSString *kWindowPasteboardType;
 - (NSArray<NSString *> *)names;
 - (void)updateEnabledStateOfButtons;
 - (void)reloadData;
+- (void)attachTableView:(NSTableView *)tableView
+            searchField:(NSSearchField *)searchField
+        addWindowButton:(NSButton *)addWindowButton
+     removeWindowButton:(NSButton *)removeWindowButton
+       openInTabsButton:(NSButton *)openInTabsButton
+    openInWindowsButton:(NSButton *)openInWindowsButton
+       hideWindowButton:(NSButton *)hideWindowButton;
 
 #pragma mark Interface Builder actions
 

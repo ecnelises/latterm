@@ -44,6 +44,22 @@ extern NSString *kWindowPasteboardType;
     [tableView_ setDraggingDestinationFeedbackStyle:NSTableViewDraggingDestinationFeedbackStyleRegular];
 }
 
+- (void)attachTableView:(NSTableView *)tableView
+            checkColumn:(NSTableColumn *)checkColumn
+             nameColumn:(NSTableColumn *)nameColumn
+           attachButton:(NSButton *)attachButton
+           detachButton:(NSButton *)detachButton
+           removeButton:(NSButton *)removeButton {
+    tableView_ = tableView;
+    checkColumn_ = checkColumn;
+    nameColumn_ = nameColumn;
+    attachButton_ = attachButton;
+    detachButton_ = detachButton;
+    removeButton_ = removeButton;
+    [tableView_ registerForDraggedTypes:@[kWindowPasteboardType]];
+    [tableView_ setDraggingDestinationFeedbackStyle:NSTableViewDraggingDestinationFeedbackStyleRegular];
+}
+
 
 - (void)setDelegate:(id<TmuxSessionsTableProtocol>)delegate {
     delegate_ = delegate;
