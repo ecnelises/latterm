@@ -153,6 +153,7 @@ class PTYSessionSwiftState: NSObject {
     @objc let alertAndSubscriberCoordinator: PTYSessionAlertAndSubscriberCoordinator
     @objc let inputQueueCoordinator: PTYSessionInputQueueCoordinator
     @objc let geometryAndBindingsCoordinator: PTYSessionGeometryAndBindingsCoordinator
+    @objc let activityAndCadenceCoordinator: PTYSessionActivityAndCadenceCoordinator
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -177,6 +178,7 @@ class PTYSessionSwiftState: NSObject {
         self.alertAndSubscriberCoordinator = PTYSessionAlertAndSubscriberCoordinator(session: session)
         self.inputQueueCoordinator = PTYSessionInputQueueCoordinator(session: session)
         self.geometryAndBindingsCoordinator = PTYSessionGeometryAndBindingsCoordinator(session: session)
+        self.activityAndCadenceCoordinator = PTYSessionActivityAndCadenceCoordinator(session: session)
         super.init()
     }
 }

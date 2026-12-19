@@ -1352,6 +1352,12 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)performJiggle;
 - (void)notifyBoundVariableDidChange:(NSString *)key value:(nullable id)value;
 
+#pragma mark - Wave 9 Coordinator Bridges
+
+- (void)cadenceWillStartLiveResize;
+- (void)cadenceLiveResizeDidEnd;
+- (void)cadenceDidHandleInputWithThroughput:(NSInteger)throughput;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -368,29 +368,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     Profile *_originalProfile;
 
     // Time since reference date when last keypress was received.
-    NSTimeInterval _lastInput;
-
-    // Monotonic (it_timeSinceBoot) time the user last sent input to the session.
-    // Bumped by noteUserInput. The write path treats a broadcastable write as a
-    // keystroke (it silences the bell and scrolls to the bottom), and this
-    // piggybacks on the same convention, so keystrokes, pastes, snippets,
-    // Composer commands, and the like are covered without each caller opting in.
-    // User routes that deliberately do not broadcast (mouse reports, password
-    // entry, the companion keyboard) call noteUserInput explicitly. Never bumped
-    // by anti-idle keepalives. Zero until the first input. Drives the cursor
-    // animation gate.
-    NSTimeInterval _lastUserInput;
-
-    // Time since reference date when the tab label was last updated.
-    NSTimeInterval _lastUpdate;
-
-    // Monotonic (it_timeSinceBoot) time the rendered screen contents last
-    // changed, updated from textViewDidFindDirtyRects. Read by the
-    // orchestrator's tab-status escalation backstop to measure how long a
-    // session has been visually quiet. Monotonic so durations survive wall-
-    // clock changes.
-    NSTimeInterval _lastScreenContentsChangeTime;
-
     // This is used for divorced sessions. It contains the keys in profile
     // that have been customized. Changes in the original profile will be copied over
     // to profile except for these keys.
@@ -406,13 +383,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // hidden live session while looking at the past.
     PTYSession *_liveSession;
 
-    // Is the update timer's callback currently running?
-    BOOL _timerRunning;
-
     iTermPasswordInputDebouncer *_passwordInputDebouncer;
-
-    // Time session was created
-    NSDate *_creationDate;
 
     // If not nil, we're aggregating text to append to a pasteboard. The pasteboard will be
     // updated when this is set to nil.
@@ -454,23 +425,10 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // Synthetic sessions are used for "zoom in" and DVR, and their closing cannot be undone.
     BOOL _synthetic;
 
-    // Cached advanced setting
-    NSTimeInterval _idleTime;
-
     // Touch bar labels for function keys.
     PTYSessionKeyLabels *_keyLabelState;
 
-    // The containing window is in the midst of a live resize. The update timer
-    // runs in the common modes runloop in this case. That's not acceptable
-    // for normal use for reasons that Apple leaves up to your imagination (it
-    // doesn't fire while you hold down a key, for example), but it does fire
-    // during live resize (unlike the default runloops).
-    BOOL _inLiveResize;
-
     id<VT100RemoteHostReading> _currentHost;
-
-    BOOL _useAdaptiveFrameRate;
-    NSInteger _adaptiveFrameRateThroughputThreshold;
 
     uint32_t _autoLogId;
 
@@ -481,8 +439,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermUpdateCadenceController *_cadenceController;
 
     iTermMetalGlue *_metalGlue;
-
-    int _updateCount;
 
     iTermVariables *_userVariables;
     iTermSwiftyString *_badgeSwiftyString;
@@ -531,7 +487,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     // make repairs.
     NSString *_arrangementGUID;
 
-    iTermActivityInfo _activityInfo;
     TriggerController *_triggerWindowController;
     iTermEventTriggerEvaluator *_eventTriggerEvaluator;
 
@@ -542,7 +497,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermUserDefaultsObserver *_disableTransparencyInKeyWindowObserver;
     VT100MutableScreenConfiguration *_config;
 
-    NSInteger _estimatedThroughput;
     iTermSSHState _sshState;
     // (unique ID, hostname)
     NSMutableData *_sshWriteQueue;
@@ -588,9 +542,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     if (self) {
         DLog(@"Begin initialization of new PTYsession %p", self);
         _autoLogId = arc4random();
-        _useAdaptiveFrameRate = [iTermAdvancedSettingsModel useAdaptiveFrameRate];
-        _adaptiveFrameRateThroughputThreshold = [iTermAdvancedSettingsModel adaptiveFrameRateThroughputThreshold];
-        _idleTime = [iTermAdvancedSettingsModel idleTimeSeconds];
 
         // The new session won't have the move-pane overlay, so just exit move pane
         // mode.
@@ -602,15 +553,12 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         _bellMonitor = [[PTYSessionBell alloc] initWithOutput:self announcements:_swiftState.announcementCoordinator];
         _backgroundImageSource = [[PTYSessionBackgroundImageSource alloc] initWithTarget:self];
         _colorOverrides = [[PTYSessionColorOverrides alloc] initWithSession:self];
-        _lastInput = [NSDate timeIntervalSinceReferenceDate];
         _modeHandler = [[iTermSessionModeHandler alloc] init];
         _modeHandler.delegate = _swiftState.inputModeCoordinator;
 
         _passwordInputDebouncer = [[iTermPasswordInputDebouncer alloc] init];
 
-        _lastOutputIgnoringOutputAfterResizing = _lastInput;
-        _lastUpdate = _lastInput;
-        _lastScreenContentsChangeTime = [NSDate it_timeSinceBoot];
+        _lastOutputIgnoringOutputAfterResizing = _swiftState.activityAndCadenceCoordinator.lastInput;
         _pasteHelper = [[iTermPasteHelper alloc] init];
         _pasteHelper.delegate = _swiftState.pasteCoordinator;
 
@@ -641,10 +589,9 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
         _userVariables.isUserWritable = YES;
         [self.variablesScope setValue:_userVariables forVariableNamed:@"user"];
 
-        _creationDate = [NSDate date];
         NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
         dateFormatter.dateFormat = @"yyyyMMdd_HHmmss";
-        [self.variablesScope setValue:[dateFormatter stringFromDate:_creationDate]
+        [self.variablesScope setValue:[dateFormatter stringFromDate:_swiftState.activityAndCadenceCoordinator.creationDate]
                      forVariableNamed:iTermVariableKeySessionCreationTimeString];
         [self.variablesScope setValue:[@(_autoLogId) stringValue] forVariableNamed:iTermVariableKeySessionAutoLogID];
         [self.variablesScope setValue:_guid forVariableNamed:iTermVariableKeySessionID];
@@ -2475,7 +2422,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (_tmuxMode == TMUX_CLIENT && (_tmuxController.detached || _tmuxController.detaching)) {
         return;
     }
-    if ([[NSDate date] timeIntervalSinceDate:_creationDate] < [iTermAdvancedSettingsModel shortLivedSessionDuration]) {
+    if ([_swiftState.activityAndCadenceCoordinator isShortLived]) {
         NSString* theName = [_profile objectForKey:KEY_NAME];
         NSString *guid = _profile[KEY_GUID];
         if (_originalProfile && [_originalProfile[KEY_GUID] length]) {
@@ -2885,7 +2832,7 @@ ITERM_WEAKLY_REFERENCEABLE
         }
     }
     if (newline) {
-        _activityInfo.lastNewline = [NSDate it_timeSinceBoot];
+        [_swiftState.activityAndCadenceCoordinator recordNewline];
     }
     if (!_swiftState.focusAndGraphicCoordinator.reportingFocus) {
         self.lastNonFocusReportingWrite = [NSDate date];
@@ -4493,14 +4440,12 @@ ITERM_WEAKLY_REFERENCEABLE
 
 // You're processing if data was read off the socket in the last "idleTimeSeconds".
 - (BOOL)isProcessing {
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    return (now - _lastOutputIgnoringOutputAfterResizing) < _idleTime;
+    return [_swiftState.activityAndCadenceCoordinator isProcessingWithLastOutput:_lastOutputIgnoringOutputAfterResizing];
 }
 
 // You're idle if it's been one second since isProcessing was true.
 - (BOOL)isIdle {
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    return (now - _lastOutputIgnoringOutputAfterResizing) > (_idleTime + 1);
+    return [_swiftState.activityAndCadenceCoordinator isIdleWithLastOutput:_lastOutputIgnoringOutputAfterResizing];
 }
 
 - (void)setDelegate:(id<PTYSessionDelegate>)delegate {
@@ -5305,7 +5250,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
     static const NSTimeInterval dirtyTitlePeriod = 0.02;
     static const NSTimeInterval pollingTitlePeriod = 0.7;
-    const NSTimeInterval elapsedTime = now - _lastUpdate;
+    const NSTimeInterval elapsedTime = now - _swiftState.activityAndCadenceCoordinator.lastUpdate;
     const NSTimeInterval deadline = _titleDirty ? dirtyTitlePeriod : pollingTitlePeriod;
     if (elapsedTime >= deadline) {
         return YES;
@@ -5318,19 +5263,18 @@ ITERM_WEAKLY_REFERENCEABLE
     const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if ([self shouldUpdateTitles:now]) {
         [self updateTitles];
-        _lastUpdate = now;
+        _swiftState.activityAndCadenceCoordinator.lastUpdate = now;
         _titleDirty = NO;
     }
 }
 
 - (void)updateDisplayBecause:(NSString *)reason {
     DLog(@"updateDisplayBecause:%@ %@", reason, _cadenceController);
-    _updateCount++;
-    if (self.useMetal && _updateCount % 10 == 0) {
+    if ([_swiftState.activityAndCadenceCoordinator recordUpdateAndShouldRefreshMetal:self.useMetal]) {
         iTermPreciseTimerSaveLog([NSString stringWithFormat:@"%@: updateDisplay interval", _view.driver.identifier],
                                  _cadenceController.histogram.stringValue);
     }
-    _timerRunning = YES;
+    _swiftState.activityAndCadenceCoordinator.timerRunning = YES;
 
     // This syncs with the mutation thread.
     DLog(@"Session %@ calling refresh", self);
@@ -5370,7 +5314,7 @@ ITERM_WEAKLY_REFERENCEABLE
             [self didBeginPasswordInput];
         }
     }
-    _timerRunning = NO;
+    _swiftState.activityAndCadenceCoordinator.timerRunning = NO;
 }
 
 - (BOOL)shouldShowPasswordManagerAutomatically {
@@ -5594,19 +5538,19 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)setActive:(BOOL)active {
     DLog(@"setActive:%@ timerRunning=%@ updateTimer.isValue=%@ session=%@",
-         @(active), @(_timerRunning), @(_cadenceController.updateTimerIsValid), self);
+         @(active), @(_swiftState.activityAndCadenceCoordinator.timerRunning), @(_cadenceController.updateTimerIsValid), self);
     _active = active;
-    _activityInfo.lastActivity = [NSDate it_timeSinceBoot];
+    [_swiftState.activityAndCadenceCoordinator recordActivity];
     [_cadenceController changeCadenceIfNeeded];
 }
 
 - (void)doAntiIdle {
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-
-    if (![self isTmuxGateway] && now >= _lastInput + _antiIdlePeriod - kAntiIdleGracePeriod) {
+    if ([_swiftState.activityAndCadenceCoordinator shouldSendAntiIdleWithIsTmuxGateway:[self isTmuxGateway]
+                                                                        antiIdlePeriod:_antiIdlePeriod
+                                                                           gracePeriod:kAntiIdleGracePeriod]) {
         // This feature is hopeless for tmux gateways. Issue 5231.
         [self writeLatin1EncodedData:[NSData dataWithBytes:&_antiIdleCode length:1] broadcastAllowed:NO reporting:NO];
-        _lastInput = now;
+        _swiftState.activityAndCadenceCoordinator.lastInput = [NSDate timeIntervalSinceReferenceDate];
     }
 }
 
@@ -5860,25 +5804,16 @@ NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger = @"detecte
 }
 
 - (void)windowWillStartLiveResize:(NSNotification *)notification {
-    if ([iTermAdvancedSettingsModel trackingRunloopForLiveResize]) {
-        if (notification.object == self.textview.window) {
-            _inLiveResize = YES;
-            [_cadenceController willStartLiveResize];
-        }
+    if (notification.object == self.textview.window) {
+        [_swiftState.activityAndCadenceCoordinator willStartLiveResize];
     }
 }
 
 - (void)windowDidEndLiveResize:(NSNotification *)notification {
-    // Note: Notification is always received; trackingRunloopForLiveResize only affects _inLiveResize flag
     DLog(@"windowDidEndLiveResize: notification.object=%@ self.textview.window=%@ match=%d",
          notification.object, self.textview.window, notification.object == self.textview.window);
     if (notification.object == self.textview.window) {
-        if ([iTermAdvancedSettingsModel trackingRunloopForLiveResize]) {
-            _inLiveResize = NO;
-            [_cadenceController liveResizeDidEnd];
-        }
-        // Refresh search after resize ends - coordinates are now stable
-        [_swiftState.findCoordinator refreshSearchAfterResize];
+        [_swiftState.activityAndCadenceCoordinator didEndLiveResize];
     }
 }
 
@@ -7687,7 +7622,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
             [self.naggingController askAboutAbortingUpload];
         }
     }
-    _lastInput = [NSDate timeIntervalSinceReferenceDate];
+    _swiftState.activityAndCadenceCoordinator.lastInput = [NSDate timeIntervalSinceReferenceDate];
     [_directoryTracker userDidPressKey];
     if ([_view.currentAnnouncement handleKeyDown:event]) {
         return NO;
@@ -8186,15 +8121,15 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (NSTimeInterval)timeSinceScreenContentsLastChanged {
-    return [NSDate it_timeSinceBoot] - _lastScreenContentsChangeTime;
+    return [_swiftState.activityAndCadenceCoordinator timeSinceLastScreenContentsChange];
 }
 
 - (NSTimeInterval)screenContentsLastChangedAt {
-    return _lastScreenContentsChangeTime;
+    return _swiftState.activityAndCadenceCoordinator.lastScreenContentsChangeTime;
 }
 
 - (void)textViewDidFindDirtyRects {
-    _lastScreenContentsChangeTime = [NSDate it_timeSinceBoot];
+    [_swiftState.activityAndCadenceCoordinator markScreenContentsChanged];
     _screenContentsHaveEverChanged = YES;
 
     // Commit 86477b98076802412a9a02c4b88ca1ee4b5b4d66 wrongly removed code to restart
@@ -8879,15 +8814,12 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 // path for broadcastable writes and explicitly by no-broadcast user routes.
 // See _lastUserInput.
 - (void)noteUserInput {
-    _lastUserInput = [NSDate it_timeSinceBoot];
+    [_swiftState.activityAndCadenceCoordinator noteUserInput];
     DLog(@"User input noted for %@", self);
 }
 
 - (NSTimeInterval)textViewTimeSinceLastUserInput {
-    if (_lastUserInput == 0) {
-        return INFINITY;
-    }
-    return [NSDate it_timeSinceBoot] - _lastUserInput;
+    return [_swiftState.activityAndCadenceCoordinator timeSinceLastUserInput];
 }
 
 - (iTermEmulationLevel)textViewTerminalStateEmulationLevel {
@@ -11288,8 +11220,8 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)screenExecutorDidUpdate:(VT100ScreenTokenExecutorUpdate *)update {
     DLog(@"screenExecutorDidUpdate");
-    _estimatedThroughput = update.estimatedThroughput;
-    DLog(@"estimated throughput: %@", @(_estimatedThroughput));
+    _swiftState.activityAndCadenceCoordinator.estimatedThroughput = update.estimatedThroughput;
+    DLog(@"estimated throughput: %@", @(update.estimatedThroughput));
 
     if (update.numberOfBytesExecutedExcludingInBandSignaling > 0) {
         DLog(@"Session %@ (%@) is processing", self, _nameController.presentationSessionTitle);
@@ -11313,7 +11245,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
         }
     }
 
-    [_cadenceController didHandleInputWithThroughput:_estimatedThroughput];
+    [_swiftState.activityAndCadenceCoordinator recordEstimatedThroughput:update.estimatedThroughput];
 }
 
 - (void)screenConvertAbsoluteRange:(VT100GridAbsCoordRange)range
@@ -12006,7 +11938,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (iTermActivityInfo)activityInfo {
-    return _activityInfo;
+    return _swiftState.activityAndCadenceCoordinator.activityInfo;
 }
 
 - (NSSet<NSString *> *)overriddenProfileFields {
@@ -12333,19 +12265,19 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)inLiveResize {
-    return _inLiveResize;
+    return _swiftState.activityAndCadenceCoordinator.inLiveResize;
 }
 
 - (BOOL)useAdaptiveFrameRateSetting {
-    return _useAdaptiveFrameRate;
+    return _swiftState.activityAndCadenceCoordinator.useAdaptiveFrameRate;
 }
 
 - (NSInteger)adaptiveFrameRateThroughputThreshold {
-    return _adaptiveFrameRateThroughputThreshold;
+    return _swiftState.activityAndCadenceCoordinator.adaptiveFrameRateThroughputThreshold;
 }
 
 - (NSInteger)estimatedThroughput {
-    return _estimatedThroughput;
+    return _swiftState.activityAndCadenceCoordinator.estimatedThroughput;
 }
 
 - (iTermSessionTabStatus *)tabStatus {
@@ -12476,6 +12408,20 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)notifyBoundVariableDidChange:(NSString *)key value:(nullable id)value {
     [self boundVariableDidChange:key value:value];
+}
+
+#pragma mark - Wave 9 Coordinator Bridges
+
+- (void)cadenceWillStartLiveResize {
+    [_cadenceController willStartLiveResize];
+}
+
+- (void)cadenceLiveResizeDidEnd {
+    [_cadenceController liveResizeDidEnd];
+}
+
+- (void)cadenceDidHandleInputWithThroughput:(NSInteger)throughput {
+    [_cadenceController didHandleInputWithThroughput:throughput];
 }
 
 @end
