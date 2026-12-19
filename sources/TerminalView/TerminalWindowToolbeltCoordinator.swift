@@ -195,7 +195,7 @@ struct ShowToolbeltLayout: Equatable {
         let style = iTermPreferencesTabStyle(rawValue: rawStyle) ?? .TAB_STYLE_AUTOMATIC
         let appearance = Self.toolbeltAppearance(
             tabStyle: style,
-            minimalBackgroundIsDark: terminal.minimalTabStyleBackgroundColor().isDark
+            minimalBackgroundIsDark: (terminal.minimalTabStyleBackgroundColor() as NSColor?)?.isDark ?? false
         )
         contentView.toolbelt?.appearance = appearance
         if !terminal.useSeparateStatusbarsPerPane() {
