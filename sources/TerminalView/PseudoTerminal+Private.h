@@ -169,6 +169,16 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (void)fitWindowToTabs;
 - (void)fitFixedSizeTmuxWindowToTabs;
 - (void)toggleToolbeltVisibilityWithSideEffects:(BOOL)sideEffects;
+@property(nonatomic, readonly) BOOL isDeallocing;
+@property(nonatomic, readonly) BOOL windowWasJustCreated;
+@property(nonatomic, readonly) BOOL hasShortcutAccessoryViewController;
+@property(nonatomic, readonly) NSTimeInterval windowAge;
+@property(nonatomic, assign) NSTimeInterval timeOfLastResize;
+- (NSString *)undecoratedWindowTitle;
+- (NSString *)rootTerminalViewWindowSizeViewDetailString;
+- (BOOL)tabBarShouldBeVisible;
+- (iTermVariableScope *)windowGenericScope;
+- (NSString *)currentTabTitleOverrideFormat;
 
 @end
 

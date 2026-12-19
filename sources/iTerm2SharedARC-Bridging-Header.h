@@ -308,3 +308,5 @@
 #import "iTermWindowShortcutLabelTitlebarAccessoryViewController.h"
 #import "iTermInitialDirectory.h"
 #import "TmuxLayoutParser.h"
+#import "iTermSessionTitleBuiltInFunction.h"
+#import "iTermVariableHistory.h"

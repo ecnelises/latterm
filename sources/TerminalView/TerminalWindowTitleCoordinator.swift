@@ -10,7 +10,7 @@
 import AppKit
 
 @MainActor
-@objc final class TerminalWindowTitleCoordinator: NSObject, iTermObject {
+@objc final class TerminalWindowTitleCoordinator: NSObject, @preconcurrency iTermObject {
     private weak var terminal: PseudoTerminal?
 
     // Size of the last grid size shown in the transient window title, or 0,0 for never shown before.
@@ -196,7 +196,7 @@ import AppKit
             previousGridSize = size
             let detail = terminal.rootTerminalViewWindowSizeViewDetailString()
             let transientTitle = Self.formatTransientTitle(
-                undecoratedTitle: undecorated,
+                undecoratedTitle: undecorated ?? "",
                 columns: session.columns,
                 rows: session.rows,
                 windowWidth: terminal.window?.frame.size.width ?? 0,
@@ -234,7 +234,7 @@ import AppKit
 
         let tabs = terminal.tabs() ?? []
         let showBell = (tabs.count == 1) &&
-            (((tabs.first?.state ?? 0) & kPTYTabBellState) != 0) &&
+            (tabs.first?.state.contains(.bellState) ?? false) &&
             !terminal.tabBarShouldBeVisible()
 
         let decorated = Self.decorateTitle(
@@ -289,7 +289,7 @@ import AppKit
         let isDark: Bool
         let raw = iTermPreferences.int(forKey: kPreferenceKeyTabStyle)
         if iTermPreferencesTabStyle(rawValue: raw) == .TAB_STYLE_MINIMAL {
-            isDark = terminal.minimalTabStyleBackgroundColor().isDark
+            isDark = (terminal.minimalTabStyleBackgroundColor() as NSColor?)?.isDark ?? false
         } else {
             let best = terminal.window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
             isDark = (best == .darkAqua)
@@ -371,7 +371,7 @@ import AppKit
 
     @objc(setCurrentTabTitle:)
     func setCurrentTabTitle(_ title: String) {
-        terminal?.currentTab()?.setTitleOverride(title)
+        terminal?.currentTab()?.titleOverride = title
     }
 
     // MARK: - iTermObject

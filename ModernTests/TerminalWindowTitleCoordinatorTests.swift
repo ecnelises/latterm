@@ -33,16 +33,16 @@ final class TerminalWindowTitleCoordinatorTests: XCTestCase {
             windowWidth: 800,
             detail: "100x200px"
         )
-        XCTAssertEqual(wide, "zsh \u{2014} 80\u{00d7}24 \u{2014}\u{00a0}100x200px")
+        XCTAssertEqual(wide, "zsh \u{2014} 80✕24 \u{2014}\u{00a0}100x200px")
 
         let alreadyIncludesSize = TerminalWindowTitleCoordinator.formatTransientTitle(
-            undecoratedTitle: "zsh 80\u{00d7}24",
+            undecoratedTitle: "zsh 80✕24",
             columns: 80,
             rows: 24,
             windowWidth: 800,
             detail: nil
         )
-        XCTAssertEqual(alreadyIncludesSize, "zsh 80\u{00d7}24")
+        XCTAssertEqual(alreadyIncludesSize, "zsh 80✕24")
     }
 
     func testDecorateTitleTruncatesAndAppliesDecorations() {
@@ -108,7 +108,7 @@ final class TerminalWindowTitleCoordinatorTests: XCTestCase {
         let coordinator = TerminalWindowTitleCoordinator(terminal: terminal)
         let registry = coordinator.objectMethodRegistry()
         XCTAssertNotNil(registry)
-        XCTAssertTrue(registry?.haveFunction(withName: "set_title", namespace: "iterm2") ?? false)
+        XCTAssertTrue(registry?.haveFunction(withName: "set_title", namespace: "iterm2", arguments: ["title"]) ?? false)
         coordinator.invalidate()
     }
 }

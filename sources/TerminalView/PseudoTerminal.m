@@ -202,14 +202,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
 @property(nonatomic, assign) BOOL windowInitialized;
 
-@property(nonatomic, assign) NSTimeInterval timeOfLastResize;
-
-// Used for delaying and coalescing title changes. After a title change request
-// is received the new title is stored here and a .1 second delay begins. If a
-// new request is made before the timer is up this property gets changed. It is
-// reset to nil after the change is made in the window.
-@property(nonatomic, copy) NSString *desiredTitle;
-
 @property(nonatomic, readonly) iTermVariables *variables;
 @property(nonatomic, readonly) iTermSwiftyString *windowTitleOverrideSwiftyString;
 @end
@@ -305,16 +297,11 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     NSInteger _screenBeforeMoving;
     BOOL _constrainFrameAfterDeminiaturization;
 
-    // Size of the last grid size shown in the transient window title, or 0,0 for never shown before.
-    VT100GridSize _previousGridSize;
-    // Have we started showing a transient title? If so, don't stop until time runs out.
-    BOOL _lockTransientTitle;
+    TerminalWindowTitleCoordinator *_titleCoordinator;
 
     BOOL _windowNeedsInitialSize;
 
-    iTermFunctionCallTextFieldDelegate *_currentTabTitleTextFieldDelegate;
     iTermVariables *_userVariables;
-    iTermBuiltInFunctions *_methods;
 
     BOOL _anyPaneIsTransparent;
     BOOL _windowDidResize;
@@ -398,6 +385,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _swipeCoordinator = [[TerminalWindowSwipeCoordinator alloc] initWithTerminal:self];
         _toolbeltCoordinator = [[TerminalWindowToolbeltCoordinator alloc] initWithTerminal:self];
         _tmuxCoordinator = [[TerminalWindowTmuxCoordinator alloc] initWithTerminal:self];
+        _titleCoordinator = [[TerminalWindowTitleCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -994,7 +982,6 @@ ITERM_WEAKLY_REFERENCEABLE
     _shortcutAccessoryViewController = nil;
     _titleBarAccessoryTabBarViewController = nil;
     _didEnterLionFullscreen = nil;
-    _desiredTitle = nil;
     _tabsTouchBarItem = nil;
     _passwordSheet = nil;
     [_touchBarRateLimitedUpdate invalidate];
@@ -1007,8 +994,6 @@ ITERM_WEAKLY_REFERENCEABLE
     _windowTitleOverrideSwiftyString = nil;
     _initialProfile = nil;
     _toggleFullScreenModeCompletionBlocks = nil;
-    _currentTabTitleTextFieldDelegate = nil;
-    _methods = nil;
     _screenConfigurationAtTimeOfForceFrame = nil;
     _proxyIconOrderEnforcer = nil;
     [_swipeCoordinator invalidate];
@@ -1016,6 +1001,8 @@ ITERM_WEAKLY_REFERENCEABLE
     _toolbeltCoordinator = nil;
     [_tmuxCoordinator invalidate];
     _tmuxCoordinator = nil;
+    [_titleCoordinator invalidate];
+    _titleCoordinator = nil;
     _fieldEditor = nil;
     _rightExtraJoiner = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
@@ -2453,188 +2440,45 @@ ITERM_WEAKLY_REFERENCEABLE
     return [[[_contentView.tabView selectedTabViewItem] identifier] activeSession];
 }
 
-- (void)setWindowTitle {
-    // Expose the rendered window title (as shown in the title bar, minus the
-    // window-number/bell decorations and any transient size readout) so it can
-    // be referenced and observed via window.title. This mirrors
-    // session.presentationName and tab.title.
-    [self.scope setValue:[self undecoratedWindowTitle] forVariableNamed:iTermVariableKeyWindowTitle];
+- (BOOL)isDeallocing {
+    return _deallocing;
+}
 
-    NSString *subtitle = (self.canShowSubtitleInTitlebar ? self.currentSession.subtitle : @"") ?: @"";
-    if (self.isShowingTransientTitle) {
-        RLog(@"showing transient title");
-        PTYSession *session = self.currentSession;
-        NSString *aTitle;
-        VT100GridSize size = VT100GridSizeMake(session.columns, session.rows);
-        if (!_lockTransientTitle) {
-            if (VT100GridSizeEquals(_previousGridSize, VT100GridSizeMake(0, 0))) {
-                _previousGridSize = size;
-                RLog(@"NOT showing transient title because of no previous grid sizes");
-                [self setWindowTitle:[self undecoratedWindowTitle]
-                            subtitle:subtitle];
-                return;
-            }
-            if (VT100GridSizeEquals(size, _previousGridSize)) {
-                RLog(@"NOT showing transient title because of equal grid sizes");
-                [self setWindowTitle:[self undecoratedWindowTitle]
-                            subtitle:subtitle];
-                return;
-            }
-            _lockTransientTitle = YES;
-        }
-        _previousGridSize = size;
-        RLog(@"showing transient title %@", @(self.timeOfLastResize));
-        if (self.window.frame.size.width < 250) {
-            aTitle = [NSString stringWithFormat:@"%d✕%d", session.columns, session.rows];
-        } else {
-            NSString *detail = [self rootTerminalViewWindowSizeViewDetailString];
-            NSString *sizeString = iTermColumnsByRowsString(session.columns, session.rows);
-            NSString *undecoratedTitle = [self undecoratedWindowTitle];
-            if ([undecoratedTitle containsString:sizeString]) {
-                // If the session title already includes the size don't add it a second time.
-                aTitle = [NSString stringWithFormat:@"%@%@",
-                          undecoratedTitle,
-                          detail ? [@" \u2014 " stringByAppendingString:detail] : @""];
-            } else {
-                aTitle = [NSString stringWithFormat:@"%@ \u2014 %@%@",
-                          undecoratedTitle,
-                          sizeString,
-                          detail ? [@" \u2014 " stringByAppendingString:detail] : @""];
-            }
-        }
-        [self setWindowTitle:aTitle
-                    subtitle:subtitle];
-    } else {
-        _lockTransientTitle = NO;
-        [self setWindowTitle:[self undecoratedWindowTitle]
-                    subtitle:subtitle];
-    }
+- (BOOL)windowWasJustCreated {
+    return _windowWasJustCreated;
+}
+
+- (BOOL)hasShortcutAccessoryViewController {
+    return _shortcutAccessoryViewController != nil;
+}
+
+- (NSTimeInterval)windowAge {
+    return [self age];
+}
+
+- (iTermVariableScope *)windowGenericScope {
+    return _scope;
+}
+
+- (NSString *)currentTabTitleOverrideFormat {
+    return self.currentTab.variablesScope.tabTitleOverrideFormat;
+}
+
+- (void)setWindowTitle {
+    [_titleCoordinator setWindowTitle];
 }
 
 - (BOOL)canShowSubtitleInTitlebar {
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL:
-            return YES;
-
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return NO;
-    }
+    return [_titleCoordinator canShowSubtitleInTitlebar];
 }
 
 - (NSString *)titleForWindowMenu {
-    if (![iTermAdvancedSettingsModel includeShortcutInWindowsMenu]) {
-        return self.window.title;
-    }
-    NSString *modifiers = [iTermWindowShortcutLabelTitlebarAccessoryViewController modifiersString];
-    if (!modifiers) {
-        return self.window.title;
-    }
-    if (number_ + 1 >= 10) {
-        return [NSString stringWithFormat:@"%@ — %@", self.window.title, @(number_ + 1)];
-    }
-    NSString *formattedShortcut = [NSString stringWithFormat:@"%@%@",
-                                   modifiers,
-                                   @(number_ + 1)];
-    return [NSString stringWithFormat:@"%@ — %@", _contentView.windowTitle, formattedShortcut];
+    return [_titleCoordinator titleForWindowMenu];
 }
 
 - (void)setWindowTitle:(NSString *)title subtitle:(NSString *)subtitle {
     DLog(@"setWindowTitle:%@ for %@", title, self);
-    if (_deallocing) {
-        // This uses -weakSelf and can be called during dealloc. Doing so is a crash.
-        RLog(@"deallocing");
-        return;
-    }
-    if (title == nil) {
-        // title can be nil during loadWindowArrangement
-        title = @"";
-    }
-    if (title.length > 256) {
-        const NSRange range = [title makeRangeSafe:NSMakeRange(0, 256)];
-        title = [[title substringWithRange:range] stringByAppendingString:@"…"];
-    }
-    assert(subtitle != nil);
-
-    NSString *titleExWindowNumber = title;
-
-    if ([iTermPreferences boolForKey:kPreferenceKeyShowWindowNumber]) {
-        NSString *tmuxId = @"";
-        if ([[self currentSession] isTmuxClient] &&
-            [iTermAdvancedSettingsModel tmuxIncludeClientNameInWindowTitle]) {
-            NSString *clientName = [[[self currentSession] tmuxController] clientName];
-            if (clientName) {
-                tmuxId = [NSString stringWithFormat:@" [%@]", clientName];
-            }
-        }
-        NSString *windowNumber = @"";
-
-        if (!_shortcutAccessoryViewController ||
-            !(self.window.styleMask & NSWindowStyleMaskTitled)) {
-            windowNumber = [NSString stringWithFormat:@"%d. ", number_ + 1];
-        }
-        title = [NSString stringWithFormat:@"%@%@%@", windowNumber, title, tmuxId];
-        titleExWindowNumber = [NSString stringWithFormat:@"%@%@", titleExWindowNumber, tmuxId];
-        [self.contentView windowNumberDidChangeTo:@(number_ + 1)];
-    } else {
-        [self.contentView windowNumberDidChangeTo:nil];
-    }
-    if ((self.numberOfTabs == 1) && (self.tabs.firstObject.state & kPTYTabBellState) && !self.tabBarShouldBeVisible) {
-        title = [title stringByAppendingString:@" 🔔"];
-        titleExWindowNumber = [titleExWindowNumber stringByAppendingString:@" 🔔"];
-    }
-    if ((self.desiredTitle && [title isEqualToString:self.desiredTitle]) ||
-        [title isEqualToString:self.window.title]) {
-        // Title is already up to date.
-        [_contentView setSubtitle:subtitle];
-        DLog(@"Title has not changed");
-        return;
-    }
-
-    [self.contentView windowTitleDidChangeTo:titleExWindowNumber];
-
-    if (liveResize_) {
-        // During a live resize this has to be done immediately because the runloop doesn't get
-        // around to delayed performs until the live resize is done (bug 2812).
-        self.window.title = title;
-        [self updateWindowMenu];
-        RLog(@"in a live resize");
-        return;
-    }
-    // In bug 2593, we see a crazy thing where setting the window title right
-    // after a window is created causes it to have the wrong background color.
-    // A delay of 0 doesn't fix it. I'm at wit's end here, so this will have to
-    // do until a better explanation comes along.
-
-    // In bug 3957, we see that GNU screen is buggy and sends a crazy number of title changes.
-    // We want to coalesce them to avoid the title flickering like mad. Also, setting the title
-    // seems to be relatively slow, so we don't want to spend too much time doing that if the
-    // terminal goes nuts and sends lots of title-change sequences.
-    BOOL hadTimer = (self.desiredTitle != nil);
-    self.desiredTitle = title;
-    DLog(@"After adjusting title, setWindowTitle:%@", title);
-    if (!hadTimer) {
-        if (!_windowWasJustCreated && ![self.ptyWindow titleChangedRecently]) {
-            // Unless the window was just created, set the title immediately. Issue 5876.
-            DLog(@"set title immediately to %@", self.desiredTitle);
-            self.window.title = self.desiredTitle;
-            [self updateWindowMenu];
-        }
-        __weak __typeof(self) weakSelf = self;
-        DLog(@"schedule timer to set window title");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(iTermWindowTitleChangeMinimumInterval * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!(weakSelf.window.title == weakSelf.desiredTitle || [weakSelf.window.title isEqualToString:weakSelf.desiredTitle])) {
-                RLog(@"timer fired. Set title to %@", weakSelf.desiredTitle);
-                weakSelf.window.title = weakSelf.desiredTitle;
-                [weakSelf updateWindowMenu];
-            }
-            weakSelf.desiredTitle = nil;
-        });
-    }
+    [_titleCoordinator setWindowTitle:title subtitle:subtitle];
 }
 
 - (NSArray<PTYSession *> *)broadcastSessions {
@@ -2999,38 +2843,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)editWindowTitle:(id)sender {
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Set Window Title";
-    alert.informativeText = @"If this is empty, the window takes the active session’s title. Variables and function calls enclosed in \\(…) will be replaced with their evaluation. This interpolated string is evaluated in the window’s context.";
-    NSTextField *titleTextField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 400, 24 * 3)];
-    iTermFunctionCallTextFieldDelegate *delegate;
-    delegate = [[iTermFunctionCallTextFieldDelegate alloc] initWithPathSource:[iTermVariableHistory pathSourceForContext:iTermVariablesSuggestionContextWindow]
-                                                                   passthrough:nil
-                                                                 functionsOnly:NO];
-    delegate.canWarnAboutContextMistake = YES;
-    delegate.contextMistakeText = @"This interpolated string is evaluated in the window’s context, not the session’s context. To access variables in the current session, use currentTab.currentSession.sessionVariableNameHere";
-    titleTextField.delegate = delegate;
-    titleTextField.editable = YES;
-    titleTextField.selectable = YES;
-    titleTextField.stringValue = [self.scope valueForVariableName:iTermVariableKeyWindowTitleOverrideFormat] ?: @"";
-    alert.accessoryView = titleTextField;
-    [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Cancel"];
-    BOOL isDark;
-    if ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle] == TAB_STYLE_MINIMAL) {
-        isDark = self.minimalTabStyleBackgroundColor.isDark;
-    } else {
-        isDark = [self.window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]] == NSAppearanceNameDarkAqua;
-    }
-    alert.window.appearance = [NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [titleTextField.window makeFirstResponder:titleTextField];
-    });
-    [NSApp activateIgnoringOtherApps:YES];
-    if ([alert runModal] == NSAlertFirstButtonReturn) {
-        [self.scope setValue:titleTextField.stringValue.length ? titleTextField.stringValue : nil
-            forVariableNamed:iTermVariableKeyWindowTitleOverrideFormat];
-    }
+    [_titleCoordinator editWindowTitle];
 }
 
 - (IBAction)filter:(id)sender {
@@ -4901,14 +4714,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)clearTransientTitle {
-    self.timeOfLastResize = 0;
+    [_titleCoordinator clearTransientTitle];
 }
 
 - (BOOL)isShowingTransientTitle {
-    const NSTimeInterval timeSinceLastResize =
-        [NSDate timeIntervalSinceReferenceDate] - self.timeOfLastResize;
-    static const NSTimeInterval kTimeToPreserveTemporaryTitle = 0.7;
-    return timeSinceLastResize < kTimeToPreserveTemporaryTitle && [self age] > 1;
+    return [_titleCoordinator isShowingTransientTitle];
 }
 
 - (NSTimeInterval)age {
@@ -5280,7 +5090,7 @@ ITERM_WEAKLY_REFERENCEABLE
             case WINDOW_TYPE_COMPACT_MAXIMIZED:
                 // Force the note about the window not being resizable to be shown.
                 self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-                _previousGridSize = VT100GridSizeMake(-1, -1);
+                [_titleCoordinator resetPreviousGridSize];
                 [self setWindowTitle];
                 break;
 
@@ -6818,50 +6628,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)editTabTitle:(id)sender {
-    [self openEditTabTitleWindow];
+    [_titleCoordinator editTabTitle];
 }
 
 - (void)openEditTabTitleWindow {
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Set Tab Title";
-    alert.informativeText = @"If this is empty, the tab takes the active session’s title. Variables and function calls enclosed in \\(…) will be replaced with their evaluation. This interpolated string is evaluated in the tab’s context.";
-    NSTextField *titleTextField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 400, 24 * 3)];
-    _currentTabTitleTextFieldDelegate = [[iTermFunctionCallTextFieldDelegate alloc] initWithPathSource:[iTermVariableHistory pathSourceForContext:iTermVariablesSuggestionContextTab]
-                                                                                           passthrough:nil
-                                                                                         functionsOnly:NO];
-    titleTextField.delegate = _currentTabTitleTextFieldDelegate;
-    _currentTabTitleTextFieldDelegate.canWarnAboutContextMistake = YES;
-    _currentTabTitleTextFieldDelegate.contextMistakeText = @"This interpolated string is evaluated in the tab’s context, not the session’s context. To access variables in the current session, use currentSession.sessionVariableNameHere";
-    titleTextField.editable = YES;
-    titleTextField.selectable = YES;
-    titleTextField.stringValue = self.currentTab.variablesScope.tabTitleOverrideFormat ?: @"";
-    alert.accessoryView = titleTextField;
-    [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Cancel"];
-    BOOL isDark;
-    if ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle] == TAB_STYLE_MINIMAL) {
-        isDark = self.minimalTabStyleBackgroundColor.isDark;
-    } else {
-        isDark = [self.window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]] == NSAppearanceNameDarkAqua;
-    }
-    alert.window.appearance = [NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    __weak __typeof(self) weakSelf = self;
-    [NSApp activateIgnoringOtherApps:YES];
-    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse returnCode) {
-        [weakSelf releaseTabTitleTextFieldDelegate];
-        if (returnCode == NSAlertFirstButtonReturn) {
-            [weakSelf setCurrentTabTitle:titleTextField.stringValue];
-        }
-    }];
-    [titleTextField.window makeFirstResponder:titleTextField];
-}
-
-- (void)releaseTabTitleTextFieldDelegate {
-    _currentTabTitleTextFieldDelegate = nil;
+    [_titleCoordinator openEditTabTitleWindow];
 }
 
 - (void)setCurrentTabTitle:(NSString *)title {
-    [self.currentTab setTitleOverride:title];
+    [_titleCoordinator setCurrentTabTitle:title];
 }
 
 - (void)tabViewDoubleClickTabBar:(NSTabView *)tabView {
@@ -11283,27 +11058,7 @@ backgroundColor:(NSColor *)backgroundColor {
 #pragma mark - iTermObject
 
 - (iTermBuiltInFunctions *)objectMethodRegistry {
-    if (!_methods) {
-        _methods = [[iTermBuiltInFunctions alloc] init];
-        iTermBuiltInMethod *method;
-        method = [[iTermBuiltInMethod alloc] initWithName:@"set_title"
-                                            defaultValues:@{}
-                                                    types:@{ @"title": [NSString class] }
-                                        optionalArguments:[NSSet set]
-                                                  context:iTermVariablesSuggestionContextSession
-                                   sideEffectsPlaceholder:@"[set_title]"
-                                                   target:self
-                                                   action:@selector(setTitleWithCompletion:title:)];
-        [_methods registerFunction:method namespace:@"iterm2"];
-    }
-    return _methods;
-}
-
-- (void)setTitleWithCompletion:(void (^)(id, NSError *))completion
-                         title:(NSString *)title {
-    [self.scope setValue:title.length ? title : nil
-        forVariableNamed:iTermVariableKeyWindowTitleOverrideFormat];
-    completion(nil, nil);
+    return [_titleCoordinator objectMethodRegistry];
 }
 
 - (iTermVariableScope *)objectScope {
