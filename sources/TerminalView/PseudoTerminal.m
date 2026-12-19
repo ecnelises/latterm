@@ -181,12 +181,6 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
     iTermSuppressMakeCurrentTerminalMiniaturized = 1 << 1
 };
 
-typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
-    iTermShouldHaveTitleSeparatorUninitialized = 0,
-    iTermShouldHaveTitleSeparatorYes = 1,
-    iTermShouldHaveTitleSeparatorNo = 2
-};
-
 @interface PseudoTerminal () <
     iTermGraphCodable,
     iTermObject,
@@ -218,9 +212,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     ////////////////////////////////////////////////////////////////////////////
     // Miscellaneous
 
-    // When sending input to all sessions we temporarily change the background
-    // color. This stores the normal background color so we can restore to it.
-    NSColor *normalBackgroundColor;
+    TerminalWindowBorderAndChromeCoordinator *_borderAndChromeCoordinator;
 
     // This prevents recursive resizing.
     BOOL _resizeInProgressFlag;
@@ -279,17 +271,9 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     TerminalWindowTabChromeCoordinator *_tabChromeCoordinator;
     TerminalWindowSwipeCoordinator *_swipeCoordinator;
 
-    // A disgusting hack. This is used to twiddle the titlebar separator style to force
-    // the private method _updateDividerLayoutForController:animated: to be called so that we can
-    // hide the divider between the title bar and its accessory view controller.
-    iTermShouldHaveTitleSeparator _previousTerminalWindowShouldHaveTitlebarSeparator;
-
     TerminalWindowDisplayLayout *_displayLayout;
 
     NSTimeInterval _creationTime;
-
-    // Issue 10551
-    iTermTextView *_fieldEditor;
 
     TerminalWindowRightExtraCoordinator *_rightExtraCoordinator;
     BOOL _excursionPrevented;
@@ -328,6 +312,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _restorationCoordinator = [[TerminalWindowRestorationCoordinator alloc] initWithTerminal:self];
         _tabChromeCoordinator = [[TerminalWindowTabChromeCoordinator alloc] initWithTerminal:self];
         _screenAndMoveCoordinator = [[TerminalWindowScreenAndMoveCoordinator alloc] initWithTerminal:self];
+        _borderAndChromeCoordinator = [[TerminalWindowBorderAndChromeCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -606,7 +591,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     }
     self.window.opaque = NO;
 
-    normalBackgroundColor = [_contentView color];
+    _borderAndChromeCoordinator.normalBackgroundColor = [_contentView color];
 
     _resizeInProgressFlag = NO;
 
@@ -935,6 +920,8 @@ ITERM_WEAKLY_REFERENCEABLE
     [_tabChromeCoordinator invalidate];
     _tabChromeCoordinator = nil;
     _screenAndMoveCoordinator = nil;
+    [_borderAndChromeCoordinator clearFieldEditor];
+    _borderAndChromeCoordinator = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
@@ -942,7 +929,6 @@ ITERM_WEAKLY_REFERENCEABLE
     _tmuxCoordinator = nil;
     [_titleCoordinator invalidate];
     _titleCoordinator = nil;
-    _fieldEditor = nil;
     [_rightExtraCoordinator invalidate];
     _rightExtraCoordinator = nil;
     _appearanceCoordinator = nil;
@@ -3189,11 +3175,9 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)client {
-    if (!_fieldEditor) {
-        _fieldEditor = [[iTermTextView alloc] init];
-        _fieldEditor.fieldEditor = YES;
-    }
-    return _fieldEditor;
+    return [_borderAndChromeCoordinator fieldEditorUsingFactory:^NSTextView *{
+        return [[iTermTextView alloc] init];
+    }];
 }
 
 - (void)windowWillClose:(NSNotification *)aNotification {
@@ -6185,29 +6169,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 // This updates the window's background color and title text color as well as the tab bar's color.
 - (void)updateTabColors {
-    for (PTYTab *aTab in [self tabs]) {
-        NSTabViewItem *tabViewItem = [aTab tabViewItem];
-        PTYSession *aSession = [aTab activeSession];
-        NSColor *color = [aSession tabColor];
-        [_contentView.tabBarControl setTabColor:color forTabViewItem:tabViewItem];
-        if ([_contentView.tabView selectedTabViewItem] == tabViewItem) {
-            NSColor* newTabColor = [_contentView.tabBarControl tabColorForTabViewItem:tabViewItem];
-            if ([_contentView.tabView numberOfTabViewItems] == 1 &&
-                [iTermPreferences boolForKey:kPreferenceKeyHideTabBar] &&
-                newTabColor) {
-                [self setBackgroundColor:newTabColor];
-
-                [_contentView setColor:newTabColor];
-            } else {
-                [self setBackgroundColor:nil];
-                [_contentView setColor:normalBackgroundColor];
-            }
-            for (PTYSession *session in aTab.sessions) {
-                [session.view tabColorDidChange];
-            }
-        }
-    }
-    [_contentView updateTitleAndBorderViews];
+    [_borderAndChromeCoordinator updateTabColors];
 }
 
 - (void)updateSessionProgressBarVisibility {
@@ -8155,32 +8117,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (BOOL)shouldRevealStandardWindowButtons {
-    if (self.enteringLionFullscreen) {
-        return YES;
-    }
-    const iTermWindowType windowType = exitingLionFullscreen_ ? _savedWindowType : _windowType;
-    switch (windowType) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return NO;
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            return YES;
-    }
+    return [_borderAndChromeCoordinator shouldRevealStandardWindowButtons];
 }
 
 - (void)updateProxyIconVisibility {
@@ -8188,46 +8125,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (BOOL)rootTerminalViewShouldDrawStoplightButtons {
-    [self updateProxyIconVisibility];
-
-    if (self.enteringLionFullscreen) {
-        return NO;
-    }
-    if (self.exitingLionFullscreen) {
-        switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-            case PSMTab_TopTab:
-            case PSMTab_LeftTab:
-            case PSMTab_RightTab:
-                switch (_savedWindowType) {
-                    case WINDOW_TYPE_TOP_PERCENTAGE:
-                    case WINDOW_TYPE_LEFT_PERCENTAGE:
-                    case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                    case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                    case WINDOW_TYPE_CENTERED:
-                    case WINDOW_TYPE_TOP_CELLS:
-                    case WINDOW_TYPE_LEFT_CELLS:
-                    case WINDOW_TYPE_NO_TITLE_BAR:
-                    case WINDOW_TYPE_RIGHT_CELLS:
-                    case WINDOW_TYPE_BOTTOM_CELLS:
-                    case WINDOW_TYPE_LION_FULL_SCREEN:
-                    case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                    case WINDOW_TYPE_NORMAL:
-                    case WINDOW_TYPE_MAXIMIZED:
-                    case WINDOW_TYPE_ACCESSORY:
-                        return NO;
-                    case WINDOW_TYPE_COMPACT:
-                    case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                        return YES;
-                }
-            case PSMTab_BottomTab:
-                return NO;
-        }
-        return NO;
-    }
-    if (self.anyFullScreen) {
-        return NO;
-    }
-    return iTermWindowTypeIsCompact(self.windowType);
+    return [_borderAndChromeCoordinator rootTerminalViewShouldDrawStoplightButtons];
 }
 
 - (iTermStatusBarViewController *)rootTerminalViewSharedStatusBarViewController {
@@ -8261,56 +8159,17 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 // This is mutually exclusive with tabViewFrameByShrinkingForFullScreenTabBar,
 // which handles the case when the tab bar IS a functioning accessory.
 - (BOOL)rootTerminalViewShouldLeaveEmptyAreaAtTop {
-    if ([PseudoTerminal windowTypeHasFullSizeContentView:self.windowType]) {
-        RLog(@"YES because window type %@ has full size content view", @(self.windowType));
-        return YES;
-    }
-    if (!self.anyFullScreen) {
-        RLog(@"NO because not any full screen");
-        return NO;
-    }
-    BOOL topTabBar = ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_TopTab);
-    if (!topTabBar) {
-        RLog(@"NO because tabbar not on top");
-        return NO;
-    }
-
-    // We need to leave an empty area at the top only if the tabbar is NOT
-    // a titlebar accessory (i.e., it's part of the content view instead).
-    const BOOL result = ![self tabBarShouldBeAccessory];
-    RLog(@"tabBarShouldBeAccessory=%@ so returning %@", @([self tabBarShouldBeAccessory]), @(result));
-    return result;
+    return [_borderAndChromeCoordinator rootTerminalViewShouldLeaveEmptyAreaAtTop];
 }
 
 // Generally yes, but not when a fake titlebar is shown *and* the window has transparency.
 // Fake titlebars need a background because transparent windows won't give you one for free.
 - (BOOL)rootTerminalViewShouldHideTabBarBackingWhenTabBarIsHidden {
-    if (![PseudoTerminal windowTypeHasFullSizeContentView:self.windowType]) {
-        // No full size content view? Then there won't be a fake title bar that needs backing.
-        return YES;
-    }
-    if (![self rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar]) {
-        // There is no fake title bar, so it doesn't need backing.
-        return YES;
-    }
-    if ([self anyFullScreen]) {
-        // Full screen is special w/r/t the tab bar.
-        return YES;
-    }
-    if ([iTermPreferences intForKey:kPreferenceKeyTabStyle] == TAB_STYLE_MINIMAL) {
-        return YES;
-    }
-    return NO;
+    return [_borderAndChromeCoordinator rootTerminalViewShouldHideTabBarBackingWhenTabBarIsHidden];
 }
 
 - (void)rootTerminalViewWillLayoutSubviews {
-    const iTermShouldHaveTitleSeparator shouldHave =
-    [self terminalWindowShouldHaveTitlebarSeparator] ?
-        iTermShouldHaveTitleSeparatorYes : iTermShouldHaveTitleSeparatorNo;
-    if (shouldHave != _previousTerminalWindowShouldHaveTitlebarSeparator) {
-        [self forceUpdateTitlebarSeparator];
-        _previousTerminalWindowShouldHaveTitlebarSeparator = shouldHave;
-    }
+    [_borderAndChromeCoordinator rootTerminalViewWillLayoutSubviews];
 }
 
 - (void)rootTerminalViewDidLayoutSubviews {
@@ -8320,9 +8179,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (void)forceUpdateTitlebarSeparator {
-    NSTitlebarSeparatorStyle saved = self.window.titlebarSeparatorStyle;
-    self.window.titlebarSeparatorStyle = (saved == NSTitlebarSeparatorStyleAutomatic) ? NSTitlebarSeparatorStyleNone : NSTitlebarSeparatorStyleAutomatic;
-    self.window.titlebarSeparatorStyle = saved;
+    [_borderAndChromeCoordinator forceUpdateTitlebarSeparator];
 }
 
 - (VT100GridSize)rootTerminalViewCurrentSessionSize {
@@ -8332,33 +8189,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (NSString *)rootTerminalViewWindowSizeViewDetailString {
-    if (_sizeLocked && [self windowTypeSupportsSizeLock]) {
-        return @"Window size locked";
-    }
-    switch (self.windowType) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            break;
-
-
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return @"Fixed-size window";
-    }
-    return nil;
+    return [_borderAndChromeCoordinator rootTerminalViewWindowSizeViewDetailString];
 }
 - (void)updateTabBarStyle {
     RLog(@"begin");
@@ -8404,110 +8235,31 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (BOOL)isDark {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    switch ([self.window.effectiveAppearance it_tabStyle:preferredStyle]) {
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_MINIMAL:
-            assert(NO);
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-            return NO;
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return YES;
-    }
+    return [_borderAndChromeCoordinator isDark];
 }
 
 - (BOOL)shouldShowBorder {
-    if (![iTermPreferences boolForKey:kPreferenceKeyShowWindowBorder]) {
-        return NO;
-    }
-    if (self.anyPaneIsTransparent) {
-        return YES;
-    }
-    if ([iTermAdvancedSettingsModel bordersOnlyInLightMode]) {
-        return !self.isDark;
-    }
-    return YES;
+    return [_borderAndChromeCoordinator shouldShowBorder];
 }
 
 - (BOOL)haveLeftBorder {
-    BOOL leftTabBar = ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_LeftTab);
-    if (!self.shouldShowBorder) {
-        return NO;
-    } else if ([self anyFullScreen] ||
-               self.windowType == WINDOW_TYPE_LEFT_PERCENTAGE ||
-               (leftTabBar && [self tabBarShouldBeVisible])) {
-        return NO;
-    } else {
-        return YES;
-    }
+    return [_borderAndChromeCoordinator haveLeftBorder];
 }
 
 - (BOOL)haveBottomBorder {
-    BOOL tabBarVisible = [self tabBarShouldBeVisible];
-    BOOL bottomTabBar = ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_BottomTab);
-    if (!self.shouldShowBorder) {
-        return NO;
-    }
-    if ([self anyFullScreen] ||
-        self.windowType == WINDOW_TYPE_BOTTOM_PERCENTAGE) {
-        return NO;
-    }
-    if (!bottomTabBar) {
-        // Nothing on the bottom, so need a border.
-        return YES;
-    }
-    if (!tabBarVisible) {
-        // Invisible bottom tab bar
-        return YES;
-    }
-    // Visible bottom tab bar with light style. It's light enough so it doesn't need a border.
-    return NO;
+    return [_borderAndChromeCoordinator haveBottomBorder];
 }
 
 - (BOOL)haveTopBorder {
-    if (!self.shouldShowBorder) {
-        return NO;
-    }
-    if (iTermWindowTypeIsCompact(self.windowType)) {
-        return YES;
-    }
-    BOOL tabBarVisible = [self tabBarShouldBeVisible];
-    BOOL topTabBar = ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_TopTab);
-    BOOL visibleTopTabBar = (tabBarVisible && topTabBar);
-    BOOL windowTypeCompatibleWithTopBorder = (self.windowType == WINDOW_TYPE_BOTTOM_PERCENTAGE ||
-                                              self.windowType == WINDOW_TYPE_NO_TITLE_BAR ||
-                                              self.windowType == WINDOW_TYPE_BOTTOM_CELLS);
-    return (!visibleTopTabBar &&
-            windowTypeCompatibleWithTopBorder);
+    return [_borderAndChromeCoordinator haveTopBorder];
 }
 
 - (BOOL)haveRightBorderRegardlessOfScrollBar {
-    BOOL rightTabBar = ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_RightTab);
-    if (!self.shouldShowBorder) {
-        return NO;
-    } else if ([self anyFullScreen] ||
-               self.windowType == WINDOW_TYPE_RIGHT_PERCENTAGE ||
-               (rightTabBar && [self tabBarShouldBeVisible])) {
-        return NO;
-    }
-    return YES;
+    return [_borderAndChromeCoordinator haveRightBorderRegardlessOfScrollBar];
 }
 
 - (BOOL)haveRightBorder {
-    if (![self haveRightBorderRegardlessOfScrollBar]) {
-        return NO;
-    }
-    if (![[[[self currentSession] view] scrollview] isLegacyScroller] ||
-        ![self scrollbarShouldBeVisible]) {
-        // hidden scrollbar
-        return YES;
-    } else {
-        // visible scrollbar
-        return NO;
-    }
+    return [_borderAndChromeCoordinator haveRightBorder];
 }
 
 - (BOOL)shouldPlaceStatusBarOutsideTabview {
@@ -10380,6 +10132,18 @@ backgroundColor:(NSColor *)backgroundColor {
 
 - (void)clearWindowScreenAnchor {
     [_windowPositioner clearScreenAnchor];
+}
+
+- (BOOL)isSizeLocked {
+    return _sizeLocked;
+}
+
+- (BOOL)currentSessionUsesLegacyScroller {
+    return self.currentSession.view.scrollview.isLegacyScroller;
+}
+
+- (void)setWindowBackgroundColor:(NSColor *)color {
+    [self setBackgroundColor:color];
 }
 
 - (void)chaseAnchoredScreenIfNeeded {

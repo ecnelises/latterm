@@ -205,6 +205,17 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (BOOL)windowPositionerIsAnchoredToScreen;
 - (void)clearWindowScreenAnchor;
 - (void)chaseAnchoredScreenIfNeeded;
+- (BOOL)enteringLionFullscreen;
+- (BOOL)isSizeLocked;
+- (BOOL)windowTypeSupportsSizeLock;
+- (BOOL)terminalWindowShouldHaveTitlebarSeparator;
+- (BOOL)rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar;
+- (BOOL)tabBarShouldBeAccessory;
+- (BOOL)anyPaneIsTransparent;
+- (BOOL)scrollbarShouldBeVisible;
+- (BOOL)currentSessionUsesLegacyScroller;
+- (void)updateProxyIconVisibility;
+- (void)setWindowBackgroundColor:(NSColor *)color;
 
 @end
 
