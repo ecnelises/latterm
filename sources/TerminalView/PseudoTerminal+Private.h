@@ -183,6 +183,17 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 @property(nonatomic, readonly) BOOL isExitingLionFullscreen;
 @property(nonatomic, assign) BOOL rawUseTransparency;
 - (void)clearRestoreUseTransparency;
+@property(nonatomic, readonly) BOOL isWellFormed;
+- (void)clearMiniaturizedSuppressMakeCurrentTerminal;
+- (void)saveHotKeyWindowState;
+- (BOOL)loadArrangement:(NSDictionary *)arrangement
+                  named:(NSString *)arrangementName
+               sessions:(NSArray *)sessions
+     partialAttachments:(NSDictionary *)partialAttachments
+   largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider;
+- (void)openPartialAttachmentsForArrangement:(NSDictionary *)arrangement
+                                     timeout:(void (^)(NSArray *))timeout
+                                  completion:(void (^)(NSDictionary *))completion;
 
 @end
 

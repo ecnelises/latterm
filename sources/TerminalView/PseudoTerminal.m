@@ -242,7 +242,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     TerminalCoprocessSheet *_coprocessSheet;
 
-    NSDictionary *lastArrangement_;
+    TerminalWindowRestorationCoordinator *_restorationCoordinator;
 
     TerminalWindowTmuxCoordinator *_tmuxCoordinator;
 
@@ -251,22 +251,12 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Recalls if this was a hide-after-opening window.
     BOOL hideAfterOpening_;
 
-    // After dealloc starts, the restorable state should not be updated
-    // because the window's state is a shambles.
-    BOOL doNotSetRestorableState_;
-
     TerminalWindowToolbeltCoordinator *_toolbeltCoordinator;
 
     iTermTabBarAccessoryViewController *_titleBarAccessoryTabBarViewController;
 
     // Number of tabs since last change.
     NSInteger _previousNumberOfTabs;
-
-    // The window restoration completion block was called but windowDidDecodeRestorableState:
-    // has not yet been called.
-    BOOL _expectingDecodeOfRestorableState;
-    
-    // Tracks number of concurrent session restoration operations for deferred loading
 
     // Used to prevent infinite reentrancy in windowDidChangeScreen:.
     BOOL _inWindowDidChangeScreen;
@@ -294,7 +284,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     iTermSuppressMakeCurrentTerminal _suppressMakeCurrentTerminal;
     BOOL _deallocing;
     iTermOrderEnforcer *_proxyIconOrderEnforcer;
-    BOOL _restorableStateInvalid;
     BOOL _inWindowDidMove;
     TerminalWindowSwipeCoordinator *_swipeCoordinator;
 
@@ -334,16 +323,11 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 @synthesize tabViewItemForColorPicker = _tabViewItemForColorPicker;
 
 + (void)registerSessionsInArrangement:(NSDictionary *)arrangement {
-    for (NSDictionary *tabArrangement in arrangement[TERMINAL_ARRANGEMENT_TABS]) {
-        [PTYTab registerSessionsInArrangement:tabArrangement];
-    }
+    [TerminalWindowRestorationCoordinator registerSessionsInArrangement:arrangement];
 }
 
 + (Profile *)expurgatedInitialProfile:(Profile *)profile {
-    // We don't care about almost all the keys in the profile, so don't waste space and privacy storing them.
-    return [profile ?: @{} dictionaryKeepingOnlyKeys:@[ KEY_CUSTOM_WINDOW_TITLE,
-                                                        KEY_USE_CUSTOM_WINDOW_TITLE,
-                                                        KEY_DISABLE_AUTO_FRAME ]];
+    return [TerminalWindowRestorationCoordinator expurgatedInitialProfile:profile];
 }
 
 - (instancetype)initWithWindow:(NSWindow *)window {
@@ -362,6 +346,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _rightExtraCoordinator = [[TerminalWindowRightExtraCoordinator alloc] initWithTerminal:self];
         _appearanceCoordinator = [[TerminalWindowAppearanceCoordinator alloc] initWithTerminal:self];
         _popupAndGestureCoordinator = [[TerminalWindowPopupAndGestureCoordinator alloc] initWithTerminal:self];
+        _restorationCoordinator = [[TerminalWindowRestorationCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -925,7 +910,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_contentView shutdown];
 
     [_instantReplay close];
-    doNotSetRestorableState_ = YES;
+    _restorationCoordinator.doNotSetRestorableState = YES;
     _wellFormed = NO;
 
     // Do not assume that [self window] is valid here. It may have been freed.
@@ -952,7 +937,8 @@ ITERM_WEAKLY_REFERENCEABLE
     _windowPositioner = nil;
     [_popupAndGestureCoordinator invalidate];
     _popupAndGestureCoordinator = nil;
-    lastArrangement_ = nil;
+    [_restorationCoordinator invalidate];
+    _restorationCoordinator = nil;
     _shortcutAccessoryViewController = nil;
     _titleBarAccessoryTabBarViewController = nil;
     _didEnterLionFullscreen = nil;
@@ -2771,83 +2757,44 @@ ITERM_WEAKLY_REFERENCEABLE
 
 + (BOOL)arrangement:(NSDictionary *)arrangement
          passesTest:(BOOL (^NS_NOESCAPE)(NSDictionary *candidate))closure {
-    for (NSDictionary *tabArrangement in [arrangement objectForKey:TERMINAL_ARRANGEMENT_TABS]) {
-        if ([PTYTab arrangement:tabArrangement passesTest:closure]) {
-            return YES;
-        }
-    }
-    return NO;
+    return [TerminalWindowRestorationCoordinator arrangement:arrangement passesTest:closure];
 }
 
 + (NSDictionary *)modifiedArrangement:(NSDictionary *)arrangement
                               mutator:(NSDictionary *(^)(NSDictionary *))mutator {
-    NSMutableDictionary *mutableArrangement = [arrangement mutableCopy];
-    NSMutableArray *mutableTabs = [NSMutableArray array];
-
-    for (NSDictionary* tabArrangement in [arrangement objectForKey:TERMINAL_ARRANGEMENT_TABS]) {
-        [mutableTabs addObject:[PTYTab modifiedArrangement:tabArrangement
-                                                   mutator:mutator]];
-    }
-    mutableArrangement[TERMINAL_ARRANGEMENT_TABS] = mutableTabs;
-    return mutableArrangement;
+    return [TerminalWindowRestorationCoordinator modifiedArrangement:arrangement mutator:mutator];
 }
 
 + (NSDictionary *)repairedArrangement:(NSDictionary *)arrangement replacingProfileWithGUID:(NSString *)badGuid withProfile:(Profile *)goodProfile {
-    NSMutableDictionary *mutableArrangement = [arrangement mutableCopy];
-    NSMutableArray *mutableTabs = [NSMutableArray array];
-
-    for (NSDictionary* tabArrangement in [arrangement objectForKey:TERMINAL_ARRANGEMENT_TABS]) {
-        [mutableTabs addObject:[PTYTab repairedArrangement:tabArrangement replacingProfileWithGUID:badGuid withProfile:(Profile *)goodProfile]];
-    }
-    mutableArrangement[TERMINAL_ARRANGEMENT_TABS] = mutableTabs;
-    return mutableArrangement;
+    return [TerminalWindowRestorationCoordinator repairedArrangement:arrangement
+                                            replacingProfileWithGUID:badGuid
+                                                         withProfile:goodProfile];
 }
 
 + (NSDictionary *)repairedArrangement:(NSDictionary *)arrangement
      replacingOldCWDOfSessionWithGUID:(NSString *)guid
                            withOldCWD:(NSString *)replacementOldCWD {
-    NSMutableDictionary *result = [arrangement mutableCopy];
-    NSArray *tabs = result[TERMINAL_ARRANGEMENT_TABS];
-    result[TERMINAL_ARRANGEMENT_TABS] = [tabs mapWithBlock:^id(NSDictionary *tabArrangement) {
-        return [PTYTab repairedArrangement:tabArrangement
-          replacingOldCWDOfSessionWithGUID:guid
-                                withOldCWD:replacementOldCWD];
-    }];
-    return result;
+    return [TerminalWindowRestorationCoordinator repairedArrangement:arrangement
+                                    replacingOldCWDOfSessionWithGUID:guid
+                                                          withOldCWD:replacementOldCWD];
 }
 
 + (NSDictionary *)repairedArrangement:(NSDictionary *)arrangement
                        profileMutator:(Profile *(^)(Profile *))profileMutator {
-    NSMutableDictionary *result = [arrangement mutableCopy];
-    NSArray *tabs = result[TERMINAL_ARRANGEMENT_TABS];
-    result[TERMINAL_ARRANGEMENT_TABS] = [tabs mapWithBlock:^id(NSDictionary *tabArrangement) {
-        return [PTYTab repairedArrangement:tabArrangement
-                            profileMutator:profileMutator];
-    }];
-    return result;
+    return [TerminalWindowRestorationCoordinator repairedArrangement:arrangement
+                                                      profileMutator:profileMutator];
 }
 
 + (NSDictionary *)repairedArrangement:(NSDictionary *)arrangement
                   settingCustomLocale:(NSString *)lang {
-    NSMutableDictionary *result = [arrangement mutableCopy];
-    NSArray *tabs = result[TERMINAL_ARRANGEMENT_TABS];
-    result[TERMINAL_ARRANGEMENT_TABS] = [tabs mapWithBlock:^id(NSDictionary *tabArrangement) {
-        return [PTYTab repairedArrangement:tabArrangement
-                       settingCustomLocale:lang];
-    }];
-    return result;
+    return [TerminalWindowRestorationCoordinator repairedArrangement:arrangement
+                                                 settingCustomLocale:lang];
 }
 
 + (NSDictionary *)arrangementForSessionWithGUID:(NSString *)sessionGUID
                             inWindowArrangement:(NSDictionary *)arrangement {
-    for (NSDictionary *tabArrangement in arrangement[TERMINAL_ARRANGEMENT_TABS]) {
-        NSDictionary *dict = [PTYTab arrangementForSessionWithGUID:sessionGUID
-                                                     inArrangement:tabArrangement];
-        if (dict) {
-            return dict;
-        }
-    }
-    return nil;
+    return [TerminalWindowRestorationCoordinator arrangementForSessionWithGUID:sessionGUID
+                                                           inWindowArrangement:arrangement];
 }
 
 - (BOOL)loadArrangement:(NSDictionary *)arrangement named:(NSString *)arrangementName {
@@ -4300,14 +4247,23 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)invalidateRestorableState {
-    [[self window] invalidateRestorableState];
-    _restorableStateInvalid = YES;
+    [_restorationCoordinator invalidateRestorableState];
 }
 
 - (BOOL)getAndResetRestorableState {
-    const BOOL result = _restorableStateInvalid;
-    _restorableStateInvalid = NO;
-    return result;
+    return [_restorationCoordinator getAndResetRestorableState];
+}
+
+- (BOOL)isWellFormed {
+    return _wellFormed;
+}
+
+- (void)clearMiniaturizedSuppressMakeCurrentTerminal {
+    _suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalMiniaturized;
+}
+
+- (void)saveHotKeyWindowState {
+    [[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] saveHotKeyWindowState];
 }
 
 - (NSArray *)uniqueTmuxControllers
@@ -10158,42 +10114,21 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)restoreArrangement:(NSDictionary *)arrangement {
-    [self loadArrangement:arrangement
-                    named:nil
-                 sessions:nil
-       partialAttachments:nil
-     largeContentProvider:nil];
-    self.restorableStateDecodePending = NO;
+    [_restorationCoordinator restoreArrangement:arrangement];
 }
 
 - (void)asyncRestoreArrangement:(NSDictionary *)arrangement
                         timeout:(void (^)(NSArray *))timeout
            largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider
                      completion:(void (^)(void))completion {
-    RLog(@"asyncRestoreArrangement: begin");
-    [self openPartialAttachmentsForArrangement:arrangement
-                                       timeout:timeout
-                                    completion:^(NSDictionary *partialAttachments) {
-        DLog(@"asyncRestoreArrangement: ready:\n%@", partialAttachments);
-        [self loadArrangement:arrangement
-                        named:nil
-                     sessions:nil
-           partialAttachments:partialAttachments
-         largeContentProvider:largeContentProvider];
-        self.restorableStateDecodePending = NO;
-        // No more tabs will be restored, and in doing so deminiaturize the window.
-        self->_suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalMiniaturized;
-        completion();
-    }];
+    [_restorationCoordinator asyncRestoreArrangement:arrangement
+                                             timeout:timeout
+                                largeContentProvider:largeContentProvider
+                                          completion:completion];
 }
 
 - (void)window:(NSWindow *)window didDecodeRestorableState:(NSCoder *)state {
-    NSDictionary *arrangement = [state decodeObjectForKey:kTerminalWindowStateRestorationWindowArrangementKey];
-    if ([iTermAdvancedSettingsModel logRestorableStateSize]) {
-        NSString *log = [arrangement sizeInfo];
-        [log writeToFile:[NSString stringWithFormat:@"/tmp/statesize.window-%p.txt", self] atomically:NO encoding:NSUTF8StringEncoding error:nil];
-    }
-    [self restoreArrangement:arrangement];
+    [_restorationCoordinator didDecodeRestorableState:state];
 }
 
 - (void)setRestorableStateDecodePending:(BOOL)restorableStateDecodePending {
@@ -10209,79 +10144,19 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 - (BOOL)allTabsAreTmuxTabs
 {
-    for (PTYTab *aTab in [self tabs]) {
-        if (![aTab isTmuxTab]) {
-            return NO;
-        }
-    }
-    return YES;
+    return [_restorationCoordinator allTabsAreTmuxTabs];
 }
 
 - (BOOL)windowRestorationEnabled {
-    if (self.isHotKeyWindow) {
-        // Hotkey windows are restored unconditionally. See -application:didDecodeRestorableState:.
-        // That's not necessarily a good idea, but I don't want to half-break it.
-        return YES;
-    }
-    if ([iTermPreferences boolForKey:kPreferenceKeyOpenArrangementAtStartup] ||
-        [iTermPreferences boolForKey:kPreferenceKeyOpenNoWindowsAtStartup]) {
-        return NO;
-    }
-    return YES;
+    return [_restorationCoordinator windowRestorationEnabled];
 }
 
 - (BOOL)shouldSaveRestorableStateLegacy:(BOOL)legacy {
-    if (doNotSetRestorableState_) {
-        // The window has been destroyed beyond recognition at this point and
-        // there is nothing to save.
-        return NO;
-    }
-    if (![self windowRestorationEnabled]) {
-        [[self ptyWindow] setRestoreState:nil];
-        return NO;
-    }
-    // Don't save and restore the hotkey window. The OS only restores windows that are in the window
-    // order, and hotkey windows may be ordered in or out, depending on whether they were in use. So
-    // they get a special path for restoration where the arrangement is saved in user defaults.
-    if (legacy && [self isHotKeyWindow]) {
-        return NO;
-    }
-
-    // Don't restore tmux windows since their canonical state is on the server.
-    if ([self allTabsAreTmuxTabs]) {
-        [[self ptyWindow] setRestoreState:nil];
-        return NO;
-    }
-
-    return YES;
+    return [_restorationCoordinator shouldSaveRestorableStateLegacy:legacy];
 }
 
 - (void)window:(NSWindow *)window willEncodeRestorableState:(NSCoder *)state {
-    if ([iTermAdvancedSettingsModel storeStateInSqlite]) {
-        [state encodeObject:self.terminalGuid forKey:iTermWindowStateKeyGUID];
-        return;
-    }
-    if (![self shouldSaveRestorableStateLegacy:YES]) {
-        [[self ptyWindow] setRestoreState:nil];
-        if ([self isHotKeyWindow]) {
-            [[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] saveHotKeyWindowState];
-        }
-        return;
-    }
-
-    if (_wellFormed) {
-        NSTimeInterval start = [NSDate timeIntervalSinceReferenceDate];
-        BOOL includeContents = [iTermAdvancedSettingsModel restoreWindowContents];
-        RLog(@"Encoding restorable state for %@", self);
-        lastArrangement_ = [self arrangementExcludingTmuxTabs:YES
-                                             includingContents:includeContents];
-        NSTimeInterval end = [NSDate timeIntervalSinceReferenceDate];
-        RLog(@"Time to encode state for window %@: %@", self, @(end - start));
-    }
-    // For whatever reason, setting the value in the coder here doesn't work but
-    // doing it in PTYWindow immediately after this method's caller returns does
-    // work.
-    [[self ptyWindow] setRestoreState:lastArrangement_];
+    [_restorationCoordinator willEncodeRestorableState:state];
 }
 
 - (NSApplicationPresentationOptions)window:(NSWindow *)window
