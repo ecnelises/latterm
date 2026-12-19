@@ -12,6 +12,12 @@
 @class iTermStatusBarLayout;
 @class iTermStatusBarAdvancedConfiguration;
 
+@interface iTermNoFirstResponderCollectionView : NSCollectionView
+@end
+
+@interface iTermStatusBarSetupDestinationCollectionView : NSCollectionView
+@end
+
 @interface iTermStatusBarSetupDestinationCollectionViewController : NSViewController
 
 @property (nonatomic, copy) NSArray<iTermStatusBarSetupElement *> *elements;
@@ -27,5 +33,7 @@
 
 - (void)deleteSelected;
 - (void)configureStatusBarComponentWithIdentifier:(NSString *)identifier;
+- (void)configureWithCollectionView:(NSCollectionView *)collectionView
+                    configureButton:(NSButton *)configureButton;
 
 @end

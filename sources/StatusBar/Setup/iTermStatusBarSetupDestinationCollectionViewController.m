@@ -20,9 +20,6 @@
 #import "NSObject+iTerm.h"
 #import "NSView+iTerm.h"
 
-@interface iTermNoFirstResponderCollectionView : NSCollectionView
-@end
-
 @implementation iTermNoFirstResponderCollectionView
 
 - (BOOL)canBecomeKeyView {
@@ -33,9 +30,6 @@
     return NO;
 }
 
-@end
-
-@interface iTermStatusBarSetupDestinationCollectionView : NSCollectionView
 @end
 
 @implementation iTermStatusBarSetupDestinationCollectionView
@@ -85,6 +79,23 @@
     _configureButton.enabled = NO;
     [self.collectionView registerClass:[iTermStatusBarSetupCollectionViewItem class]
                  forItemWithIdentifier:@"element"];
+}
+
+- (void)configureWithCollectionView:(NSCollectionView *)collectionView
+                    configureButton:(NSButton *)configureButton {
+    if (!_elements) {
+        _elements = [NSMutableArray array];
+    }
+    _configureButton = configureButton;
+    _configureButton.enabled = NO;
+    self.view = collectionView;
+    collectionView.dataSource = self;
+    collectionView.delegate = self;
+    [collectionView registerForDraggedTypes:@[iTermStatusBarElementPasteboardType]];
+    [collectionView setDraggingSourceOperationMask:NSDragOperationCopy forLocal:YES];
+    collectionView.selectable = YES;
+    [collectionView registerClass:[iTermStatusBarSetupCollectionViewItem class]
+           forItemWithIdentifier:@"element"];
 }
 
 - (void)deleteSelected {

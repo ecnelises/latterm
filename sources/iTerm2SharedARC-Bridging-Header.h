@@ -321,3 +321,6 @@
 #import "PseudoTerminal+TouchBar.h"
 #import "iTermGraphicSource.h"
 #import "iTermCacheableImage.h"
+#import "iTermHotkeyPreferencesWindowController.h"
+#import "TmuxDashboardController.h"
+#import "iTermStatusBarSetupViewController.h"

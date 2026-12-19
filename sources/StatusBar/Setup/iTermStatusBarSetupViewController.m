@@ -32,6 +32,7 @@
 #import "iTermStatusBarSwiftyStringComponent.h"
 #import "iTermStatusBarVariableBaseComponent.h"
 #import "NSArray+iTerm.h"
+#import "NSColor+iTerm.h"
 #import "NSImage+iTerm.h"
 #import "NSJSONSerialization+iTerm.h"
 #import "NSObject+iTerm.h"
@@ -82,7 +83,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable instancetype)initWithLayoutDictionary:(NSDictionary *)layoutDictionary
                                    darkBackground:(BOOL)darkBackground
                                      allowRainbow:(BOOL)allowRainbow {
-    self = [super initWithNibName:@"iTermStatusBarSetupViewController" bundle:[NSBundle bundleForClass:self.class]];
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _layout = [[iTermStatusBarLayout alloc] initWithDictionary:layoutDictionary
                                                              scope:nil];
@@ -90,6 +91,220 @@ NS_ASSUME_NONNULL_BEGIN
         _allowRainbow = allowRainbow;
     }
     return self;
+}
+
+- (void)loadView {
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 918, 526)];
+    rootView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    NSTextField *menuLabel = [NSTextField labelWithString:@"Status Bar Component Menu"];
+    menuLabel.frame = NSMakeRect(18, 489, 179, 17);
+    menuLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [rootView addSubview:menuLabel];
+
+    NSTextField *hintLabel = [NSTextField labelWithString:@"Drag a component from the menu to Active Components to add it to your status bar."];
+    hintLabel.frame = NSMakeRect(18, 475, 444, 11);
+    hintLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    hintLabel.font = [NSFont systemFontOfSize:9];
+    hintLabel.controlSize = NSControlSizeMini;
+    [rootView addSubview:hintLabel];
+
+    // Source component palette.
+    NSScrollView *sourceScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 286, 878, 182)];
+    sourceScroll.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    sourceScroll.hasVerticalScroller = YES;
+    sourceScroll.hasHorizontalScroller = NO;
+    sourceScroll.autohidesScrollers = YES;
+    sourceScroll.borderType = NSBezelBorder;
+
+    NSCollectionViewFlowLayout *sourceLayout = [[NSCollectionViewFlowLayout alloc] init];
+    sourceLayout.itemSize = NSMakeSize(50, 50);
+    sourceLayout.minimumInteritemSpacing = 10;
+    sourceLayout.minimumLineSpacing = 10;
+    sourceLayout.sectionInset = NSEdgeInsetsMake(5, 5, 5, 5);
+
+    _collectionView = [[iTermNoFirstResponderCollectionView alloc] initWithFrame:NSMakeRect(0, 0, 876, 180)];
+    _collectionView.autoresizingMask = NSViewWidthSizable;
+    _collectionView.collectionViewLayout = sourceLayout;
+    _collectionView.backgroundColors = @[ [NSColor controlBackgroundColor] ];
+    _collectionView.dataSource = self;
+    _collectionView.delegate = self;
+    sourceScroll.documentView = _collectionView;
+    [rootView addSubview:sourceScroll];
+
+    NSTextField *activeLabel = [NSTextField labelWithString:@"Active Components"];
+    activeLabel.frame = NSMakeRect(18, 261, 123, 17);
+    activeLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [rootView addSubview:activeLabel];
+
+    // Destination active components list.
+    NSScrollView *destScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 68, 878, 182)];
+    destScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    destScroll.hasVerticalScroller = YES;
+    destScroll.hasHorizontalScroller = NO;
+    destScroll.autohidesScrollers = YES;
+    destScroll.borderType = NSBezelBorder;
+
+    NSCollectionViewFlowLayout *destLayout = [[NSCollectionViewFlowLayout alloc] init];
+    destLayout.itemSize = NSMakeSize(50, 50);
+    destLayout.minimumInteritemSpacing = 10;
+    destLayout.minimumLineSpacing = 10;
+    destLayout.sectionInset = NSEdgeInsetsMake(5, 5, 5, 5);
+
+    iTermStatusBarSetupDestinationCollectionView *destCollectionView =
+        [[iTermStatusBarSetupDestinationCollectionView alloc] initWithFrame:NSMakeRect(0, 0, 876, 180)];
+    destCollectionView.autoresizingMask = NSViewWidthSizable;
+    destCollectionView.collectionViewLayout = destLayout;
+    destCollectionView.backgroundColors = @[ [NSColor controlBackgroundColor] ];
+    destCollectionView.selectable = YES;
+    destScroll.documentView = destCollectionView;
+    [rootView addSubview:destScroll];
+
+    // Bottom bar controls.
+    _destinationViewController = [[iTermStatusBarSetupDestinationCollectionViewController alloc] initWithNibName:nil bundle:nil];
+
+    NSButton *configureButton = [NSButton buttonWithTitle:@"Configure Component"
+                                                   target:_destinationViewController
+                                                   action:NSSelectorFromString(@"configureComponent:")];
+    configureButton.frame = NSMakeRect(14, 16, 174, 32);
+    configureButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    configureButton.bezelStyle = NSBezelStyleRounded;
+    configureButton.keyEquivalent = @"\x1b";
+    [rootView addSubview:configureButton];
+
+    [_destinationViewController configureWithCollectionView:destCollectionView
+                                            configureButton:configureButton];
+
+    NSTextField *rainbowLabel = [NSTextField labelWithString:@"🌈 Auto-Rainbow:"];
+    rainbowLabel.frame = NSMakeRect(194, 24, 116, 16);
+    rainbowLabel.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    [rootView addSubview:rainbowLabel];
+
+    _autoRainbow = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(316, 20, 147, 25) pullsDown:NO];
+    _autoRainbow.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _autoRainbow.target = self;
+    _autoRainbow.action = @selector(autoRainbow:);
+    NSMenuItem *disabledItem = [[NSMenuItem alloc] initWithTitle:@"Disabled" action:nil keyEquivalent:@""];
+    disabledItem.tag = 0;
+    [_autoRainbow.menu addItem:disabledItem];
+    [_autoRainbow.menu addItem:[NSMenuItem separatorItem]];
+    NSArray<NSDictionary *> *rainbowItems = @[
+        @{ @"title": @"Light Colors", @"tag": @1 },
+        @{ @"title": @"Dark Colors", @"tag": @2 },
+        @{ @"title": @"Automatic", @"tag": @3 }
+    ];
+    for (NSDictionary *entry in rainbowItems) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:entry[@"title"] action:nil keyEquivalent:@""];
+        item.tag = [entry[@"tag"] integerValue];
+        [_autoRainbow.menu addItem:item];
+    }
+    [rootView addSubview:_autoRainbow];
+
+    NSButton *helpButton = [[NSButton alloc] initWithFrame:NSMakeRect(593, 19, 25, 25)];
+    helpButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    helpButton.bezelStyle = NSBezelStyleHelpButton;
+    helpButton.title = @"";
+    helpButton.target = self;
+    helpButton.action = @selector(help:);
+    [rootView addSubview:helpButton];
+
+    NSButton *advancedButton = [NSButton buttonWithTitle:@"Advanced…" target:self action:@selector(advanced:)];
+    advancedButton.frame = NSMakeRect(630, 16, 116, 32);
+    advancedButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    advancedButton.bezelStyle = NSBezelStyleRounded;
+    [rootView addSubview:advancedButton];
+
+    NSButton *cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancel:)];
+    cancelButton.frame = NSMakeRect(754, 16, 82, 32);
+    cancelButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    cancelButton.bezelStyle = NSBezelStyleRounded;
+    cancelButton.keyEquivalent = @"\x1b";
+    [rootView addSubview:cancelButton];
+
+    NSButton *okButton = [NSButton buttonWithTitle:@"OK" target:self action:@selector(ok:)];
+    okButton.frame = NSMakeRect(845, 16, 59, 32);
+    okButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    okButton.bezelStyle = NSBezelStyleRounded;
+    okButton.keyEquivalent = @"\r";
+    [rootView addSubview:okButton];
+
+    // Advanced configuration panel.
+    NSWindowStyleMask panelStyle = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+    _advancedPanel = [[iTermStatusBarAdvancedConfigurationPanel alloc] initWithContentRect:NSMakeRect(272, 176, 468, 261)
+                                                                                 styleMask:panelStyle
+                                                                                   backing:NSBackingStoreBuffered
+                                                                                     defer:NO];
+    _advancedPanel.title = @"Window";
+    _advancedPanel.restorable = NO;
+    _advancedPanel.hidesOnDeactivate = YES;
+    _advancedPanel.releasedWhenClosed = NO;
+
+    NSView *panelContent = _advancedPanel.contentView;
+
+    NSColorSpace *colorSpace = [NSColorSpace it_defaultColorSpace];
+
+    NSTextField *sepLabel = [NSTextField labelWithString:@"Separator Color:"];
+    sepLabel.frame = NSMakeRect(18, 222, 117, 17);
+    sepLabel.alignment = NSTextAlignmentRight;
+    [panelContent addSubview:sepLabel];
+
+    _separatorColorWell = [[CPKColorWell alloc] initWithFrame:NSMakeRect(152, 220, 32, 21) colorSpace:colorSpace];
+    [panelContent addSubview:_separatorColorWell];
+
+    NSTextField *bgLabel = [NSTextField labelWithString:@"Background Color:"];
+    bgLabel.frame = NSMakeRect(18, 193, 117, 17);
+    bgLabel.alignment = NSTextAlignmentRight;
+    [panelContent addSubview:bgLabel];
+
+    _backgroundColorWell = [[CPKColorWell alloc] initWithFrame:NSMakeRect(152, 191, 32, 21) colorSpace:colorSpace];
+    [panelContent addSubview:_backgroundColorWell];
+
+    NSTextField *textLabel = [NSTextField labelWithString:@"Default Text Color:"];
+    textLabel.frame = NSMakeRect(18, 164, 117, 17);
+    textLabel.alignment = NSTextAlignmentRight;
+    [panelContent addSubview:textLabel];
+
+    _defaultTextColorWell = [[CPKColorWell alloc] initWithFrame:NSMakeRect(152, 162, 32, 21) colorSpace:colorSpace];
+    [panelContent addSubview:_defaultTextColorWell];
+
+    NSTextField *fontTitle = [NSTextField labelWithString:@"Font:"];
+    fontTitle.frame = NSMakeRect(100, 139, 35, 17);
+    fontTitle.alignment = NSTextAlignmentRight;
+    [panelContent addSubview:fontTitle];
+
+    NSButton *changeFontButton = [NSButton buttonWithTitle:@"Change" target:self action:@selector(openFontPanel:)];
+    changeFontButton.frame = NSMakeRect(136, 131, 79, 28);
+    changeFontButton.bezelStyle = NSBezelStyleRounded;
+    changeFontButton.controlSize = NSControlSizeSmall;
+    changeFontButton.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+    [panelContent addSubview:changeFontButton];
+
+    _fontLabel = [NSTextField labelWithString:@"Font name goes here"];
+    _fontLabel.frame = NSMakeRect(216, 139, 190, 17);
+    [panelContent addSubview:_fontLabel];
+
+    _tightPacking = [NSButton checkboxWithTitle:@"Prefer tight packing to stable positioning" target:nil action:nil];
+    _tightPacking.frame = NSMakeRect(139, 113, 268, 18);
+    _tightPacking.toolTip = @"The tight packing algorithm allows more status bar components to be visible at a time but they tend to jump around more.";
+    [panelContent addSubview:_tightPacking];
+
+    _removeEmptyComponents = [NSButton checkboxWithTitle:@"Remove components with empty values" target:nil action:nil];
+    _removeEmptyComponents.frame = NSMakeRect(139, 89, 262, 18);
+    _removeEmptyComponents.toolTip = @"The tight packing algorithm allows more status bar components to be visible at a time but they tend to jump around more.";
+    [panelContent addSubview:_removeEmptyComponents];
+
+    _drawSeparatorBetweenStatusBarAndTerminal = [NSButton checkboxWithTitle:@"Draw separator between status bar and terminal" target:nil action:nil];
+    _drawSeparatorBetweenStatusBarAndTerminal.frame = NSMakeRect(139, 65, 314, 18);
+    _drawSeparatorBetweenStatusBarAndTerminal.toolTip = @"Draws a thin line between the status bar and the terminal content.";
+    [panelContent addSubview:_drawSeparatorBetweenStatusBarAndTerminal];
+
+    NSButton *advancedOKButton = [NSButton buttonWithTitle:@"OK" target:self action:@selector(advancedOK:)];
+    advancedOKButton.frame = NSMakeRect(394, 13, 59, 32);
+    advancedOKButton.bezelStyle = NSBezelStyleRounded;
+    advancedOKButton.keyEquivalent = @"\r";
+    [panelContent addSubview:advancedOKButton];
+
+    self.view = rootView;
 }
 
 - (void)loadElements {
@@ -131,41 +346,6 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)awakeFromNib {
-    _destinationViewController.defaultBackgroundColor = self.defaultBackgroundColor;
-    _destinationViewController.defaultTextColor = self.defaultTextColor;
-    _destinationViewController.sourceCollectionView = _collectionView;
-
-    [self loadElements];
-    [_collectionView registerForDraggedTypes: @[iTermStatusBarElementPasteboardType]];
-    [_collectionView setDraggingSourceOperationMask:NSDragOperationCopy forLocal:YES];
-    _collectionView.selectable = YES;
-
-    [_autoRainbow selectItemWithTag:_layout.advancedConfiguration.autoRainbowStyle];
-
-    _destinationViewController.darkBackground = _darkBackground;
-    _destinationViewController.advancedConfiguration = _layout.advancedConfiguration;
-
-    [_destinationViewController setLayout:_layout];
-
-    __weak __typeof(self) weakSelf = self;
-    _destinationViewController.onChange = ^{
-        [weakSelf apply];
-    };
-    [self setFont:_layout.advancedConfiguration.font ?: [iTermStatusBarAdvancedConfiguration defaultFont]];
-    [self initializeColorWell:_separatorColorWell
-                   withAction:@selector(noop:)
-                        color:_layout.advancedConfiguration.separatorColor
-                 alphaAllowed:YES];
-    [self initializeColorWell:_backgroundColorWell
-                   withAction:@selector(noop:)
-                        color:_layout.advancedConfiguration.backgroundColor
-                 alphaAllowed:NO];
-    [self initializeColorWell:_defaultTextColorWell
-                   withAction:@selector(noop:)
-                        color:_layout.advancedConfiguration.defaultTextColor
-                 alphaAllowed:NO];
-    [self initializeUI];
-
     [super awakeFromNib];
 }
 
@@ -199,6 +379,41 @@ NS_ASSUME_NONNULL_BEGIN
     [super viewDidLoad];
     [_collectionView registerClass:[iTermStatusBarSetupCollectionViewItem class]
              forItemWithIdentifier:@"element"];
+
+    _destinationViewController.defaultBackgroundColor = self.defaultBackgroundColor;
+    _destinationViewController.defaultTextColor = self.defaultTextColor;
+    _destinationViewController.sourceCollectionView = _collectionView;
+
+    [self loadElements];
+    [_collectionView registerForDraggedTypes:@[iTermStatusBarElementPasteboardType]];
+    [_collectionView setDraggingSourceOperationMask:NSDragOperationCopy forLocal:YES];
+    _collectionView.selectable = YES;
+
+    [_autoRainbow selectItemWithTag:_layout.advancedConfiguration.autoRainbowStyle];
+
+    _destinationViewController.darkBackground = _darkBackground;
+    _destinationViewController.advancedConfiguration = _layout.advancedConfiguration;
+
+    [_destinationViewController setLayout:_layout];
+
+    __weak __typeof(self) weakSelf = self;
+    _destinationViewController.onChange = ^{
+        [weakSelf apply];
+    };
+    [self setFont:_layout.advancedConfiguration.font ?: [iTermStatusBarAdvancedConfiguration defaultFont]];
+    [self initializeColorWell:_separatorColorWell
+                   withAction:@selector(noop:)
+                        color:_layout.advancedConfiguration.separatorColor
+                 alphaAllowed:YES];
+    [self initializeColorWell:_backgroundColorWell
+                   withAction:@selector(noop:)
+                        color:_layout.advancedConfiguration.backgroundColor
+                 alphaAllowed:NO];
+    [self initializeColorWell:_defaultTextColorWell
+                   withAction:@selector(noop:)
+                        color:_layout.advancedConfiguration.defaultTextColor
+                 alphaAllowed:NO];
+    [self initializeUI];
 }
 
 - (void)deleteBackward:(nullable id)sender {
