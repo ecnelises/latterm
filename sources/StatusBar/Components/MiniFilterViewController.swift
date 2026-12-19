@@ -72,21 +72,97 @@ class MiniFilterField: iTermMiniSearchField {
 }
 
 @objc(iTermMiniFilterViewController)
-class MiniFilterViewController: NSViewController, NSTextFieldDelegate, iTermFilterViewController {
+class MiniFilterViewController: NSViewController, iTermFocusReportingSearchFieldDelegate, iTermFilterViewController {
     @objc var canClose = false {
-        didSet { _ = self.view }
+        didSet {
+            loadViewIfNeeded()
+            updateSubviews()
+        }
     }
-    @IBOutlet var searchField: MiniFilterField!
-    @IBOutlet var closeButton: NSButton!
+    private(set) var searchField: MiniFilterField!
+    private(set) var closeButton: NSButton!
     private var timer: Timer? = nil
     weak var delegate: MiniFilterViewControllerDelegate? = nil
 
     init() {
-        super.init(nibName: "MiniFilterViewController", bundle: Bundle(for: Self.self))
+        super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
         it_fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 213, height: 18))
+        container.autoresizingMask = [.maxXMargin, .minYMargin]
+
+        let button = NSButton(frame: NSRect(x: 189, y: -2, width: 24, height: 23))
+        button.autoresizingMask = [.minXMargin, .minYMargin]
+        button.isBordered = false
+        button.bezelStyle = .shadowlessSquare
+        button.image = NSImage(named: "TabClose_Front")
+        button.alternateImage = NSImage(named: "TabClose_Front_Pressed")
+        button.imagePosition = .imageOnly
+        button.keyEquivalent = "\u{1b}"
+        button.target = self
+        button.action = #selector(closeButton(_:))
+        (button.cell as? NSButtonCell)?.highlightsBy = .contentsCellMask
+
+        let field = MiniFilterField(frame: NSRect(x: 0, y: 0, width: 193, height: 19))
+        field.autoresizingMask = [.width, .maxXMargin, .maxYMargin]
+        field.wantsLayer = true
+        field.focusRingType = .none
+        field.isAutomaticTextCompletionEnabled = false
+        let cell = iTermMiniSearchFieldCell(textCell: "")
+        cell.controlSize = .small
+        cell.isScrollable = true
+        cell.lineBreakMode = .byClipping
+        cell.isSelectable = true
+        cell.isEditable = true
+        cell.isContinuous = true
+        cell.isBordered = true
+        cell.isBezeled = true
+        cell.bezelStyle = .roundedBezel
+        cell.focusRingType = .none
+        cell.placeholderString = NSLocalizedString("Filter", comment: "Status bar filter placeholder")
+        cell.usesSingleLineMode = true
+        cell.sendsSearchStringImmediately = true
+        cell.sendsWholeSearchString = true
+        cell.recentsAutosaveName = ""
+        cell.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        cell.textColor = .controlTextColor
+        cell.backgroundColor = .textBackgroundColor
+        field.cell = cell
+        field.delegate = self
+        field.searchMenuTemplate = buildSearchMenu()
+
+        container.addSubview(button)
+        container.addSubview(field)
+        closeButton = button
+        searchField = field
+        view = container
+    }
+
+    private func buildSearchMenu() -> NSMenu {
+        let menu = NSMenu()
+        let items: [(String, Int, Bool)] = [
+            (NSLocalizedString("Smart Case Substring", comment: "Filter mode"), 0, true),
+            (NSLocalizedString("Case-Sensitive Substring", comment: "Filter mode"), 1, false),
+            (NSLocalizedString("Case-Insensitive Substring", comment: "Filter mode"), 2, true),
+            (NSLocalizedString("Case-Sensitive Regex", comment: "Filter mode"), 3, false),
+            (NSLocalizedString("Case-Insensitive Regex", comment: "Filter mode"), 4, false),
+        ]
+        for (title, tag, separatorAfter) in items {
+            let item = NSMenuItem(title: title, action: #selector(changeFilterMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            item.state = .on
+            menu.addItem(item)
+            if separatorAfter {
+                menu.addItem(.separator())
+            }
+        }
+        return menu
     }
 
     func updateColors(textColor: NSColor) {
@@ -103,7 +179,8 @@ class MiniFilterViewController: NSViewController, NSTextFieldDelegate, iTermFilt
         updateSubviews()
     }
 
-    @objc override func awakeFromNib() {
+    override func viewDidLoad() {
+        super.viewDidLoad()
         updateSubviews()
     }
 

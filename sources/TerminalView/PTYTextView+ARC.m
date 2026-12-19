@@ -942,8 +942,7 @@ static const NSUInteger kRectangularSelectionModifierMask = (kRectangularSelecti
 
 - (void)showIndicatorMessage:(NSString *)message at:(NSPoint)point {
     [_indicatorMessagePopoverViewController.popover close];
-    _indicatorMessagePopoverViewController = [[iTermTextPopoverViewController alloc] initWithNibName:@"iTermTextPopoverViewController"
-                                                                  bundle:[NSBundle bundleForClass:self.class]];
+    _indicatorMessagePopoverViewController = [[iTermTextPopoverViewController alloc] init];
     _indicatorMessagePopoverViewController.popover.behavior = NSPopoverBehaviorTransient;
     [_indicatorMessagePopoverViewController view];
     _indicatorMessagePopoverViewController.textView.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];

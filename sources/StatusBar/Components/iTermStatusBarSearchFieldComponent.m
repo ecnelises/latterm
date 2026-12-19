@@ -97,8 +97,7 @@ NSString *iTermStatusBarSearchComponentIsTemporaryKey = @"search: temporary";
 
 - (nullable NSViewController<iTermFindViewController> *)statusBarComponentSearchViewController {
     if (!_viewController) {
-        _viewController = [[iTermMiniSearchFieldViewController alloc] initWithNibName:@"iTermMiniSearchFieldViewController"
-                                                                               bundle:[NSBundle bundleForClass:self.class]];
+        _viewController = [[iTermMiniSearchFieldViewController alloc] init];
         const BOOL canClose = [self.configuration[iTermStatusBarComponentConfigurationKeyKnobValues][iTermStatusBarSearchComponentIsTemporaryKey] boolValue];
         _viewController.canClose = canClose;
 

@@ -17,6 +17,7 @@
 @property (nonatomic) BOOL canClose;
 @property (nonatomic, strong) NSColor *tintColor;
 
+- (instancetype)init;
 - (void)sizeToFitSize:(NSSize)size;
 - (void)setFont:(NSFont *)font;
 

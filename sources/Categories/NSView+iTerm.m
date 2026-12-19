@@ -237,8 +237,7 @@ NSRect iTermRectCenteredVerticallyWithinRect(NSRect frameToCenter, NSRect contai
 }
 
 - (void)it_showWarning:(NSString *)text rect:(NSRect)rect {
-    iTermTextPopoverViewController *popoverVC = [[iTermTextPopoverViewController alloc] initWithNibName:@"iTermTextPopoverViewController"
-                                                                  bundle:[NSBundle bundleForClass:self.class]];
+    iTermTextPopoverViewController *popoverVC = [[iTermTextPopoverViewController alloc] init];
     popoverVC.popover.behavior = NSPopoverBehaviorTransient;
     [popoverVC view];
     popoverVC.textView.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
@@ -265,8 +264,7 @@ NSRect iTermRectCenteredVerticallyWithinRect(NSRect frameToCenter, NSRect contai
 }
 
 - (void)it_showWarningWithAttributedString:(NSAttributedString *)text rect:(NSRect)rect {
-    iTermTextPopoverViewController *popoverVC = [[iTermTextPopoverViewController alloc] initWithNibName:@"iTermTextPopoverViewController"
-                                                                  bundle:[NSBundle bundleForClass:self.class]];
+    iTermTextPopoverViewController *popoverVC = [[iTermTextPopoverViewController alloc] init];
     popoverVC.maxHeight = 500;
     popoverVC.popover.behavior = NSPopoverBehaviorTransient;
     [popoverVC view];

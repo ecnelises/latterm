@@ -442,8 +442,7 @@ static const NSTimeInterval iTermStatusBarGitComponentDefaultCadence = 2;
 }
 
 - (void)showPopover {
-    _popoverVC = [[iTermTextPopoverViewController alloc] initWithNibName:@"iTermTextPopoverViewController"
-                                                                  bundle:[NSBundle bundleForClass:self.class]];
+    _popoverVC = [[iTermTextPopoverViewController alloc] init];
     _popoverVC.popover.behavior = NSPopoverBehaviorTransient;
     [_popoverVC view];
     if ([self.delegate statusBarComponentTerminalBackgroundColorIsDark:self]) {

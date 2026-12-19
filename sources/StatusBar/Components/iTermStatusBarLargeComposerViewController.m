@@ -244,8 +244,7 @@
 
 - (IBAction)help:(id)sender {
     [_popoverVC.popover close];
-    _popoverVC = [[iTermTextPopoverViewController alloc] initWithNibName:@"iTermTextPopoverViewController"
-                                                                  bundle:[NSBundle bundleForClass:self.class]];
+    _popoverVC = [[iTermTextPopoverViewController alloc] init];
     _popoverVC.popover.behavior = NSPopoverBehaviorTransient;
     [_popoverVC view];
     _popoverVC.textView.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];

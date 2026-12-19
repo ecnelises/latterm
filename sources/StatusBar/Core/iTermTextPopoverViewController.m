@@ -20,6 +20,65 @@ const CGFloat iTermTextPopoverViewControllerHorizontalMarginWidth = 4;
 
 @implementation iTermTextPopoverViewController
 
+@synthesize popover = _popover;
+
+- (instancetype)init {
+    return [self initWithNibName:nil bundle:nil];
+}
+
+- (instancetype)initWithNibName:(nullable NSNibName)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (NSPopover *)popover {
+    if (!_popover) {
+        _popover = [[NSPopover alloc] init];
+        _popover.behavior = NSPopoverBehaviorTransient;
+        _popover.contentViewController = self;
+    }
+    return _popover;
+}
+
+- (void)loadView {
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 480, 272)];
+    container.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(4, 4, 472, 264)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSNoBorder;
+    scrollView.hasHorizontalScroller = NO;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.horizontalLineScroll = 10;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalLineScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.drawsBackground = NO;
+    scrollView.contentView.drawsBackground = NO;
+
+    NSTextView *textView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 472, 264)];
+    textView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    textView.editable = NO;
+    textView.selectable = YES;
+    textView.importsGraphics = NO;
+    textView.richText = NO;
+    textView.verticallyResizable = YES;
+    textView.horizontallyResizable = NO;
+    textView.usesFindBar = YES;
+    textView.incrementalSearchingEnabled = YES;
+    textView.smartInsertDeleteEnabled = YES;
+    textView.minSize = NSMakeSize(472, 264);
+    textView.maxSize = NSMakeSize(480, 10000000);
+    textView.textColor = [NSColor textColor];
+    textView.backgroundColor = [NSColor textBackgroundColor];
+    textView.insertionPointColor = [NSColor textColor];
+    textView.delegate = self;
+
+    scrollView.documentView = textView;
+    [container addSubview:scrollView];
+    _textView = textView;
+    self.view = container;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     // When shown in a popover, the clip view adopts 6pt top and bottom content insets (macOS 27).

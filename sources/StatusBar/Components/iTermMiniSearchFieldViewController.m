@@ -22,7 +22,7 @@
 #import "NSTextField+iTerm.h"
 #import "TerminalTabBarView.h"
 
-@interface iTermMiniSearchFieldViewController ()<NSMenuItemValidation, NSControlTextEditingDelegate, iTermLayoutReportingViewDelegate>
+@interface iTermMiniSearchFieldViewController ()<NSMenuItemValidation, iTermFocusReportingSearchFieldDelegate, iTermLayoutReportingViewDelegate>
 
 @end
 
@@ -60,16 +60,128 @@
 @end
 
 @implementation iTermMiniSearchFieldViewController {
-    IBOutlet NSSearchField *_searchField;
-    IBOutlet iTermMiniSearchFieldCell *_searchFieldCell;
-    IBOutlet NSSegmentedControl *_arrowsControl;
-    IBOutlet NSButton *_closeButton;
+    NSSearchField *_searchField;
+    iTermMiniSearchFieldCell *_searchFieldCell;
+    NSSegmentedControl *_arrowsControl;
+    NSButton *_closeButton;
     NSTimer *_animationTimer;
 }
 
 @synthesize driver;
 
+- (instancetype)init {
+    return [self initWithNibName:nil bundle:nil];
+}
+
+- (instancetype)initWithNibName:(nullable NSNibName)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView {
+    iTermLayoutReportingView *container = [[iTermLayoutReportingView alloc] initWithFrame:NSMakeRect(0, 0, 213, 18)];
+    container.autoresizesSubviews = NO;
+    container.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    container.layoutReportingDelegate = self;
+
+    iTermMiniSearchField *searchField = [[iTermMiniSearchField alloc] initWithFrame:NSMakeRect(0, 0, 149, 19)];
+    searchField.wantsLayer = YES;
+    searchField.focusRingType = NSFocusRingTypeNone;
+    searchField.automaticTextCompletionEnabled = NO;
+    searchField.autoresizingMask = NSViewWidthSizable | NSViewMaxXMargin | NSViewMaxYMargin;
+
+    iTermMiniSearchFieldCell *cell = [[iTermMiniSearchFieldCell alloc] initTextCell:@""];
+    cell.controlSize = NSControlSizeSmall;
+    cell.scrollable = YES;
+    cell.lineBreakMode = NSLineBreakByClipping;
+    cell.selectable = YES;
+    cell.editable = YES;
+    cell.continuous = YES;
+    cell.bordered = YES;
+    cell.bezeled = YES;
+    cell.bezelStyle = NSTextFieldRoundedBezel;
+    cell.focusRingType = NSFocusRingTypeNone;
+    cell.placeholderString = NSLocalizedString(@"Search", @"Status bar search placeholder");
+    cell.usesSingleLineMode = YES;
+    cell.sendsSearchStringImmediately = YES;
+    cell.sendsWholeSearchString = YES;
+    cell.maximumRecents = 10;
+    cell.font = [NSFont systemFontOfSize:11];
+    cell.textColor = [NSColor controlTextColor];
+    cell.backgroundColor = [NSColor textBackgroundColor];
+    searchField.cell = cell;
+    searchField.delegate = self;
+    searchField.searchMenuTemplate = [self buildSearchMenu];
+
+    NSSegmentedControl *arrows = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(154, 0, 34, 18)];
+    arrows.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    arrows.segmentCount = 2;
+    arrows.controlSize = NSControlSizeSmall;
+    arrows.segmentStyle = NSSegmentStyleRoundRect;
+    arrows.trackingMode = NSSegmentSwitchTrackingMomentary;
+    [arrows setImage:[NSImage imageNamed:@"GoBack"] forSegment:0];
+    [arrows setWidth:14 forSegment:0];
+    [arrows setTag:0 forSegment:0];
+    [arrows setImage:[NSImage imageNamed:@"GoForward"] forSegment:1];
+    [arrows setWidth:14 forSegment:1];
+    [arrows setTag:1 forSegment:1];
+    arrows.target = self;
+    arrows.action = @selector(searchNextPrev:);
+
+    NSButton *closeButton = [[NSButton alloc] initWithFrame:NSMakeRect(188, -3, 24, 23)];
+    closeButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    closeButton.bordered = NO;
+    closeButton.bezelStyle = NSBezelStyleShadowlessSquare;
+    closeButton.image = [NSImage imageNamed:@"TabClose_Front"];
+    closeButton.alternateImage = [NSImage imageNamed:@"TabClose_Front_Pressed"];
+    closeButton.imagePosition = NSImageOnly;
+    closeButton.keyEquivalent = @"\x1b";
+    closeButton.target = self;
+    closeButton.action = @selector(closeButton:);
+    ((NSButtonCell *)closeButton.cell).highlightsBy = NSContentsCellMask;
+
+    [container addSubview:searchField];
+    [container addSubview:arrows];
+    [container addSubview:closeButton];
+
+    _searchField = searchField;
+    _searchFieldCell = cell;
+    _arrowsControl = arrows;
+    _closeButton = closeButton;
+    self.view = container;
+}
+
+- (NSMenu *)buildSearchMenu {
+    NSMenu *menu = [[NSMenu alloc] init];
+    NSArray<NSDictionary *> *modeItems = @[
+        @{ @"title": NSLocalizedString(@"Smart Case Substring", @"Find mode"), @"tag": @0, @"sep": @YES },
+        @{ @"title": NSLocalizedString(@"Case-Sensitive Substring", @"Find mode"), @"tag": @1, @"sep": @NO },
+        @{ @"title": NSLocalizedString(@"Case-Insensitive Substring", @"Find mode"), @"tag": @2, @"sep": @YES },
+        @{ @"title": NSLocalizedString(@"Case-Sensitive Regex", @"Find mode"), @"tag": @3, @"sep": @NO },
+        @{ @"title": NSLocalizedString(@"Case-Insensitive Regex", @"Find mode"), @"tag": @4, @"sep": @YES },
+    ];
+    for (NSDictionary *entry in modeItems) {
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:entry[@"title"]
+                                                      action:@selector(changeMode:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.tag = [entry[@"tag"] integerValue];
+        item.state = NSControlStateValueOn;
+        [menu addItem:item];
+        if ([entry[@"sep"] boolValue]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+        }
+    }
+    NSMenuItem *eraseItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Erase Search History", @"Find menu item")
+                                                       action:@selector(eraseSearchHistory:)
+                                                keyEquivalent:@""];
+    eraseItem.target = self;
+    eraseItem.tag = 5;
+    [menu addItem:eraseItem];
+    return menu;
+}
+
 - (void)setTintColor:(NSColor *)tintColor {
+    [self loadViewIfNeeded];
     _tintColor = tintColor;
     NSColor *effectiveColor = tintColor ?: [NSColor controlTextColor];
     _searchFieldCell.loupeColor = effectiveColor;
@@ -88,6 +200,7 @@
 }
 
 - (void)sizeToFitSize:(NSSize)size {
+    [self loadViewIfNeeded];
     NSSize searchFieldSize = [_searchField sizeThatFits:NSMakeSize(size.width, self.view.frame.size.height)];
 
     size.height = MAX(searchFieldSize.height, _arrowsControl.frame.size.height);
@@ -98,12 +211,8 @@
     [self updateSubviews];
 }
 
-- (void)awakeFromNib {
-    // Set ourselves as the layout reporting delegate
-    if ([self.view isKindOfClass:[iTermLayoutReportingView class]]) {
-        iTermLayoutReportingView *layoutView = (iTermLayoutReportingView *)self.view;
-        layoutView.layoutReportingDelegate = self;
-    }
+- (void)viewDidLoad {
+    [super viewDidLoad];
     [self updateSubviews];
 }
 
@@ -153,6 +262,7 @@
 }
 
 - (void)setFont:(NSFont *)font {
+    [self loadViewIfNeeded];
     _searchField.font = font;
     if ([self shouldUseLargeControls]) {
         _searchField.controlSize = NSControlSizeLarge;
@@ -290,16 +400,19 @@
 }
 
 - (NSString *)findString {
+    [self loadViewIfNeeded];
     return _searchField.stringValue;
 }
 
 - (void)setFindString:(NSString *)string {
+    [self loadViewIfNeeded];
     [_searchField setStringValue:string];
 }
 
 - (void)setCanClose:(BOOL)canClose {
     _canClose = canClose;
-    [self view];
+    [self loadViewIfNeeded];
+    [self updateSubviews];
 }
 
 #pragma mark - Actions
