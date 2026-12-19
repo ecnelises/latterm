@@ -21,6 +21,8 @@ typedef NS_ENUM(NSInteger, iTermTitlebarStyle) {
 @property(nonatomic, assign) BOOL isMain;
 @property(nonatomic, assign) iTermTitlebarStyle titlebarStyle;
 
+- (instancetype)init;
+
 + (NSString *)modifiersString;
 + (NSString *)stringForOrdinal:(int)ordinal deemphasized:(out BOOL *)deemphasized;
 + (iTermTitlebarStyle)titlebarStyleForWindowType:(int)windowType;

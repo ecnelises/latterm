@@ -2696,3 +2696,8 @@
 "Now" = "现在";
 "Set Start" = "设定起点";
 "Set End" = "设定终点";
+
+/* Coprocess sheet */
+"Coprocess command to run:" = "要运行的协进程命令：";
+"Enter Command" = "输入命令";
+"Silently ignore errors from this command" = "静默忽略此命令的错误";

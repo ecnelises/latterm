@@ -4,7 +4,6 @@
 #import "PseudoTerminal.h"
 
 #import "ColorsMenuItemView.h"
-#import "Coprocess.h"
 #import "FakeWindow.h"
 #import "FutureMethods.h"
 #import "ITAddressBookMgr.h"
@@ -53,7 +52,6 @@
 #import "iTerm.h"
 #import "iTermAdjustFontSizeHelper.h"
 #import "iTermAdvancedSettingsModel.h"
-#import "iTermModalSheetRunner.h"
 #import "iTermApplication.h"
 #import "iTermApplicationDelegate.h"
 #import "iTermBuiltInFunctions.h"
@@ -198,7 +196,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     iTermWindowInitialPositionerDelegate,
     PTYTabDelegate,
     iTermRootTerminalViewDelegate,
-    NSComboBoxDelegate,
     NSFontChanging,
     NSMenuItemValidation,
     PSMMinimalTabStyleDelegate>
@@ -260,10 +257,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     // Time of last magnification change.
     NSTimeInterval lastMagChangeTime_;
 
-    IBOutlet NSPanel *coprocesssPanel_;
-    IBOutlet NSButton *coprocessOkButton_;
-    IBOutlet NSComboBox *coprocessCommand_;
-    IBOutlet NSButton *coprocessIgnoreErrors_;
+    TerminalCoprocessSheet *_coprocessSheet;
 
     NSDictionary *lastArrangement_;
 
@@ -404,14 +398,15 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
                                                         KEY_DISABLE_AUTO_FRAME ]];
 }
 
-- (instancetype)initWithWindowNibName:(NSString *)windowNibName {
-    self = [super initWithWindowNibName:windowNibName];
+- (instancetype)initWithWindow:(NSWindow *)window {
+    self = [super initWithWindow:window];
     if (self) {
         _automaticallySelectNewTabs = YES;
         _automaticallyOrderFrontNewTabs = YES;
         _instantReplay = [[TerminalInstantReplay alloc] initWithTerminal:self];
         _displayLayout = [[TerminalWindowDisplayLayout alloc] initWithTerminal:self];
         _passwordSheet = [[TerminalPasswordSheet alloc] initWithTerminal:self];
+        _coprocessSheet = [[TerminalCoprocessSheet alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -438,8 +433,8 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
                              screen:(int)screenNumber
                    hotkeyWindowType:(iTermHotkeyWindowType)hotkeyWindowType
                             profile:(Profile *)profile {
-    self = [self initWithWindowNibName:@"PseudoTerminal"];
-    ITAssertWithMessage(self, @"initWithWindowNibName returned nil");
+    self = [self initWithWindow:nil];
+    ITAssertWithMessage(self, @"initWithWindow returned nil");
     if (self) {
         [self finishInitializationWithSmartLayout:smartLayout
                                        windowType:windowType
@@ -482,7 +477,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 - (NSScreen *)anchorToScreenNumber:(int)screenNumber {
     NSScreen *screen = nil;
     if (screenNumber == -1 || screenNumber >= [[NSScreen screens] count])  {
-        screen = [[self window] screen];
+        screen = [[self window] screen] ?: [NSScreen mainScreen] ?: [[NSScreen screens] firstObject];
         RLog(@"Screen number %d is out of range [0,%d] so using 0",
              screenNumber, (int)[[NSScreen screens] count]);
         [_windowPositioner setAnchoredScreenNumber:-1];
@@ -548,11 +543,10 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         }
     });
 
-    // Force the nib to load
-    [self window];
+    NSScreen *defaultScreen = [NSScreen mainScreen] ?: [[NSScreen screens] firstObject];
     screenNumber = [PseudoTerminal screenNumberForPreferredScreenNumber:screenNumber
                                                              windowType:windowType
-                                                          defaultScreen:[[self window] screen]];
+                                                          defaultScreen:defaultScreen];
     percentage = [WindowArrangementGeometry sanitized:percentage];
     _percentage = percentage;
     if (windowType == WINDOW_TYPE_NORMAL) {
@@ -561,14 +555,18 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         // is NORMAL.
         [[iTermPresentationController sharedInstance] forceShowMenuBarAndDock];
     }
-    // Force the nib to load
-    [self window];
     self.windowType = windowType;
     _inputBroadcast = [[TerminalWindowBroadcast alloc] initWithTerminal:self];
 
     NSScreen *screen = [self anchorToScreenNumber:screenNumber];
 
     _windowSizeHelper = [[iTermTerminalWindowSizeHelper alloc] init];
+    const NSRect defaultFrame = [NSWindow frameRectForContentRect:NSMakeRect(131, 73, 400, 400)
+                                                        styleMask:(NSWindowStyleMaskTitled |
+                                                                   NSWindowStyleMaskClosable |
+                                                                   NSWindowStyleMaskMiniaturizable |
+                                                                   NSWindowStyleMaskResizable)];
+    NSScreen *baseScreen = [[NSScreen screens] firstObject] ?: defaultScreen;
     NSRect initialFrame;
     switch (windowType) {
         case WINDOW_TYPE_TOP_PERCENTAGE:
@@ -587,10 +585,10 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
         case WINDOW_TYPE_LION_FULL_SCREEN:
         case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            oldFrame_ = [[self window] frame];
-            // The size is just whatever was in the .xib file's window, which is silly.
-            // By setting this flag, we'll use the window size necessary to hold the current
-            // session's rows/columns setting when exiting fullscreen.
+            oldFrame_ = defaultFrame;
+            // The default frame size is arbitrary. By setting this flag, we'll use the
+            // window size necessary to hold the current session's rows/columns setting
+            // when exiting fullscreen.
             oldFrameSizeIsBogus_ = YES;
             initialFrame = [self traditionalFullScreenFrameForScreen:screen];
             break;
@@ -603,12 +601,11 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         case WINDOW_TYPE_COMPACT:
         case WINDOW_TYPE_NO_TITLE_BAR:
         case WINDOW_TYPE_ACCESSORY:
-            // Use the system-supplied frame which has a reasonable origin. It may
-            // be overridden by smart window placement or a saved window location.
-            initialFrame = [[self window] frame];
+            // Use a default frame with a reasonable origin. It may be overridden by
+            // smart window placement or a saved window location.
+            initialFrame = defaultFrame;
             if (_windowPositioner.isAnchoredToScreen) {
                 // Move the frame to the desired screen
-                NSScreen* baseScreen = [[self window] screen];
                 NSPoint basePoint = [baseScreen visibleFrame].origin;
                 double xoffset = initialFrame.origin.x - basePoint.x;
                 double yoffset = initialFrame.origin.y - basePoint.y;
@@ -631,7 +628,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
                     destPoint.y -= yover;
                 }
                 RLog(@"after adjusting top right, initial origin is %@", NSStringFromPoint(destPoint));
-                [[self window] setFrameOrigin:destPoint];
+                initialFrame.origin = destPoint;
             }
             break;
     }
@@ -788,8 +785,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     if ([iTermAdvancedSettingsModel useShortcutAccessoryViewController]) {
         _shortcutAccessoryViewController =
-            [[iTermWindowShortcutLabelTitlebarAccessoryViewController alloc] initWithNibName:@"iTermWindowShortcutAccessoryView"
-                                                                                      bundle:[NSBundle bundleForClass:self.class]];
+            [[iTermWindowShortcutLabelTitlebarAccessoryViewController alloc] init];
     }
     [self addShortcutAccessorViewControllerToTitleBarIfNeeded];
     _shortcutAccessoryViewController.ordinal = number_ + 1;
@@ -7715,36 +7711,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)runCoprocess:(id)sender {
-    [self.window beginSheet:coprocesssPanel_ completionHandler:nil];
-
-    NSArray *mru = [Coprocess mostRecentlyUsedCommands];
-    [coprocessCommand_ removeAllItems];
-    if (mru.count) {
-        [coprocessCommand_ addItemsWithObjectValues:mru];
-    }
-    [coprocessIgnoreErrors_ setState:[Coprocess shouldIgnoreErrorsFromCommand:coprocessCommand_.stringValue] ? NSControlStateValueOn : NSControlStateValueOff];
-    iTermRunModalForWindowAbortingIfParentCloses(coprocesssPanel_, self.window);
-
-    [self.window endSheet:coprocesssPanel_];
-    [coprocesssPanel_ orderOut:self];
-}
-
-- (IBAction)coprocessPanelEnd:(id)sender
-{
-    if (sender == coprocessOkButton_) {
-        if ([[[coprocessCommand_ stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] == 0) {
-            RLog(@"Beep: empty coprocess");
-            NSBeep();
-            return;
-        }
-        [[self currentSession] launchCoprocessWithCommand:[coprocessCommand_ stringValue]];
-        [Coprocess setSilentlyIgnoreErrors:[coprocessIgnoreErrors_ state] == NSControlStateValueOn fromCommand:[coprocessCommand_ stringValue]];
-    }
-    [NSApp stopModal];
-}
-
-- (IBAction)coprocessHelp:(id)sender {
-    [[NSWorkspace sharedWorkspace] it_openURL:[NSURL URLWithString:@"http://www.iterm2.com/coprocesses.html"]];
+    [_coprocessSheet present];
 }
 
 - (IBAction)addTrigger:(id)sender {
@@ -11602,17 +11569,6 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 - (void)endPreviewPanelControl:(QLPreviewPanel *)panel {
     [iTermQuickLookController endControlOfPanel:panel owner:self];
-}
-
-#pragma mark - NSComboBoxDelegate
-
-- (void)controlTextDidChange:(NSNotification *)aNotification {
-    if ([aNotification object] == coprocessCommand_) {
-        [coprocessIgnoreErrors_ setState:[Coprocess shouldIgnoreErrorsFromCommand:coprocessCommand_.stringValue] ? NSControlStateValueOn : NSControlStateValueOff];
-    }
-    if ([[self superclass] instancesRespondToSelector:_cmd]) {
-        [super controlTextDidChange:aNotification];
-    }
 }
 
 - (void)tabEditActions:(PTYTab *)tab {

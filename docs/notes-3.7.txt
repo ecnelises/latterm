@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Retire PseudoTerminal.xib and the window
+  shortcut accessory XIB. Build the Coprocess
+  sheet in Swift.
 - Keep Metal snapshots tied to their own frame.
   Handle skipped draws and busy render queues.
   Preserve HDR pixel depth and display scale.

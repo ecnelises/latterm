@@ -18,20 +18,46 @@
 @end
 
 @implementation iTermWindowShortcutLabelTitlebarAccessoryViewController {
-    IBOutlet NSTextField *_label;
+    NSTextField *_label;
 }
 
-- (void)awakeFromNib {
-    self.layoutAttribute = NSLayoutAttributeRight;
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(modifiersDidChange:)
-                                                 name:kPSMModifierChangedNotification
-                                               object:nil];
-    NSRect frame = _label.frame;
-    frame.origin.y += 4;
-    frame.size.width -=6;
-    _label.frame = frame;
-    _label.font = [NSFont titleBarFontOfSize:[NSFont systemFontSize]];
+- (instancetype)init {
+    return [self initWithNibName:nil bundle:nil];
+}
+
+- (instancetype)initWithNibName:(nullable NSNibName)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil {
+    self = [super initWithNibName:nibNameOrNil bundle:nibBundleOrNil];
+    if (self) {
+        self.layoutAttribute = NSLayoutAttributeRight;
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(modifiersDidChange:)
+                                                     name:kPSMModifierChangedNotification
+                                                   object:nil];
+    }
+    return self;
+}
+
+- (void)loadView {
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 65, 22)];
+    container.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    NSTextField *label = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 7, 56, 17)];
+    label.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    label.editable = NO;
+    label.selectable = NO;
+    label.bordered = NO;
+    label.drawsBackground = NO;
+    label.cell.scrollable = YES;
+    label.lineBreakMode = NSLineBreakByClipping;
+    label.alignment = NSTextAlignmentRight;
+    label.font = [NSFont titleBarFontOfSize:[NSFont systemFontSize]];
+    label.textColor = [NSColor windowFrameTextColor];
+    label.backgroundColor = [NSColor controlColor];
+    label.stringValue = @"";
+
+    [container addSubview:label];
+    _label = label;
+    self.view = container;
 }
 
 - (void)dealloc {
@@ -140,6 +166,9 @@
 }
 
 - (void)updateTextColor {
+    if (!_label) {
+        [self loadViewIfNeeded];
+    }
     NSString *closest = [_label.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
     _label.textColor = [NSColor windowFrameTextColor];
     if ([closest isEqualToString:NSAppearanceNameDarkAqua]) {

@@ -299,3 +299,4 @@
 #import "iTermStatusBarKnobColorViewController.h"
 #import "iTermStatusBarKnobNumericViewController.h"
 #import "iTermStatusBarKnobTextViewController.h"
+#import "iTermWindowShortcutLabelTitlebarAccessoryViewController.h"
