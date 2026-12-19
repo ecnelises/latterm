@@ -82,19 +82,173 @@ class SSHConfiguration: NSObject {
 
 @objc(iTermSSHConfigurationWindowController)
 class SSHConfigurationWindowController: NSWindowController {
-    @IBOutlet var sshIntegrationButton: NSButton!
-    @IBOutlet var environmentVariablesToCopy: NSTokenField!
-    @IBOutlet var filesToCopyTable: BackspaceDeletingTableView!
-    @IBOutlet var sourceColumn: NSTableColumn!
-    @IBOutlet var destinationColumn: NSTableColumn!
-    @IBOutlet var segmentedControl: NSSegmentedControl!
-    @IBOutlet var pathToSSH: NSTextField!
-    
+    private(set) var sshIntegrationButton: NSButton!
+    private(set) var environmentVariablesToCopy: NSTokenField!
+    private(set) var filesToCopyTable: BackspaceDeletingTableView!
+    private(set) var sourceColumn: NSTableColumn!
+    private(set) var destinationColumn: NSTableColumn!
+    private(set) var segmentedControl: NSSegmentedControl!
+    private(set) var pathToSSH: NSTextField!
+
     var ok = false
 
     private var config = Config()
     @objc var dictionaryValue: [String: AnyObject] {
         return config.dictionaryValue
+    }
+
+    @objc convenience init() {
+        self.init(window: nil)
+        loadWindow()
+        windowDidLoad()
+    }
+
+    override func loadWindow() {
+        let panel = iTermFocusablePanel(
+            contentRect: NSRect(x: 196, y: 240, width: 480, height: 363),
+            styleMask: [.closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Window"
+        panel.minSize = NSSize(width: 480, height: 296)
+        panel.isReleasedWhenClosed = false
+        panel.autorecalculatesKeyViewLoop = false
+        panel.allowsToolTipsWhenApplicationIsInactive = false
+
+        let contentView = panel.contentView!
+        contentView.wantsLayer = true
+
+        sshIntegrationButton = NSButton(checkboxWithTitle: "SSH Integration",
+                                        target: self,
+                                        action: #selector(sshIntegrationEnabledDidChange(_:)))
+        sshIntegrationButton.frame = NSRect(x: 18, y: 326, width: 122, height: 18)
+        sshIntegrationButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        sshIntegrationButton.state = .on
+        contentView.addSubview(sshIntegrationButton)
+
+        let helpButton = NSButton(title: "", target: self, action: #selector(sshIntegrationHelp(_:)))
+        helpButton.frame = NSRect(x: 140, y: 323, width: 25, height: 25)
+        helpButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        helpButton.bezelStyle = .helpButton
+        contentView.addSubview(helpButton)
+
+        let envLabel = NSTextField(labelWithString: "Environment Variables to Copy to Remote Host:")
+        envLabel.frame = NSRect(x: 18, y: 302, width: 291, height: 16)
+        envLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        envLabel.focusRingType = .none
+        contentView.addSubview(envLabel)
+
+        environmentVariablesToCopy = NSTokenField(frame: NSRect(x: 20, y: 273, width: 440, height: 21))
+        environmentVariablesToCopy.autoresizingMask = [.width, .minYMargin]
+        environmentVariablesToCopy.focusRingType = .none
+        environmentVariablesToCopy.isEditable = true
+        environmentVariablesToCopy.isSelectable = true
+        environmentVariablesToCopy.isBezeled = true
+        environmentVariablesToCopy.drawsBackground = true
+        environmentVariablesToCopy.delegate = self
+        contentView.addSubview(environmentVariablesToCopy)
+
+        let pathLabel = NSTextField(labelWithString: "Path to SSH:")
+        pathLabel.frame = NSRect(x: 18, y: 244, width: 81, height: 16)
+        pathLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        pathLabel.focusRingType = .none
+        contentView.addSubview(pathLabel)
+
+        pathToSSH = NSTextField(frame: NSRect(x: 105, y: 241, width: 275, height: 21))
+        pathToSSH.autoresizingMask = [.maxXMargin, .minYMargin]
+        pathToSSH.focusRingType = .none
+        pathToSSH.isEditable = true
+        pathToSSH.isSelectable = true
+        pathToSSH.isBezeled = true
+        pathToSSH.bezelStyle = .squareBezel
+        pathToSSH.drawsBackground = true
+        pathToSSH.placeholderString = "/usr/bin/ssh"
+        contentView.addSubview(pathToSSH)
+
+        let browseButton = NSButton(title: "Browse", target: self, action: #selector(browse(_:)))
+        browseButton.frame = NSRect(x: 391, y: 235, width: 69, height: 32)
+        browseButton.autoresizingMask = [.maxXMargin, .minYMargin]
+        browseButton.bezelStyle = .rounded
+        contentView.addSubview(browseButton)
+
+        let filesLabel = NSTextField(labelWithString: "Files to Copy to Remote Host:")
+        filesLabel.frame = NSRect(x: 18, y: 217, width: 185, height: 16)
+        filesLabel.autoresizingMask = [.maxXMargin, .minYMargin]
+        filesLabel.focusRingType = .none
+        contentView.addSubview(filesLabel)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 20, y: 60, width: 440, height: 149))
+        scrollView.autoresizingMask = [.width, .height]
+        scrollView.borderType = .bezelBorder
+        scrollView.autohidesScrollers = true
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.usesPredominantAxisScrolling = false
+        scrollView.horizontalLineScroll = 24
+        scrollView.horizontalPageScroll = 10
+        scrollView.verticalLineScroll = 24
+        scrollView.verticalPageScroll = 10
+
+        filesToCopyTable = BackspaceDeletingTableView(frame: NSRect(x: 0, y: 0, width: 438, height: 119))
+        filesToCopyTable.autoresizingMask = [.width, .height]
+        filesToCopyTable.rowHeight = 24
+        filesToCopyTable.rowSizeStyle = .default
+        filesToCopyTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        filesToCopyTable.allowsColumnReordering = false
+        filesToCopyTable.autosaveTableColumns = false
+        filesToCopyTable.intercellSpacing = NSSize(width: 17, height: 0)
+        filesToCopyTable.headerView = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 438, height: 28))
+
+        sourceColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SSHConfig.Source"))
+        sourceColumn.title = "File or Folder"
+        sourceColumn.width = 200
+        sourceColumn.minWidth = 40
+        sourceColumn.maxWidth = 1000
+        sourceColumn.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        destinationColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SSHConfig.Destination"))
+        destinationColumn.title = "Destination"
+        destinationColumn.width = 209
+        destinationColumn.minWidth = 10
+        destinationColumn.maxWidth = CGFloat.greatestFiniteMagnitude
+        destinationColumn.resizingMask = [.autoresizingMask, .userResizingMask]
+
+        filesToCopyTable.addTableColumn(sourceColumn)
+        filesToCopyTable.addTableColumn(destinationColumn)
+        filesToCopyTable.dataSource = self
+        filesToCopyTable.delegate = self
+        scrollView.documentView = filesToCopyTable
+        contentView.addSubview(scrollView)
+
+        segmentedControl = NSSegmentedControl(images: [NSImage(named: NSImage.addTemplateName)!,
+                                                       NSImage(named: NSImage.removeTemplateName)!],
+                                              trackingMode: .momentary,
+                                              target: self,
+                                              action: #selector(segmentedControl(_:)))
+        segmentedControl.frame = NSRect(x: 17, y: 25, width: 75, height: 26)
+        segmentedControl.autoresizingMask = [.maxXMargin, .minYMargin]
+        segmentedControl.setWidth(32, forSegment: 0)
+        segmentedControl.setWidth(32, forSegment: 1)
+        segmentedControl.setTag(0, forSegment: 0)
+        segmentedControl.setTag(1, forSegment: 1)
+        contentView.addSubview(segmentedControl)
+
+        let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancel(_:)))
+        cancelButton.frame = NSRect(x: 326, y: 20, width: 76, height: 32)
+        cancelButton.autoresizingMask = [.minYMargin]
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        contentView.addSubview(cancelButton)
+
+        let okButton = NSButton(title: "OK", target: self, action: #selector(ok(_:)))
+        okButton.frame = NSRect(x: 414, y: 20, width: 53, height: 32)
+        okButton.autoresizingMask = [.minYMargin]
+        okButton.bezelStyle = .rounded
+        okButton.keyEquivalent = "\r"
+        contentView.addSubview(okButton)
+
+        window = panel
     }
 
     @objc func load(_ dictionary: [String: AnyObject]) {
@@ -107,7 +261,8 @@ class SSHConfigurationWindowController: NSWindowController {
         updateEnabled()
     }
 
-    override func awakeFromNib() {
+    override func windowDidLoad() {
+        super.windowDidLoad()
         environmentVariablesToCopy.tokenizingCharacterSet = CharacterSet(charactersIn: "\t")
         filesToCopyTable.backspace = { [weak self] in
             self?.removeFile()
@@ -337,7 +492,7 @@ extension SSHConfigurationWindowController: NSTableViewDelegate {
     }
 }
 
-extension SSHConfigurationWindowController: NSTextDelegate, NSTextFieldDelegate {
+extension SSHConfigurationWindowController: NSTextDelegate, NSTextFieldDelegate, NSTokenFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         if obj.object as? NSTokenField === environmentVariablesToCopy {
             config.environmentVariablesToCopy = environmentVariablesToCopy.stringValue.components(separatedBy: environmentVariablesToCopy.tokenizingCharacterSet)

@@ -55,21 +55,50 @@ typedef struct {
     NSColor *_borderColor;
 }
 
-- (instancetype)initWithCoder:(NSCoder *)decoder {
-    self = [super initWithCoder:decoder];
+- (void)commonInit {
+    _badge = [[iTermBadgeLabel alloc] init];
+    _badge.minimumPointSize = 1;
+    _badge.maximumPointSize = 200;
+    _badge.delegate = self;
+    _badge.fillColor = [NSColor blackColor];
+    _badge.backgroundColor = [NSColor redColor];
+    _badge.stringValue = @"Lorem ipsum dolor sit amet";
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
     if (self) {
-        _badge = [[iTermBadgeLabel alloc] init];
-        _badge.minimumPointSize = 1;
-        _badge.maximumPointSize = 200;
-        _badge.delegate = self;
-        _badge.fillColor = [NSColor blackColor];
-        _badge.backgroundColor = [NSColor redColor];
-        _badge.stringValue = @"Lorem ipsum dolor sit amet";
+        self.boxType = NSBoxCustom;
+        self.titlePosition = NSNoTitle;
+        self.borderWidth = 0;
+        self.transparent = YES;
+        [self commonInit];
+
+        _loremIpsum = [[NSImageView alloc] initWithFrame:self.contentView.bounds];
+        _loremIpsum.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+        _loremIpsum.imageAlignment = NSImageAlignLeft;
+        _loremIpsum.imageScaling = NSImageScaleProportionallyUpOrDown;
+        _loremIpsum.refusesFirstResponder = YES;
+        [self.contentView addSubview:_loremIpsum];
     }
     return self;
 }
 
+- (instancetype)initWithCoder:(NSCoder *)decoder {
+    self = [super initWithCoder:decoder];
+    if (self) {
+        [self commonInit];
+    }
+    return self;
+}
+
+- (void)viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    _badge.viewSize = self.superview.bounds.size;
+}
+
 - (void)awakeFromNib {
+    [super awakeFromNib];
     _badge.viewSize = self.superview.bounds.size;
 }
 
@@ -356,7 +385,7 @@ typedef struct {
 
 @end
 
-@interface iTermBadgeConfigurationWindowController ()<iTermBadgeConfigurationBadgeViewDelegate, NSTextFieldDelegate, BFPCompositeViewDelegate>
+@interface iTermBadgeConfigurationWindowController ()<iTermBadgeConfigurationBadgeViewDelegate, NSTextFieldDelegate, NSWindowDelegate, BFPCompositeViewDelegate>
 @property (nonatomic, strong) IBOutlet NSTextField *maxWidthTextField;
 @property (nonatomic, strong) IBOutlet NSTextField *maxHeightTextField;
 @property (nonatomic, strong) IBOutlet NSTextField *rightMarginTextField;
@@ -373,13 +402,151 @@ typedef struct {
 }
 
 - (instancetype)initWithProfile:(Profile *)profile {
-    self = [self initWithWindowNibName:NSStringFromClass(self.class)];
+    self = [super initWithWindow:nil];
     if (self) {
         _profile = [profile copy];
         _fontName = [iTermProfilePreferences stringForKey:KEY_BADGE_FONT inProfile:profile];
         _profileMutations = [NSMutableDictionary dictionary];
+        [self loadWindow];
+        [self windowDidLoad];
     }
     return self;
+}
+
+- (NSTextField *)makeLabelWithTitle:(NSString *)title
+                              frame:(NSRect)frame
+                          alignment:(NSTextAlignment)alignment
+                   autoresizingMask:(NSAutoresizingMaskOptions)mask {
+    NSTextField *label = [NSTextField labelWithString:title];
+    label.frame = frame;
+    label.alignment = alignment;
+    label.lineBreakMode = NSLineBreakByClipping;
+    label.focusRingType = NSFocusRingTypeNone;
+    label.autoresizingMask = mask;
+    return label;
+}
+
+- (NSTextField *)makeNumericFieldWithFrame:(NSRect)frame
+                          autoresizingMask:(NSAutoresizingMaskOptions)mask {
+    NSTextField *field = [[NSTextField alloc] initWithFrame:frame];
+    field.autoresizingMask = mask;
+    field.focusRingType = NSFocusRingTypeNone;
+    field.editable = YES;
+    field.selectable = YES;
+    field.bordered = YES;
+    field.bezeled = YES;
+    field.bezelStyle = NSTextFieldSquareBezel;
+    field.drawsBackground = YES;
+    field.cell.sendsActionOnEndEditing = YES;
+    field.delegate = self;
+    return field;
+}
+
+- (void)loadWindow {
+    NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
+                                   NSWindowStyleMaskClosable |
+                                   NSWindowStyleMaskMiniaturizable |
+                                   NSWindowStyleMaskResizable);
+    iTermBadgeConfigurationWindow *window =
+        [[iTermBadgeConfigurationWindow alloc] initWithContentRect:NSMakeRect(196, 240, 480, 401)
+                                                         styleMask:styleMask
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:NO];
+    window.title = @"Window";
+    window.minSize = NSMakeSize(480, 383);
+    window.restorable = NO;
+    window.releasedWhenClosed = NO;
+    window.autorecalculatesKeyViewLoop = NO;
+    window.allowsToolTipsWhenApplicationIsInactive = NO;
+    window.delegate = self;
+
+    NSView *contentView = window.contentView;
+    contentView.wantsLayer = YES;
+
+    _fakeSessionView = [[NSBox alloc] initWithFrame:NSMakeRect(20, 143, 440, 238)];
+    _fakeSessionView.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin | NSViewHeightSizable;
+    _fakeSessionView.boxType = NSBoxCustom;
+    _fakeSessionView.titlePosition = NSNoTitle;
+    _fakeSessionView.borderWidth = 1;
+    _fakeSessionView.borderColor = [NSColor labelColor];
+    [contentView addSubview:_fakeSessionView];
+
+    _badgeView = [[iTermBadgeConfigurationBadgeView alloc] initWithFrame:NSMakeRect(250, 101, 177, 116)];
+    _badgeView.autoresizingMask = (NSViewMinXMargin | NSViewMaxXMargin |
+                                   NSViewMinYMargin | NSViewMaxYMargin);
+    [_fakeSessionView.contentView addSubview:_badgeView];
+
+    _fontPicker = [[BFPCompositeView alloc] initWithFrame:NSMakeRect(20, 122, 440, 27)];
+    _fontPicker.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [contentView addSubview:_fontPicker];
+
+    [contentView addSubview:[self makeLabelWithTitle:@"Maximum Width:"
+                                               frame:NSMakeRect(18, 95, 110, 17)
+                                           alignment:NSTextAlignmentRight
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+    _maxWidthTextField = [self makeNumericFieldWithFrame:NSMakeRect(134, 92, 75, 22)
+                                        autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
+    [contentView addSubview:_maxWidthTextField];
+    [contentView addSubview:[self makeLabelWithTitle:@"%"
+                                               frame:NSMakeRect(209, 93, 15, 17)
+                                           alignment:NSTextAlignmentLeft
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+
+    [contentView addSubview:[self makeLabelWithTitle:@"Maximum Height:"
+                                               frame:NSMakeRect(18, 63, 110, 17)
+                                           alignment:NSTextAlignmentRight
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+    _maxHeightTextField = [self makeNumericFieldWithFrame:NSMakeRect(134, 61, 75, 22)
+                                         autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
+    [contentView addSubview:_maxHeightTextField];
+    [contentView addSubview:[self makeLabelWithTitle:@"%"
+                                               frame:NSMakeRect(209, 63, 15, 17)
+                                           alignment:NSTextAlignmentLeft
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+
+    [contentView addSubview:[self makeLabelWithTitle:@"Right Margin:"
+                                               frame:NSMakeRect(251, 95, 110, 17)
+                                           alignment:NSTextAlignmentRight
+                                    autoresizingMask:NSViewMinXMargin | NSViewMinYMargin]];
+    _rightMarginTextField = [self makeNumericFieldWithFrame:NSMakeRect(367, 92, 75, 22)
+                                           autoresizingMask:NSViewMinXMargin | NSViewMinYMargin];
+    [contentView addSubview:_rightMarginTextField];
+    [contentView addSubview:[self makeLabelWithTitle:@"pt"
+                                               frame:NSMakeRect(442, 95, 17, 17)
+                                           alignment:NSTextAlignmentLeft
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+
+    [contentView addSubview:[self makeLabelWithTitle:@"Top Margin:"
+                                               frame:NSMakeRect(285, 63, 76, 17)
+                                           alignment:NSTextAlignmentRight
+                                    autoresizingMask:NSViewMinXMargin | NSViewMinYMargin]];
+    _topMarginTextField = [self makeNumericFieldWithFrame:NSMakeRect(367, 60, 75, 22)
+                                         autoresizingMask:NSViewMinXMargin | NSViewMinYMargin];
+    [contentView addSubview:_topMarginTextField];
+    [contentView addSubview:[self makeLabelWithTitle:@"pt"
+                                               frame:NSMakeRect(442, 63, 17, 17)
+                                           alignment:NSTextAlignmentLeft
+                                    autoresizingMask:NSViewMaxXMargin | NSViewMinYMargin]];
+
+    NSButton *cancelButton = [NSButton buttonWithTitle:@"Cancel"
+                                                target:self
+                                                action:@selector(cancel:)];
+    cancelButton.frame = NSMakeRect(307, 20, 82, 32);
+    cancelButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    cancelButton.bezelStyle = NSBezelStyleRounded;
+    cancelButton.keyEquivalent = @"\x1b";
+    [contentView addSubview:cancelButton];
+
+    NSButton *okButton = [NSButton buttonWithTitle:@"OK"
+                                            target:self
+                                            action:@selector(ok:)];
+    okButton.frame = NSMakeRect(401, 20, 59, 32);
+    okButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    okButton.bezelStyle = NSBezelStyleRounded;
+    okButton.keyEquivalent = @"\r";
+    [contentView addSubview:okButton];
+
+    self.window = window;
 }
 
 - (void)updateWindowFrame {

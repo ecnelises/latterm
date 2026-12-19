@@ -1056,7 +1056,7 @@ static NSString *const iTermProfilePreferencesUpdateSessionName = @"iTermProfile
 #pragma mark - SSH
 
 - (IBAction)configureSSH:(id)sender {
-    _sshConfigurationWindowController = [[iTermSSHConfigurationWindowController alloc] initWithWindowNibName:@"SSHConfigurationWindow"];
+    _sshConfigurationWindowController = [[iTermSSHConfigurationWindowController alloc] init];
     __weak typeof(self) weakSelf = self;
     [_sshConfigurationWindowController load:[NSDictionary castFrom:[self objectForKey:KEY_SSH_CONFIG]]];
     [self.view.window beginSheet:_sshConfigurationWindowController.window completionHandler:^(NSModalResponse returnCode) {
