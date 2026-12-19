@@ -302,7 +302,8 @@ const CGFloat sideMarginWidth = 40;
     iTermPasteSpecialViewControllerDelegate,
     iTermSearchableComboViewDelegate,
     iTermShortcutInputViewDelegate,
-    NSTextFieldDelegate>
+    NSTextFieldDelegate,
+    NSWindowDelegate>
 
 @property(nonatomic, assign) BOOL ok;
 
@@ -346,12 +347,284 @@ const CGFloat sideMarginWidth = 40;
 
 - (instancetype)initWithContext:(iTermVariablesSuggestionContext)context
                            mode:(iTermEditKeyActionWindowControllerMode)mode {
-    self = [super initWithWindowNibPath:[iTermSettingsLocalization nibPath:@"iTermEditKeyActionWindowController"] owner:self];
+    self = [super initWithWindow:nil];
     if (self) {
         _suggestContext = context;
         _mode = mode;
     }
     return self;
+}
+
+- (NSNibName)windowNibName {
+    return @"iTermEditKeyActionWindowController";
+}
+
+- (void)loadWindow {
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(196, 240, 442, 157)
+                                                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskDocModalWindow)
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    panel.title = NSLocalizedString(@"Set Keyboard Shortcut", @"Key binding action editor");
+    panel.hidesOnDeactivate = YES;
+    panel.autorecalculatesKeyViewLoop = NO;
+    panel.allowsToolTipsWhenApplicationIsInactive = NO;
+    panel.delegate = self;
+
+    NSView *contentView = panel.contentView;
+    NSView *wrapper = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 442, 157)];
+    wrapper.autoresizingMask = (NSViewWidthSizable | NSViewMaxXMargin |
+                                NSViewMinYMargin | NSViewHeightSizable);
+    [contentView addSubview:wrapper];
+
+    _keyboardShortcutLabel = [NSTextField labelWithString:NSLocalizedString(@"Keyboard Shortcut:", @"Key binding action editor")];
+    _keyboardShortcutLabel.frame = NSMakeRect(18, 121, 126, 18);
+    _keyboardShortcutLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _keyboardShortcutLabel.alignment = NSTextAlignmentRight;
+    _keyboardShortcutLabel.focusRingType = NSFocusRingTypeNone;
+    [wrapper addSubview:_keyboardShortcutLabel];
+
+    _shortcutField = [[iTermShortcutInputView alloc] initWithFrame:NSMakeRect(149, 119, 272, 22)];
+    _shortcutField.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _shortcutField.focusRingType = NSFocusRingTypeNone;
+    _shortcutField.shortcutDelegate = self;
+    [wrapper addSubview:_shortcutField];
+
+    _actionTitleField = [[NSTextField alloc] initWithFrame:NSMakeRect(150, 119, 271, 22)];
+    _actionTitleField.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _actionTitleField.focusRingType = NSFocusRingTypeNone;
+    _actionTitleField.editable = YES;
+    _actionTitleField.selectable = YES;
+    _actionTitleField.continuous = YES;
+    _actionTitleField.usesSingleLineMode = YES;
+    _actionTitleField.bordered = YES;
+    _actionTitleField.bezeled = YES;
+    _actionTitleField.bezelStyle = NSTextFieldSquareBezel;
+    _actionTitleField.drawsBackground = YES;
+    _actionTitleField.alignment = NSTextAlignmentLeft;
+    _actionTitleField.placeholderString = NSLocalizedString(@"Title", @"Key binding action editor");
+    _actionTitleField.cell.sendsActionOnEndEditing = YES;
+    _actionTitleField.delegate = self;
+    [wrapper addSubview:_actionTitleField];
+
+    NSTextField *actionLabel = [NSTextField labelWithString:NSLocalizedString(@"Action:", @"Key binding action editor")];
+    actionLabel.frame = NSMakeRect(17, 91, 127, 17);
+    actionLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    actionLabel.alignment = NSTextAlignmentRight;
+    actionLabel.focusRingType = NSFocusRingTypeNone;
+    [wrapper addSubview:actionLabel];
+
+    _comboViewContainer = [[NSView alloc] initWithFrame:NSMakeRect(146, 89, 279, 22)];
+    _comboViewContainer.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [wrapper addSubview:_comboViewContainer];
+
+    // Sequence container
+    _sequenceTableViewController = [[iTermKeyActionSequenceTableViewController alloc] init];
+    _sequenceContainer = [[NSView alloc] initWithFrame:NSMakeRect(20, -147, 402, 230)];
+    _sequenceContainer.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _sequenceContainer.hidden = YES;
+
+    NSScrollView *seqScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 30, 402, 200)];
+    seqScroll.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    seqScroll.borderType = NSBezelBorder;
+    seqScroll.autohidesScrollers = YES;
+    seqScroll.hasVerticalScroller = YES;
+    seqScroll.hasHorizontalScroller = YES;
+    seqScroll.usesPredominantAxisScrolling = NO;
+    seqScroll.horizontalLineScroll = 24;
+    seqScroll.horizontalPageScroll = 10;
+    seqScroll.verticalLineScroll = 24;
+    seqScroll.verticalPageScroll = 10;
+
+    BackspaceDeletingTableView *seqTable = [[BackspaceDeletingTableView alloc] initWithFrame:NSMakeRect(0, 0, 400, 198)];
+    seqTable.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    seqTable.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    seqTable.allowsColumnResizing = NO;
+    seqTable.autosaveTableColumns = NO;
+    seqTable.rowHeight = 24;
+    seqTable.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    seqTable.headerView = nil;
+    seqTable.intercellSpacing = NSMakeSize(17, 0);
+    seqTable.backgroundColor = [NSColor controlBackgroundColor];
+    seqTable.gridColor = [NSColor gridColor];
+
+    NSTableColumn *seqColumn = [[NSTableColumn alloc] initWithIdentifier:@"EditKeyActionSequenceColumn"];
+    seqColumn.width = 388;
+    seqColumn.minWidth = 40;
+    seqColumn.maxWidth = 1000;
+    seqColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    [seqTable addTableColumn:seqColumn];
+    seqTable.dataSource = _sequenceTableViewController;
+    seqTable.delegate = _sequenceTableViewController;
+    seqScroll.documentView = seqTable;
+    [_sequenceContainer addSubview:seqScroll];
+
+    NSSegmentedControl *addRemove =
+        [NSSegmentedControl segmentedControlWithImages:@[ [NSImage imageNamed:NSImageNameAddTemplate],
+                                                          [NSImage imageNamed:NSImageNameRemoveTemplate] ]
+                                          trackingMode:NSSegmentSwitchTrackingMomentary
+                                                target:_sequenceTableViewController
+                                                action:@selector(addRemove:)];
+    addRemove.frame = NSMakeRect(-3, -2, 75, 26);
+    addRemove.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [addRemove setWidth:32 forSegment:0];
+    [addRemove setWidth:32 forSegment:1];
+    [addRemove setTag:0 forSegment:0];
+    [addRemove setTag:1 forSegment:1];
+    [_sequenceContainer addSubview:addRemove];
+
+    _sequenceTableViewController.tableView = seqTable;
+    _sequenceTableViewController.addRemoveControl = addRemove;
+    [_sequenceTableViewController configure];
+    [wrapper addSubview:_sequenceContainer];
+
+    // Detail view
+    _detail = [[iTermEditKeyActionDetailView alloc] initWithFrame:NSMakeRect(19, -276, 530, 387)];
+    _detail.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    _menuToSelectPopup = [[iTermMenuItemPopupView alloc] initWithFrame:NSMakeRect(127, 334, 279, 28)];
+    _menuToSelectPopup.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _menuToSelectPopup.delegate = self;
+    [_detail addSubview:_menuToSelectPopup];
+
+    _settingToTogglePopup = [[iTermSettingPopupView alloc] initWithFrame:NSMakeRect(127, 334, 279, 28)];
+    _settingToTogglePopup.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _settingToTogglePopup.delegate = self;
+    [_detail addSubview:_settingToTogglePopup];
+
+    _secondaryActionLabel = [NSTextField labelWithString:NSLocalizedString(@"Action:", @"Key binding action editor")];
+    _secondaryActionLabel.frame = NSMakeRect(-2, 367, 127, 17);
+    _secondaryActionLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _secondaryActionLabel.alignment = NSTextAlignmentRight;
+    _secondaryActionLabel.focusRingType = NSFocusRingTypeNone;
+    _secondaryActionLabel.hidden = YES;
+    [_detail addSubview:_secondaryActionLabel];
+
+    _secondaryComboViewContainer = [[NSView alloc] initWithFrame:NSMakeRect(127, 365, 279, 22)];
+    _secondaryComboViewContainer.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _secondaryComboViewContainer.hidden = YES;
+    [_detail addSubview:_secondaryComboViewContainer];
+
+    _helpButton = [NSButton buttonWithTitle:@"" target:self action:@selector(help:)];
+    _helpButton.frame = NSMakeRect(410, 363, 25, 25);
+    _helpButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _helpButton.bezelStyle = NSBezelStyleHelpButton;
+    [_detail addSubview:_helpButton];
+
+    _parameterLabel = [NSTextField wrappingLabelWithString:@"Esc+"];
+    _parameterLabel.frame = NSMakeRect(87, 324, 318, 33);
+    _parameterLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _parameterLabel.focusRingType = NSFocusRingTypeNone;
+    [_detail addSubview:_parameterLabel];
+
+    _parameter = [[NSTextField alloc] initWithFrame:NSMakeRect(130, 160, 400, 200)];
+    _parameter.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _parameter.focusRingType = NSFocusRingTypeNone;
+    _parameter.editable = YES;
+    _parameter.selectable = YES;
+    _parameter.bordered = YES;
+    _parameter.bezeled = YES;
+    _parameter.bezelStyle = NSTextFieldSquareBezel;
+    _parameter.drawsBackground = YES;
+    _parameter.alignment = NSTextAlignmentLeft;
+    _parameter.placeholderString = NSLocalizedString(@"ex: 0x7f", @"Key binding action editor");
+    _parameter.cell.sendsActionOnEndEditing = YES;
+    _parameter.delegate = self;
+    [_detail addSubview:_parameter];
+
+    _errorLabel = [NSTextField labelWithString:@""];
+    _errorLabel.frame = NSMakeRect(128, 163, 404, 16);
+    _errorLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _errorLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    _errorLabel.textColor = [NSColor systemRedColor];
+    _errorLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _errorLabel.usesSingleLineMode = YES;
+    _errorLabel.focusRingType = NSFocusRingTypeNone;
+    [_detail addSubview:_errorLabel];
+
+    _profileLabel = [NSTextField labelWithString:NSLocalizedString(@"Profile:", @"Key binding action editor")];
+    _profileLabel.frame = NSMakeRect(77, 338, 48, 17);
+    _profileLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _profileLabel.focusRingType = NSFocusRingTypeNone;
+    _profileLabel.hidden = YES;
+    [_detail addSubview:_profileLabel];
+
+    _profilePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(127, 334, 279, 26) pullsDown:NO];
+    _profilePopup.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _profilePopup.hidden = YES;
+    _profilePopup.target = self;
+    _profilePopup.action = @selector(parameterDidChange:);
+    [_detail addSubview:_profilePopup];
+
+    _snippetsPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(127, 334, 279, 26) pullsDown:NO];
+    _snippetsPopup.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _snippetsPopup.hidden = YES;
+    _snippetsPopup.target = self;
+    _snippetsPopup.action = @selector(parameterDidChange:);
+    [_detail addSubview:_snippetsPopup];
+
+    _selectionMovementUnit = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(127, 334, 279, 26) pullsDown:NO];
+    _selectionMovementUnit.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _selectionMovementUnit.hidden = YES;
+    NSArray<NSString *> *unitTitles = @[
+        NSLocalizedString(@"Move by Character", @"Key binding action editor"),
+        NSLocalizedString(@"Move by Word", @"Key binding action editor"),
+        NSLocalizedString(@"Move by Line", @"Key binding action editor"),
+        NSLocalizedString(@"Move by Mark", @"Key binding action editor")
+    ];
+    for (NSInteger tag = 0; tag < unitTitles.count; tag++) {
+        [_selectionMovementUnit addItemWithTitle:unitTitles[tag]];
+        _selectionMovementUnit.itemArray.lastObject.tag = tag;
+    }
+    _selectionMovementUnit.target = self;
+    _selectionMovementUnit.action = @selector(parameterDidChange:);
+    [_detail addSubview:_selectionMovementUnit];
+
+    _colorPresetsLabel = [NSTextField labelWithString:NSLocalizedString(@"Color Preset:", @"Key binding action editor")];
+    _colorPresetsLabel.frame = NSMakeRect(39, 337, 85, 17);
+    _colorPresetsLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _colorPresetsLabel.focusRingType = NSFocusRingTypeNone;
+    _colorPresetsLabel.hidden = YES;
+    [_detail addSubview:_colorPresetsLabel];
+
+    _colorPresetsPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(126, 335, 279, 26) pullsDown:NO];
+    _colorPresetsPopup.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _colorPresetsPopup.hidden = YES;
+    _colorPresetsPopup.autoenablesItems = NO;
+    _colorPresetsPopup.menu.autoenablesItems = NO;
+    _colorPresetsPopup.target = self;
+    _colorPresetsPopup.action = @selector(parameterDidChange:);
+    [_detail addSubview:_colorPresetsPopup];
+
+    _pasteSpecialViewContainer = [[NSView alloc] initWithFrame:NSMakeRect(1, 112, 444, 248)];
+    _pasteSpecialViewContainer.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    [_detail addSubview:_pasteSpecialViewContainer];
+
+    [wrapper addSubview:_detail];
+
+    NSButton *cancelButton = [NSButton buttonWithTitle:NSLocalizedString(@"Cancel", @"Cancel")
+                                                target:self
+                                                action:@selector(cancel:)];
+    cancelButton.frame = NSMakeRect(248, 13, 82, 32);
+    cancelButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    cancelButton.bezelStyle = NSBezelStyleRounded;
+    cancelButton.keyEquivalent = @"\x1b";
+    [wrapper addSubview:cancelButton];
+
+    _okButton = [NSButton buttonWithTitle:NSLocalizedString(@"OK", @"Confirm")
+                                   target:self
+                                   action:@selector(ok:)];
+    _okButton.frame = NSMakeRect(342, 13, 78, 32);
+    _okButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _okButton.bezelStyle = NSBezelStyleRounded;
+    _okButton.keyEquivalent = @"\r";
+    [wrapper addSubview:_okButton];
+
+    _profilePopup.nextKeyView = cancelButton;
+    _snippetsPopup.nextKeyView = cancelButton;
+    _selectionMovementUnit.nextKeyView = cancelButton;
+    cancelButton.nextKeyView = _okButton;
+
+    self.window = panel;
 }
 
 - (NSArray<iTermSearchableComboViewGroup *> *)groupsForPrimary:(BOOL)primary {

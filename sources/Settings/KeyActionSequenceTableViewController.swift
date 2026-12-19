@@ -20,8 +20,8 @@ protocol iTermKeyActionSequenceTableViewControllerDelegate: AnyObject {
 class KeyActionSequenceTableViewController: NSObject {
     private static let pasteboardType = NSPasteboard.PasteboardType("com.googlecode.iterm2.key-action")
 
-    @IBOutlet weak var tableView: BackspaceDeletingTableView?
-    @IBOutlet weak var addRemoveControl: NSSegmentedControl?
+    @objc weak var tableView: BackspaceDeletingTableView?
+    @objc weak var addRemoveControl: NSSegmentedControl?
     @objc weak var delegate: iTermKeyActionSequenceTableViewControllerDelegate?
 
     private var _actions: [iTermKeyBindingAction] = []
@@ -49,6 +49,10 @@ class KeyActionSequenceTableViewController: NSObject {
 
     override func awakeFromNib() {
         super.awakeFromNib()
+        configure()
+    }
+
+    @objc func configure() {
         tableView?.backspace = { [weak self] in self?.removeSelected() }
         tableView?.registerForDraggedTypes([Self.pasteboardType])
         updateRemoveEnabled()
@@ -216,9 +220,23 @@ extension KeyActionSequenceTableViewController: NSTableViewDelegate {
     func tableView(_ tableView: NSTableView,
                    viewFor tableColumn: NSTableColumn?,
                    row: Int) -> NSView? {
-        guard let cell = tableView.makeView(withIdentifier: tableColumn!.identifier,
-                                            owner: self) as? NSTableCellView else {
+        guard let tableColumn else {
             return nil
+        }
+        let cell: NSTableCellView
+        if let reused = tableView.makeView(withIdentifier: tableColumn.identifier,
+                                           owner: self) as? NSTableCellView {
+            cell = reused
+        } else {
+            cell = NSTableCellView()
+            cell.identifier = tableColumn.identifier
+            let textField = NSTextField(labelWithString: "")
+            textField.frame = NSRect(x: 0, y: 4, width: tableColumn.width, height: 16)
+            textField.autoresizingMask = [.width, .minYMargin, .maxYMargin]
+            textField.lineBreakMode = .byTruncatingTail
+            textField.focusRingType = .none
+            cell.textField = textField
+            cell.addSubview(textField)
         }
         cell.textField?.stringValue = actions[row].displayName
         return cell

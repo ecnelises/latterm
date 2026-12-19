@@ -2741,3 +2741,11 @@
 "Use interpolated strings for parameters" = "参数使用插值字符串";
 "Copy to Profile" = "拷贝到配置方案";
 "Select one trigger to view or edit" = "选择一个触发器以查看或编辑";
+
+/* Key action editor */
+"Set Keyboard Shortcut" = "设置键盘快捷键";
+"ex: 0x7f" = "例如：0x7f";
+"Move by Character" = "按字符移动";
+"Move by Word" = "按单词移动";
+"Move by Line" = "按行移动";
+"Move by Mark" = "按标记移动";

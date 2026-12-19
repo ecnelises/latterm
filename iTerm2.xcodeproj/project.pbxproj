@@ -490,7 +490,6 @@
 		654032D21817282A21EB8B18 /* PTYSessionKeyBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8028123BB6F4A36F8CEF9EA /* PTYSessionKeyBindings.swift */; };
 		6576B80F85FC545019BF4ACE /* CrashReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F299444E8974289DC7D0C30D /* CrashReporter.swift */; };
 		6670CB369E4440B591E34DF6 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B49B7D23C514B19B491F391 /* TaskQueue.swift */; };
-		687AB9D8BFF418D6AAC85F1D /* SettingsLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 863EB142E6E5072207B710E8 /* SettingsLocalization.swift */; };
 		6A01F4220CBCC9D9258D0138 /* iTermAttributedStringBuilderBenchmark.h in Sources */ = {isa = PBXBuildFile; fileRef = B017AB697F0D773A08D2C2E5 /* iTermAttributedStringBuilderBenchmark.h */; };
 		6A8ED0F641A9897F39D60FBE /* VT100ScreenState+RCDataSource.m in Sources */ = {isa = PBXBuildFile; fileRef = DB46A60B018E4C5F6859B164 /* VT100ScreenState+RCDataSource.m */; };
 		6B3C4BE0F92634F5EDF9AA59 /* TerminalPrintJob.swift in Sources */ = {isa = PBXBuildFile; fileRef = B898E97DB6FF4B0ECA145B11 /* TerminalPrintJob.swift */; };
@@ -769,7 +768,6 @@
 		E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */; };
 		E7A310222F00000100000001 /* PTYSessionFindCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */; };
 		E7A310242F00000100000001 /* PTYSessionViewBridgeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */; };
-		A61E51482F98978000EB2B55 /* iTermEditKeyActionWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
 		A61ED2A620E99DCD0035BECD /* iTermStatusBarClockComponent.m in Sources */ = {isa = PBXBuildFile; fileRef = A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */; };
 		A61ED2A920E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */; };
@@ -3451,7 +3449,6 @@
 		83A2E1631AA2ED2EF7E14EAB /* QuickLookController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickLookController.swift; sourceTree = "<group>"; };
 		8479D131E84B1C22C982BFC1 /* iTermGitStringMaker.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = iTermGitStringMaker.h; sourceTree = "<group>"; };
 		84897A6E8B159D2C3608965D /* WorkgroupAutoRequestReviewToolbarItem.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkgroupAutoRequestReviewToolbarItem.swift; sourceTree = "<group>"; };
-		863EB142E6E5072207B710E8 /* SettingsLocalization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsLocalization.swift; sourceTree = "<group>"; };
 		86C0539E651D1486353396EC /* SessionView+CodeReviewPromptOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "SessionView+CodeReviewPromptOverlay.swift"; sourceTree = "<group>"; };
 		8721B9515977EC8CB513CDAA /* PTYSessionPeerPort.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionPeerPort.swift; sourceTree = "<group>"; };
 		8742065A0564169600CFC3F1 /* Latterm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Latterm.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -3687,7 +3684,6 @@
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
 		E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionFindCoordinator.swift; sourceTree = "<group>"; };
 		E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionViewBridgeCoordinator.swift; sourceTree = "<group>"; };
-		A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermEditKeyActionWindowController.xib; sourceTree = "<group>"; };
 		A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarClockComponent.h; sourceTree = "<group>"; };
 		A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStatusBarClockComponent.m; sourceTree = "<group>"; };
 		A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarVariableBaseComponent.h; sourceTree = "<group>"; };
@@ -8183,7 +8179,6 @@
 				1D027C101CD1867000B0FBFF /* iTermColorPresets.m */,
 				1DFA9D6118F37160008ADC98 /* iTermEditKeyActionWindowController.h */,
 				1DFA9D6218F37160008ADC98 /* iTermEditKeyActionWindowController.m */,
-				A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */,
 				A6EC937124E78A5100EEADEF /* iTermEditSnippetWindowController.h */,
 				A6EC937224E78A5100EEADEF /* iTermEditSnippetWindowController.m */,
 				A6E5A9272F2DD832002331AE /* iTermKeyMappingRepair.swift */,
@@ -8282,7 +8277,6 @@
 				530EEE3BD040B9AF8FBD0955 /* iTermCursorBlinkFadePreset.h */,
 				4ACD26966C02B9319DD9A9EF /* iTermRemoteDataFileSync.swift */,
 				D342D1911BA289922A7CEBDA /* SettingsSidebarView.swift */,
-				863EB142E6E5072207B710E8 /* SettingsLocalization.swift */,
 				C1B428E4E44B7005BB534500 /* SettingsPage.swift */,
 				7C3FA23CE1316B7F1FE8E1FD /* SettingsPageHeaderView.swift */,
 				C5E45F211527A640E684B1C6 /* SettingsContentView.swift */,
@@ -11013,7 +11007,6 @@
 				A67F614A214395870093940A /* graphic_http.png in Resources */,
 				A6A64E692508C5B50040490B /* OpenQuicklySnippetIcon.png in Resources */,
 				A6B3A73B1AC74E02008E8D4E /* FindCursorCell2.png in Resources */,
-				A61E51482F98978000EB2B55 /* iTermEditKeyActionWindowController.xib in Resources */,
 				A636C3B522891BD900A83E2F /* StatusBarIconNoBattery.png in Resources */,
 				A6E7AEA6214394F600DE9F3B /* graphic_docker.png in Resources */,
 				A6FE8D15209541BC00B5C648 /* rsa_pub.pem in Resources */,
@@ -11162,8 +11155,6 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/sources/MainMenu/MainMenu.xib",
-				"$(SRCROOT)/sources/Settings/iTermEditKeyActionWindowController.xib",
-				"$(SRCROOT)/zh-Hans.lproj/iTermEditKeyActionWindowController.strings",
 				"$(SRCROOT)/zh-Hans.lproj/InfoPlist.strings",
 				"$(SRCROOT)/zh-Hans.lproj/Localizable.strings",
 				"$(SRCROOT)/zh-Hans.lproj/MainMenu.strings",
@@ -11174,8 +11165,6 @@
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MainMenu.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/MainMenu.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/en.lproj/iTermEditKeyActionWindowController.nib",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/iTermEditKeyActionWindowController.nib",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh_CN.lproj",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/InfoPlist.strings",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zh-Hans.lproj/Localizable.strings",
@@ -11184,7 +11173,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\nxcrun ibtool --compile \"$english_destination/iTermEditKeyActionWindowController.nib\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\nxcrun ibtool --compile \"$destination/iTermEditKeyActionWindowController.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/iTermEditKeyActionWindowController.strings\" \"${SRCROOT}/sources/Settings/iTermEditKeyActionWindowController.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\" \"${resources_root}/iTermTriggersPanel.nib\" \"$english_destination/iTermTriggersPanel.nib\" \"$destination/iTermTriggersPanel.nib\" \"${resources_root}/SpecialExceptionsWindowController.nib\" \"$english_destination/SpecialExceptionsWindowController.nib\" \"$destination/SpecialExceptionsWindowController.nib\"\n";
+			shellScript = "#!/bin/bash\nset -euo pipefail\n\nresources_root=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nenglish_destination=\"${resources_root}/en.lproj\"\ndestination=\"${resources_root}/zh-Hans.lproj\"\nrm -rf \"${resources_root}/zh_CN.lproj\"\nmkdir -p \"$english_destination\" \"$destination\"\ncp \"${SRCROOT}/zh-Hans.lproj/InfoPlist.strings\" \"$destination/InfoPlist.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/Localizable.strings\" \"$destination/Localizable.strings\"\ncp \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"$destination/MainMenu.strings\"\nxcrun ibtool --compile \"$english_destination/MainMenu.nib\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\nxcrun ibtool --compile \"$destination/MainMenu.nib\" --strings-file \"${SRCROOT}/zh-Hans.lproj/MainMenu.strings\" \"${SRCROOT}/sources/MainMenu/MainMenu.xib\"\n\n# Remove the old unlocalized menu from incremental builds. Cocoa prefers it\n# over the language-specific nibs compiled above.\nrm -rf \"${resources_root}/MainMenu.nib\" \"${resources_root}/PreferencePanel.nib\" \"$english_destination/PreferencePanel.nib\" \"$destination/PreferencePanel.nib\" \"$destination/PreferencePanel.strings\" \"${resources_root}/iTermEditSnippetWindowController.nib\" \"$english_destination/iTermEditSnippetWindowController.nib\" \"$destination/iTermEditSnippetWindowController.nib\" \"${resources_root}/iTermTriggersPanel.nib\" \"$english_destination/iTermTriggersPanel.nib\" \"$destination/iTermTriggersPanel.nib\" \"${resources_root}/SpecialExceptionsWindowController.nib\" \"$english_destination/SpecialExceptionsWindowController.nib\" \"$destination/SpecialExceptionsWindowController.nib\" \"${resources_root}/iTermEditKeyActionWindowController.nib\" \"$english_destination/iTermEditKeyActionWindowController.nib\" \"$destination/iTermEditKeyActionWindowController.nib\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -12545,7 +12534,6 @@
 				1C4673241C88BE522380321C /* TemporaryNumberAllocator.swift in Sources */,
 				216E8729173B1C059C03CBD6 /* iTermSaneNumberFormatter.swift in Sources */,
 				8613648F56D1932482F507E6 /* SettingsSidebarView.swift in Sources */,
-				687AB9D8BFF418D6AAC85F1D /* SettingsLocalization.swift in Sources */,
 				0A9DA0416C094FAAC9E86F15 /* SettingsPage.swift in Sources */,
 				E73A66BB34E38AFCE0E874A5 /* SettingsPageHeaderView.swift in Sources */,
 				7E4A4132D68590D6646FDFF6 /* SettingsContentView.swift in Sources */,
