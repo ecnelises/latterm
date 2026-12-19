@@ -161,6 +161,14 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (NSColor *)minimalTabStyleBackgroundColor;
 - (NSArray<TmuxController *> *)uniqueTmuxControllers;
 - (BOOL)useSeparateStatusbarsPerPane;
+@property(nonatomic, readonly) BOOL isLiveResizing;
+@property(nonatomic, readonly) int windowNumberIndex;
+- (void)lazyFitWindowToTabs;
+- (void)setDimmingForSession:(PTYSession *)session;
+- (void)fitWindowToTab:(PTYTab *)tab;
+- (void)fitWindowToTabs;
+- (void)fitFixedSizeTmuxWindowToTabs;
+- (void)toggleToolbeltVisibilityWithSideEffects:(BOOL)sideEffects;
 
 @end
 

@@ -306,3 +306,5 @@
 #import "iTermStatusBarKnobTextViewController.h"
 #import "iTermTextPopoverViewController.h"
 #import "iTermWindowShortcutLabelTitlebarAccessoryViewController.h"
+#import "iTermInitialDirectory.h"
+#import "TmuxLayoutParser.h"

@@ -261,16 +261,9 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
 
     NSDictionary *lastArrangement_;
 
-    // If positive, then any window resizing that happens is driven by tmux and
-    // shouldn't be reported back to tmux as a user-originated resize.
-    int tmuxOriginatedResizeInProgress_;
+    TerminalWindowTmuxCoordinator *_tmuxCoordinator;
 
     BOOL liveResize_;
-    enum {
-        iTermPostponeTmuxTabLayoutChangeStateNone = 0,
-        iTermPostponeTmuxTabLayoutChangeStateFixedSizeWindow = 1,
-        iTermPostponeTmuxTabLayoutChangeStateVariableSizeWindow = 2
-    } postponedTmuxTabLayoutChange_;
 
     // Recalls if this was a hide-after-opening window.
     BOOL hideAfterOpening_;
@@ -404,6 +397,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _coprocessSheet = [[TerminalCoprocessSheet alloc] initWithTerminal:self];
         _swipeCoordinator = [[TerminalWindowSwipeCoordinator alloc] initWithTerminal:self];
         _toolbeltCoordinator = [[TerminalWindowToolbeltCoordinator alloc] initWithTerminal:self];
+        _tmuxCoordinator = [[TerminalWindowTmuxCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -1020,6 +1014,8 @@ ITERM_WEAKLY_REFERENCEABLE
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
+    [_tmuxCoordinator invalidate];
+    _tmuxCoordinator = nil;
     _fieldEditor = nil;
     _rightExtraJoiner = nil;
     [_fullScreenEnteredSeal rejectWithDefaultError];
@@ -1091,12 +1087,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)notifyTmuxOfWindowResize {
     DLog(@"notifyTmuxOfWindowResize from:\n%@", [NSThread callStackSymbols]);
-    NSArray *tmuxControllers = [self uniqueTmuxControllers];
-    if (tmuxControllers.count && !tmuxOriginatedResizeInProgress_) {
-        for (TmuxController *controller in tmuxControllers) {
-            [controller windowDidResize:self];
-        }
-    }
+    [_tmuxCoordinator notifyTmuxOfWindowResize];
 }
 
 - (BOOL)shouldShowToolbelt {
@@ -1997,14 +1988,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)tabIsAttachedTmuxTabWithSessions:(PTYTab *)aTab {
-    return ([aTab isTmuxTab] &&
-            [[aTab sessions] count] > 0 &&
-            [[aTab tmuxController] isAttached]);
+    return [_tmuxCoordinator tabIsAttachedTmuxTabWithSessions:aTab];
 }
 
 - (BOOL)willShowTmuxWarningWhenClosingTab:(PTYTab *)aTab {
-    return ([self tabIsAttachedTmuxTabWithSessions:aTab] &&
-            ![iTermWarning identifierIsSilenced:@"ClosingTmuxTabKillsTmuxWindows"]);
+    return [_tmuxCoordinator willShowTmuxWarningWhenClosingTab:aTab];
 }
 
 - (void)closeTab:(PTYTab *)aTab soft:(BOOL)soft {
@@ -2038,27 +2026,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSUInteger)numberOfTabsWithTmuxController:(TmuxController *)tmuxController {
-    return [[self.tabs filteredArrayUsingBlock:^BOOL(PTYTab *tab) {
-        return tab.tmuxController == tmuxController;
-    }] count];
+    return [_tmuxCoordinator numberOfTabsWithTmuxController:tmuxController];
 }
 
 - (void)killOrHideTmuxTab:(PTYTab *)aTab {
-    iTermWarningSelection selection =
-        [iTermWarning showWarningWithTitle:@"Kill tmux window, terminating its jobs, or hide it? "
-                                           @"Hidden windows may be restored from the tmux dashboard."
-                                   actions:@[ @"Hide", @"Cancel", @"Kill" ]
-                             actionMapping:@[ @(kiTermWarningSelection0), @(kiTermWarningSelection2), @(kiTermWarningSelection1)]
-                                 accessory:nil
-                                identifier:@"ClosingTmuxTabKillsTmuxWindows"
-                               silenceable:kiTermWarningTypePermanentlySilenceable
-                                   heading:nil
-                                    window:self.window];
-    if (selection == kiTermWarningSelection1) {
-        [[aTab tmuxController] killWindow:[aTab tmuxWindow]];
-    } else if (selection == kiTermWarningSelection0) {
-        [[aTab tmuxController] hideWindow:[aTab tmuxWindow]];
-    }
+    [_tmuxCoordinator killOrHideTmuxTab:aTab];
 }
 
 - (void)closeTab:(PTYTab *)aTab {
@@ -3099,32 +3071,19 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)detachTmux:(id)sender {
-    [[self currentTmuxController] requestDetach];
+    [_tmuxCoordinator detachTmux];
 }
 
 - (IBAction)forceDetachTmux:(id)sender {
-    [self.currentSession forceTmuxDetach];
+    [_tmuxCoordinator forceDetachTmux];
 }
 
 - (TmuxController *)currentTmuxController {
-    TmuxController *controller = [[self currentSession] tmuxController];
-    if (!controller) {
-        controller = [[[iTermController sharedInstance] anyTmuxSession] tmuxController];
-        RLog(@"No controller for current session %@, picking one at random: %@",
-             [self currentSession], controller);
-    }
-    return controller;
+    return [_tmuxCoordinator currentTmuxController];
 }
 
 - (IBAction)newTmuxWindow:(id)sender {
-    [[self currentTmuxController] newWindowWithAffinity:nil
-                                                   size:[PTYTab sizeForTmuxWindowWithAffinity:nil
-                                                                                   controller:self.currentTmuxController]
-                                       initialDirectory:[iTermInitialDirectory initialDirectoryFromProfile:self.currentSession.profile
-                                                                                                objectType:iTermWindowObject]
-                                                  index:nil
-                                                  scope:[iTermVariableScope globalsScope]
-                                             completion:nil];
+    [_tmuxCoordinator newTmuxWindow];
 }
 
 - (IBAction)newTmuxTab:(id)sender {
@@ -3132,35 +3091,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)newTmuxTabAtIndex:(NSNumber *)index {
-    int tmuxWindow = [[self currentTab] tmuxWindow];
-    if (tmuxWindow < 0) {
-        tmuxWindow = -(number_ + 1);
-    }
-    NSString *affinity = [NSString stringWithFormat:@"%d", tmuxWindow];
-    [[self currentTmuxController] newWindowWithAffinity:affinity
-                                                   size:[PTYTab sizeForTmuxWindowWithAffinity:affinity
-                                                                                   controller:self.currentTmuxController]
-                                       initialDirectory:[iTermInitialDirectory initialDirectoryFromProfile:self.currentSession.profile
-                                                                                                objectType:iTermTabObject]
-                                                  index:index
-                                                  scope:[iTermVariableScope globalsScope]
-                                             completion:nil];
+    [_tmuxCoordinator newTmuxTabAtIndex:index];
 }
 
 - (NSSize)tmuxCompatibleSize {
-    RLog(@"Computing the tmux-compatible size...");
-    NSSize tmuxSize = NSMakeSize(INT_MAX, INT_MAX);
-    for (PTYTab *aTab in [self tabs]) {
-        if ([aTab isTmuxTab]) {
-            NSSize tabSize = [aTab tmuxSize];
-            RLog(@"tab %@ size is %@", aTab, NSStringFromSize(tabSize));
-
-            tmuxSize.width = (int) MIN(tmuxSize.width, tabSize.width);
-            tmuxSize.height = (int) MIN(tmuxSize.height, tabSize.height);
-        }
-    }
-    RLog(@"tmux-compatible size is %@", NSStringFromSize(tmuxSize));
-    return tmuxSize;
+    return [_tmuxCoordinator tmuxCompatibleSize];
 }
 
 - (void)loadTmuxLayout:(NSMutableDictionary *)parseTree
@@ -3169,56 +3104,41 @@ ITERM_WEAKLY_REFERENCEABLE
         tmuxController:(TmuxController *)tmuxController
                   name:(NSString *)name
       openInBackground:(BOOL)openInBackground {
-    RLog(@"begin loadTmuxLayout openInBackground=%@", @(openInBackground));
-    [self beginTmuxOriginatedResize];
-    PTYTab *tab = [PTYTab openTabWithTmuxLayout:parseTree
-                                  visibleLayout:visibleParseTree
-                                     inTerminal:self
-                                     tmuxWindow:window
-                                 tmuxController:tmuxController
-                               openInBackground:openInBackground];
-    [tab setTmuxWindowName:name];
-    [tab setReportIdealSizeAsCurrent:YES];
-    RLog(@"loadTmuxLayout: window frame before lazyFitWindowToTabs=%@", NSStringFromRect(self.window.frame));
-    [self lazyFitWindowToTabs];
-    RLog(@"loadTmuxLayout: window frame after lazyFitWindowToTabs=%@", NSStringFromRect(self.window.frame));
-    [tab setReportIdealSizeAsCurrent:NO];
-
-    for (PTYSession *aSession in [tab sessions]) {
-        [tmuxController registerSession:aSession withPane:[aSession tmuxPane] inWindow:window];
-        [aSession setTmuxController:tmuxController];
-        [self setDimmingForSession:aSession];
-    }
-    // -setTmuxController: above republishes each session's presentation name with
-    // the tmux formatting applied. This covers what that can't: a session that has
-    // not evaluated a title yet has nothing to republish, so the tab title falls
-    // back to the tmux window name here. Must come after the loop.
-    [tab updateTabTitle];
-    // Apply the profile’s custom tab title to a newly created tmux window (a
-    // manual Command-T open). Because tmux tabs derive their title from the
-    // tmux window name, -setTitleOverride: renames the tmux window, so we only
-    // do this for windows the user just created, never for the windows that are
-    // loaded when attaching to an existing session (which would clobber their
-    // names).
-    if ([parseTree[kLayoutDictTabOpenedManually] boolValue]) {
-        Profile *profile = [tmuxController profileForWindow:window];
-        if ([iTermProfilePreferences boolForKey:KEY_USE_CUSTOM_TAB_TITLE inProfile:profile]) {
-            [tab applyProfileCustomTabTitleForNewTmuxWindow:[iTermProfilePreferences stringForKey:KEY_CUSTOM_TAB_TITLE
-                                                                                        inProfile:profile]];
-        }
-    }
-    [self endTmuxOriginatedResize];
-    RLog(@"end loadTmuxLayout");
+    [_tmuxCoordinator loadTmuxLayout:parseTree
+                       visibleLayout:visibleParseTree
+                              window:window
+                      tmuxController:tmuxController
+                                name:name
+                    openInBackground:openInBackground];
 }
 
 - (void)beginTmuxOriginatedResize
 {
-    ++tmuxOriginatedResizeInProgress_;
+    [_tmuxCoordinator beginTmuxOriginatedResize];
 }
 
 - (void)endTmuxOriginatedResize
 {
-    --tmuxOriginatedResizeInProgress_;
+    [_tmuxCoordinator endTmuxOriginatedResize];
+}
+
+- (BOOL)isLiveResizing {
+    return liveResize_;
+}
+
+- (int)windowNumberIndex {
+    return number_;
+}
+
+- (void)fitFixedSizeTmuxWindowToTabs {
+    // Make the window the right size for the tmux tabs. This prevents the
+    // non-tmux tabs from causing a window resize, which could get us into
+    // a resize loop. See issue 10249.
+    [self fitWindowToTabsExcludingTmuxTabs:NO
+                          preservingHeight:NO
+                          sizeOfLargestTab:[self sizeOfLargestTabWithExclusion:PseudoTerminalTabSizeExclusionRegular]];
+    // Ensure the non-tmux tabs fit ok.
+    [self fitNonTmuxTabsToWindow];
 }
 
 - (void)hideAfterOpening
@@ -3723,70 +3643,7 @@ ITERM_WEAKLY_REFERENCEABLE
 // If controller is nil, then do all of them.
 // Returns YES if the close should proceed, NO if the user canceled.
 - (BOOL)killOrHideTmuxWindowForController:(TmuxController *)controller {
-    int n = 0;
-    for (PTYTab *aTab in [self tabs]) {
-        if ([aTab isTmuxTab] && !aTab.tmuxController.detached) {
-            n++;
-        }
-    }
-    NSString *title = nil;
-    if (n == 1) {
-        title = @"Kill window and its jobs, hide window from view, or detach from tmux session?\n\n"
-                @"Hidden windows may be restored from the tmux dashboard.";
-    } else if (n > 1) {
-        title = @"Kill all tmux windows and their jobs, hide windows from view, or detach from tmux session?\n\n"
-                @"Hidden windows may be restored from the tmux dashboard.";
-    }
-    if (title) {
-        iTermWarningSelection selection =
-            [iTermWarning showWarningWithTitle:title
-                                       actions:@[ @"Hide", @"Detach tmux Session", @"Kill", @"Cancel" ]
-                                    identifier:@"ClosingTmuxWindowKillsTmuxWindows"
-                                   silenceable:kiTermWarningTypePermanentlySilenceable
-                                        window:self.window];
-        // If there are tmux tabs, tell the tmux server to kill/hide the
-        // window, but go ahead and close the window anyway because there
-        // might be non-tmux tabs as well. This is a rare instance of
-        // performing an action on a tmux object without waiting for the
-        // server to tell us to do it.
-
-        BOOL doTmuxDetach = NO;
-
-        for (PTYTab *aTab in [self tabs]) {
-            if ([aTab isTmuxTab]) {
-                if (controller != nil && aTab.tmuxController != controller) {
-                    continue;
-                }
-                switch (selection) {
-                    case kiTermWarningSelection0:
-                        [[aTab tmuxController] hideWindow:[aTab tmuxWindow]];
-                        break;
-                    case kiTermWarningSelection1:
-                        doTmuxDetach = YES;
-                        break;
-                    case kiTermWarningSelection2:
-                        [[aTab tmuxController] killWindow:[aTab tmuxWindow]];
-                        break;
-                    case kiTermWarningSelection3:
-                        // Cancel
-                        return NO;
-                    case kiTermWarningSelection4:
-                    case kiTermWarningSelection5:
-                    case kiTermWarningSelection6:
-                        ITAssertWithMessage(NO, @"Unexpected selection %@", @(selection));
-                        break;
-                    case kItermWarningSelectionError:
-                        return NO;
-                }
-            }
-        }
-
-        if (doTmuxDetach) {
-             PTYSession *aSession = [[[_contentView.tabView selectedTabViewItem] identifier] activeSession];
-             [[aSession tmuxController] requestDetach];
-         }
-    }
-    return YES;
+    return [_tmuxCoordinator killOrHideTmuxWindowForController:controller];
 }
 
 - (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)client {
@@ -4091,30 +3948,7 @@ ITERM_WEAKLY_REFERENCEABLE
                 if (changedScrollBars && NSEqualSizes(self.window.frame.size, originalFrame.size)) {
                     RLog(@"Fitting tabs to window when canonicalizing fullscreen window because of scrollbar change");
                     [self fitTabsToWindow];
-                    if (!tmuxOriginatedResizeInProgress_) {
-                        // When opening a new tmux tab in a fullscreen window, it'll be initialized
-                        // with legacy scrollers (if the system is configured to use them) and then
-                        // it needs to update its size when the scrollers are forced to be inline.
-                        for (TmuxController *controller in self.uniqueTmuxControllers) {
-                            if (controller.variableWindowSize) {
-                                NSArray<NSString *> *windows = [self.tabs mapWithBlock:^id(PTYTab *anObject) {
-                                    if (!anObject.tmuxTab) {
-                                        return nil;
-                                    }
-                                    if (anObject.tmuxController != controller) {
-                                        return nil;
-                                    }
-                                    return [NSString stringWithInt:anObject.tmuxWindow];
-                                }];
-                                if (windows.count > 0) {
-                                    RLog(@"Calling window did resize because canonicalizing a full screen window, scrollbar style changed, and variable size tmux windows is enabled");
-                                    [controller windowDidResize:self];
-                                }
-                            } else {
-                                [controller setClientSize:self.tmuxCompatibleSize];
-                            }
-                        }
-                    }
+                    [_tmuxCoordinator notifyTmuxOfScrollbarStyleChangeIfNeeded];
                 }
             }
         }
@@ -4860,130 +4694,30 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (NSArray *)uniqueTmuxControllers
 {
-    NSMutableSet *controllers = [NSMutableSet set];
-    for (PTYTab *tab in [self tabs]) {
-        BOOL hasClient = NO;
-        for (PTYSession *aSession in [tab sessions]) {
-            if ([aSession isTmuxClient]) {
-                hasClient = YES;
-                break;
-            }
-        }
-        if (hasClient) {
-            TmuxController *c = [tab tmuxController];
-            if (c) {
-                [controllers addObject:c];
-            }
-        }
-    }
-    return [controllers allObjects];
+    return [_tmuxCoordinator uniqueTmuxControllers];
 }
 
 - (void)tmuxTabLayoutDidChange:(BOOL)nontrivialChange
                            tab:(PTYTab *)tab
             variableWindowSize:(BOOL)variableWindowSize {
     DLog(@"%@", [NSThread callStackSymbols]);
-    if (liveResize_) {
-        RLog(@"During live resize");
-        if (nontrivialChange) {
-            postponedTmuxTabLayoutChange_ = variableWindowSize ? iTermPostponeTmuxTabLayoutChangeStateVariableSizeWindow : iTermPostponeTmuxTabLayoutChangeStateFixedSizeWindow;
-        }
-        return;
-    }
-    RLog(@"Check if any tmux controller has outstanding window resizes.");
-    for (TmuxController *controller in [self uniqueTmuxControllers]) {
-        if ([controller hasOutstandingWindowResize]) {
-            RLog(@"Yes - %@ does", controller);
-            return;
-        }
-    }
-    RLog(@"No - proceeding");
-    if (variableWindowSize) {
-        if (![iTermAdvancedSettingsModel disableTmuxWindowResizing]) {
-            RLog(@"Variable window size and tmux window resizing is not disabled. Fit window to tab.");
-            if (tab) {
-                [self fitWindowToTab:tab];
-            } else {
-                [self fitWindowToTabs];
-            }
-        }
-    } else {
-        RLog(@"tmuxTabLayoutDidChange. Fit window to tabs");
-        [self beginTmuxOriginatedResize];
-        // Make the window the right size for the tmux tabs. This prevents the
-        // non-tmux tabs from causing a window resize, which could get us into
-        // a resize loop. See issue 10249.
-        [self fitWindowToTabsExcludingTmuxTabs:NO
-                              preservingHeight:NO
-                              sizeOfLargestTab:[self sizeOfLargestTabWithExclusion:PseudoTerminalTabSizeExclusionRegular]];
-        // Ensure the non-tmux tabs fit ok.
-        [self fitNonTmuxTabsToWindow];
-        [self endTmuxOriginatedResize];
-    }
+    [_tmuxCoordinator tmuxTabLayoutDidChange:nontrivialChange
+                                         tab:tab
+                          variableWindowSize:variableWindowSize];
 }
 
 - (NSString *)tmuxPerWindowSetting {
-    NSMutableDictionary<NSString *, id> *settings = [NSMutableDictionary dictionary];
-    if (_contentView.shouldShowToolbelt != [iTermProfilePreferences boolForKey:KEY_OPEN_TOOLBELT inProfile:self.currentSession.profile]) {
-        settings[@"toolbelt"] = @(_contentView.shouldShowToolbelt);
-    }
-    if (![self anyFullScreen]) {
-        settings[@"size"] = NSStringFromSize(self.window.frame.size);
-    } else {
-        settings[@"size"] = @"fs";
-    }
-
-    if (settings.count == 0) {
-        return nil;
-    }
-
-    return [[settings.allKeys mapWithBlock:^id _Nullable(NSString * _Nonnull key) {
-        return [NSString stringWithFormat:@"%@=%@", key, settings[key]];
-    }] componentsJoinedByString:@"&"];
+    return [_tmuxCoordinator tmuxPerWindowSetting];
 }
 
 - (void)setTmuxPerWindowSetting:(NSString *)setting 
                  tmuxController:(TmuxController *)tmuxController {
-    RLog(@"SET per-window settings %@ for %@", setting, self.terminalGuid);
-    NSArray<NSString *> *parts = [setting componentsSeparatedByString:@"&"];
-    for (NSString *part in parts) {
-        iTermTuple<NSString *, NSString *> *kvp = [part it_stringBySplittingOnFirstSubstring:@"="];
-        if (!kvp) {
-            continue;
-        }
-        if ([kvp.firstObject isEqualToString:@"toolbelt"]) {
-            const BOOL shouldShow = [kvp.secondObject boolValue];
-            if (shouldShow != [self shouldShowToolbelt]) {
-                RLog(@"TOGGLE toolbelt");
-                [self toggleToolbeltVisibilityWithSideEffects:NO];
-            }
-        } else if ([iTermAdvancedSettingsModel rememberTmuxWindowSizes] &&
-                   tmuxController.variableWindowSize &&
-                   [kvp.firstObject isEqualToString:@"size"]) {
-            if ([kvp.secondObject isEqualToString:@"fs"] && ![self anyFullScreen]) {
-                [self toggleFullScreenMode:nil];
-            } else {
-                const NSSize size = NSSizeFromString(kvp.secondObject);
-                if (size.width > 0 && size.height > 0) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        NSRect frame = self.window.frame;
-                        frame.size = size;
-                        RLog(@"Recorded size for %@ is %@. Will set frame to %@",
-                             self, kvp.secondObject, NSStringFromRect(frame));
-
-                        [self.window setFrame:frame display:YES];
-                    });
-                }
-            }
-        }
-    }
+    [_tmuxCoordinator setTmuxPerWindowSetting:setting tmuxController:tmuxController];
 }
 
 - (void)saveTmuxWindowOrigins
 {
-    for (TmuxController *tc in [self uniqueTmuxControllers]) {
-        [tc saveWindowOrigins];
-    }
+    [_tmuxCoordinator saveTmuxWindowOrigins];
 }
 
 - (void)windowDidChangeScreen:(NSNotification *)notification {
@@ -5622,12 +5356,7 @@ ITERM_WEAKLY_REFERENCEABLE
         [self windowDidResize:[NSNotification notificationWithName:NSWindowDidResizeNotification
                                                             object:nil]];
     }
-    if (postponedTmuxTabLayoutChange_) {
-        [self tmuxTabLayoutDidChange:YES
-                                 tab:nil
-                  variableWindowSize:(postponedTmuxTabLayoutChange_ == iTermPostponeTmuxTabLayoutChangeStateVariableSizeWindow)];
-        postponedTmuxTabLayoutChange_ = iTermPostponeTmuxTabLayoutChangeStateNone;
-    }
+    [_tmuxCoordinator flushPostponedTabLayoutChangeIfNeeded];
     [self updateUseMetalInAllTabs];
 }
 
@@ -6358,9 +6087,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)notifyTmuxOfTabChange {
-    if (self.currentTab.isTmuxTab) {
-        [self.currentTab.tmuxController setCurrentWindow:self.currentTab.tmuxWindow];
-    }
+    [_tmuxCoordinator notifyTmuxOfTabChange];
 }
 
 - (void)showOrHideInstantReplayBar {
@@ -6369,19 +6096,11 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)saveAffinitiesAndOriginsForController:(TmuxController *)tmuxController
 {
-    [tmuxController saveAffinities];
-    [tmuxController saveWindowOrigins];
+    [_tmuxCoordinator saveAffinitiesAndOriginsForController:tmuxController];
 }
 
 - (void)saveAffinitiesLater:(PTYTab *)theTab {
-    // Avoid saving affinities during detach because the windows will be gone by the time it saves them.
-    //    if ([theTab isTmuxTab] && !theTab.tmuxController.detaching) {
-    if ([theTab isTmuxTab]) {
-        PtyLog(@"Queueing call to saveAffinitiesLater from %@", [NSThread callStackSymbols]);
-        [self performSelector:@selector(saveAffinitiesAndOriginsForController:)
-                   withObject:[theTab tmuxController]
-                   afterDelay:0];
-    }
+    [_tmuxCoordinator saveAffinitiesLater:theTab];
 }
 
 - (void)tabView:(NSTabView *)tabView willRemoveTabViewItem:(NSTabViewItem *)tabViewItem {
@@ -6657,7 +6376,7 @@ ITERM_WEAKLY_REFERENCEABLE
                 RLog(@"Perform initial fitWindowToTabs");
             }
             RLog(@"tabViewDidChangeNumberOfTabViewItems: tmuxOriginatedResizeInProgress=%d window frame before=%@",
-                 tmuxOriginatedResizeInProgress_, NSStringFromRect(self.window.frame));
+                 _tmuxCoordinator.tmuxOriginatedResizeInProgress, NSStringFromRect(self.window.frame));
             // Always use lazyFitWindowToTabs here. It falls back to fitWindowToTabs when
             // no tmux tabs are present, and avoids sub-cell shrinkage when there are tmux
             // tabs — even when tmuxOriginatedResizeInProgress_ is 0 (e.g., when the
