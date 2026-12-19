@@ -1119,7 +1119,6 @@
 		A635F1DD25075E8D008C3038 /* iTermShortcutsViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A635F1DB25075E8D008C3038 /* iTermShortcutsViewController.m */; };
 		A635F1E1250761F9008C3038 /* iTermActionsEditingViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A635F1DE250761F9008C3038 /* iTermActionsEditingViewController.h */; };
 		A635F1E2250761F9008C3038 /* iTermActionsEditingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A635F1DF250761F9008C3038 /* iTermActionsEditingViewController.m */; };
-		A635F1E325076201008C3038 /* iTermActionsEditingViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A635F1E0250761F9008C3038 /* iTermActionsEditingViewController.xib */; };
 		A635F1E92507621A008C3038 /* iTermSnippetsEditingViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */; };
 		A635F1EB2507621A008C3038 /* iTermSnippetsEditingViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */; };
 		A635F1EF2507621A008C3038 /* iTermSnippetsEditingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A635F1E72507621A008C3038 /* iTermSnippetsEditingViewController.m */; };
@@ -4032,7 +4031,6 @@
 		A635F1DB25075E8D008C3038 /* iTermShortcutsViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermShortcutsViewController.m; sourceTree = "<group>"; };
 		A635F1DE250761F9008C3038 /* iTermActionsEditingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermActionsEditingViewController.h; sourceTree = "<group>"; };
 		A635F1DF250761F9008C3038 /* iTermActionsEditingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermActionsEditingViewController.m; sourceTree = "<group>"; };
-		A635F1E0250761F9008C3038 /* iTermActionsEditingViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermActionsEditingViewController.xib; sourceTree = "<group>"; };
 		A635F1E62507621A008C3038 /* iTermSnippetsEditingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermSnippetsEditingViewController.h; sourceTree = "<group>"; };
 		A635F1E72507621A008C3038 /* iTermSnippetsEditingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermSnippetsEditingViewController.m; sourceTree = "<group>"; };
 		A635F1E82507621A008C3038 /* iTermSnippetsEditingViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermSnippetsEditingViewController.xib; sourceTree = "<group>"; };
@@ -8192,7 +8190,6 @@
 				A6121D2E2A04875C005D469C /* ImportExport.swift */,
 				A635F1DE250761F9008C3038 /* iTermActionsEditingViewController.h */,
 				A635F1DF250761F9008C3038 /* iTermActionsEditingViewController.m */,
-				A635F1E0250761F9008C3038 /* iTermActionsEditingViewController.xib */,
 				A6024B7E254CE2000036D6CF /* iTermAddTriggerViewController.h */,
 				A6024B7F254CE2000036D6CF /* iTermAddTriggerViewController.m */,
 				A6971F3020D8D3C30075CFD4 /* iTermAdvancedGPUSettingsViewController.h */,
@@ -10949,7 +10946,6 @@
 				A66F52C12106F6F100571168 /* gitdirty@2x.png in Resources */,
 				1D8255F9146869D8007CAE78 /* DefaultPointerActions.plist in Resources */,
 				A67F61AA214395B70093940A /* graphic_rails@2x.png in Resources */,
-				A635F1E325076201008C3038 /* iTermActionsEditingViewController.xib in Resources */,
 				A65B725A1B1A630100F947A7 /* CheckMark.png in Resources */,
 				A6A64E6C2508C5B50040490B /* OpenQuicklySnippetIcon@2x.png in Resources */,
 				5308BF9822828A28004BECAC /* StatusBarIconCharging@2x.png in Resources */,

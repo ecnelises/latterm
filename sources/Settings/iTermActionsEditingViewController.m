@@ -6,6 +6,7 @@
 //
 
 #import "iTermActionsEditingViewController.h"
+#import "SFSymbolEnum/SFSymbolEnum.h"
 
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermActionsModel.h"
@@ -44,6 +45,119 @@ static NSString *const iTermActionsEditingPasteboardType = @"com.googlecode.iter
     iTermEditKeyActionWindowController *_editActionWindowController;
     NSArray<iTermAction *> *_actions;
     iTermSettingsEmptyStateView *_emptyState;
+}
+
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView {
+    iTermActionsEditingView *rootView = [[iTermActionsEditingView alloc] initWithFrame:NSMakeRect(0, 0, 852, 351)];
+    rootView.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 49, 812, 284)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.verticalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.usesPredominantAxisScrolling = NO;
+
+    _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 810, 257)];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.allowsExpansionToolTips = YES;
+    _tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
+    _tableView.allowsMultipleSelection = YES;
+    _tableView.autosaveTableColumns = NO;
+    _tableView.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    _tableView.intercellSpacing = NSMakeSize(3, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
+    _tableView.headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 810, 25)];
+
+    _titleColumn = [[NSTableColumn alloc] initWithIdentifier:@"title"];
+    _titleColumn.width = 346;
+    _titleColumn.minWidth = 40;
+    _titleColumn.maxWidth = 1000;
+    _titleColumn.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    _titleColumn.title = NSLocalizedString(@"Title", @"Settings table column");
+    [_tableView addTableColumn:_titleColumn];
+
+    _actionColumns = [[NSTableColumn alloc] initWithIdentifier:@"action"];
+    _actionColumns.width = 420;
+    _actionColumns.minWidth = 40;
+    _actionColumns.maxWidth = 1000;
+    _actionColumns.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    _actionColumns.title = NSLocalizedString(@"Action", @"Settings table column");
+    [_tableView addTableColumn:_actionColumns];
+
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    scrollView.documentView = _tableView;
+    [rootView addSubview:scrollView];
+
+    NSButton *addButton = [[NSButton alloc] initWithFrame:NSMakeRect(20, 19, 21, 23)];
+    addButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    addButton.bezelStyle = NSBezelStyleSmallSquare;
+    addButton.bordered = YES;
+    addButton.image = [NSImage imageNamed:NSImageNameAddTemplate];
+    addButton.imagePosition = NSImageOnly;
+    addButton.imageScaling = NSImageScaleProportionallyDown;
+    addButton.target = self;
+    addButton.action = @selector(add:);
+    [rootView addSubview:addButton];
+
+    _removeButton = [[NSButton alloc] initWithFrame:NSMakeRect(40, 19, 21, 23)];
+    _removeButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _removeButton.bezelStyle = NSBezelStyleSmallSquare;
+    _removeButton.bordered = YES;
+    _removeButton.image = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    _removeButton.imagePosition = NSImageOnly;
+    _removeButton.imageScaling = NSImageScaleProportionallyDown;
+    _removeButton.keyEquivalent = @"\b";
+    _removeButton.target = self;
+    _removeButton.action = @selector(remove:);
+    [rootView addSubview:_removeButton];
+
+    _editButton = [[NSButton alloc] initWithFrame:NSMakeRect(60, 19, 49, 23)];
+    _editButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _editButton.bezelStyle = NSBezelStyleSmallSquare;
+    _editButton.bordered = YES;
+    _editButton.title = NSLocalizedString(@"Edit", @"Settings action");
+    _editButton.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    _editButton.target = self;
+    _editButton.action = @selector(edit:);
+    [rootView addSubview:_editButton];
+
+    _importButton = [[NSButton alloc] initWithFrame:NSMakeRect(796, 17, 20, 28)];
+    _importButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _importButton.bezelStyle = NSBezelStyleSmallSquare;
+    _importButton.bordered = YES;
+    _importButton.image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolSquareAndArrowDown)
+                                    accessibilityDescription:NSLocalizedString(@"Import…", @"Settings action")];
+    _importButton.imagePosition = NSImageOnly;
+    _importButton.imageScaling = NSImageScaleProportionallyDown;
+    _importButton.target = self;
+    _importButton.action = @selector(import:);
+    [rootView addSubview:_importButton];
+
+    _exportButton = [[NSButton alloc] initWithFrame:NSMakeRect(816, 17, 20, 28)];
+    _exportButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _exportButton.bezelStyle = NSBezelStyleSmallSquare;
+    _exportButton.bordered = YES;
+    _exportButton.image = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolSquareAndArrowUp)
+                                    accessibilityDescription:NSLocalizedString(@"Export…", @"Settings action")];
+    _exportButton.imagePosition = NSImageOnly;
+    _exportButton.imageScaling = NSImageScaleProportionallyDown;
+    _exportButton.target = self;
+    _exportButton.action = @selector(export:);
+    [rootView addSubview:_exportButton];
+
+    self.view = rootView;
 }
 
 - (void)defineControlsInContainer:(iTermPreferencesBaseViewController *)container
