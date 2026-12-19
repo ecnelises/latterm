@@ -10,7 +10,6 @@
 
 #import "NSArray+iTerm.h"
 #import "NSStringITerm.h"
-#import "PFMoveApplication.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermPreferences.h"
 #import "iTermSlowOperationGateway.h"
@@ -66,7 +65,7 @@ static NSString *const kHaveWarnedAboutPasteConfirmationChange = @"NoSyncHaveWar
 - (void)applicationWillFinishLaunching {
 #if !DEBUG
     // Offer to move non-debug builds to the Applications folder.
-    PFMoveToApplicationsFolderIfNecessary();
+    [ApplicationMover moveToApplicationsFolderIfNecessary];
 #endif
 }
 

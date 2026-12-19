@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Replace LetsMove with a native Swift
+  ApplicationMover that avoids deprecated
+  authorization and AppleScript APIs.
 - Build paste progress views and the tab-size
   accessory view in AppKit without XIBs.
 - Build status bar filter, search, and text

@@ -37,6 +37,7 @@
 		10D567B3DD4E3FB05673BF65 /* iTermAnnotatedScreenshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C74C12959E7040AF3A3B12F /* iTermAnnotatedScreenshot.swift */; };
 		1133A7B8FBFAD27FE4AA0BBC /* iTermSessionToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9D13C38FB56DAF280BDA7 /* iTermSessionToolbarView.swift */; };
 		11DD5189929B8E4CFE9DEB1F /* iTermLaunchPromptScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */; };
+		C8D52E0F6B419A33D7E25F01 /* ApplicationMover.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D52E0F6B419A33D7E25F02 /* ApplicationMover.swift */; };
 		11F4BE4F6738B7A80B3B420A /* WindowArrangementEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B687E379A44A0519EBE992 /* WindowArrangementEncoder.swift */; };
 		120A0343A3399666A8DB1DF6 /* iTermWorkgroupSessionConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDAAC581B8C1D99C7CF3091C /* iTermWorkgroupSessionConfig.swift */; };
 		120F45543776432D0C486B4B /* PTYSessionProfileOverrides.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8F452559A78430E8CC33395 /* PTYSessionProfileOverrides.swift */; };
@@ -1273,8 +1274,6 @@
 		A6566750219EA46E005FE60E /* NSNumber+iTerm.m in Sources */ = {isa = PBXBuildFile; fileRef = A656674E219EA46E005FE60E /* NSNumber+iTerm.m */; };
 		A6566753219EA582005FE60E /* NSNull+iTerm.h in Headers */ = {isa = PBXBuildFile; fileRef = A6566751219EA582005FE60E /* NSNull+iTerm.h */; };
 		A6566754219EA582005FE60E /* NSNull+iTerm.m in Sources */ = {isa = PBXBuildFile; fileRef = A6566752219EA582005FE60E /* NSNull+iTerm.m */; };
-		A658716A1D85E6700061CEEE /* PFMoveApplication.h in Headers */ = {isa = PBXBuildFile; fileRef = A65871681D85E6700061CEEE /* PFMoveApplication.h */; };
-		A658716B1D85E6750061CEEE /* PFMoveApplication.m in Sources */ = {isa = PBXBuildFile; fileRef = A65871671D85E6700061CEEE /* PFMoveApplication.m */; };
 		A6587A4721D82B4200794775 /* iTermStandardKeyMapper.h in Headers */ = {isa = PBXBuildFile; fileRef = A6587A4521D82B4200794775 /* iTermStandardKeyMapper.h */; };
 		A6587A4821D82B4200794775 /* iTermStandardKeyMapper.m in Sources */ = {isa = PBXBuildFile; fileRef = A6587A4621D82B4200794775 /* iTermStandardKeyMapper.m */; };
 		A659C9992DAF235C0036BA52 /* Channel@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A659C9982DAF235C0036BA52 /* Channel@2x.png */; };
@@ -3490,6 +3489,7 @@
 		90D2E62BA0184A4C80519B6A /* BackgroundCommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundCommandRunner.swift; sourceTree = "<group>"; };
 		91FA576A88BCF13676249576 /* iterm2-test-adapter */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "iterm2-test-adapter"; path = "../pwmplugin/binaries/iterm2-test-adapter"; sourceTree = "<group>"; };
 		9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermLaunchPromptScheduler.swift; sourceTree = "<group>"; };
+		C8D52E0F6B419A33D7E25F02 /* ApplicationMover.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ApplicationMover.swift; sourceTree = "<group>"; };
 		937557326F8442BBB07A6506 /* CumulativeSumCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CumulativeSumCache.swift; sourceTree = "<group>"; };
 		93CF70AC7768A565D0C687C0 /* SessionView+DiffWaitingPromptOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "SessionView+DiffWaitingPromptOverlay.swift"; sourceTree = "<group>"; };
 		93D46E94E0A0CDA6B2D06513 /* iTermShellArguments.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermShellArguments.m; sourceTree = "<group>"; };
@@ -4206,8 +4206,6 @@
 		A6566751219EA582005FE60E /* NSNull+iTerm.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSNull+iTerm.h"; sourceTree = "<group>"; };
 		A6566752219EA582005FE60E /* NSNull+iTerm.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "NSNull+iTerm.m"; sourceTree = "<group>"; };
 		A656AE4B1DBBE1CE00CE8448 /* libaprutil-1.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = "libaprutil-1.tbd"; path = "usr/lib/libaprutil-1.tbd"; sourceTree = SDKROOT; };
-		A65871671D85E6700061CEEE /* PFMoveApplication.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = PFMoveApplication.m; path = LetsMove/PFMoveApplication.m; sourceTree = "<group>"; };
-		A65871681D85E6700061CEEE /* PFMoveApplication.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = PFMoveApplication.h; path = LetsMove/PFMoveApplication.h; sourceTree = "<group>"; };
 		A6587A4521D82B4200794775 /* iTermStandardKeyMapper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStandardKeyMapper.h; sourceTree = "<group>"; };
 		A6587A4621D82B4200794775 /* iTermStandardKeyMapper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStandardKeyMapper.m; sourceTree = "<group>"; };
 		A6588821201708D8006F48DB /* IOKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = IOKit.framework; path = System/Library/Frameworks/IOKit.framework; sourceTree = SDKROOT; };
@@ -5826,7 +5824,6 @@
 				A6D693FC2E41B9AF005E9AFE /* SFSymbolEnum */,
 				A6A7A94D214393F1000DA2D4 /* hyper-tab-icons-plus */,
 				A6C1FD4D1FC2A65D006B9A69 /* Licenses.txt */,
-				A65871661D85E6660061CEEE /* LetsMove */,
 				0464AB2E006CD2EC7F000001 /* External Frameworks and Libraries */,
 			);
 			name = ThirdParty;
@@ -7756,15 +7753,6 @@
 			path = ProfilesPanel;
 			sourceTree = "<group>";
 		};
-		A65871661D85E6660061CEEE /* LetsMove */ = {
-			isa = PBXGroup;
-			children = (
-				A65871671D85E6700061CEEE /* PFMoveApplication.m */,
-				A65871681D85E6700061CEEE /* PFMoveApplication.h */,
-			);
-			name = LetsMove;
-			sourceTree = "<group>";
-		};
 		A672CC8E2F9849BD00EAC0FB /* ContextMenu */ = {
 			isa = PBXGroup;
 			children = (
@@ -8140,6 +8128,7 @@
 				A6EC47CC21ED96F2000E1321 /* iTermLaunchExperienceController.m */,
 				C9F6A7F7B143CAE213944783 /* iTermUntitledWindowStateMachine.swift */,
 				9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */,
+				C8D52E0F6B419A33D7E25F02 /* ApplicationMover.swift */,
 				DE93592B35BE7E5A0D457D54 /* iTermKeyBindingFormatMigration.swift */,
 			);
 			path = AppLaunch;
@@ -9762,7 +9751,6 @@
 				1D7C18811275D22900461E55 /* PasteboardHistory.h in Headers */,
 				1D7C1D1212772ECC00461E55 /* NSDateFormatterExtras.h in Headers */,
 				1DE214E1128212EE004E3ADF /* Autocomplete.h in Headers */,
-				A658716A1D85E6700061CEEE /* PFMoveApplication.h in Headers */,
 				A6E713AD18F7CF73008D94DD /* ProfilesGeneralPreferencesViewController.h in Headers */,
 				A68A30F4186D150A007F550F /* FileTransferManager.h in Headers */,
 				1DD39B1A180B82F5004E56D5 /* DebugLogging.h in Headers */,
@@ -11473,7 +11461,6 @@
 				A67778B51CFD4A7300DEED78 /* iTermHotKeyProfileBindingController.m in Sources */,
 				A6C763921B45C52B00E3C992 /* iTermFileDescriptorClient.c in Sources */,
 				A6C762FB1B45C52B00E3C992 /* FileTransferManager.m in Sources */,
-				A658716B1D85E6750061CEEE /* PFMoveApplication.m in Sources */,
 				A6C763981B45C52B00E3C992 /* TmuxControllerRegistry.m in Sources */,
 				A6EFF2211D1DD89B00806EEF /* iTermHotKeyMigrationHelper.m in Sources */,
 				A6C763C01B45C52B00E3C992 /* VT100ControlParser.m in Sources */,
@@ -12638,6 +12625,7 @@
 				4AF8463772DF10EE8CBF52AA /* iTermUntitledWindowStateMachine.swift in Sources */,
 				FB60940910A9EB96DC56E118 /* iTermScrollWheelStateMachine.swift in Sources */,
 				11DD5189929B8E4CFE9DEB1F /* iTermLaunchPromptScheduler.swift in Sources */,
+				C8D52E0F6B419A33D7E25F01 /* ApplicationMover.swift in Sources */,
 				F5967DD775678B1E418E8A92 /* iTermOrderEnforcer.swift in Sources */,
 				18651C5964500A5982E418EE /* iTermHotkeyPreferencesModel.swift in Sources */,
 				42C54503EB543E22E037F935 /* iTermAdditionalHotKeyObjectValue.swift in Sources */,

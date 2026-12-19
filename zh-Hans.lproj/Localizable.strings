@@ -2706,3 +2706,12 @@
 "Pasting…" = "正在粘贴…";
 "Sending…" = "正在发送…";
 "Tab size in spaces:" = "制表符空格数：";
+
+/* Application mover */
+"Move to Applications folder?" = "移到“应用程序”文件夹？";
+"Move to Applications folder in your Home folder?" = "移到主文件夹下的“应用程序”文件夹？";
+"I can move myself to the Applications folder if you’d like." = "如果需要，我可以将自身移到“应用程序”文件夹。";
+"This will allow auto-update to function." = "这可确保自动更新正常工作。";
+"Move to Applications Folder" = "移到“应用程序”文件夹";
+"Do Not Move" = "不移动";
+"Could not move to Applications folder" = "无法移到“应用程序”文件夹";
