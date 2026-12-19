@@ -39,7 +39,7 @@ static NSString *const INTERCHANGE_KEY_MAPPING_DICT = @"Key Mappings";
 }
 
 - (instancetype)init {
-    self = [super initWithNibName:@"iTermKeyMapping" bundle:[NSBundle bundleForClass:self.class]];
+    self = [super initWithNibName:nil bundle:nil];
     if (self) {
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(keyBindingsChanged)
@@ -59,7 +59,102 @@ static NSString *const INTERCHANGE_KEY_MAPPING_DICT = @"Key Mappings";
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)awakeFromNib {
+- (void)loadView {
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 525, 279)];
+    rootView.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+
+    iTermSettingsEmbeddedScrollView *scrollView =
+        [[iTermSettingsEmbeddedScrollView alloc] initWithFrame:NSMakeRect(0, 33, 525, 246)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = NO;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.verticalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalPageScroll = 10;
+    scrollView.usesPredominantAxisScrolling = NO;
+
+    _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 508, 244)];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.allowsExpansionToolTips = YES;
+    _tableView.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    _tableView.style = NSTableViewStyleInset;
+    _tableView.allowsColumnReordering = NO;
+    _tableView.allowsMultipleSelection = YES;
+    _tableView.autosaveName = @"KeyBingingTable";
+    _tableView.autosaveTableColumns = NO;
+    _tableView.rowSizeStyle = NSTableViewRowSizeStyleDefault;
+    _tableView.intercellSpacing = NSMakeSize(3, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
+    _tableView.headerView = nil;
+
+    _actionColumn = [[NSTableColumn alloc] initWithIdentifier:@"1"];
+    _actionColumn.editable = NO;
+    _actionColumn.width = 339;
+    _actionColumn.minWidth = 42.10107;
+    _actionColumn.maxWidth = 1000;
+    _actionColumn.resizingMask = NSTableColumnAutoresizingMask;
+    _actionColumn.title = NSLocalizedString(@"Action", @"Key mapping column");
+    [_tableView addTableColumn:_actionColumn];
+
+    _keyCombinationColumn = [[NSTableColumn alloc] initWithIdentifier:@"0"];
+    _keyCombinationColumn.editable = NO;
+    _keyCombinationColumn.width = 134;
+    _keyCombinationColumn.minWidth = 134;
+    _keyCombinationColumn.maxWidth = 134;
+    _keyCombinationColumn.resizingMask = NSTableColumnAutoresizingMask;
+    _keyCombinationColumn.title = NSLocalizedString(@"Key Combination", @"Key mapping column");
+    [_tableView addTableColumn:_keyCombinationColumn];
+
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    scrollView.documentView = _tableView;
+    [rootView addSubview:scrollView];
+
+    _addMappingButton = [[NSButton alloc] initWithFrame:NSMakeRect(0, 1, 28, 26)];
+    _addMappingButton.autoresizingMask = NSViewMaxYMargin;
+    _addMappingButton.bezelStyle = NSBezelStyleTexturedRounded;
+    _addMappingButton.image = [NSImage imageNamed:NSImageNameAddTemplate];
+    _addMappingButton.imagePosition = NSImageOnly;
+    _addMappingButton.target = self;
+    _addMappingButton.action = @selector(addNewMapping:);
+    [rootView addSubview:_addMappingButton];
+
+    _removeMappingButton = [[NSButton alloc] initWithFrame:NSMakeRect(30, 1, 28, 26)];
+    _removeMappingButton.autoresizingMask = NSViewMaxYMargin;
+    _removeMappingButton.bezelStyle = NSBezelStyleTexturedRounded;
+    _removeMappingButton.image = [NSImage imageNamed:NSImageNameRemoveTemplate];
+    _removeMappingButton.imagePosition = NSImageOnly;
+    _removeMappingButton.keyEquivalent = @"\b";
+    _removeMappingButton.target = self;
+    _removeMappingButton.action = @selector(removeMapping:);
+    [rootView addSubview:_removeMappingButton];
+
+    _presetsPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(64, 0, 144, 28) pullsDown:YES];
+    _presetsPopup.autoresizingMask = NSViewMaxYMargin;
+    _presetsPopup.bezelStyle = NSBezelStyleRounded;
+    _presetsPopup.font = [NSFont messageFontOfSize:0];
+    _presetsPopup.target = self;
+    _presetsPopup.action = @selector(loadPresets:);
+    NSMenuItem *titleItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Presets…", @"Key mapping presets")
+                                                       action:nil
+                                                keyEquivalent:@""];
+    titleItem.image = [NSImage imageNamed:NSImageNameActionTemplate];
+    titleItem.hidden = YES;
+    [_presetsPopup.menu addItem:titleItem];
+    [rootView addSubview:_presetsPopup];
+
+    scrollView.nextKeyView = _addMappingButton;
+    _addMappingButton.nextKeyView = _removeMappingButton;
+    _removeMappingButton.nextKeyView = _presetsPopup;
+
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     _actionColumn.title = NSLocalizedString(@"Action", @"Key mapping column");
     _keyCombinationColumn.title = NSLocalizedString(@"Key Combination", @"Key mapping column");
     _presetsPopup.itemArray.firstObject.title = NSLocalizedString(@"Presets…", @"Key mapping presets");
