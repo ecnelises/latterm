@@ -1357,6 +1357,9 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)cadenceWillStartLiveResize;
 - (void)cadenceLiveResizeDidEnd;
 - (void)cadenceDidHandleInputWithThroughput:(NSInteger)throughput;
+- (void)setCurrentForegroundJobNameForTmux:(NSString *)command;
+- (void)setTitleFromTmuxTitleMonitor:(NSString *)title;
+- (int)delegateTmuxWindow;
 
 @end
 

@@ -154,6 +154,7 @@ class PTYSessionSwiftState: NSObject {
     @objc let inputQueueCoordinator: PTYSessionInputQueueCoordinator
     @objc let geometryAndBindingsCoordinator: PTYSessionGeometryAndBindingsCoordinator
     @objc let activityAndCadenceCoordinator: PTYSessionActivityAndCadenceCoordinator
+    @objc let tmuxMonitorCoordinator: PTYSessionTmuxMonitorCoordinator
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -179,6 +180,7 @@ class PTYSessionSwiftState: NSObject {
         self.inputQueueCoordinator = PTYSessionInputQueueCoordinator(session: session)
         self.geometryAndBindingsCoordinator = PTYSessionGeometryAndBindingsCoordinator(session: session)
         self.activityAndCadenceCoordinator = PTYSessionActivityAndCadenceCoordinator(session: session)
+        self.tmuxMonitorCoordinator = PTYSessionTmuxMonitorCoordinator(session: session)
         super.init()
     }
 }

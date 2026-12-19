@@ -774,6 +774,7 @@
 		B7C41D9E5A308F22C6D14F1D /* PTYSessionInputQueueCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F1E /* PTYSessionInputQueueCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F1F /* PTYSessionGeometryAndBindingsCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F20 /* PTYSessionGeometryAndBindingsCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F25 /* PTYSessionActivityAndCadenceCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F26 /* PTYSessionActivityAndCadenceCoordinator.swift */; };
+		B7C41D9E5A308F22C6D14F27 /* PTYSessionTmuxMonitorCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F28 /* PTYSessionTmuxMonitorCoordinator.swift */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
 		A61ED2A620E99DCD0035BECD /* iTermStatusBarClockComponent.m in Sources */ = {isa = PBXBuildFile; fileRef = A61ED2A420E99DCD0035BECD /* iTermStatusBarClockComponent.m */; };
 		A61ED2A920E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A720E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.h */; };
@@ -3717,6 +3718,7 @@
 		B7C41D9E5A308F22C6D14F1E /* PTYSessionInputQueueCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionInputQueueCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F20 /* PTYSessionGeometryAndBindingsCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionGeometryAndBindingsCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F26 /* PTYSessionActivityAndCadenceCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionActivityAndCadenceCoordinator.swift; sourceTree = "<group>"; };
+		B7C41D9E5A308F22C6D14F28 /* PTYSessionTmuxMonitorCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionTmuxMonitorCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionEchoProbeCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionInteractionCoordinator.swift; sourceTree = "<group>"; };
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
@@ -8596,6 +8598,7 @@
 				B7C41D9E5A308F22C6D14F1E /* PTYSessionInputQueueCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F20 /* PTYSessionGeometryAndBindingsCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F26 /* PTYSessionActivityAndCadenceCoordinator.swift */,
+				B7C41D9E5A308F22C6D14F28 /* PTYSessionTmuxMonitorCoordinator.swift */,
 				E7A3101B2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift */,
 				E7A3101D2F00000100000001 /* PTYSessionInteractionCoordinator.swift */,
 				E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */,
@@ -11936,6 +11939,7 @@
 				B7C41D9E5A308F22C6D14F1D /* PTYSessionInputQueueCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F1F /* PTYSessionGeometryAndBindingsCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F25 /* PTYSessionActivityAndCadenceCoordinator.swift in Sources */,
+				B7C41D9E5A308F22C6D14F27 /* PTYSessionTmuxMonitorCoordinator.swift in Sources */,
 				E7A3101C2F00000100000001 /* PTYSessionEchoProbeCoordinator.swift in Sources */,
 				E7A3101E2F00000100000001 /* PTYSessionInteractionCoordinator.swift in Sources */,
 				E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */,

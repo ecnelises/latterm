@@ -392,9 +392,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermTailFindController *_tailFindController;
 
     TmuxGateway *_tmuxGateway;
-    // The tmux rename-window command is only sent when the name field resigns first responder.
-    // This tracks if a tmux client's name has changed but the tmux server has not been informed yet.
-    BOOL _tmuxTitleOutOfSync;
     PTYSessionTmuxMode _tmuxMode;
     // This is the write end of a pipe for tmux clients. The read end is in TaskNotifier.
     NSFileHandle *_tmuxClientWritePipe;
@@ -455,15 +452,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     iTermScreenshotBackgroundDrawingDelegate *_screenshotBackgroundDrawingDelegate;
     iTermMetaFrustrationDetector *_metaFrustrationDetector;
 
-    iTermTmuxStatusBarMonitor *_tmuxStatusBarMonitor;
-    iTermTmuxOptionMonitor *_tmuxTitleMonitor;
-    iTermTmuxOptionMonitor *_tmuxForegroundJobMonitor;
-    iTermTmuxOptionMonitor *_paneIndexMonitor;
-    iTermTmuxOptionMonitor *_paneKeyModeMonitor;
-    // The key mode tmux reports for this pane, for display in the Terminal State
-    // menu. nil if tmux has not reported one we recognize.
-    iTermTmuxPaneKeyMode *_tmuxPaneKeyMode;
-
     iTermVariableReference *_jobPidRef;
 
     id<iTermKeyMapper> _keyMapper;
@@ -507,7 +495,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
     NSArray<ScreenCharArray *> *_desiredComposerPrompt;
 
     PTYSessionReportRecovery *_reportRecovery;
-    NSMutableArray<iTermTmuxOptionMonitor *> *_userTmuxOptionMonitors;
     iTermExpectation *_composerClearTurdDetector;
 
     BOOL _preferencesLoaded;
@@ -808,10 +795,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_upload endOfData];
     [iTermCPUUtilization setInstance:nil forSessionID:_guid];
     _passwordInputDebouncer.onRecheck = nil;
-    [_tmuxStatusBarMonitor setActive:NO];
-    [_tmuxForegroundJobMonitor invalidate];
-    [_paneIndexMonitor invalidate];
-    [_paneKeyModeMonitor invalidate];
+    [_swiftState.tmuxMonitorCoordinator invalidateAllForDealloc];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 
     _logging.rawLogger = nil;
@@ -2568,8 +2552,7 @@ ITERM_WEAKLY_REFERENCEABLE
             RLog(@"Last session in tab closed. Check if the client has changed size");
             [_tmuxController fitLayoutToWindows];
         }
-        _tmuxStatusBarMonitor.active = NO;
-        _tmuxStatusBarMonitor = nil;
+        [_swiftState.tmuxMonitorCoordinator deactivateStatusBarMonitor];
 
         [self uninstallTmuxTitleMonitor];
         [self uninstallTmuxForegroundJobMonitor];
@@ -3166,26 +3149,12 @@ ITERM_WEAKLY_REFERENCEABLE
                                     userInfo:@{ NSLocalizedDescriptionKey: @"Session is not a tmux client" }];
         return nil;
     }
-    iTermTmuxOptionMonitor *mon = [_userTmuxOptionMonitors objectPassingTest:^BOOL(iTermTmuxOptionMonitor *candidate, NSUInteger index, BOOL *stop) {
-        return [candidate.format isEqualToString:tmuxFormat];
-    }];
-    if (!mon) {
-        DLog(@"Register monitor for %@", tmuxFormat);
-        mon = [[iTermTmuxOptionMonitor alloc] initWithGateway:self.tmuxController.gateway
-                                                        scope:ref.vendor
-                                         fallbackVariableName:nil
-                                                       format:tmuxFormat
-                                                       target:[NSString stringWithFormat:@"%%%d", self.tmuxPane]
-                                                 variableName:ref.path
-                                                        block:^(NSString *newValue) {
-        }];
-        if (!_userTmuxOptionMonitors) {
-            _userTmuxOptionMonitors = [[NSMutableArray alloc] init];
-        }
-        [_userTmuxOptionMonitors addObject:mon];
-    }
-    DLog(@"Value for %@ is %@", tmuxFormat, mon.lastValue);
-    return mon.lastValue ?: @"";
+    NSString *value = [_swiftState.tmuxMonitorCoordinator valueForTmuxFormat:tmuxFormat
+                                                                      vendor:ref.vendor
+                                                                variableName:ref.path
+                                                                       error:errorPtr];
+    DLog(@"Value for %@ is %@", tmuxFormat, value);
+    return value;
 }
 
 
@@ -4108,7 +4077,7 @@ ITERM_WEAKLY_REFERENCEABLE
     DLog(@"%@: set prefs to address book entry:\n%@", self, aDict);
 
     if ([self isTmuxClient] && ![_profile[KEY_NAME] isEqualToString:aePrefs[KEY_NAME]]) {
-        _tmuxTitleOutOfSync = YES;
+        _swiftState.tmuxMonitorCoordinator.tmuxTitleOutOfSync = YES;
     }
 
     [self loadColorsFromProfile:aDict];
@@ -4197,7 +4166,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                                            inProfile:aDict]];
     const BOOL showStatusBar = [iTermProfilePreferences boolForKey:KEY_SHOW_STATUS_BAR inProfile:aDict];
     [_swiftState.statusBarCoordinator applyProfile:aDict enabled:showStatusBar];
-    _tmuxStatusBarMonitor.active = showStatusBar;
+    [_swiftState.tmuxMonitorCoordinator setStatusBarMonitorActive:showStatusBar];
     [_swiftState.interactionCoordinator
         updateBadgeFontName:[iTermProfilePreferences stringForKey:KEY_BADGE_FONT inProfile:aDict]
                sizeFraction:NSMakeSize([iTermProfilePreferences floatForKey:KEY_BADGE_MAX_WIDTH inProfile:aDict],
@@ -4485,7 +4454,7 @@ ITERM_WEAKLY_REFERENCEABLE
     DLog(@"Assign to autoNameFormat <- %@", theName);
     [self.variablesScope setValuesFromDictionary:@{ iTermVariableKeySessionAutoNameFormat: theName ?: [NSNull null],
                                                     iTermVariableKeySessionIconName: theName ?: [NSNull null] }];
-    [_tmuxTitleMonitor updateOnce];
+    [_swiftState.tmuxMonitorCoordinator updateTitleMonitorOnce];
     [self.tmuxForegroundJobMonitor updateOnce];
     _titleDirty = YES;
 }
@@ -4500,7 +4469,7 @@ ITERM_WEAKLY_REFERENCEABLE
 - (void)setWindowTitle:(NSString *)title {
     [self.variablesScope setValue:title forVariableNamed:iTermVariableKeySessionWindowName];
     _titleDirty = YES;
-    [_tmuxTitleMonitor updateOnce];
+    [_swiftState.tmuxMonitorCoordinator updateTitleMonitorOnce];
     [self.tmuxForegroundJobMonitor updateOnce];
 }
 
@@ -5711,20 +5680,8 @@ NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger = @"detecte
 
 - (void)profileSessionNameDidEndEditing:(NSNotification *)notification {
     NSString *theGuid = [notification object];
-    if (_tmuxTitleOutOfSync &&
-        [self isTmuxClient] &&
-        [theGuid isEqualToString:_profile[KEY_GUID]]) {
-        Profile *profile = [[ProfileModel sessionsInstance] bookmarkWithGuid:theGuid];
-        if (_tmuxController.canRenamePane) {
-            [_tmuxController renamePane:self.tmuxPane toTitle:profile[KEY_NAME]];
-            [_tmuxTitleMonitor updateOnce];
-        } else {
-            // Legacy code path for pre tmux 2.6
-            [_tmuxController renameWindowWithId:_delegate.tmuxWindow
-                                inSessionNumber:nil
-                                         toName:profile[KEY_NAME]];
-        }
-        _tmuxTitleOutOfSync = NO;
+    if (theGuid) {
+        [_swiftState.tmuxMonitorCoordinator profileSessionNameDidEndEditingWithGuid:theGuid];
     }
 }
 
@@ -6839,43 +6796,11 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)installTmuxStatusBarMonitor {
-    assert(!_tmuxStatusBarMonitor);
-
-    if (_tmuxController.gateway.minimumServerVersion.doubleValue >= 2.9) {
-        // Just use the built-in status bar for older versions of tmux because they don't support ${T:xxx} or ${E:xxx}
-        _tmuxStatusBarMonitor = [[iTermTmuxStatusBarMonitor alloc] initWithGateway:_tmuxController.gateway
-                                                                             scope:self.variablesScope];
-        _tmuxStatusBarMonitor.active = [iTermProfilePreferences boolForKey:KEY_SHOW_STATUS_BAR inProfile:self.profile];
-        if ([iTermPreferences boolForKey:kPreferenceKeyUseTmuxStatusBar] ||
-            [iTermStatusBarLayout shouldOverrideLayout:self.profile[KEY_STATUS_BAR_LAYOUT]]) {
-            [self setSessionSpecificProfileValues:@{ KEY_STATUS_BAR_LAYOUT: [[iTermStatusBarLayout tmuxLayoutWithController:_tmuxController
-                                                                                                                      scope:nil
-                                                                                                                     window:self.delegate.tmuxWindow] dictionaryValue] }];
-        }
-    }
+    [_swiftState.tmuxMonitorCoordinator installTmuxStatusBarMonitor];
 }
 
 - (void)installTmuxForegroundJobMonitor {
-    if (_tmuxForegroundJobMonitor) {
-        return;
-    }
-    if (![self shouldShowTabGraphic]) {
-        return;
-    }
-    __weak __typeof(self) weakSelf = self;
-    _tmuxForegroundJobMonitor = [[iTermTmuxOptionMonitor alloc] initWithGateway:_tmuxController.gateway
-                                                                          scope:self.variablesScope
-                                                           fallbackVariableName:nil
-                                                                         format:@"#{pane_current_command}"
-                                                                         target:[NSString stringWithFormat:@"%%%@", @(self.tmuxPane)]
-                                                                   variableName:iTermVariableKeySessionJob
-                                                                          block:^(NSString * _Nonnull command) {
-        [weakSelf setCurrentForegroundJobNameForTmux:command];
-    }];
-    if ([iTermAdvancedSettingsModel pollForTmuxForegroundJob]) {
-        [_tmuxForegroundJobMonitor startTimerIfSubscriptionsUnsupported];
-    }
-    [_tmuxForegroundJobMonitor updateOnce];
+    [_swiftState.tmuxMonitorCoordinator installTmuxForegroundJobMonitor];
 }
 
 - (void)setCurrentForegroundJobNameForTmux:(NSString *)command {
@@ -6887,83 +6812,26 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)uninstallTmuxForegroundJobMonitor {
-    if (!_tmuxForegroundJobMonitor) {
-        return;
-    }
-    [_tmuxForegroundJobMonitor invalidate];
-    _tmuxForegroundJobMonitor = nil;
+    [_swiftState.tmuxMonitorCoordinator uninstallTmuxForegroundJobMonitor];
 }
 
 - (iTermTmuxOptionMonitor *)tmuxForegroundJobMonitor {
-    if (!self.isTmuxClient || !_tmuxController) {
-        return nil;
-    }
-    if (_tmuxForegroundJobMonitor) {
-        return _tmuxForegroundJobMonitor;
-    }
-    if (![self shouldShowTabGraphic]) {
-        return nil;
-    }
-    [self installTmuxForegroundJobMonitor];
-    return _tmuxForegroundJobMonitor;
+    return [_swiftState.tmuxMonitorCoordinator tmuxForegroundJobMonitor];
 }
 
 - (void)installOtherTmuxMonitors {
-    if (![_tmuxController.gateway supportsSubscriptions]) {
-        return;
-    }
-    if (_paneIndexMonitor) {
-        return;
-    }
-    _paneIndexMonitor = [[iTermTmuxOptionMonitor alloc] initWithGateway:_tmuxController.gateway
-                                                                  scope:self.variablesScope
-                                                   fallbackVariableName:nil
-                                                                 format:@"#{pane_index}"
-                                                                 target:[NSString stringWithFormat:@"%%%@", @(self.tmuxPane)]
-                                                           variableName:iTermVariableKeySessionTmuxWindowPaneIndex
-                                                                  block:nil];
-    [_paneIndexMonitor updateOnce];
-
-    // tmux is the authority on how the app in this pane wants keys encoded, since
-    // tmux is its terminal. This keeps the Terminal State menu showing that. It is
-    // for display only: tmux reports changes at most once a second, which is too
-    // late to decide how to encode a keystroke. That is why keys go to tmux by
-    // name (see PTYSessionKeyboardInput). Issue 13076.
-    __weak __typeof(self) weakSelf = self;
-    _paneKeyModeMonitor = [[iTermTmuxOptionMonitor alloc] initWithGateway:_tmuxController.gateway
-                                                                   scope:self.variablesScope
-                                                    fallbackVariableName:nil
-                                                                  format:@"#{pane_key_mode}"
-                                                                  target:[NSString stringWithFormat:@"%%%@", @(self.tmuxPane)]
-                                                            variableName:nil
-                                                                   block:^(NSString * _Nonnull paneKeyMode) {
-        [weakSelf setTmuxPaneKeyModeString:paneKeyMode];
-    }];
-    [_paneKeyModeMonitor updateOnce];
+    [_swiftState.tmuxMonitorCoordinator installOtherTmuxMonitors];
 }
 
 - (void)setTmuxPaneKeyModeString:(NSString *)paneKeyMode {
     DLog(@"tmux pane key mode is %@", paneKeyMode);
-    _tmuxPaneKeyMode = [iTermTmuxPaneKeyMode modeForString:paneKeyMode];
+    [_swiftState.tmuxMonitorCoordinator setTmuxPaneKeyModeString:paneKeyMode];
 }
 
 // NOTE: Despite the name, this doesn't continuously monitor because that is
 // too expensive. Instead, we manually poll at times when a change is likely.
 - (void)installTmuxTitleMonitor {
-    if (_tmuxTitleMonitor) {
-        return;
-    }
-    __weak __typeof(self) weakSelf = self;
-    _tmuxTitleMonitor = [[iTermTmuxOptionMonitor alloc] initWithGateway:_tmuxController.gateway
-                                                                  scope:self.variablesScope
-                                                   fallbackVariableName:nil
-                                                                 format:@"#{pane_title}"
-                                                                 target:[NSString stringWithFormat:@"%%%@", @(self.tmuxPane)]
-                                                           variableName:iTermVariableKeySessionTmuxPaneTitle
-                                                                  block:^(NSString * _Nonnull title) {
-        [weakSelf setTitleFromTmuxTitleMonitor:title];
-    }];
-    [_tmuxTitleMonitor updateOnce];
+    [_swiftState.tmuxMonitorCoordinator installTmuxTitleMonitor];
 }
 
 - (void)setTitleFromTmuxTitleMonitor:(NSString *)title {
@@ -6983,11 +6851,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (void)uninstallTmuxTitleMonitor {
-    if (!_tmuxTitleMonitor) {
-        return;
-    }
-    [_tmuxTitleMonitor invalidate];
-    _tmuxTitleMonitor = nil;
+    [_swiftState.tmuxMonitorCoordinator uninstallTmuxTitleMonitor];
 }
 
 - (PTYSessionTmuxMode)tmuxMode {
@@ -8833,7 +8697,7 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 }
 
 - (BOOL)textViewTerminalStateForMenuItem:(NSMenuItem *)menuItem {
-    iTermTmuxPaneKeyMode *pane = (self.isTmuxClient && _tmuxController.gateway.serverEncodesAllKeys) ? _tmuxPaneKeyMode : nil;
+    iTermTmuxPaneKeyMode *pane = [_swiftState.tmuxMonitorCoordinator effectiveTmuxPaneKeyMode];
     return [PTYSessionTerminalStateMenu checkedForTag:menuItem.tag screen:_screen keyMode:_keyMappingMode pane:pane];
 }
 
@@ -12422,6 +12286,10 @@ typedef NS_ENUM(NSUInteger, PTYSessionTmuxReport) {
 
 - (void)cadenceDidHandleInputWithThroughput:(NSInteger)throughput {
     [_cadenceController didHandleInputWithThroughput:throughput];
+}
+
+- (int)delegateTmuxWindow {
+    return _delegate.tmuxWindow;
 }
 
 @end
