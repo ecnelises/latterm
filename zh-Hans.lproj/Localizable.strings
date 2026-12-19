@@ -2724,3 +2724,8 @@
 "Copy Command" = "拷贝命令";
 "Copy Process ID" = "拷贝进程 ID";
 "Notify on Termination" = "终止时通知";
+
+/* Bulk copy profile settings */
+"Copy Bookmark Settings" = "复制书签设置";
+"To these profiles:" = "到以下配置文件：";
+"Copy these settings from profile “%@”:" = "从配置文件“%@”复制以下设置：";
