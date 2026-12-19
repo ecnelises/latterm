@@ -1020,7 +1020,6 @@
 		A62A7A632F9883B7007CAA0B /* iTermMetalClipView.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7A602F9883B7007CAA0B /* iTermMetalClipView.m */; };
 		A62A7A642F9883B7007CAA0B /* iTermMetalGlyphKey.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7A612F9883B7007CAA0B /* iTermMetalGlyphKey.h */; };
 		A62A7A652F9883B7007CAA0B /* iTermMetalClipView.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7A5F2F9883B7007CAA0B /* iTermMetalClipView.h */; };
-		A62A7A6A2F988829007CAA0B /* iTermPasswordManager.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */; };
 		A62A7AA02F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A9C2F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib */; };
 		A62A7B312F988B78007CAA0B /* iTermStatusBarKnobColorViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7B2A2F988B78007CAA0B /* iTermStatusBarKnobColorViewController.m */; };
 		A62A7B322F988B78007CAA0B /* iTermStatusBarKnobTextViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7B2E2F988B78007CAA0B /* iTermStatusBarKnobTextViewController.m */; };
@@ -3924,7 +3923,6 @@
 		A62A7A5F2F9883B7007CAA0B /* iTermMetalClipView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMetalClipView.h; sourceTree = "<group>"; };
 		A62A7A602F9883B7007CAA0B /* iTermMetalClipView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermMetalClipView.m; sourceTree = "<group>"; };
 		A62A7A612F9883B7007CAA0B /* iTermMetalGlyphKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMetalGlyphKey.h; sourceTree = "<group>"; };
-		A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermPasswordManager.xib; sourceTree = "<group>"; };
 		A62A7A9C2F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermStatusBarSetupViewController.xib; sourceTree = "<group>"; };
 		A62A7B232F988B78007CAA0B /* iTermStatusBarComponentKnob.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarComponentKnob.h; sourceTree = "<group>"; };
 		A62A7B242F988B78007CAA0B /* iTermStatusBarComponentKnob.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStatusBarComponentKnob.m; sourceTree = "<group>"; };
@@ -7194,7 +7192,6 @@
 			isa = PBXGroup;
 			children = (
 				A6F6AF942F989A8300F9F8F3 /* askpass.sh */,
-				A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */,
 				A639E19E2112CA32001696DE /* iTermEchoProbe.h */,
 				1DFA7C981923EDD900DF1410 /* iTermPasswordManagerWindowController.h */,
 				A639E19F2112CA33001696DE /* iTermEchoProbe.m */,
@@ -10971,7 +10968,6 @@
 				A6A3D190281663EE00C0C9E0 /* extensions.json in Resources */,
 				5308BF90228283CE004BECAC /* StatusBarIconBattery@2x.png in Resources */,
 				1DB8FBD019468A40006BAF5C /* TabClose_Front_Rollover.png in Resources */,
-				A62A7A6A2F988829007CAA0B /* iTermPasswordManager.xib in Resources */,
 				1DEDF56919C917FD005B023A /* new-tab.png in Resources */,
 				A6F7A70A213CB143004DE961 /* StatusBarIconNetwork.png in Resources */,
 				A6E7AEAC214394F600DE9F3B /* graphic_database.png in Resources */,

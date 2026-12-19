@@ -20,6 +20,7 @@
 #import "NSStringITerm.h"
 #import "NSTextField+iTerm.h"
 #import "NSWindow+iTerm.h"
+#import "SFSymbolEnum/SFSymbolEnum.h"
 
 static NSString *const kPasswordManagersShouldReloadData = @"kPasswordManagersShouldReloadData";
 // Looks nice and is unlikely to be used already
@@ -44,10 +45,13 @@ typedef NS_ENUM(NSUInteger, iTermPasswordManagerReload) {
 
 @end
 
+@interface iTermPasswordManagerScrim : NSView
+@end
+
 @interface iTermPasswordManagerWindowController () <
     NSTableViewDataSource,
     NSTableViewDelegate,
-    NSControlTextEditingDelegate,
+    NSSearchFieldDelegate,
     NSWindowDelegate,
     NSMenuItemValidation,
     NSMenuDelegate>
@@ -151,20 +155,419 @@ static NSArray<NSString *> *gTerminalCachedCombinedAccountNames;
     }];
 }
 
+- (NSMenuItem *)makeMenuItemWithTitle:(NSString *)title
+                               action:(SEL)action
+                                  tag:(NSInteger)tag {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                  action:action
+                                           keyEquivalent:@""];
+    item.target = self;
+    item.tag = tag;
+    return item;
+}
+
+- (NSTableColumn *)makeTableColumnWithTitle:(NSString *)title
+                                      width:(CGFloat)width
+                                   minWidth:(CGFloat)minWidth
+                                   maxWidth:(CGFloat)maxWidth {
+    NSTableColumn *column = [[NSTableColumn alloc] init];
+    column.width = width;
+    column.minWidth = minWidth;
+    column.maxWidth = maxWidth;
+    column.resizingMask = NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask;
+    column.headerCell.title = title;
+    column.headerCell.alignment = NSTextAlignmentLeft;
+    column.headerCell.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSTextFieldCell *dataCell = [[NSTextFieldCell alloc] initTextCell:@""];
+    dataCell.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    dataCell.editable = YES;
+    dataCell.selectable = YES;
+    dataCell.lineBreakMode = NSLineBreakByTruncatingTail;
+    dataCell.alignment = NSTextAlignmentLeft;
+    dataCell.textColor = [NSColor controlTextColor];
+    dataCell.backgroundColor = [NSColor controlBackgroundColor];
+    column.dataCell = dataCell;
+    return column;
+}
+
+- (void)buildPasswordManagerUI {
+    NSWindow *panel = self.window;
+    panel.delegate = self;
+    NSView *contentView = panel.contentView;
+    contentView.wantsLayer = YES;
+
+    NSVisualEffectView *visualEffect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 860, 360)];
+    visualEffect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    visualEffect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    visualEffect.material = NSVisualEffectMaterialUnderWindowBackground;
+    visualEffect.state = NSVisualEffectStateFollowsWindowActiveState;
+    [contentView addSubview:visualEffect];
+
+    // Table view in scroll view
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 49, 820, 261)];
+    scrollView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scrollView.borderType = NSBezelBorder;
+    scrollView.autohidesScrollers = YES;
+    scrollView.hasVerticalScroller = YES;
+    scrollView.hasHorizontalScroller = YES;
+    scrollView.usesPredominantAxisScrolling = NO;
+    scrollView.horizontalLineScroll = 19;
+    scrollView.horizontalPageScroll = 10;
+    scrollView.verticalLineScroll = 19;
+    scrollView.verticalPageScroll = 10;
+    scrollView.contentView.drawsBackground = NO;
+
+    _tableView = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 818, 242)];
+    _tableView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _tableView.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    _tableView.usesAlternatingRowBackgroundColors = YES;
+    _tableView.allowsColumnReordering = NO;
+    _tableView.allowsColumnSelection = YES;
+    _tableView.allowsMultipleSelection = NO;
+    _tableView.autosaveTableColumns = NO;
+    _tableView.intercellSpacing = NSMakeSize(3, 2);
+    _tableView.backgroundColor = [NSColor controlBackgroundColor];
+    _tableView.gridColor = [NSColor gridColor];
+    _tableView.headerView = [[NSTableHeaderView alloc] initWithFrame:NSMakeRect(0, 0, 818, 17)];
+
+    _accountNameColumn = [self makeTableColumnWithTitle:@"Account Name" width:383 minWidth:40 maxWidth:1000];
+    _userNameColumn = [self makeTableColumnWithTitle:@"User Name" width:101 minWidth:40 maxWidth:1000];
+    _passwordColumn = [self makeTableColumnWithTitle:@"Password" width:212 minWidth:10 maxWidth:CGFLOAT_MAX];
+    [_tableView addTableColumn:_accountNameColumn];
+    [_tableView addTableColumn:_userNameColumn];
+    [_tableView addTableColumn:_passwordColumn];
+
+    NSMenu *tableMenu = [[NSMenu alloc] init];
+    [tableMenu addItem:[self makeMenuItemWithTitle:@"Edit Account Name" action:@selector(editAccountName:) tag:0]];
+    [tableMenu addItem:[self makeMenuItemWithTitle:@"Edit User Name" action:@selector(editUserName:) tag:0]];
+    [tableMenu addItem:[NSMenuItem separatorItem]];
+    [tableMenu addItem:[self makeMenuItemWithTitle:@"Append OTP" action:@selector(appendOTP:) tag:0]];
+    [tableMenu addItem:[NSMenuItem separatorItem]];
+    [tableMenu addItem:[self makeMenuItemWithTitle:@"Reveal Password" action:@selector(revealPassword:) tag:0]];
+    [tableMenu addItem:[self makeMenuItemWithTitle:@"Copy Password" action:@selector(copyPassword:) tag:0]];
+    _tableView.menu = tableMenu;
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    scrollView.documentView = _tableView;
+    [visualEffect addSubview:scrollView];
+
+    // Search field
+    _searchField = [[iTermSearchField alloc] initWithFrame:NSMakeRect(20, 318, 787, 22)];
+    _searchField.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    _searchField.wantsLayer = YES;
+    _searchField.focusRingType = NSFocusRingTypeNone;
+    _searchField.placeholderString = @"Account Name";
+    _searchField.usesSingleLineMode = YES;
+    _searchField.delegate = self;
+    [visualEffect addSubview:_searchField];
+
+    // Settings pulls-down popup button & menu
+    _searchFieldMenu = [[NSMenu alloc] init];
+    _searchFieldMenu.delegate = self;
+    NSMenuItem *iconItem = [[NSMenuItem alloc] initWithTitle:@" " action:nil keyEquivalent:@""];
+    iconItem.image = [NSImage imageNamed:NSImageNameActionTemplate];
+    iconItem.state = NSControlStateValueOn;
+    iconItem.hidden = YES;
+    [_searchFieldMenu addItem:iconItem];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Require Authentication to Open Password Manager"
+                                                   action:@selector(toggleRequireAuthenticationToOpenPasswordManager:)
+                                                      tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Require Authentication after Screen Locks"
+                                                   action:@selector(toggleRequireAuthenticationAfterScreenLocks:)
+                                                      tag:1]];
+    _separatorMenuItem = [NSMenuItem separatorItem];
+    [_searchFieldMenu addItem:_separatorMenuItem];
+    _probeMenuItem = [self makeMenuItemWithTitle:@"Probe Before Sending Password"
+                                          action:@selector(toggleProbe:)
+                                             tag:1];
+    [_searchFieldMenu addItem:_probeMenuItem];
+    _sendReturnMenuItem = [self makeMenuItemWithTitle:@"Automatically Send Return Key after Password"
+                                               action:@selector(toggleAutomaticallySendReturn:)
+                                                  tag:1];
+    [_searchFieldMenu addItem:_sendReturnMenuItem];
+    [_searchFieldMenu addItem:[NSMenuItem separatorItem]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"macOS Keychain" action:@selector(useKeychain:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"1Password Integration" action:@selector(use1Password:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"LastPass Integration" action:@selector(useLastPass:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"KeePassXC Integration" action:@selector(useKeePassXC:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Bitwarden Integration" action:@selector(useBitwarden:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Keeper Security" action:@selector(useKeeper:) tag:1]];
+    [_searchFieldMenu addItem:[NSMenuItem separatorItem]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Reset Integration Configuration" action:@selector(resetIntegrationConfiguration:) tag:1]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Switch Account" action:@selector(switchAccount:) tag:1]];
+    [_searchFieldMenu addItem:[NSMenuItem separatorItem]];
+    [_searchFieldMenu addItem:[self makeMenuItemWithTitle:@"Reload Items" action:@selector(reloadItems:) tag:1]];
+
+    _settingsButton = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(810, 319, 30, 21) pullsDown:YES];
+    _settingsButton.autoresizingMask = NSViewMinXMargin | NSViewMinYMargin;
+    _settingsButton.bezelStyle = NSBezelStyleShadowlessSquare;
+    _settingsButton.bordered = NO;
+    _settingsButton.menu = _searchFieldMenu;
+    _settingsButton.target = self;
+    _settingsButton.action = @selector(settingsMenu:);
+    [visualEffect addSubview:_settingsButton];
+
+    // Bottom buttons & controls
+    _addButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameAddTemplate]
+                                    target:self
+                                    action:@selector(add:)];
+    _addButton.frame = NSMakeRect(20, 13, 25, 23);
+    _addButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _addButton.bezelStyle = NSBezelStyleSmallSquare;
+    _addButton.wantsLayer = YES;
+    [visualEffect addSubview:_addButton];
+
+    _removeButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameRemoveTemplate]
+                                       target:self
+                                       action:@selector(remove:)];
+    _removeButton.frame = NSMakeRect(44, 13, 25, 23);
+    _removeButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _removeButton.bezelStyle = NSBezelStyleSmallSquare;
+    _removeButton.wantsLayer = YES;
+    _removeButton.enabled = NO;
+    _removeButton.keyEquivalent = @"\x08";
+    [visualEffect addSubview:_removeButton];
+
+    _editButton = [NSButton buttonWithTitle:@"Edit Password"
+                                     target:self
+                                     action:@selector(edit:)];
+    _editButton.frame = NSMakeRect(68, 13, 95, 23);
+    _editButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _editButton.bezelStyle = NSBezelStyleSmallSquare;
+    _editButton.wantsLayer = YES;
+    _editButton.enabled = NO;
+    [visualEffect addSubview:_editButton];
+
+    _twoFactorCode = [[NSTextField alloc] initWithFrame:NSMakeRect(171, 14, 100, 21)];
+    _twoFactorCode.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _twoFactorCode.wantsLayer = YES;
+    _twoFactorCode.focusRingType = NSFocusRingTypeNone;
+    _twoFactorCode.editable = YES;
+    _twoFactorCode.selectable = YES;
+    _twoFactorCode.bordered = YES;
+    _twoFactorCode.bezeled = YES;
+    _twoFactorCode.bezelStyle = NSTextFieldSquareBezel;
+    _twoFactorCode.drawsBackground = YES;
+    _twoFactorCode.placeholderString = @"2-Factor Code";
+    _twoFactorCode.toolTip = @"This value is appended to the password.";
+    _twoFactorCode.cell.sendsActionOnEndEditing = YES;
+    [visualEffect addSubview:_twoFactorCode];
+
+    _broadcastButton = [NSButton checkboxWithTitle:@"Broadcast (⌘B)"
+                                            target:nil
+                                            action:nil];
+    _broadcastButton.frame = NSMakeRect(279, 16, 118, 18);
+    _broadcastButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _broadcastButton.keyEquivalent = @"b";
+    _broadcastButton.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [visualEffect addSubview:_broadcastButton];
+
+    _closeButton = [NSButton buttonWithTitle:@"Close"
+                                      target:self
+                                      action:@selector(closeCurrentSession:)];
+    _closeButton.frame = NSMakeRect(476, 13, 75, 32);
+    _closeButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _closeButton.bezelStyle = NSBezelStyleRounded;
+    _closeButton.wantsLayer = YES;
+    _closeButton.keyEquivalent = @"\x1b";
+    [visualEffect addSubview:_closeButton];
+
+    _secondaryButton = [NSButton buttonWithTitle:@"Enter User Name"
+                                          target:self
+                                          action:@selector(performSecondaryAction:)];
+    _secondaryButton.frame = NSMakeRect(564, 13, 143, 32);
+    _secondaryButton.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+    _secondaryButton.bezelStyle = NSBezelStyleRounded;
+    _secondaryButton.wantsLayer = YES;
+    _secondaryButton.toolTip = @"⌘U";
+    _secondaryButton.keyEquivalent = @"u";
+    _secondaryButton.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+    [visualEffect addSubview:_secondaryButton];
+
+    _defaultButton = [NSButton buttonWithTitle:@"Enter Password"
+                                        target:self
+                                        action:@selector(performDefaultAction:)];
+    _defaultButton.frame = NSMakeRect(719, 13, 128, 32);
+    _defaultButton.autoresizingMask = NSViewMinXMargin | NSViewMaxYMargin;
+    _defaultButton.bezelStyle = NSBezelStyleRounded;
+    _defaultButton.wantsLayer = YES;
+    _defaultButton.keyEquivalent = @"\r";
+    [visualEffect addSubview:_defaultButton];
+
+    // Key view loop
+    panel.initialFirstResponder = _searchField;
+    _searchField.nextKeyView = _twoFactorCode;
+    _twoFactorCode.nextKeyView = _secondaryButton;
+
+    // Scrim overlay
+    _scrim = [[iTermPasswordManagerScrim alloc] initWithFrame:NSMakeRect(0, 0, 860, 360)];
+    _scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    NSView *scrimInner = [[NSView alloc] initWithFrame:NSMakeRect(277, 152, 231, 56)];
+    scrimInner.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+
+    _progressIndicator = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(20, 17, 16, 16)];
+    _progressIndicator.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _progressIndicator.wantsLayer = YES;
+    _progressIndicator.maxValue = 100;
+    _progressIndicator.indeterminate = YES;
+    _progressIndicator.controlSize = NSControlSizeSmall;
+    _progressIndicator.style = NSProgressIndicatorStyleSpinning;
+    [scrimInner addSubview:_progressIndicator];
+
+    NSTextField *workingLabel = [NSTextField labelWithString:@"Working…"];
+    workingLabel.frame = NSMakeRect(42, 17, 65, 16);
+    workingLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    workingLabel.lineBreakMode = NSLineBreakByClipping;
+    workingLabel.focusRingType = NSFocusRingTypeNone;
+    [scrimInner addSubview:workingLabel];
+
+    NSButton *cancelScrimButton = [NSButton buttonWithTitle:@"Cancel"
+                                                     target:self
+                                                     action:@selector(cancelAsyncOperation:)];
+    cancelScrimButton.frame = NSMakeRect(142, 9, 76, 32);
+    cancelScrimButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    cancelScrimButton.bezelStyle = NSBezelStyleRounded;
+    cancelScrimButton.wantsLayer = YES;
+    cancelScrimButton.keyEquivalent = @"\x1b";
+    [scrimInner addSubview:cancelScrimButton];
+    [_scrim addSubview:scrimInner];
+    [contentView addSubview:_scrim];
+
+    // New Account sheet panel
+    _newAccountPanel = [[NSPanel alloc] initWithContentRect:NSMakeRect(344, 373, 330, 136)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+    _newAccountPanel.title = @"New Account";
+    _newAccountPanel.restorable = NO;
+    _newAccountPanel.releasedWhenClosed = NO;
+    _newAccountPanel.autorecalculatesKeyViewLoop = NO;
+    _newAccountPanel.allowsToolTipsWhenApplicationIsInactive = NO;
+    NSView *sheetView = _newAccountPanel.contentView;
+
+    NSTextField *accountLabel = [NSTextField labelWithString:@"Account:"];
+    accountLabel.frame = NSMakeRect(34, 105, 58, 16);
+    accountLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    accountLabel.alignment = NSTextAlignmentRight;
+    accountLabel.lineBreakMode = NSLineBreakByClipping;
+    [sheetView addSubview:accountLabel];
+
+    _newAccount = [[NSTextField alloc] initWithFrame:NSMakeRect(98, 102, 216, 21)];
+    _newAccount.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _newAccount.focusRingType = NSFocusRingTypeNone;
+    _newAccount.editable = YES;
+    _newAccount.selectable = YES;
+    _newAccount.bordered = YES;
+    _newAccount.bezeled = YES;
+    _newAccount.bezelStyle = NSTextFieldSquareBezel;
+    _newAccount.drawsBackground = YES;
+    _newAccount.placeholderString = @"Required";
+    _newAccount.cell.sendsActionOnEndEditing = YES;
+    _newAccount.delegate = self;
+    [sheetView addSubview:_newAccount];
+
+    NSTextField *userLabel = [NSTextField labelWithString:@"User name:"];
+    userLabel.frame = NSMakeRect(18, 78, 74, 16);
+    userLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    userLabel.alignment = NSTextAlignmentRight;
+    userLabel.lineBreakMode = NSLineBreakByClipping;
+    [sheetView addSubview:userLabel];
+
+    _newUserName = [[NSTextField alloc] initWithFrame:NSMakeRect(98, 75, 216, 21)];
+    _newUserName.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _newUserName.focusRingType = NSFocusRingTypeNone;
+    _newUserName.editable = YES;
+    _newUserName.selectable = YES;
+    _newUserName.bordered = YES;
+    _newUserName.bezeled = YES;
+    _newUserName.bezelStyle = NSTextFieldSquareBezel;
+    _newUserName.drawsBackground = YES;
+    _newUserName.cell.sendsActionOnEndEditing = YES;
+    [sheetView addSubview:_newUserName];
+
+    NSTextField *passwordLabel = [NSTextField labelWithString:@"Password:"];
+    passwordLabel.frame = NSMakeRect(18, 51, 74, 16);
+    passwordLabel.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    passwordLabel.alignment = NSTextAlignmentRight;
+    passwordLabel.lineBreakMode = NSLineBreakByClipping;
+    [sheetView addSubview:passwordLabel];
+
+    NSSecureTextField *passwordField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(98, 48, 183, 21)];
+    passwordField.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    passwordField.focusRingType = NSFocusRingTypeNone;
+    passwordField.editable = YES;
+    passwordField.selectable = YES;
+    passwordField.bordered = YES;
+    passwordField.bezeled = YES;
+    passwordField.bezelStyle = NSTextFieldSquareBezel;
+    passwordField.drawsBackground = YES;
+    passwordField.cell.sendsActionOnEndEditing = YES;
+    _newAccountPassword = passwordField;
+    _newPassword = passwordField;
+    [sheetView addSubview:passwordField];
+
+    NSImage *diceImage = [NSImage imageWithSystemSymbolName:SFSymbolGetString(SFSymbolDice)
+                                  accessibilityDescription:@"Generate Password"];
+    NSButton *generateButton = [NSButton buttonWithImage:diceImage
+                                                  target:self
+                                                  action:@selector(generatePassword:)];
+    generateButton.frame = NSMakeRect(289, 45, 22, 28);
+    generateButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    generateButton.bezelStyle = NSBezelStyleRounded;
+    generateButton.imagePosition = NSImageOnly;
+    generateButton.imageScaling = NSImageScaleProportionallyDown;
+    generateButton.toolTip = @"Generate a random password. Hold Option to use only alphanumerics.";
+    [sheetView addSubview:generateButton];
+
+    NSButton *cancelNewButton = [NSButton buttonWithTitle:@"Cancel"
+                                                   target:self
+                                                   action:@selector(cancelNewAccount:)];
+    cancelNewButton.frame = NSMakeRect(169, 13, 76, 32);
+    cancelNewButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    cancelNewButton.bezelStyle = NSBezelStyleRounded;
+    cancelNewButton.keyEquivalent = @"\x1b";
+    [sheetView addSubview:cancelNewButton];
+
+    _newAccountOkButton = [NSButton buttonWithTitle:@"OK"
+                                             target:self
+                                             action:@selector(reallyAdd:)];
+    _newAccountOkButton.frame = NSMakeRect(257, 13, 53, 32);
+    _newAccountOkButton.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _newAccountOkButton.bezelStyle = NSBezelStyleRounded;
+    _newAccountOkButton.keyEquivalent = @"\r";
+    [sheetView addSubview:_newAccountOkButton];
+}
+
 - (instancetype)init {
-    self = [self initWithWindowNibName:@"iTermPasswordManager"];
+    NSWindowStyleMask styleMask = (NSWindowStyleMaskTitled |
+                                   NSWindowStyleMaskClosable |
+                                   NSWindowStyleMaskResizable);
+    iTermPasswordManagerPanel *panel =
+        [[iTermPasswordManagerPanel alloc] initWithContentRect:NSMakeRect(970, 401, 860, 360)
+                                                     styleMask:styleMask
+                                                       backing:NSBackingStoreBuffered
+                                                         defer:NO];
+    panel.title = @"Password Manager";
+    panel.minSize = NSMakeSize(860, 360);
+    panel.releasedWhenClosed = NO;
+    panel.autorecalculatesKeyViewLoop = NO;
+    panel.allowsToolTipsWhenApplicationIsInactive = NO;
+
+    self = [super initWithWindow:panel];
     if (self) {
+        [self buildPasswordManagerUI];
         [self authenticate];
         [[[self class] dataSource] resetErrors];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(reloadAccountsNotification:)
                                                      name:kPasswordManagersShouldReloadData
                                                    object:nil];
+        [self configureLoadedWindow];
     }
     return self;
 }
 
-- (void)awakeFromNib {
+- (void)configureLoadedWindow {
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                         selector:@selector(instanceScreenDidLock:)
                                                             name:@"com.apple.screenIsLocked"
@@ -1834,9 +2237,6 @@ dataCellForTableColumn:(NSTableColumn *)tableColumn
     [self setAccounts:_unfilteredEntries filtered:[self accounts:_unfilteredEntries filteredBy:[_searchField stringValue]]];
 }
 
-@end
-
-@interface iTermPasswordManagerScrim: NSView
 @end
 
 @implementation iTermPasswordManagerScrim
