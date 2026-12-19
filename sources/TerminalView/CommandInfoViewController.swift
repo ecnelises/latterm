@@ -16,23 +16,23 @@ protocol CommandInfoViewControllerDelegate: AnyObject {
 
 @objc(iTermCommandInfoViewController)
 class CommandInfoViewController: NSViewController {
-    @IBOutlet weak var proxyIcon: DraggableImageView!
-    @IBOutlet weak var command: NSTextField!
-    @IBOutlet weak var directory: NSTextField!
-    @IBOutlet weak var returnCode: NSTextField!
-    @IBOutlet weak var runningTime: NSTextField!
-    @IBOutlet weak var output: NSTextField!
-    @IBOutlet weak var sendCommand: NSButton!
-    @IBOutlet weak var copyCommand: NSButton!
-    @IBOutlet weak var sendDirectory: NSButton!
-    @IBOutlet weak var copyDirectory: NSButton!
-    @IBOutlet weak var copyOutput: NSButton!
-    @IBOutlet weak var shareCommand: NSButton!
-    @IBOutlet weak var progressIndicator: NSProgressIndicator!
-    @IBOutlet weak var startedAtStackView: NSStackView!
-    @IBOutlet weak var startedAt: NSTextField!
-    @IBOutlet weak var stackView: NSStackView!
-    @IBOutlet weak var copiedView: CopiedView!
+    private(set) var proxyIcon: DraggableImageView!
+    private(set) var command: NSTextField!
+    private(set) var directory: NSTextField!
+    private(set) var returnCode: NSTextField!
+    private(set) var runningTime: NSTextField!
+    private(set) var output: NSTextField!
+    private(set) var sendCommand: NSButton!
+    private(set) var copyCommand: NSButton!
+    private(set) var sendDirectory: NSButton!
+    private(set) var copyDirectory: NSButton!
+    private(set) var copyOutput: NSButton!
+    private(set) var shareCommand: NSButton!
+    private(set) var progressIndicator: NSProgressIndicator!
+    private(set) var startedAtStackView: NSStackView!
+    private(set) var startedAt: NSTextField!
+    private(set) var stackView: NSStackView!
+    private(set) var copiedView: CopiedView!
 
     weak var delegate: CommandInfoViewControllerDelegate?
 
@@ -96,7 +96,7 @@ class CommandInfoViewController: NSViewController {
             outputProgress: outputProgress,
             startDate: date)
         viewController.delegate = delegate
-        viewController.loadView()
+        viewController.loadViewIfNeeded()
         viewController.sizeToFit()
         let popover = NSPopover()
         viewController.enclosingPopover = popover
@@ -130,8 +130,7 @@ class CommandInfoViewController: NSViewController {
         _outputProgress = outputProgress
         _startDate = startDate
 
-        super.init(nibName: NSNib.Name("CommandInfoViewController"),
-                   bundle: Bundle(for: CommandInfoViewController.self))
+        super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -186,7 +185,317 @@ class CommandInfoViewController: NSViewController {
         }
     }
 
-    override func awakeFromNib() {
+    private func makeTitleLabel(_ title: String, font: NSFont) -> NSTextField {
+        let label = NSTextField(labelWithString: title)
+        label.alignment = .right
+        label.font = font
+        label.lineBreakMode = .byClipping
+        label.focusRingType = .none
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }
+
+    private func makeMonoValueLabel() -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.alignment = .left
+        label.font = NSFont(name: "SFMono-Regular", size: 13) ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        label.isSelectable = true
+        label.lineBreakMode = .byTruncatingTail
+        label.focusRingType = .none
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.widthAnchor.constraint(lessThanOrEqualToConstant: 800).isActive = true
+        return label
+    }
+
+    private func makeValueLabel() -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.alignment = .left
+        label.lineBreakMode = .byClipping
+        label.focusRingType = .none
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+        label.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }
+
+    private func makeIconButton(symbol: SFSymbol,
+                                toolTip: String,
+                                action: Selector,
+                                verticalHugging: Float = 1000) -> NSButton {
+        let image = NSImage(systemSymbolName: symbol.rawValue, accessibilityDescription: toolTip) ?? NSImage()
+        let button = NSButton(image: image, target: self, action: action)
+        button.setButtonType(.momentaryPushIn)
+        button.bezelStyle = .shadowlessSquare
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleProportionallyUpOrDown
+        button.focusRingType = .none
+        button.toolTip = toolTip
+        button.setContentHuggingPriority(NSLayoutConstraint.Priority(500), for: .horizontal)
+        button.setContentHuggingPriority(NSLayoutConstraint.Priority(verticalHugging), for: .vertical)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
+    }
+
+    private func makeSpacerView() -> NSView {
+        let spacer = NSView(frame: .zero)
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        return spacer
+    }
+
+    override func loadView() {
+        let rootView = CommandInfoView(frame: NSRect(x: 0, y: 0, width: 420, height: 143))
+        rootView.autoresizingMask = [.maxXMargin, .minYMargin]
+
+        let semiboldFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let boldFont = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
+
+        let verticalStack = NSStackView(frame: .zero)
+        verticalStack.orientation = .vertical
+        verticalStack.alignment = .centerX
+        verticalStack.distribution = .fill
+        verticalStack.detachesHiddenViews = true
+        verticalStack.setHuggingPriority(NSLayoutConstraint.Priority(250), for: .horizontal)
+        verticalStack.setHuggingPriority(NSLayoutConstraint.Priority(250), for: .vertical)
+        verticalStack.setContentHuggingPriority(NSLayoutConstraint.Priority(1000), for: .vertical)
+        verticalStack.translatesAutoresizingMaskIntoConstraints = false
+        stackView = verticalStack
+
+        // Row 1: Command
+        let commandTitle = makeTitleLabel("Command:", font: semiboldFont)
+        let commandField = makeMonoValueLabel()
+        command = commandField
+        let commandMiddleSpacer = makeSpacerView()
+        let sendCmdButton = makeIconButton(symbol: .paperplaneFill,
+                                           toolTip: "Write command to terminal",
+                                           action: #selector(sendCommand(_:)))
+        sendCommand = sendCmdButton
+        let copyCmdButton = makeIconButton(symbol: .rectanglePortraitOnRectanglePortrait,
+                                           toolTip: "Copy command to clipboard",
+                                           action: #selector(copyCommand(_:)))
+        copyCommand = copyCmdButton
+        let editCmdButton = makeIconButton(symbol: .squareAndPencil,
+                                           toolTip: "Open command in Composer",
+                                           action: #selector(openInComposer(_:)))
+        let shareCmdButton = makeIconButton(symbol: .squareAndArrowUp,
+                                            toolTip: "Share command…",
+                                            action: #selector(shareCommand(_:)))
+        shareCommand = shareCmdButton
+        let commandTrailingSpacer = makeSpacerView()
+
+        let commandRow = NSStackView(views: [
+            commandTitle, commandField, commandMiddleSpacer,
+            sendCmdButton, copyCmdButton, editCmdButton, shareCmdButton,
+            commandTrailingSpacer
+        ])
+        commandRow.orientation = .horizontal
+        commandRow.alignment = .top
+        commandRow.distribution = .fillProportionally
+        commandRow.detachesHiddenViews = true
+        commandRow.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        commandRow.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .vertical)
+        commandRow.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            commandField.firstBaselineAnchor.constraint(equalTo: commandTitle.firstBaselineAnchor),
+            copyCmdButton.centerYAnchor.constraint(equalTo: commandField.centerYAnchor),
+            sendCmdButton.centerYAnchor.constraint(equalTo: commandField.centerYAnchor),
+            shareCmdButton.centerYAnchor.constraint(equalTo: commandTitle.centerYAnchor),
+            editCmdButton.centerYAnchor.constraint(equalTo: commandTitle.centerYAnchor)
+        ])
+
+        // Row 2: Directory
+        let directoryTitle = makeTitleLabel("Directory:", font: semiboldFont)
+        let directoryField = makeMonoValueLabel()
+        directory = directoryField
+        let directoryMiddleSpacer = makeSpacerView()
+        let folderIcon = DraggableImageView(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+        folderIcon.image = NSImage(systemSymbolName: SFSymbol.placeholdertextFill.rawValue,
+                                   accessibilityDescription: "Draggable Folder")
+        folderIcon.imageAlignment = .alignLeft
+        folderIcon.imageScaling = .scaleProportionallyDown
+        folderIcon.refusesFirstResponder = true
+        folderIcon.focusRingType = .none
+        folderIcon.toolTip = "Draggable Folder"
+        folderIcon.setContentHuggingPriority(NSLayoutConstraint.Priority(501), for: .horizontal)
+        folderIcon.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .vertical)
+        folderIcon.translatesAutoresizingMaskIntoConstraints = false
+        proxyIcon = folderIcon
+
+        let sendDirButton = makeIconButton(symbol: .paperplaneFill,
+                                           toolTip: "Write directory to terminal",
+                                           action: #selector(sendDirectory(_:)),
+                                           verticalHugging: 900)
+        sendDirectory = sendDirButton
+        let copyDirButton = makeIconButton(symbol: .rectanglePortraitOnRectanglePortrait,
+                                           toolTip: "Copy directory",
+                                           action: #selector(copyDirectory(_:)))
+        copyDirectory = copyDirButton
+        let directoryTrailingSpacer = makeSpacerView()
+
+        let directoryRow = NSStackView(views: [
+            directoryTitle, directoryField, directoryMiddleSpacer,
+            folderIcon, sendDirButton, copyDirButton, directoryTrailingSpacer
+        ])
+        directoryRow.orientation = .horizontal
+        directoryRow.alignment = .top
+        directoryRow.distribution = .fill
+        directoryRow.detachesHiddenViews = true
+        directoryRow.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        directoryRow.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .vertical)
+        directoryRow.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            folderIcon.widthAnchor.constraint(equalToConstant: 16),
+            folderIcon.heightAnchor.constraint(equalToConstant: 16),
+            sendDirButton.heightAnchor.constraint(equalToConstant: 16),
+            copyDirButton.heightAnchor.constraint(equalToConstant: 16),
+            folderIcon.centerYAnchor.constraint(equalTo: directoryField.centerYAnchor),
+            directoryField.firstBaselineAnchor.constraint(equalTo: directoryTitle.firstBaselineAnchor),
+            sendDirButton.centerYAnchor.constraint(equalTo: directoryField.centerYAnchor),
+            copyDirButton.centerYAnchor.constraint(equalTo: directoryField.centerYAnchor)
+        ])
+
+        // Row 3: Output
+        let outputTitle = makeTitleLabel("Output:", font: semiboldFont)
+        let outputField = makeValueLabel()
+        output = outputField
+        let outputMiddleSpacer = makeSpacerView()
+        let selectOutButton = makeIconButton(symbol: .textRedaction,
+                                             toolTip: "Select command’s output",
+                                             action: #selector(selectOutput(_:)))
+        let copyOutButton = makeIconButton(symbol: .rectanglePortraitOnRectanglePortrait,
+                                           toolTip: "Copy command’s output",
+                                           action: #selector(copyOutput(_:)))
+        copyOutput = copyOutButton
+        let indicator = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+        indicator.style = .spinning
+        indicator.controlSize = .small
+        indicator.maxValue = 1.0
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+        progressIndicator = indicator
+        let outputTrailingSpacer = makeSpacerView()
+
+        let outputRow = NSStackView(views: [
+            outputTitle, outputField, outputMiddleSpacer,
+            selectOutButton, copyOutButton, indicator, outputTrailingSpacer
+        ])
+        outputRow.orientation = .horizontal
+        outputRow.alignment = .top
+        outputRow.distribution = .fill
+        outputRow.detachesHiddenViews = true
+        outputRow.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .vertical)
+        outputRow.translatesAutoresizingMaskIntoConstraints = false
+
+        NSLayoutConstraint.activate([
+            outputField.firstBaselineAnchor.constraint(equalTo: outputTitle.firstBaselineAnchor),
+            selectOutButton.centerYAnchor.constraint(equalTo: outputTitle.centerYAnchor),
+            copyOutButton.centerYAnchor.constraint(equalTo: outputField.centerYAnchor)
+        ])
+
+        // Row 4: Return Code and Running Time
+        let returnCodeTitle = makeTitleLabel("Return Code:", font: boldFont)
+        let returnCodeField = makeValueLabel()
+        returnCode = returnCodeField
+        let returnCodeStack = NSStackView(views: [returnCodeTitle, returnCodeField])
+        returnCodeStack.orientation = .horizontal
+        returnCodeStack.alignment = .top
+        returnCodeStack.distribution = .fill
+        returnCodeStack.detachesHiddenViews = true
+        returnCodeStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let midSpacer = NSView(frame: NSRect(x: 0, y: 0, width: 12, height: 1))
+        midSpacer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            midSpacer.widthAnchor.constraint(equalToConstant: 12),
+            midSpacer.heightAnchor.constraint(equalToConstant: 1)
+        ])
+
+        let runningTimeTitle = makeTitleLabel("Running Time:", font: boldFont)
+        let runningTimeField = makeValueLabel()
+        runningTime = runningTimeField
+        let runningTimeStack = NSStackView(views: [runningTimeTitle, runningTimeField])
+        runningTimeStack.orientation = .horizontal
+        runningTimeStack.alignment = .top
+        runningTimeStack.distribution = .fill
+        runningTimeStack.detachesHiddenViews = true
+        runningTimeStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let statusRow = NSStackView(views: [returnCodeStack, midSpacer, runningTimeStack])
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .top
+        statusRow.distribution = .fill
+        statusRow.detachesHiddenViews = true
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+
+        // Row 5: Started At
+        let startedAtField = NSTextField(labelWithString: "")
+        startedAtField.lineBreakMode = .byClipping
+        startedAtField.focusRingType = .none
+        startedAtField.setContentHuggingPriority(NSLayoutConstraint.Priority(251), for: .horizontal)
+        startedAtField.setContentHuggingPriority(NSLayoutConstraint.Priority(750), for: .vertical)
+        startedAtField.translatesAutoresizingMaskIntoConstraints = false
+        startedAt = startedAtField
+
+        let innerStartedAtStack = NSStackView(views: [startedAtField])
+        innerStartedAtStack.orientation = .horizontal
+        innerStartedAtStack.alignment = .top
+        innerStartedAtStack.distribution = .fill
+        innerStartedAtStack.detachesHiddenViews = true
+        innerStartedAtStack.translatesAutoresizingMaskIntoConstraints = false
+        startedAtStackView = innerStartedAtStack
+
+        let outerStartedAtStack = NSStackView(views: [innerStartedAtStack])
+        outerStartedAtStack.orientation = .horizontal
+        outerStartedAtStack.alignment = .top
+        outerStartedAtStack.distribution = .fill
+        outerStartedAtStack.detachesHiddenViews = true
+        outerStartedAtStack.translatesAutoresizingMaskIntoConstraints = false
+
+        verticalStack.addArrangedSubview(commandRow)
+        verticalStack.addArrangedSubview(directoryRow)
+        verticalStack.addArrangedSubview(outputRow)
+        verticalStack.addArrangedSubview(statusRow)
+        verticalStack.addArrangedSubview(outerStartedAtStack)
+
+        rootView.addSubview(verticalStack)
+
+        let toastView = CopiedView(frame: NSRect(x: 0, y: 4, width: 56, height: 24))
+        toastView.autoresizingMask = [.maxXMargin, .minYMargin]
+        toastView.isHidden = true
+        rootView.addSubview(toastView)
+        copiedView = toastView
+
+        NSLayoutConstraint.activate([
+            verticalStack.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 20),
+            verticalStack.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 20),
+            rootView.bottomAnchor.constraint(equalTo: verticalStack.bottomAnchor, constant: 20),
+            rootView.trailingAnchor.constraint(equalTo: verticalStack.trailingAnchor, constant: 20),
+
+            commandRow.leadingAnchor.constraint(equalTo: verticalStack.leadingAnchor, constant: 10),
+            verticalStack.trailingAnchor.constraint(equalTo: commandRow.trailingAnchor, constant: 10),
+            directoryRow.leadingAnchor.constraint(equalTo: verticalStack.leadingAnchor, constant: 10),
+            verticalStack.trailingAnchor.constraint(equalTo: directoryRow.trailingAnchor, constant: 10),
+            outputRow.leadingAnchor.constraint(equalTo: verticalStack.leadingAnchor, constant: 10),
+            verticalStack.trailingAnchor.constraint(equalTo: outputRow.trailingAnchor, constant: 10),
+
+            directoryTitle.trailingAnchor.constraint(equalTo: commandTitle.trailingAnchor),
+            outputTitle.trailingAnchor.constraint(equalTo: directoryTitle.trailingAnchor),
+            directoryMiddleSpacer.trailingAnchor.constraint(equalTo: commandMiddleSpacer.trailingAnchor),
+            outputMiddleSpacer.trailingAnchor.constraint(equalTo: directoryMiddleSpacer.trailingAnchor)
+        ])
+
+        view = rootView
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
         proxyIcon.url = _directory.map { URL(fileURLWithPath: $0) }
         command.stringValue = _command
         directory.stringValue = _directory ?? ""
@@ -227,9 +536,14 @@ class CommandInfoViewController: NSViewController {
         if let _startDate {
             startedAt.stringValue = "Started at " + formattedDate(_startDate)
         } else {
-            startedAtStackView.superview?.isHidden = true
+            if let row = startedAtStackView.superview {
+                row.isHidden = true
+                if stackView.arrangedSubviews.contains(row) {
+                    stackView.removeArrangedSubview(row)
+                }
+                row.removeFromSuperview()
+            }
             startedAtStackView.isHidden = true
-            stackView.removeArrangedSubview(startedAtStackView)
             startedAtStackView.removeFromSuperview()
         }
     }
@@ -432,11 +746,17 @@ class DraggableImageView: NSImageView {
         }
     }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
     required init?(coder: NSCoder) {
         super.init(coder: coder)
     }
 
     override func awakeFromNib() {
+        super.awakeFromNib()
         registerForDraggedTypes([.fileURL])
     }
 
@@ -545,9 +865,24 @@ class CommandInfoView: NSView {
 
 @objc
 class CopiedView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configureLayer()
+
+        let label = NSTextField(labelWithString: "Copied")
+        label.frame = NSRect(x: 4, y: 4, width: 48, height: 16)
+        label.autoresizingMask = [.maxXMargin, .minYMargin]
+        label.lineBreakMode = .byClipping
+        label.focusRingType = .none
+        addSubview(label)
+    }
+
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        configureLayer()
+    }
 
+    private func configureLayer() {
         wantsLayer = true
         layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
         layer?.borderColor = NSColor.textColor.cgColor

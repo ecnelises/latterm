@@ -867,7 +867,6 @@
 		A62A789E2F987E11007CAA0B /* iTermSocketUnixDomainAddress.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A78862F987E11007CAA0B /* iTermSocketUnixDomainAddress.m */; };
 		A62A78A32F987E11007CAA0B /* iTermSocketUnixDomainAddress.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A78852F987E11007CAA0B /* iTermSocketUnixDomainAddress.h */; };
 		A62A78DA2F987FA7007CAA0B /* iTermBadgeConfigurationWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A78D92F987FA7007CAA0B /* iTermBadgeConfigurationWindowController.xib */; };
-		A62A78E32F988080007CAA0B /* CommandInfoViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A78E22F988080007CAA0B /* CommandInfoViewController.xib */; };
 		A62A78EF2F9882BC007CAA0B /* iTermBackgroundColorRLETestHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A78E92F9882BC007CAA0B /* iTermBackgroundColorRLETestHelper.m */; };
 		A62A78F02F9882BC007CAA0B /* iTermUnderlineSpanTestHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A78EE2F9882BC007CAA0B /* iTermUnderlineSpanTestHelper.m */; };
 		A62A78F12F9882BC007CAA0B /* iTermMetalDriver.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A78EB2F9882BC007CAA0B /* iTermMetalDriver.m */; };
@@ -3799,7 +3798,6 @@
 		A62A78852F987E11007CAA0B /* iTermSocketUnixDomainAddress.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermSocketUnixDomainAddress.h; sourceTree = "<group>"; };
 		A62A78862F987E11007CAA0B /* iTermSocketUnixDomainAddress.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermSocketUnixDomainAddress.m; sourceTree = "<group>"; };
 		A62A78D92F987FA7007CAA0B /* iTermBadgeConfigurationWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermBadgeConfigurationWindowController.xib; sourceTree = "<group>"; };
-		A62A78E22F988080007CAA0B /* CommandInfoViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = CommandInfoViewController.xib; sourceTree = "<group>"; };
 		A62A78E82F9882BC007CAA0B /* iTermBackgroundColorRLETestHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermBackgroundColorRLETestHelper.h; sourceTree = "<group>"; };
 		A62A78E92F9882BC007CAA0B /* iTermBackgroundColorRLETestHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermBackgroundColorRLETestHelper.m; sourceTree = "<group>"; };
 		A62A78EA2F9882BC007CAA0B /* iTermMetalDriver.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMetalDriver.h; sourceTree = "<group>"; };
@@ -8423,7 +8421,6 @@
 			isa = PBXGroup;
 			children = (
 				A68ADA0429CCBE420008E092 /* CommandInfoViewController.swift */,
-				A62A78E22F988080007CAA0B /* CommandInfoViewController.xib */,
 				A6DBC9D9286399C6002911BE /* ContentNavigationShortcut.swift */,
 				A665388A2D10AB0B004B723B /* CursorSmearView.swift */,
 				A63B928E2F08617700591B9E /* FrameCanonicalizer.swift */,
@@ -10774,7 +10771,6 @@
 				A663010B19CFCE74004AF81C /* SuppressAllOutput@2x.png in Resources */,
 				A67F61F0214395D50093940A /* graphic_zip@2x.png in Resources */,
 				A6E7AE89214394DD00DE9F3B /* graphic_compile.png in Resources */,
-				A62A78E32F988080007CAA0B /* CommandInfoViewController.xib in Resources */,
 				A6B70FBD19830C37007A4284 /* dead@2x.png in Resources */,
 				A6FEA28B1CF4DD2900376F28 /* iTermHotkeyPreferencesWindowController.xib in Resources */,
 				1DB40A411B1FDC75005B83C7 /* NoColor@2x.png in Resources */,
