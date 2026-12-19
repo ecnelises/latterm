@@ -24,8 +24,64 @@
     NSColor *_backgroundColor;
 }
 
-- (void)awakeFromNib {
-    [super awakeFromNib];
+- (instancetype)initWithNibName:(NSNibName)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    return [super initWithNibName:nil bundle:nil];
+}
+
+- (void)loadView {
+    NSView *rootView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 280, 50)];
+    rootView.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+
+    _vevContainer = [[NSView alloc] initWithFrame:NSMakeRect(2, 24, 280, 70)];
+    _vevContainer.autoresizingMask = NSViewMaxXMargin | NSViewMaxYMargin;
+
+    _selectionView = [[NSVisualEffectView alloc] initWithFrame:_vevContainer.bounds];
+    _selectionView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _selectionView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    _selectionView.material = NSVisualEffectMaterialSelection;
+    _selectionView.state = NSVisualEffectStateFollowsWindowActiveState;
+    [_vevContainer addSubview:_selectionView];
+    [rootView addSubview:_vevContainer];
+
+    _box = [[NSBox alloc] initWithFrame:NSMakeRect(0, 24, 280, 26)];
+    _box.autoresizingMask = (NSViewMinXMargin | NSViewWidthSizable | NSViewMaxXMargin |
+                             NSViewMinYMargin | NSViewHeightSizable | NSViewMaxYMargin);
+    _box.boxType = NSBoxCustom;
+    _box.cornerRadius = 4;
+    _box.titlePosition = NSNoTitle;
+    _box.fillColor = [NSColor controlColor];
+    _box.contentViewMargins = NSZeroSize;
+    _boxContent = _box.contentView;
+
+    NSTextField *textField = [NSTextField labelWithString:@""];
+    textField.frame = NSMakeRect(12, 7, 266, 17);
+    textField.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+    textField.focusRingType = NSFocusRingTypeNone;
+    textField.font = [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    textField.textColor = [NSColor labelColor];
+    textField.lineBreakMode = NSLineBreakByClipping;
+    textField.cell.scrollable = YES;
+    [_box.contentView addSubview:textField];
+    self.textField = textField;
+    [rootView addSubview:_box];
+
+    _description = [NSTextField labelWithString:@""];
+    _description.frame = NSMakeRect(-2, 7, 284, 14);
+    _description.autoresizingMask = NSViewMaxXMargin | NSViewMinYMargin;
+    _description.focusRingType = NSFocusRingTypeNone;
+    _description.controlSize = NSControlSizeSmall;
+    _description.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+    _description.textColor = [NSColor secondaryLabelColor];
+    _description.alignment = NSTextAlignmentCenter;
+    _description.lineBreakMode = NSLineBreakByClipping;
+    _description.cell.scrollable = YES;
+    [rootView addSubview:_description];
+
+    self.view = rootView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
     self.view.wantsLayer = YES;
     self.view.autoresizesSubviews = NO;
     self.textField.superview.autoresizesSubviews = NO;

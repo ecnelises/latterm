@@ -239,7 +239,7 @@
 - (NSSize)collectionView:(NSCollectionView *)collectionView
                   layout:(NSCollectionViewLayout*)collectionViewLayout
   sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
-    iTermStatusBarSetupCollectionViewItem *item = [[iTermStatusBarSetupCollectionViewItem alloc] initWithNibName:@"iTermStatusBarSetupCollectionViewItem" bundle:[NSBundle bundleForClass:self.class]];
+    iTermStatusBarSetupCollectionViewItem *item = [[iTermStatusBarSetupCollectionViewItem alloc] init];
     [item view];
     [self initializeItem:item atIndexPath:indexPath];
     [item sizeToFit];
@@ -459,7 +459,7 @@ draggingImageForItemsAtIndexPaths:(NSSet<NSIndexPath *> *)indexPaths
     iTermStatusBarSetupKnobsViewController *viewController = [self viewControllerToConfigureComponent:component];
     viewController.view.frame = NSMakeRect(0, 0, viewController.preferredContentSize.width, viewController.preferredContentSize.height);
     iTermStatusBarSetupConfigureComponentWindowController *windowController =
-    [[iTermStatusBarSetupConfigureComponentWindowController alloc] initWithWindowNibName:@"iTermStatusBarSetupConfigureComponentWindowController"];
+    [[iTermStatusBarSetupConfigureComponentWindowController alloc] init];
     [windowController window];
     [windowController setKnobsViewController:viewController];
     [self.view.window beginSheet:windowController.window completionHandler:^(NSModalResponse returnCode) {

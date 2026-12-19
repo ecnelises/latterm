@@ -1026,8 +1026,6 @@
 		A62A7A652F9883B7007CAA0B /* iTermMetalClipView.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7A5F2F9883B7007CAA0B /* iTermMetalClipView.h */; };
 		A62A7A6A2F988829007CAA0B /* iTermPasswordManager.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */; };
 		A62A7AA02F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A9C2F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib */; };
-		A62A7AA12F988AE6007CAA0B /* iTermStatusBarSetupCollectionViewItem.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A9A2F988AE6007CAA0B /* iTermStatusBarSetupCollectionViewItem.xib */; };
-		A62A7AA22F988AE6007CAA0B /* iTermStatusBarSetupConfigureComponentWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7A9B2F988AE6007CAA0B /* iTermStatusBarSetupConfigureComponentWindowController.xib */; };
 		A62A7B312F988B78007CAA0B /* iTermStatusBarKnobColorViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7B2A2F988B78007CAA0B /* iTermStatusBarKnobColorViewController.m */; };
 		A62A7B322F988B78007CAA0B /* iTermStatusBarKnobTextViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7B2E2F988B78007CAA0B /* iTermStatusBarKnobTextViewController.m */; };
 		A62A7B332F988B78007CAA0B /* iTermStatusBarKnobActionViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A62A7B262F988B78007CAA0B /* iTermStatusBarKnobActionViewController.m */; };
@@ -3939,8 +3937,6 @@
 		A62A7A602F9883B7007CAA0B /* iTermMetalClipView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermMetalClipView.m; sourceTree = "<group>"; };
 		A62A7A612F9883B7007CAA0B /* iTermMetalGlyphKey.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMetalGlyphKey.h; sourceTree = "<group>"; };
 		A62A7A692F988829007CAA0B /* iTermPasswordManager.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermPasswordManager.xib; sourceTree = "<group>"; };
-		A62A7A9A2F988AE6007CAA0B /* iTermStatusBarSetupCollectionViewItem.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermStatusBarSetupCollectionViewItem.xib; sourceTree = "<group>"; };
-		A62A7A9B2F988AE6007CAA0B /* iTermStatusBarSetupConfigureComponentWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermStatusBarSetupConfigureComponentWindowController.xib; sourceTree = "<group>"; };
 		A62A7A9C2F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermStatusBarSetupViewController.xib; sourceTree = "<group>"; };
 		A62A7B232F988B78007CAA0B /* iTermStatusBarComponentKnob.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermStatusBarComponentKnob.h; sourceTree = "<group>"; };
 		A62A7B242F988B78007CAA0B /* iTermStatusBarComponentKnob.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStatusBarComponentKnob.m; sourceTree = "<group>"; };
@@ -7538,8 +7534,6 @@
 			isa = PBXGroup;
 			children = (
 				A62A7B302F988B78007CAA0B /* Knobs */,
-				A62A7A9A2F988AE6007CAA0B /* iTermStatusBarSetupCollectionViewItem.xib */,
-				A62A7A9B2F988AE6007CAA0B /* iTermStatusBarSetupConfigureComponentWindowController.xib */,
 				A62A7A9C2F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib */,
 				A630118A20E6B71A008114B7 /* iTermStatusBarSetupCollectionViewItem.h */,
 				A631FC9520EF04E900EB824F /* iTermStatusBarSetupConfigureComponentWindowController.h */,
@@ -10704,8 +10698,6 @@
 				A66F52D92106F6F100571168 /* gitup@2x.png in Resources */,
 				1D5FDD7C1208E91100C46BA3 /* close.png in Resources */,
 				A62A7AA02F988AE6007CAA0B /* iTermStatusBarSetupViewController.xib in Resources */,
-				A62A7AA12F988AE6007CAA0B /* iTermStatusBarSetupCollectionViewItem.xib in Resources */,
-				A62A7AA22F988AE6007CAA0B /* iTermStatusBarSetupConfigureComponentWindowController.xib in Resources */,
 				A6A64E612508BE650040490B /* StatusBarIconSnippet.png in Resources */,
 				A66351462B659309009B93F7 /* PinnedIndicator@2x.png in Resources */,
 				A6CB24AB2C68149100005824 /* it2cat in Resources */,
