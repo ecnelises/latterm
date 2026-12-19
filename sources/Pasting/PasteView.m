@@ -40,7 +40,23 @@
     NSVisualEffectView *_vev;
 }
 
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        [self setupVisualEffectView];
+    }
+    return self;
+}
+
 - (void)awakeFromNib {
+    [super awakeFromNib];
+    [self setupVisualEffectView];
+}
+
+- (void)setupVisualEffectView {
+    if (_vev) {
+        return;
+    }
     _vev = [[NSVisualEffectView alloc] initWithFrame:NSInsetRect(self.bounds, 9, 9)];
     _vev.wantsLayer = YES;
     _vev.blendingMode = NSVisualEffectBlendingModeWithinWindow;

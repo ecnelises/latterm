@@ -2701,3 +2701,8 @@
 "Coprocess command to run:" = "要运行的协进程命令：";
 "Enter Command" = "输入命令";
 "Silently ignore errors from this command" = "静默忽略此命令的错误";
+
+/* Paste views */
+"Pasting…" = "正在粘贴…";
+"Sending…" = "正在发送…";
+"Tab size in spaces:" = "制表符空格数：";

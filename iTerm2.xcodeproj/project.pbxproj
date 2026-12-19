@@ -768,7 +768,6 @@
 		E7A310202F00000100000001 /* PTYSessionAnnouncementCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */; };
 		E7A310222F00000100000001 /* PTYSessionFindCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */; };
 		E7A310242F00000100000001 /* PTYSessionViewBridgeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */; };
-		A61E513B2F98971E00EB2B55 /* MiniPasteView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E513A2F98971E00EB2B55 /* MiniPasteView.xib */; };
 		A61E51442F98978000EB2B55 /* iTermTriggersPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51422F98978000EB2B55 /* iTermTriggersPanel.xib */; };
 		A61E51462F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */; };
 		A61E51472F98978000EB2B55 /* BulkCopyProfilePreferences.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E513F2F98978000EB2B55 /* BulkCopyProfilePreferences.xib */; };
@@ -1046,7 +1045,6 @@
 		A62A7B3C2F988B78007CAA0B /* iTermStatusBarKnobCheckboxViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7B272F988B78007CAA0B /* iTermStatusBarKnobCheckboxViewController.h */; };
 		A62A7B3D2F988B78007CAA0B /* iTermStatusBarComponentKnob.h in Headers */ = {isa = PBXBuildFile; fileRef = A62A7B232F988B78007CAA0B /* iTermStatusBarComponentKnob.h */; };
 		A62A7B5A2F9896A7007CAA0B /* iTermMinimalComposerViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7B582F9896A7007CAA0B /* iTermMinimalComposerViewController.xib */; };
-		A62A7B5D2F9896D9007CAA0B /* MinimalPasteView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A62A7B5C2F9896D9007CAA0B /* MinimalPasteView.xib */; };
 		A62B36572D24C1A900FDF15E /* SetNamedMarkTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A62B36562D24C1A600FDF15E /* SetNamedMarkTrigger.swift */; };
 		A62C57FF2926F67E004793E9 /* iTermLocalePrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A62C57FE2926F67E004793E9 /* iTermLocalePrompt.swift */; };
 		A62C8FC2248033C000E22E95 /* iTermTmuxJobManager.h in Headers */ = {isa = PBXBuildFile; fileRef = A62C8FC0248033C000E22E95 /* iTermTmuxJobManager.h */; };
@@ -2463,8 +2461,6 @@
 		A6F699292730998B00C4A3A6 /* iTermBadgeLabel.m in Sources */ = {isa = PBXBuildFile; fileRef = A667F3921B4CC8BA00705186 /* iTermBadgeLabel.m */; };
 		A6F6AF662F98989200F9F8F3 /* iTermPasteSpecialWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF652F98989200F9F8F3 /* iTermPasteSpecialWindow.xib */; };
 		A6F6AF672F98989200F9F8F3 /* iTermPasteSpecialViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF642F98989200F9F8F3 /* iTermPasteSpecialViewController.xib */; };
-		A6F6AF7F2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */; };
-		A6F6AF872F98997300F9F8F3 /* PasteView.xib in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF842F98997300F9F8F3 /* PasteView.xib */; };
 		A6F6AF952F989A8300F9F8F3 /* askpass.sh in Resources */ = {isa = PBXBuildFile; fileRef = A6F6AF942F989A8300F9F8F3 /* askpass.sh */; };
 		A6F6AF9A2F989B2C00F9F8F3 /* iTermMinimalComposerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A6F6AF992F989B2C00F9F8F3 /* iTermMinimalComposerViewController.m */; };
 		A6F6AF9B2F989B2C00F9F8F3 /* iTermMinimalComposerViewController.h in Headers */ = {isa = PBXBuildFile; fileRef = A6F6AF982F989B2C00F9F8F3 /* iTermMinimalComposerViewController.h */; };
@@ -3711,7 +3707,6 @@
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
 		E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionFindCoordinator.swift; sourceTree = "<group>"; };
 		E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionViewBridgeCoordinator.swift; sourceTree = "<group>"; };
-		A61E513A2F98971E00EB2B55 /* MiniPasteView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MiniPasteView.xib; sourceTree = "<group>"; };
 		A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = AdvancedWorkingDirectoryWindow.xib; sourceTree = "<group>"; };
 		A61E513F2F98978000EB2B55 /* BulkCopyProfilePreferences.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = BulkCopyProfilePreferences.xib; sourceTree = "<group>"; };
 		A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermEditKeyActionWindowController.xib; sourceTree = "<group>"; };
@@ -3970,7 +3965,6 @@
 		A62A7B2E2F988B78007CAA0B /* iTermStatusBarKnobTextViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermStatusBarKnobTextViewController.m; sourceTree = "<group>"; };
 		A62A7B2F2F988B78007CAA0B /* StatusBarKnobFontViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarKnobFontViewController.swift; sourceTree = "<group>"; };
 		A62A7B582F9896A7007CAA0B /* iTermMinimalComposerViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermMinimalComposerViewController.xib; sourceTree = "<group>"; };
-		A62A7B5C2F9896D9007CAA0B /* MinimalPasteView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MinimalPasteView.xib; sourceTree = "<group>"; };
 		A62B36562D24C1A600FDF15E /* SetNamedMarkTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetNamedMarkTrigger.swift; sourceTree = "<group>"; };
 		A62C3B381BD40D2400B5629D /* iTermMark.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = iTermMark.h; sourceTree = "<group>"; };
 		A62C3B391BD40D2400B5629D /* iTermMark.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = iTermMark.m; sourceTree = "<group>"; };
@@ -5286,8 +5280,6 @@
 		A6F6AF642F98989200F9F8F3 /* iTermPasteSpecialViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermPasteSpecialViewController.xib; sourceTree = "<group>"; };
 		A6F6AF652F98989200F9F8F3 /* iTermPasteSpecialWindow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermPasteSpecialWindow.xib; sourceTree = "<group>"; };
 		A6F6AF782F98990800F9F8F3 /* MainMenu.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = MainMenu.xib; sourceTree = "<group>"; };
-		A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = NumberOfSpacesAccessoryView.xib; sourceTree = "<group>"; };
-		A6F6AF842F98997300F9F8F3 /* PasteView.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PasteView.xib; sourceTree = "<group>"; };
 		A6F6AF942F989A8300F9F8F3 /* askpass.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = askpass.sh; sourceTree = "<group>"; };
 		A6F6AF982F989B2C00F9F8F3 /* iTermMinimalComposerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermMinimalComposerViewController.h; sourceTree = "<group>"; };
 		A6F6AF992F989B2C00F9F8F3 /* iTermMinimalComposerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermMinimalComposerViewController.m; sourceTree = "<group>"; };
@@ -8196,11 +8188,8 @@
 				A6E77F991A2A6B9E009B1CB6 /* iTermPasteSpecialWindowController.m */,
 				A6614C7A210AE7350001EAA3 /* iTermPasteViewManager.h */,
 				A6614C7B210AE7350001EAA3 /* iTermPasteViewManager.m */,
-				A62A7B5C2F9896D9007CAA0B /* MinimalPasteView.xib */,
-				A61E513A2F98971E00EB2B55 /* MiniPasteView.xib */,
 				A60D85A61A3A8105003AEE22 /* NSPasteboard+iTerm.h */,
 				A60D85A71A3A8105003AEE22 /* NSPasteboard+iTerm.m */,
-				A6F6AF7C2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib */,
 				A645DD4627D5DA03003947CE /* PasteboardReporter.swift */,
 				1D085F8416F02E7400B7FCE9 /* PasteContext.h */,
 				1D085F8516F02E7400B7FCE9 /* PasteContext.m */,
@@ -8208,7 +8197,6 @@
 				1D085F9916F1135F00B7FCE9 /* PasteEvent.m */,
 				1D085F9016F03E5400B7FCE9 /* PasteView.h */,
 				1D085F9116F03E5400B7FCE9 /* PasteView.m */,
-				A6F6AF842F98997300F9F8F3 /* PasteView.xib */,
 				1D085F8A16F0328B00B7FCE9 /* PasteViewController.h */,
 				1D085F8B16F0328B00B7FCE9 /* PasteViewController.m */,
 			);
@@ -10775,7 +10763,6 @@
 				A6F18B562AE2F39C006C08EE /* uniE0B4_right-half-circle-thick.pdf in Resources */,
 				A66433532DEA78A60099F722 /* globe@2x.png in Resources */,
 				A66433542DEA78A60099F722 /* globe.png in Resources */,
-				A62A7B5D2F9896D9007CAA0B /* MinimalPasteView.xib in Resources */,
 				1DBBA5DE1B3CB0590026E3B6 /* restore-arrangement.png in Resources */,
 				A6F2F218250757FE00FC227F /* PrefsShortcuts@2x.png in Resources */,
 				A6E7AE55214394CA00DE9F3B /* graphic_bq.png in Resources */,
@@ -10903,7 +10890,6 @@
 				A67F61C4214395C60093940A /* graphic_search@2x.png in Resources */,
 				A67F6144214395870093940A /* graphic_java.png in Resources */,
 				A6B70FC319830F0D007A4284 /* NewOutput@2x.png in Resources */,
-				A6F6AF7F2F98992E00F9F8F3 /* NumberOfSpacesAccessoryView.xib in Resources */,
 				1D99C8E41BD59C37001EE1FC /* SearchCursor.png in Resources */,
 				A686C1951ADF62F200906FAE /* Zoomed.png in Resources */,
 				A69EB7292E68CE0C00BD3181 /* iTerm2 App Icon for Beta.icon in Resources */,
@@ -10949,7 +10935,6 @@
 				1DB40A401B1FDC75005B83C7 /* NoColor.png in Resources */,
 				A697101318DFA7D5007E901D /* closebutton.png in Resources */,
 				A636C3B822891BD900A83E2F /* StatusBarIconNoBattery@2x.png in Resources */,
-				A6F6AF872F98997300F9F8F3 /* PasteView.xib in Resources */,
 				A6E16C7224A8696D00C6DB06 /* WindowCorner_BigSur.png in Resources */,
 				534690291C94FF0000B7E4E9 /* overflowImagePressed.png in Resources */,
 				A6EFF2371D20F6BE00806EEF /* EraseDarkBackground.png in Resources */,
@@ -11150,7 +11135,6 @@
 				A6F7A728213CB143004DE961 /* StatusBarIconComposer.png in Resources */,
 				A6C838AD2CB88BF90062BE68 /* DeprecatedProfileKeyMappings.plist in Resources */,
 				A6A64E642508BE650040490B /* StatusBarIconSnippet@2x.png in Resources */,
-				A61E513B2F98971E00EB2B55 /* MiniPasteView.xib in Resources */,
 				A6CB249E2C68149100005824 /* it2setkeylabel in Resources */,
 				A6E7AE67214394CA00DE9F3B /* graphic_bullhorn@2x.png in Resources */,
 				9DB3D6ED176CC47E0071CCF8 /* PrefsMouse@2x.png in Resources */,
