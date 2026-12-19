@@ -2642,6 +2642,7 @@
 		B7C41D9E5A308F22C6D14F0B /* TerminalWindowAppearanceCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F0C /* TerminalWindowAppearanceCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F0D /* TerminalWindowPopupAndGestureCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F0E /* TerminalWindowPopupAndGestureCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F11 /* TerminalWindowRestorationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F12 /* TerminalWindowRestorationCoordinator.swift */; };
+		B7C41D9E5A308F22C6D14F13 /* TerminalWindowTabChromeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F14 /* TerminalWindowTabChromeCoordinator.swift */; };
 		E7A320010000000000000001 /* GzipCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320020000000000000002 /* GzipCodec.swift */; };
 		E7A320030000000000000003 /* WordStemmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320040000000000000004 /* WordStemmer.swift */; };
 		E7A320050000000000000005 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A320060000000000000006 /* KeychainService.swift */; };
@@ -3491,6 +3492,7 @@
 		B7C41D9E5A308F22C6D14F0C /* TerminalWindowAppearanceCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalWindowAppearanceCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F0E /* TerminalWindowPopupAndGestureCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalWindowPopupAndGestureCoordinator.swift; sourceTree = "<group>"; };
 		B7C41D9E5A308F22C6D14F12 /* TerminalWindowRestorationCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalWindowRestorationCoordinator.swift; sourceTree = "<group>"; };
+		B7C41D9E5A308F22C6D14F14 /* TerminalWindowTabChromeCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalWindowTabChromeCoordinator.swift; sourceTree = "<group>"; };
 		9801DA0646B0541548CD6B0E /* ApplyLayoutBuiltInFunction.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ApplyLayoutBuiltInFunction.swift; sourceTree = "<group>"; };
 		98281A54AD8912744AA2AA5A /* PTYSessionTerminalTitles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionTerminalTitles.swift; sourceTree = "<group>"; };
 		98B687E379A44A0519EBE992 /* WindowArrangementEncoder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowArrangementEncoder.swift; sourceTree = "<group>"; };
@@ -8467,6 +8469,7 @@
 				B7C41D9E5A308F22C6D14F0C /* TerminalWindowAppearanceCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F0E /* TerminalWindowPopupAndGestureCoordinator.swift */,
 				B7C41D9E5A308F22C6D14F12 /* TerminalWindowRestorationCoordinator.swift */,
+				B7C41D9E5A308F22C6D14F14 /* TerminalWindowTabChromeCoordinator.swift */,
 				A685D9FC1E5B6EFC0091C3A7 /* PseudoTerminal+Private.h */,
 				A61A859A24F0F2CC00B03880 /* PseudoTerminal+WindowStyle.h */,
 				A61A859B24F0F2CC00B03880 /* PseudoTerminal+WindowStyle.m */,
@@ -12688,6 +12691,7 @@
 				B7C41D9E5A308F22C6D14F0B /* TerminalWindowAppearanceCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F0D /* TerminalWindowPopupAndGestureCoordinator.swift in Sources */,
 				B7C41D9E5A308F22C6D14F11 /* TerminalWindowRestorationCoordinator.swift in Sources */,
+				B7C41D9E5A308F22C6D14F13 /* TerminalWindowTabChromeCoordinator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

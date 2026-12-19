@@ -186,6 +186,9 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 @property(nonatomic, readonly) BOOL isWellFormed;
 - (void)clearMiniaturizedSuppressMakeCurrentTerminal;
 - (void)saveHotKeyWindowState;
+@property(nonatomic, readonly) BOOL shouldCompensateForDisappearingTabBarAccessory;
+- (void)updateSessionProgressBarVisibility;
+- (void)updateToolbeltAppearance;
 - (BOOL)loadArrangement:(NSDictionary *)arrangement
                   named:(NSString *)arrangementName
                sessions:(NSArray *)sessions

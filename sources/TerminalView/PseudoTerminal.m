@@ -283,16 +283,11 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
     BOOL _windowDidResize;
     iTermSuppressMakeCurrentTerminal _suppressMakeCurrentTerminal;
     BOOL _deallocing;
-    iTermOrderEnforcer *_proxyIconOrderEnforcer;
+    TerminalWindowTabChromeCoordinator *_tabChromeCoordinator;
     BOOL _inWindowDidMove;
     TerminalWindowSwipeCoordinator *_swipeCoordinator;
 
     CGFloat _backingScaleFactor;
-
-    // When restoring an arrangement with lots of tabs, updating object counts is slow because it
-    // adds and removes tracking rects for each tab, which its itself slow. This is an optimization
-    // to only update object counts once when creating gobs of tabs at once.
-    BOOL _needsUpdateTabObjectCounts;
 
     // A disgusting hack. This is used to twiddle the titlebar separator style to force
     // the private method _updateDividerLayoutForController:animated: to be called so that we can
@@ -347,6 +342,7 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
         _appearanceCoordinator = [[TerminalWindowAppearanceCoordinator alloc] initWithTerminal:self];
         _popupAndGestureCoordinator = [[TerminalWindowPopupAndGestureCoordinator alloc] initWithTerminal:self];
         _restorationCoordinator = [[TerminalWindowRestorationCoordinator alloc] initWithTerminal:self];
+        _tabChromeCoordinator = [[TerminalWindowTabChromeCoordinator alloc] initWithTerminal:self];
     }
     return self;
 }
@@ -467,7 +463,6 @@ typedef NS_ENUM(int, iTermShouldHaveTitleSeparator) {
                                                        owner:self];
     _userVariables.isUserWritable = YES;
     [_scope setValue:_userVariables forVariableNamed:@"user"];
-    _proxyIconOrderEnforcer = [[iTermOrderEnforcer alloc] init];
     _toggleFullScreenModeCompletionBlocks = [[NSMutableArray alloc] init];
     _windowWasJustCreated = YES;
     _appearanceCoordinator.deferSetAppearance = YES;
@@ -952,7 +947,8 @@ ITERM_WEAKLY_REFERENCEABLE
     _initialProfile = nil;
     _toggleFullScreenModeCompletionBlocks = nil;
     _screenConfigurationAtTimeOfForceFrame = nil;
-    _proxyIconOrderEnforcer = nil;
+    [_tabChromeCoordinator invalidate];
+    _tabChromeCoordinator = nil;
     [_swipeCoordinator invalidate];
     _swipeCoordinator = nil;
     _toolbeltCoordinator = nil;
@@ -5533,78 +5529,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)proxyIconIsAllowed {
-    return [iTermPreferences boolForKey:kPreferenceKeyEnableProxyIcon];
+    return [_tabChromeCoordinator proxyIconIsAllowed];
 }
 
 - (BOOL)proxyIconShouldBeVisible {
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL:
-            return NO;
-
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            break;
-    }
-
-    switch (self.windowType) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            return NO;
-
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_MAXIMIZED:
-            break;
-    }
-
-    return YES;
+    return [_tabChromeCoordinator proxyIconShouldBeVisible];
 }
 
 - (void)updateProxyIcon {
-    if (![self proxyIconIsAllowed]) {
-        self.window.representedURL = nil;
-        [_contentView updateProxyIcon];
-        return;
-    }
-    if (self.currentSession.preferredProxyIcon) {
-        self.window.representedURL = self.currentSession.preferredProxyIcon;
-        [self updateProxyIconVisibility];
-        return;
-    }
-    __weak __typeof(self) weakSelf = self;
-    PTYSession *session = self.currentSession;
-    id<iTermOrderedToken> token = [_proxyIconOrderEnforcer newToken];
-    RLog(@"Getting current location async for prixy icon");
-    [session asyncGetCurrentLocationWithCompletion:^(NSURL *url) {
-        RLog(@"Got updated local pwd for proxy icon for %@: %@", session, url);
-        if (weakSelf.currentSession != session) {
-            RLog(@"Current session changed, ignore it");
-            return;
-        }
-        if (![token commit]) {
-            RLog(@"Out of order result, ignore it");
-            return;
-        }
-        RLog(@"Assign to representedURL");
-        self.window.representedURL = url;
-        [self updateProxyIconVisibility];
-    }];
+    [_tabChromeCoordinator updateProxyIcon];
 }
 
 - (void)notifyTmuxOfTabChange {
@@ -5762,29 +5695,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)setNeedsUpdateTabObjectCounts:(BOOL)needsUpdate {
-    if (_needsUpdateTabObjectCounts == needsUpdate) {
-        return;
-    }
-    if (!needsUpdate) {
-        _needsUpdateTabObjectCounts = NO;
-        return;
-    }
-    _needsUpdateTabObjectCounts = YES;
-    __weak __typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf updateTabObjectCounts];
-    });
+    [_tabChromeCoordinator setNeedsUpdateTabObjectCounts:needsUpdate];
 }
 
 - (void)updateTabObjectCounts {
-    if (!_needsUpdateTabObjectCounts) {
-        return;
-    }
-    [self setNeedsUpdateTabObjectCounts:NO];
-    [self.tabs enumerateObjectsUsingBlock:^(PTYTab * _Nonnull tab, NSUInteger i, BOOL * _Nonnull stop) {
-        [tab setObjectCount:i + 1];
-        [_contentView.tabBarControl setIsProcessing:tab.isProcessing forTabWithIdentifier:tab];
-    }];
+    [_tabChromeCoordinator updateTabObjectCounts];
 }
 
 - (void)tabView:(NSTabView*)aTabView
@@ -8372,10 +8287,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (void)updateProxyIconVisibility {
-    const BOOL hideProxy = ([self proxyIconIsAllowed] &&
-                            ![self proxyIconShouldBeVisible]);
-    [[self.window standardWindowButton:NSWindowDocumentIconButton] setHidden:hideProxy];
-    [_contentView updateProxyIcon];
+    [_tabChromeCoordinator updateProxyIconVisibility];
 }
 
 - (BOOL)rootTerminalViewShouldDrawStoplightButtons {
@@ -9917,29 +9829,19 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 #pragma mark - iTermTabBarControlViewDelegate
 
 - (BOOL)eligibleForFullScreenTabBarToFlash {
-    return ([self anyFullScreen] &&
-            !exitingLionFullscreen_ &&
-            ![iTermPreferences boolForKey:kPreferenceKeyShowFullscreenTabBar] &&
-            ![[[self currentSession] textview] isFindingCursor]);
+    return [_tabChromeCoordinator eligibleForFullScreenTabBarToFlash];
 }
 
 - (BOOL)iTermTabBarShouldFlashAutomatically {
-    return ([iTermPreferences boolForKey:kPreferenceKeyFlashTabBarInFullscreen] &&
-            [self eligibleForFullScreenTabBarToFlash]);
+    return [_tabChromeCoordinator tabBarShouldFlashAutomatically];
 }
 
 - (void)iTermTabBarWillBeginFlash {
-    [_contentView.tabBarControl setAlphaValue:0 animated:NO];
-    _contentView.tabBarControl.hidden = NO;
-    [self repositionWidgets];
-    [self updateUseMetalInAllTabs];
+    [_tabChromeCoordinator tabBarWillBeginFlash];
 }
 
 - (void)iTermTabBarDidFinishFlash {
-    [_contentView.tabBarControl setAlphaValue:1 animated:NO];
-    _contentView.tabBarControl.hidden = YES;
-    [self repositionWidgets];
-    [self updateUseMetalInAllTabs];
+    [_tabChromeCoordinator tabBarDidFinishFlash];
 }
 
 - (BOOL)iTermTabBarWindowIsFullScreen {
@@ -9951,18 +9853,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (BOOL)iTermTabBarShouldHideBacking {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (preferredStyle != TAB_STYLE_MINIMAL) {
-        return YES;
-    }
-    if ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_TopTab &&
-        self.anyFullScreen &&
-        ![self tabBarShouldBeVisible] &&
-        !_contentView.tabBarControlOnLoan) {
-        // Code path taken big Big Sur workaround for issue #9199
-        return YES;
-    }
-    return NO;
+    return [_tabChromeCoordinator tabBarShouldHideBacking];
 }
 
 - (void)iTermTabBarDidUpdateProgressBars {
@@ -10235,30 +10126,15 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 // goes backwards and previous goes forwards.
 // Internally, next=forward and prev=backwards.
 - (IBAction)findPrevious:(id)sender {
-    if ([iTermAdvancedSettingsModel swapFindNextPrevious]) {
-        [[self currentSession] searchNext];
-    } else {
-        [[self currentSession] searchPrevious];
-    }
+    [_tabChromeCoordinator findPrevious];
 }
 
 - (IBAction)findNext:(id)sender {
-    if ([iTermAdvancedSettingsModel swapFindNextPrevious]) {
-        [[self currentSession] searchPrevious];
-    } else {
-        [[self currentSession] searchNext];
-    }
+    [_tabChromeCoordinator findNext];
 }
+
 - (IBAction)jumpToSelection:(id)sender {
-    PTYSession *session = self.currentSession;
-    PTYTextView *textView = [session textview];
-    if (textView) {
-        RLog(@"jump to selection");
-        [textView scrollToSelection];
-    } else {
-        RLog(@"Beep: no text view to jump in");
-        NSBeep();
-    }
+    [_tabChromeCoordinator jumpToSelection];
 }
 
 #pragma mark - PTYTabDelegate
@@ -10291,17 +10167,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)tabRemoveTab:(PTYTab *)tab {
-    if ([_contentView.tabView numberOfTabViewItems] <= 1 && self.windowInitialized) {
-        [[self window] close];
-    } else {
-        NSTabViewItem *tabViewItem = [tab tabViewItem];
-        [_contentView.tabView removeTabViewItem:tabViewItem];
-        PtyLog(@"tabRemoveTab - calling lazyFitWindowToTabs");
-        // Use lazyFitWindowToTabs so that burying the pre-tmux session after a tmux -CC
-        // attach does not shrink the window by a sub-cell amount. Falls back to
-        // fitWindowToTabs when no tmux tabs remain. Issue 9480.
-        [self lazyFitWindowToTabs];
-    }
+    [_tabChromeCoordinator tabRemoveTab:tab];
 }
 
 - (void)tabKeyLabelsDidChangeForSession:(PTYSession *)session {
@@ -10310,20 +10176,11 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)tabSessionDidChangeBackgroundColor:(PTYTab *)tab {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (preferredStyle == TAB_STYLE_MINIMAL) {
-        [self.contentView setNeedsDisplay:YES];
-        [_contentView.tabBarControl backgroundColorWillChange];
-        [self updateTabColors];
-    }
-    [self updateToolbeltAppearance];
-    [self updateForTransparency:self.ptyWindow];
+    [_tabChromeCoordinator tabSessionDidChangeBackgroundColor:tab];
 }
 
 - (void)tab:(PTYTab *)tab didChangeToState:(PTYTabState)newState {
-    if (self.numberOfTabs == 1) {
-        [self setWindowTitle];
-    }
+    [_tabChromeCoordinator tab:tab didChangeToState:newState];
 }
 
 - (void)tabDidChangeTabStatus:(PTYTab *)tab {
@@ -10335,13 +10192,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (BOOL)tabCanUseMetal:(PTYTab *)tab reason:(out iTermMetalUnavailableReason *)reason {
-    if (_contentView.tabBarControl.flashing) {
-        if (reason) {
-            *reason = iTermMetalUnavailableReasonTabBarTemporarilyVisible;
-        }
-        return NO;
-    }
-    return YES;
+    return [_tabChromeCoordinator tabCanUseMetal:tab reason:reason];
 }
 
 - (void)tabDidChangeMetalViewVisibility:(PTYTab *)tab {
@@ -10349,10 +10200,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)updateContentViewExpectsMetal {
-    [_contentView setUseMetal:[self.currentTab.sessions allWithBlock:^BOOL(PTYSession *anObject) {
-        iTermMTKView *metalView = anObject.view.metalView;
-        return !metalView.isHidden && metalView.alphaValue == 1;
-    }]];
+    [_tabChromeCoordinator updateContentViewExpectsMetal];
 }
 
 - (BOOL)tabShouldUseTransparency:(PTYTab *)tab {
@@ -10383,11 +10231,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)tabDidSetWindowTitle:(PTYTab *)tab to:(NSString *)title {
-    if (![iTermPreferences boolForKey:kPreferenceKeySeparateWindowTitlePerTab]) {
-        for (PTYSession *session in self.allSessions) {
-            [session setWindowTitle:title];
-        }
-    }
+    [_tabChromeCoordinator tabDidSetWindowTitle:tab to:title];
 }
 
 - (void)tabHasNontrivialJobDidChange:(PTYTab *)tab {
@@ -10397,26 +10241,11 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)updateDocumentEdited {
-    if ([iTermAdvancedSettingsModel disableDocumentedEditedIndicator]) {
-        self.window.documentEdited = NO;
-        return;
-    }
-    self.window.documentEdited = [self.currentTab.sessions anyWithBlock:^BOOL(PTYSession *session) {
-        if ([[iTermProfilePreferences stringForKey:KEY_CUSTOM_COMMAND inProfile:session.profile] isEqualToString:kProfilePreferenceCommandTypeCustomValue] ||
-            [[iTermProfilePreferences stringForKey:KEY_CUSTOM_COMMAND inProfile:session.profile] isEqualToString:kProfilePreferenceCommandTypeSSHValue]) {
-            return NO;
-        }
-        return session.hasNontrivialJob;
-    }];
+    [_tabChromeCoordinator updateDocumentEdited];
 }
 
 - (NSSize)tabExpectedSize {
-    NSSize size = _contentView.tabView.frame.size;
-    if (self.shouldCompensateForDisappearingTabBarAccessory) {
-        // See the note in windowDecorationSize about this hack.
-        size.height += _contentView.tabBarControl.frame.size.height;
-    }
-    return size;
+    return [_tabChromeCoordinator tabExpectedSize];
 }
 
 #pragma mark - Toolbelt
