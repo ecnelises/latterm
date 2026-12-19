@@ -6,8 +6,11 @@
 #import <AppKit/AppKit.h>
 #import <XCTest/XCTest.h>
 
+#import "AdvancedWorkingDirectoryWindowController.h"
 #import "BulkCopyProfilePreferencesWindowController.h"
+#import "ITAddressBookMgr.h"
 #import "ProfileListView.h"
+#import "iTermProfilePreferences.h"
 
 @interface ProfileSheetControllersTests : XCTestCase
 @end
@@ -73,6 +76,70 @@
     NSButton *cancelButton = [self findButtonWithTitle:NSLocalizedString(@"Cancel", @"Button title") inView:contentView];
     XCTAssertEqual(copyButton.action, @selector(performBulkCopy:));
     XCTAssertEqual(cancelButton.action, @selector(cancelBulkCopy:));
+}
+
+- (NSArray<NSMatrix *> *)findMatricesInView:(NSView *)view {
+    NSMutableArray<NSMatrix *> *result = [NSMutableArray array];
+    if ([view isKindOfClass:[NSMatrix class]]) {
+        [result addObject:(NSMatrix *)view];
+    }
+    for (NSView *subview in view.subviews) {
+        [result addObjectsFromArray:[self findMatricesInView:subview]];
+    }
+    return result;
+}
+
+- (NSArray<NSTextField *> *)findEditableTextFieldsInView:(NSView *)view {
+    NSMutableArray<NSTextField *> *result = [NSMutableArray array];
+    if ([view isKindOfClass:[NSTextField class]] && ((NSTextField *)view).isEditable) {
+        [result addObject:(NSTextField *)view];
+    }
+    for (NSView *subview in view.subviews) {
+        [result addObjectsFromArray:[self findEditableTextFieldsInView:subview]];
+    }
+    return result;
+}
+
+- (void)testAdvancedWorkingDirectoryWindowControllerLoadsAndUpdatesProfile {
+    AdvancedWorkingDirectoryWindowController *wc = [[AdvancedWorkingDirectoryWindowController alloc] init];
+    XCTAssertTrue([wc.window isKindOfClass:[NSPanel class]]);
+
+    NSDictionary *initial = @{
+        KEY_AWDS_WIN_OPTION: kProfilePreferenceInitialDirectoryHomeValue,
+        KEY_AWDS_WIN_DIRECTORY: @"/win",
+        KEY_AWDS_TAB_OPTION: kProfilePreferenceInitialDirectoryRecycleValue,
+        KEY_AWDS_TAB_DIRECTORY: @"/tab",
+        KEY_AWDS_PANE_OPTION: kProfilePreferenceInitialDirectoryCustomValue,
+        KEY_AWDS_PANE_DIRECTORY: @"/pane",
+    };
+    wc.profile = initial;
+
+    NSArray<NSMatrix *> *matrices = [self findMatricesInView:wc.window.contentView];
+    NSArray<NSTextField *> *fields = [self findEditableTextFieldsInView:wc.window.contentView];
+    XCTAssertEqual(matrices.count, 3U);
+    XCTAssertEqual(fields.count, 3U);
+
+    // Order in content view: window, tab, pane.
+    XCTAssertEqual(matrices[0].selectedTag, 1);  // Home
+    XCTAssertEqual(matrices[1].selectedTag, 2);  // Recycle
+    XCTAssertEqual(matrices[2].selectedTag, 0);  // Custom
+    XCTAssertEqualObjects(fields[0].stringValue, @"/win");
+    XCTAssertEqualObjects(fields[1].stringValue, @"/tab");
+    XCTAssertEqualObjects(fields[2].stringValue, @"/pane");
+
+    [matrices[0] selectCellWithTag:0];  // Custom
+    fields[0].stringValue = @"/new-win";
+    NSButton *okButton = [self findButtonWithTitle:NSLocalizedString(@"OK", @"Button title") inView:wc.window.contentView];
+    XCTAssertNotNil(okButton);
+    XCTAssertEqual(okButton.action, @selector(ok:));
+    [okButton performClick:nil];
+
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_WIN_OPTION], kProfilePreferenceInitialDirectoryCustomValue);
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_WIN_DIRECTORY], @"/new-win");
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_TAB_OPTION], kProfilePreferenceInitialDirectoryRecycleValue);
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_TAB_DIRECTORY], @"/tab");
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_PANE_OPTION], kProfilePreferenceInitialDirectoryCustomValue);
+    XCTAssertEqualObjects(wc.profile[KEY_AWDS_PANE_DIRECTORY], @"/pane");
 }
 
 @end

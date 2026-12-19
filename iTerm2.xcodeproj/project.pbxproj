@@ -770,7 +770,6 @@
 		E7A310222F00000100000001 /* PTYSessionFindCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */; };
 		E7A310242F00000100000001 /* PTYSessionViewBridgeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */; };
 		A61E51442F98978000EB2B55 /* iTermTriggersPanel.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51422F98978000EB2B55 /* iTermTriggersPanel.xib */; };
-		A61E51462F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */; };
 		A61E51482F98978000EB2B55 /* iTermEditKeyActionWindowController.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */; };
 		A61E51492F98978000EB2B55 /* iTermKeyMapping.xib in Resources */ = {isa = PBXBuildFile; fileRef = A61E51412F98978000EB2B55 /* iTermKeyMapping.xib */; };
 		A61ED2A520E99DCD0035BECD /* iTermStatusBarClockComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = A61ED2A320E99DCD0035BECD /* iTermStatusBarClockComponent.h */; };
@@ -3699,7 +3698,6 @@
 		E7A3101F2F00000100000001 /* PTYSessionAnnouncementCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionAnnouncementCoordinator.swift; sourceTree = "<group>"; };
 		E7A310212F00000100000001 /* PTYSessionFindCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionFindCoordinator.swift; sourceTree = "<group>"; };
 		E7A310232F00000100000001 /* PTYSessionViewBridgeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PTYSessionViewBridgeCoordinator.swift; sourceTree = "<group>"; };
-		A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = AdvancedWorkingDirectoryWindow.xib; sourceTree = "<group>"; };
 		A61E51402F98978000EB2B55 /* iTermEditKeyActionWindowController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermEditKeyActionWindowController.xib; sourceTree = "<group>"; };
 		A61E51412F98978000EB2B55 /* iTermKeyMapping.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermKeyMapping.xib; sourceTree = "<group>"; };
 		A61E51422F98978000EB2B55 /* iTermTriggersPanel.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = iTermTriggersPanel.xib; sourceTree = "<group>"; };
@@ -8174,7 +8172,6 @@
 		A6B14FF42F9852CB006C7417 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
-				A61E513E2F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib */,
 				A6E713B018FCB559008D94DD /* AdvancedWorkingDirectoryWindowController.h */,
 				A6E713B118FCB559008D94DD /* AdvancedWorkingDirectoryWindowController.m */,
 				A6E7138C18F26A91008D94DD /* AppearancePreferencesViewController.h */,
@@ -11059,7 +11056,6 @@
 				A6A64E692508C5B50040490B /* OpenQuicklySnippetIcon.png in Resources */,
 				A6B3A73B1AC74E02008E8D4E /* FindCursorCell2.png in Resources */,
 				A61E51442F98978000EB2B55 /* iTermTriggersPanel.xib in Resources */,
-				A61E51462F98978000EB2B55 /* AdvancedWorkingDirectoryWindow.xib in Resources */,
 				A61E51482F98978000EB2B55 /* iTermEditKeyActionWindowController.xib in Resources */,
 				A61E51492F98978000EB2B55 /* iTermKeyMapping.xib in Resources */,
 				A636C3B522891BD900A83E2F /* StatusBarIconNoBattery.png in Resources */,
