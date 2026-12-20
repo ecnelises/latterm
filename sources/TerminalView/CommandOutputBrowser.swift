@@ -1,0 +1,497 @@
+import AppKit
+import Carbon
+import UniformTypeIdentifiers
+
+extension PTYSession {
+    @MainActor @objc func showCommandOutputBrowser() {
+        guard let parent = textview?.window, parent.attachedSheet == nil,
+              swiftState.commandOutputBrowser == nil else { return }
+        let history = PTYSessionCommandOutput(session: self)
+        guard let output = history.latest() else { return }
+        let browser = CommandOutputBrowser(snapshot: output, history: history)
+        browser.openLocation = { [weak self] location, directory in
+            self?.openCommandOutputLocation(location.path, line: location.line,
+                                            column: location.column, directory: directory) ?? false
+        }
+        swiftState.commandOutputBrowser = browser
+        NotificationCenter.default.addObserver(browser, selector: #selector(browser.sessionTerminated(_:)),
+                                               name: .iTermSessionWillTerminate, object: self)
+        browser.present(in: parent) { [weak self, weak browser] in
+            guard let self, self.swiftState.commandOutputBrowser === browser else { return }
+            self.swiftState.commandOutputBrowser = nil
+        }
+    }
+}
+
+/// An immutable snapshot stays readable while the pane continues to scroll.
+/// Changing commands replaces the snapshot. No output history is persisted.
+@MainActor
+final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    typealias Location = CommandOutputModel.Location
+    let panel = CommandOutputPanel()
+    private let history: PTYSessionCommandOutput?
+    private var snapshot: CommandOutputSnapshot
+    private var model: CommandOutputModel?
+    private(set) var rows = [Int]()
+    private(set) var lineWidth: CGFloat = 0
+    private(set) var hints = [Int: String]()
+    private var hintPrefix = ""
+    private let worker = DispatchQueue(label: "com.latterm.output.index", qos: .userInitiated)
+    private var indexWork: DispatchWorkItem?
+    private var revision = 0
+    private var filterWork: DispatchWorkItem?
+    private var filterRevision = 0
+    var openLocation: ((Location, String?) -> Bool)?
+    var copy: (String) -> Void = { text in
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    init(snapshot: CommandOutputSnapshot, history: PTYSessionCommandOutput? = nil) {
+        self.snapshot = snapshot
+        self.history = history
+        super.init()
+        panel.connect(to: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification,
+                                               object: panel.scroll.contentView)
+        panel.scroll.contentView.postsBoundsChangedNotifications = true
+        load(snapshot)
+    }
+
+    func present(in parent: NSWindow, completion: @escaping () -> Void) {
+        parent.beginSheet(panel) { [weak self] _ in
+            self?.panel.orderOut(nil)
+            completion()
+        }
+        panel.makeFirstResponder(panel.filter)
+    }
+
+    @objc fileprivate func sessionTerminated(_ note: Notification) { dismiss() }
+
+    @objc func dismiss() {
+        indexWork?.cancel()
+        indexWork = nil
+        revision += 1
+        filterRevision += 1
+        filterWork?.cancel()
+        if let child = panel.attachedSheet { panel.endSheet(child, returnCode: .cancel) }
+        panel.sheetParent?.endSheet(panel)
+    }
+
+    private func load(_ output: CommandOutputSnapshot) {
+        indexWork?.cancel()
+        indexWork = nil
+        revision += 1
+        snapshot = output
+        model = nil
+        lineWidth = 0
+        updateHeading()
+        applyFilter()
+        panel.previous.isEnabled = history?.hasOlder == true
+        panel.next.isEnabled = history?.hasNewer == true
+        panel.failure.isEnabled = !output.isFallback && history != nil
+        let current = revision
+        // Large captures may require many path/diagnostic matches. Keep them
+        // off the UI thread. A late result cannot replace a newer command.
+        let index: @Sendable () -> (CommandOutputModel, Int) = {
+            let model = CommandOutputModel(text: output.text, source: output.isFallback ? .scrollback : .command)
+            let width = model.lines.reduce(0) { max($0, $1.text.utf8.count) }
+            return (model, width)
+        }
+        if output.text.utf8.count < 4096 {
+            install(index())
+        } else {
+            let item = DispatchWorkItem { [weak self] in
+                let result = index()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.revision == current else { return }
+                    self.indexWork = nil
+                    self.install(result)
+                }
+            }
+            indexWork = item
+            worker.async(execute: item)
+        }
+    }
+
+    private func install(_ result: (CommandOutputModel, Int)) {
+        model = result.0
+        lineWidth = 88 + CGFloat(result.1) * CommandOutputPanel.outputFont.maximumAdvancement.width
+        panel.contentView?.needsLayout = true
+        applyFilter()
+    }
+
+    private func updateHeading() {
+        let fallback = NSLocalizedString("Scrollback · No command marks", comment: "")
+        panel.heading.stringValue = snapshot.isFallback ? fallback : snapshot.command ?? panel.title
+        panel.heading.toolTip = panel.heading.stringValue
+        var fields = [String]()
+        if let seconds = snapshot.duration, seconds.isFinite {
+            fields.append(String(format: "%.2f s", seconds))
+        }
+        if let status = snapshot.exitCode {
+            fields.append(String(format: NSLocalizedString("Exit %ld", comment: "Command status"), status))
+        }
+        panel.result.stringValue = fields.joined(separator: "  ·  ")
+        panel.result.textColor = snapshot.exitCode.map { $0 == 0 ? .systemGreen : .systemRed } ?? .secondaryLabelColor
+    }
+
+    @objc func previousCommand() {
+        if let output = history?.older() { load(output) } else { panel.previous.isEnabled = false }
+    }
+
+    @objc func nextCommand() {
+        if let output = history?.newer() { load(output) } else { panel.next.isEnabled = false }
+    }
+
+    @objc func lastFailure() {
+        guard let failure = history?.latestFailure() else {
+            panel.summary.stringValue = NSLocalizedString("No failed command in retained output", comment: "")
+            return
+        }
+        panel.filter.stringValue = ""
+        panel.scope.selectedSegment = 0
+        load(failure)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        applyFilter()
+    }
+
+    @objc func applyFilter() {
+        finishHints()
+        panel.table.deselectAll(nil)
+        let scope = CommandOutputModel.Scope(rawValue: panel.scope.selectedSegment) ?? .all
+        filterWork?.cancel()
+        filterWork = nil
+        filterRevision += 1
+        guard let model else { display([], loading: true); return }
+        let query = panel.filter.stringValue
+        if query.isEmpty || snapshot.text.utf8.count < 32_768 {
+            display(model.filtered(scope: scope, query: query), loading: false)
+            return
+        }
+        // Do not let Copy or Save act on rows from the previous query.
+        display([], loading: true)
+        let current = filterRevision
+        let item = DispatchWorkItem { [weak self] in
+            let matches = model.filtered(scope: scope, query: query)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.filterRevision == current else { return }
+                self.filterWork = nil
+                self.display(matches, loading: false)
+            }
+        }
+        filterWork = item
+        worker.async(execute: item)
+    }
+
+    private func display(_ matches: [Int], loading: Bool) {
+        rows = matches
+        let titles = [NSLocalizedString("All", comment: ""), NSLocalizedString("Errors", comment: ""),
+                      NSLocalizedString("Warnings", comment: "")]
+        let counts = [model?.lines.count ?? 0, model?.errorCount ?? 0, model?.warningCount ?? 0]
+        for (i, title) in titles.enumerated() {
+            panel.scope.setLabel("\(title)  \(counts[i])", forSegment: i)
+        }
+        panel.table.reloadData()
+        panel.table.scroll(.zero)
+        panel.empty.isHidden = !rows.isEmpty
+        if loading {
+            panel.empty.stringValue = NSLocalizedString("Reading output…", comment: "")
+        } else if model?.lines.isEmpty == true {
+            panel.empty.stringValue = NSLocalizedString("No output", comment: "Command output")
+        } else {
+            panel.empty.stringValue = NSLocalizedString("No matching lines", comment: "")
+        }
+        panel.save.isEnabled = !rows.isEmpty
+        panel.context.isEnabled = !rows.isEmpty
+        panel.copyLines.isEnabled = !rows.isEmpty
+        panel.pick.isEnabled = !snapshot.isRemote && rows.indices.contains { location(at: $0) != nil }
+        panel.contentView?.needsLayout = true
+        updateSummary()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if panel.preview.isHidden { updateSummary() }
+    }
+
+    private func updateSummary() {
+        let count = panel.table.numberOfSelectedRows
+        let filtered = rows.count != model?.lines.count
+        let title = count > 0 ? NSLocalizedString("Copy Selection", comment: "") :
+            (filtered ? NSLocalizedString("Copy Matches", comment: "") : NSLocalizedString("Copy All", comment: ""))
+        panel.copyLines.title = title
+        panel.copyLines.setAccessibilityLabel(title)
+        var fields = [String(format: NSLocalizedString("%ld of %ld lines", comment: ""),
+                             rows.count, model?.lines.count ?? 0)]
+        if count > 0 { fields.append(String(format: NSLocalizedString("%ld selected", comment: ""), count)) }
+        if snapshot.truncated { fields.append(NSLocalizedString("Earlier output omitted", comment: "")) }
+        if snapshot.isRemote {
+            fields.append(NSLocalizedString("Remote output", comment: ""))
+        } else if panel.pick.isEnabled {
+            fields.append(NSLocalizedString("Double-click a file or press ⌘J", comment: ""))
+        }
+        panel.summary.stringValue = fields.joined(separator: "   ·   ")
+    }
+
+    private var included: [Int] {
+        let selection = panel.table.selectedRowIndexes
+        if selection.isEmpty { return rows }
+        return selection.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
+    }
+
+    var outputText: String {
+        guard let model, !rows.isEmpty else { return "" }
+        if panel.table.numberOfSelectedRows == 0 && rows.count == model.lines.count { return snapshot.text }
+        return included.map { model.lines[$0].text }.joined(separator: "\n")
+    }
+
+    @objc func copyOutput() {
+        guard !rows.isEmpty else { return }
+        copy(outputText)
+        panel.summary.stringValue = NSLocalizedString("Output copied", comment: "")
+    }
+
+    @objc func saveOutput() {
+        guard !rows.isEmpty, panel.attachedSheet == nil else { return }
+        let output = outputText
+        let destination = NSSavePanel()
+        destination.nameFieldStringValue = "output.txt"
+        destination.allowedContentTypes = [.plainText]
+        destination.beginSheetModal(for: panel) { [weak self] response in
+            guard let self, response == .OK, let url = destination.url else { return }
+            do {
+                try output.write(to: url, atomically: true, encoding: .utf8)
+                self.panel.summary.stringValue = NSLocalizedString("Output saved", comment: "")
+            } catch {
+                self.panel.presentError(error)
+            }
+        }
+    }
+
+    @objc func previewContext() {
+        guard !rows.isEmpty else { return }
+        finishHints()
+        panel.nearby.state = .off
+        panel.nearby.isEnabled = included.count != model?.lines.count
+        panel.includeCommand.state = .off
+        panel.includeCommand.isEnabled = snapshot.command != nil
+        panel.showPreview(true)
+        updatePreview()
+        panel.makeFirstResponder(panel.previewText)
+    }
+
+    @objc func updatePreview() {
+        guard let model else { return }
+        let command = panel.includeCommand.state == .on ? snapshot.command : nil
+        var indices = included
+        if panel.nearby.state == .on {
+            var expanded = IndexSet()
+            for index in indices {
+                expanded.insert(integersIn: max(0, index - 2)..<min(model.lines.count, index + 3))
+            }
+            indices = Array(expanded)
+        }
+        let json = panel.format.selectedSegment == 1
+        let text = json
+            ? model.jsonExcerpt(indices: indices, command: command, exitCode: snapshot.exitCode, truncated: snapshot.truncated)
+            : model.excerpt(indices: indices, command: command, exitCode: snapshot.exitCode, truncated: snapshot.truncated)
+        panel.previewText.string = text
+        panel.previewText.scrollRangeToVisible(NSRange(location: 0, length: 0))
+        panel.heading.stringValue = NSLocalizedString("Review Context", comment: "Command output")
+        panel.heading.toolTip = nil
+        panel.summary.stringValue = NSLocalizedString("Check for sensitive text. Only this preview goes to the clipboard (16 KiB max).", comment: "")
+    }
+
+    @objc func copyContext() {
+        guard !panel.preview.isHidden else { return }
+        copy(panel.previewText.string)
+        leavePreview()
+        panel.summary.stringValue = NSLocalizedString("Context copied", comment: "")
+    }
+
+    @objc func leavePreview() {
+        panel.showPreview(false)
+        updateHeading()
+        updateSummary()
+        panel.makeFirstResponder(panel.table)
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let model, rows.indices.contains(row) else { return nil }
+        let cell = tableView.makeView(withIdentifier: OutputLineCell.id, owner: nil) as? OutputLineCell
+            ?? OutputLineCell()
+        cell.display(model.lines[rows[row]], hint: hints[row], canOpen: location(at: row) != nil)
+        return cell
+    }
+
+    private func location(at row: Int) -> Location? {
+        guard !snapshot.isRemote, rows.indices.contains(row), let location = model?.lines[rows[row]].location,
+              snapshot.directory != nil || location.path.hasPrefix("/") || location.path.hasPrefix("~/") else { return nil }
+        return location
+    }
+
+    @objc func openClickedRow() { open(row: panel.table.clickedRow) }
+
+    private func open(row: Int) {
+        guard let location = location(at: row) else { return }
+        if openLocation?(location, snapshot.directory) != true {
+            panel.summary.stringValue = NSLocalizedString("Could not open this file in an editor.", comment: "")
+        }
+    }
+
+    @objc func toggleHints() {
+        if !hints.isEmpty { finishHints(); return }
+        guard panel.pick.isEnabled else { return }
+        panel.makeFirstResponder(panel.table)
+        let table = panel.table
+        table.scroll(NSPoint(x: 0, y: table.visibleRect.minY))
+        let visible = NSIntersectionRange(table.rows(in: table.visibleRect), NSRange(location: 0, length: rows.count))
+        let targets = (visible.location..<NSMaxRange(visible)).filter { location(at: $0) != nil }
+        guard !targets.isEmpty else {
+            panel.summary.stringValue = NSLocalizedString("No file locations in view", comment: "")
+            return
+        }
+        let keys = Array("asdfghjklqwertyuiopzxcvbnm")
+        for (index, row) in targets.enumerated() {
+            var number = index
+            var key = ""
+            var capacity = keys.count
+            repeat {
+                key = String(keys[number % keys.count]) + key
+                number /= keys.count
+                capacity *= keys.count
+            } while capacity / keys.count < targets.count
+            hints[row] = key
+        }
+        panel.summary.stringValue = NSLocalizedString("Type a file label to open it. Press Esc to cancel.", comment: "")
+        table.reloadData()
+    }
+
+    @objc private func viewportChanged(_ note: Notification) {
+        if !hints.isEmpty { finishHints() }
+    }
+
+    private func finishHints() {
+        guard !hints.isEmpty else { return }
+        hints.removeAll()
+        hintPrefix = ""
+        panel.table.reloadData()
+        updateSummary()
+    }
+
+    func cancel() {
+        if !hints.isEmpty {
+            finishHints()
+        } else if !panel.preview.isHidden {
+            leavePreview()
+        } else {
+            dismiss()
+        }
+    }
+
+    func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard flags.isEmpty, (panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if event.keyCode == kVK_Escape { cancel(); return true }
+        guard panel.preview.isHidden else { return false }
+        if !hints.isEmpty {
+            let prefix = hintPrefix + (event.charactersIgnoringModifiers?.lowercased() ?? "")
+            let matches = hints.filter { $0.value.hasPrefix(prefix) }
+            guard !matches.isEmpty else { finishHints(); return true }
+            if let match = matches.first(where: { $0.value == prefix }) {
+                finishHints()
+                open(row: match.key)
+            } else {
+                hintPrefix = prefix
+                hints = matches
+                panel.table.reloadData()
+            }
+            return true
+        }
+        if event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter {
+            if panel.firstResponder === panel.table, panel.table.numberOfSelectedRows == 1 {
+                open(row: panel.table.selectedRow)
+            } else if !rows.isEmpty {
+                panel.makeFirstResponder(panel.table)
+                panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            }
+            return true
+        }
+        return false
+    }
+
+    func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "w" { dismiss(); return true }
+        guard panel.preview.isHidden else { return false }
+        switch key {
+        case "[" where panel.previous.isEnabled: previousCommand()
+        case "]" where panel.next.isEnabled: nextCommand()
+        case "j": toggleHints()
+        case "f": panel.makeFirstResponder(panel.filter)
+        case "s": saveOutput()
+        case "c" where panel.firstResponder === panel.table: copyOutput()
+        default: return false
+        }
+        return true
+    }
+}
+
+private final class OutputLineCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("CommandOutputLine")
+    private static let warningInk = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .systemOrange : NSColor(srgbRed: 0.62, green: 0.32, blue: 0.03, alpha: 1)
+    }
+    private static let errorInk = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .systemRed : NSColor(srgbRed: 0.78, green: 0.12, blue: 0.15, alpha: 1)
+    }
+    private let number = NSTextField(labelWithString: "")
+    private let body = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.id
+        number.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        number.alignment = .right
+        body.font = CommandOutputPanel.outputFont
+        body.lineBreakMode = .byClipping
+        addSubview(number)
+        addSubview(body)
+    }
+
+    required init?(coder: NSCoder) { it_fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let width: CGFloat = number.drawsBackground ? 30 : 54
+        number.frame = NSRect(x: 56 - width, y: 2, width: width, height: 17)
+        body.frame = NSRect(x: 68, y: 1, width: max(0, bounds.width - 72), height: 19)
+    }
+
+    func display(_ line: CommandOutputModel.Line, hint: String?, canOpen: Bool) {
+        number.stringValue = hint?.uppercased() ?? String(line.number)
+        number.textColor = hint != nil ? .white : canOpen ? .linkColor : .secondaryLabelColor
+        number.alignment = hint != nil ? .center : .right
+        number.drawsBackground = hint != nil
+        number.backgroundColor = .systemIndigo
+        needsLayout = true
+        number.font = hint == nil ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+            : .monospacedSystemFont(ofSize: 13, weight: .bold)
+        body.stringValue = line.text
+        switch line.severity {
+        case .errors: body.textColor = Self.errorInk
+        case .warnings: body.textColor = Self.warningInk
+        case .all: body.textColor = .labelColor
+        }
+        toolTip = canOpen ? line.location?.path : nil
+    }
+}

@@ -51,6 +51,12 @@ extern NSString *const kSemanticHistoryColumnNumberKey;
 @property (nonatomic, assign) id<iTermSemanticHistoryControllerDelegate> delegate;
 @property (nonatomic, readonly) BOOL activatesOnAnyString;  // Doesn't have to be a real file?
 
+// Open a validated local source file using only known editor integrations.
+// Command output must never invoke a profile's custom shell or URL action.
+- (BOOL)openDiagnosticFile:(NSString *)path
+                      line:(NSString *)line
+                    column:(NSString *)column;
+
 // Given a possibly relative |path| and |workingDirectory|, returns the absolute path. If |path|
 // includes a line number then *lineNumber will be filled in with it. Files on network shares are
 // rejected.

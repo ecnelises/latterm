@@ -644,6 +644,49 @@ final class SemanticHistoryControllerTests: XCTestCase, iTermObject, iTermSemant
         XCTAssertNil(controller.openedEditor)
     }
 
+    func testDiagnosticOpensConfiguredEditorAtLineAndColumn() {
+        controller.prefs = [actionKey: editorAction, editorKey: vsCodeIdentifier]
+        controller.bundleIdForDefaultApp = macVimIdentifier
+        XCTAssertTrue(controller.openDiagnosticFile(existingFile, line: "28", column: "4"))
+        XCTAssertEqual(controller.launchedApp, vsCodeIdentifier)
+        XCTAssertEqual(controller.launchedAppArg, existingFile + ":28:4")
+        XCTAssertNil(controller.openedFile)
+    }
+
+    func testDiagnosticBypassesCustomSemanticHistoryActions() {
+        controller.bundleIdForDefaultApp = atomIdentifier
+        for action in [commandAction, rawCommandAction, coprocessAction, urlAction, sendTextAction] {
+            controller.prefs = [actionKey: action, textKey: "unused"]
+            controller.launchedApp = nil
+            XCTAssertTrue(controller.openDiagnosticFile(existingFile, line: "12", column: nil))
+            XCTAssertEqual(controller.launchedApp, atomIdentifier)
+            XCTAssertEqual(controller.launchedAppArg, existingFile + ":12")
+            XCTAssertNil(controller.openedURL)
+            XCTAssertNil(controller.openedFile)
+            XCTAssertNil(controller.scriptArguments)
+            XCTAssertNil(coprocessCommand)
+            XCTAssertNil(sentText)
+        }
+    }
+
+    func testCommandOutputLocationsRequireRegularLocalFilesAndRecordedDirectory() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("file 例.swift")
+        try Data("let example = 0".utf8).write(to: file)
+        let expected = file.resolvingSymlinksInPath().path
+        XCTAssertEqual(PTYSession.commandOutputFile(file.path, directory: nil), expected)
+        XCTAssertEqual(PTYSession.commandOutputFile(file.lastPathComponent, directory: directory.path), expected)
+        XCTAssertNil(PTYSession.commandOutputFile(file.lastPathComponent, directory: nil))
+        XCTAssertNil(PTYSession.commandOutputFile(file.path + "\u{0}ignored", directory: nil))
+        XCTAssertNil(PTYSession.commandOutputFile(file.absoluteString, directory: directory.path))
+        XCTAssertNil(PTYSession.commandOutputFile(directory.path, directory: nil))
+        XCTAssertNil(PTYSession.commandOutputFile("missing", directory: directory.path))
+        XCTAssertNil(PTYSession.commandOutputFile("/dev/null", directory: nil))
+    }
+
     func testOpenPathOpensTextFileInEditorWhenEditorIsDefaultApp() {
         controller.prefs = [actionKey: editorAction, editorKey: macVimIdentifier]
         controller.fakeFileManager.files.insert(existingFile)

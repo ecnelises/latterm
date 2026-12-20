@@ -701,6 +701,26 @@ NSString *const kSemanticHistoryColumnNumberKey = @"semanticHistory.columnNumber
     [self openFile:path inEditorWithBundleId:[self preferredEditorIdentifier] lineNumber:lineNumber columnNumber:columnNumber];
 }
 
+- (BOOL)openDiagnosticFile:(NSString *)path line:(NSString *)line column:(NSString *)column {
+    NSString *editor = [self preferredEditorIdentifier];
+    if (!editor || ![self absolutePathForAppBundleWithIdentifier:editor]) {
+        NSString *defaultApp = [self bundleIdForDefaultAppForFile:path];
+        editor = defaultApp && [self canOpenFileWithLineNumberUsingEditorWithBundleId:defaultApp]
+            ? defaultApp : [iTermSemanticHistoryPrefsController bestEditor];
+    }
+    if (editor) {
+        [self openFile:path inEditorWithBundleId:editor lineNumber:line columnNumber:column];
+        return YES;
+    }
+    // Do not dispatch to the default handler of e.g. a .command file.
+    NSString *textEdit = @"com.apple.TextEdit";
+    if (![self absolutePathForAppBundleWithIdentifier:textEdit]) {
+        return NO;
+    }
+    [self openURL:[NSURL fileURLWithPath:path] editorIdentifier:textEdit];
+    return YES;
+}
+
 - (BOOL)activatesOnAnyString {
     return [[self action] isEqualToString:kSemanticHistoryRawCommandAction];
 }

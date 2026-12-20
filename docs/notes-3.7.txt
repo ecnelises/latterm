@@ -15,6 +15,11 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Browse command output with Control-Command-O.
+  Find the last failure, filter diagnostics
+  and open local source files by letter.
+- Preview selected output as text or JSON
+  before copying it to the clipboard.
 - Stream terminal file transfers in chunks,
   including the bundled it2dl and it2ul tools.
 - Pack uploads in the background and send

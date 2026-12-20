@@ -629,6 +629,12 @@ DQ
                                     <action selector="selectOutputOfLastCommand:" target="-1" id="3Sj-9D-V5q"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Browse Command Output…" keyEquivalent="o" identifier="Browse Command Output" id="LOt-Dh-4sC">
+                                <modifierMask key="keyEquivalentModifierMask" control="YES" command="YES"/>
+                                <connections>
+                                    <action selector="browseCommandOutput:" target="-1" id="DdQ-xJ-p09"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Select Current Command" identifier="Select Current Command" id="SCG-gK-0nY">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>

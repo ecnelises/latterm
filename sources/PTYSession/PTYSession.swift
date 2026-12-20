@@ -40,6 +40,7 @@ class PTYSessionSwiftState: NSObject {
     weak var terminationUndoTimer: Timer?
     @objc var launchProgram: PTYSessionArrangementProgram?
     var triggerWindowController: TriggerController?
+    var commandOutputBrowser: CommandOutputBrowser?
     @objc let terminalCursor = TerminalCursorState()
 
     // The iTermWorkgroupInstance owns the peer port (held

@@ -2563,6 +2563,11 @@ ITERM_WEAKLY_REFERENCEABLE
     RLog(@"begin");
     [self.currentSession showFilter];
 }
+
+- (IBAction)browseCommandOutput:(id)sender {
+    [self.currentSession showCommandOutputBrowser];
+}
+
 - (IBAction)findUrls:(id)sender {
     RLog(@"begin");
     iTermFindDriver *findDriver = self.currentSession.view.findDriverCreatingIfNeeded;

@@ -337,6 +337,7 @@ import Cocoa
              "clearBuffer:",
              "findCursor:",
              "filter:",
+             "browseCommandOutput:",
              "saveScrollPosition:",
              "addNoteAtCursor:",
              "nextAnnotation:",
