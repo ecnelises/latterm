@@ -47,27 +47,46 @@ enum LattermQueryService {
     }
 
     static func prepare(_ query: LattermQuery, panes: [Pane]) throws -> Result {
+        try prepare(query, count: panes.count, id: { panes[$0].id }, paneAt: { panes[$0] })
+    }
+
+    /// Polling a single pane should only build one history cursor.
+    static func prepare(_ query: LattermQuery, count: Int,
+                        id: (Int) -> String, paneAt: (Int) -> Pane) throws -> Result {
         try query.validate()
         if query.operation == .sessions {
-            let list = try panes.enumerated().map { try status($0.element, index: $0.offset + 1, commandID: nil) }
+            let list = try (0..<count).map { try status(paneAt($0), index: $0 + 1, commandID: nil) }
             return .immediate(Reply(sessions: list))
         }
 
         guard let target = query.session else { throw Failure.invalidRequest }
         let offset: Int
-        if let number = Int(target), number > 0, number <= panes.count, String(number) == target {
+        if let number = Int(target), number > 0, number <= count, String(number) == target {
             offset = number - 1
         } else if let guid = LattermQuery.sessionGUID(target),
-                  let match = panes.indices.first(where: { panes[$0].id.caseInsensitiveCompare(guid) == .orderedSame }) {
+                  let match = (0..<count).first(where: { id($0).caseInsensitiveCompare(guid) == .orderedSame }) {
             offset = match
         } else {
             throw Failure.sessionNotFound
         }
-        let pane = panes[offset]
+        let pane = paneAt(offset)
         guard !pane.restricted else { throw Failure.restricted }
         guard !pane.exited else { throw Failure.sessionExited }
         if query.operation == .status {
-            return .immediate(Reply(status: try status(pane, index: offset + 1, commandID: query.commandID)))
+            let current = try status(pane, index: offset + 1, commandID: query.commandID)
+            var reply = Reply(status: current)
+            if let cursor = query.changesSince, cursor != (current.commandID ?? "") {
+                let batch = pane.history.recentStatuses(since: cursor)
+                reply.gap = batch.gap
+                // A lost cursor cannot establish which marks are newer than
+                // the last sample. Report the gap and restart from current.
+                if !batch.gap {
+                    reply.updates = try batch.updates.dropLast().map {
+                        try sessionInfo($0, pane: pane, index: offset + 1)
+                    }
+                }
+            }
+            return .immediate(reply)
         }
         guard let (id, snapshot) = pane.history.markedOutput(commandID: query.commandID,
                                                              failuresOnly: query.lastFailed,
@@ -83,12 +102,19 @@ enum LattermQueryService {
     }
 
     private static func status(_ pane: Pane, index: Int, commandID: String?) throws -> LattermQuery.Session {
+        if pane.restricted { return .init(index: index, sessionID: pane.id, state: .restricted, pane: pane.location) }
+        if pane.exited { return .init(index: index, sessionID: pane.id, state: .exited, pane: pane.location) }
+        var result = try sessionInfo(pane.history.status(commandID: commandID), pane: pane, index: index)
+        if commandID == nil { result.atShellPrompt = pane.history.atShellPrompt }
+        return result
+    }
+
+    private static func sessionInfo(_ status: PTYSessionCommandOutput.Status,
+                                    pane: Pane, index: Int) throws -> LattermQuery.Session {
         func info(_ state: LattermQuery.State, id: String? = nil, code: Int? = nil) -> LattermQuery.Session {
             .init(index: index, sessionID: pane.id, state: state, pane: pane.location, commandID: id, exitCode: code)
         }
-        if pane.restricted { return info(.restricted) }
-        if pane.exited { return info(.exited) }
-        switch pane.history.status(commandID: commandID) {
+        switch status {
         case .idle: return info(.idle)
         case .unavailable: return info(.unavailable)
         case .running(let id): return info(.running, id: id)
@@ -134,12 +160,12 @@ final class LattermQueryCommand: NSScriptCommand {
     private static func prepare(_ query: LattermQuery) throws -> LattermQueryService.Result {
         DLog("Received read-only terminal query")
         let sessions = iTermController.sharedInstance()?.allSessions() ?? []
-        let panes = sessions.map { session in
-            LattermQueryService.Pane(id: session.guid, history: PTYSessionCommandOutput(session: session),
-                                     location: String(session.sessionId.prefix(while: { $0 != ":" })),
-                                     exited: session.exited, restricted: session.passwordInput)
+        return try LattermQueryService.prepare(query, count: sessions.count, id: { sessions[$0].guid }) { index in
+            let session = sessions[index]
+            return .init(id: session.guid, history: PTYSessionCommandOutput(session: session),
+                         location: String(session.sessionId.prefix(while: { $0 != ":" })),
+                         exited: session.exited, restricted: session.passwordInput)
         }
-        return try LattermQueryService.prepare(query, panes: panes)
     }
 
     private func reply(_ value: LattermQuery.Reply) -> String? {

@@ -6,14 +6,16 @@ private typealias Failure = LattermQuery.Failure
 private struct Invocation {
     var query: LattermQuery
     let caller: String?
+    let watching: Bool
     var timeout: TimeInterval = 60
 
     init(arguments: [String], environment: [String: String]) throws {
         caller = environment["ITERM_SESSION_ID"].flatMap(LattermQuery.sessionGUID)
+        watching = arguments.first == "watch"
         switch arguments.first {
         case "sessions": query = LattermQuery(operation: .sessions)
         case "output": query = LattermQuery(operation: .output)
-        case "wait": query = LattermQuery(operation: .status)
+        case "wait", "watch": query = LattermQuery(operation: .status)
         default: throw Failure.invalidRequest
         }
 
@@ -33,7 +35,7 @@ private struct Invocation {
                 } else {
                     throw Failure.invalidRequest
                 }
-            case "--command" where query.operation != .sessions:
+            case "--command" where query.operation != .sessions && !watching:
                 guard let value = args.next(), let id = UUID(uuidString: value) else { throw Failure.invalidRequest }
                 query.commandID = id.uuidString
             case "--last-failed" where query.operation == .output:
@@ -104,6 +106,7 @@ enum LattermCLI {
       latterm output [--session ID] [--last-failed | --command UUID]
                      [--errors | --warnings] [--context N] [--include-command] [--json]
       latterm wait [--session ID] [--command UUID] [--timeout SECONDS] [--json]
+      latterm watch [--session ID] [--timeout SECONDS] [--json]
 
     First use: run latterm authorize to request macOS Automation permission.
     Other commands check permission without prompting and report errors on stderr.
@@ -113,10 +116,15 @@ enum LattermCLI {
     Output uses completed OSC 133 marks only. Context adds 0–20 lines either side.
     Excerpts are capped at 16 KiB. Review output for sensitive text before sharing.
     Wait follows the running command or reports the last completed one. Run it
-    from another pane. Default timeout is 60 seconds, maximum 86400.
+    from another pane. Watch streams the current task and changes only, with
+    one JSON object per line in JSON mode. It checks twice per second and
+    reports gaps in retained command history. waitingForInput means the shell
+    reported a prompt. No output or command text is streamed. Ctrl-C stops it.
+    Default wait timeout and watch duration are 60 seconds, maximum 86400.
     Examples:
       latterm output --last-failed --errors --context 2 --json
       latterm wait --session 3 --timeout 120 --json
+      latterm watch --session 3 --timeout 600 --json
 
     Exit codes: 0 success (including completion with unknown status), 1 failed
     command (wait only), 2 usage, 3 unavailable data, 4 connection, 124 timeout.
@@ -160,6 +168,13 @@ enum LattermCLI {
             guard let output = reply.output else { throw Failure.transportError }
             print(output, terminator: output.hasSuffix("\n") || output.isEmpty ? "" : "\n")
         case .status:
+            if invocation.watching {
+                try await query.watch(timeout: invocation.timeout, send: connection.send) { event in
+                    let line = query.json ? try LattermQuery.jsonString(event) : event.event.rawValue + "\t" + row(event.status)
+                    try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
+                }
+                return 0
+            }
             let reply = try await query.waitForCompletion(caller: invocation.caller, timeout: invocation.timeout,
                                                           send: connection.send)
             guard let status = reply.status else { throw Failure.transportError }

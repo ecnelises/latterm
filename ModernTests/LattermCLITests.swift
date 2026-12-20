@@ -47,10 +47,13 @@ final class LattermCLITests: XCTestCase {
         let help = try await runCLI(["--help"])
         XCTAssertEqual(help.code, 0)
         XCTAssertTrue(help.output.contains("latterm wait"))
+        XCTAssertTrue(help.output.contains("latterm watch"))
         for args in [["output"], ["output", "--errors", "--warnings"], ["output", "--context", "21"],
                      ["output", "--session", "0"], ["output", "--session", "3", "--command", "invalid"],
                      ["output", "--session", "1", "--command", UUID().uuidString, "--last-failed"],
-                     ["sessions", "--include-command"], ["wait", "--timeout", "nan"],
+                     ["sessions", "--include-command"], ["wait", "--timeout", "nan"], ["watch"],
+                     ["watch", "--command", UUID().uuidString], ["watch", "--include-command"],
+                     ["watch", "--timeout", "-1"], ["watch", "--timeout", "86401"],
                      ["wait", "--session", "1", "--timeout", "0"], ["wait", "--timeout", "86401"]] {
             let response = try await runCLI(args + ["--json"])
             XCTAssertEqual(response.code, 2, "\(args) \(response.diagnostics)")
@@ -171,6 +174,9 @@ final class LattermCLITests: XCTestCase {
         rejects(.init(formatVersion: 2, operation: .sessions), .incompatibleVersion)
         rejects(.init(operation: .sessions, session: id), .invalidRequest)
         rejects(.init(operation: .status, session: id, includeCommand: true), .invalidRequest)
+        rejects(.init(operation: .status, session: id, changesSince: "bad cursor"), .invalidRequest)
+        rejects(.init(operation: .status, session: id, commandID: id, changesSince: id), .invalidRequest)
+        rejects(.init(operation: .output, session: id, changesSince: id), .invalidRequest)
         rejects(.init(operation: .output, session: id, context: 21), .invalidRequest)
         rejects(.init(operation: .output, session: id, lastFailed: true), .noFailedCommand)
         rejects(.init(operation: .output, session: "w0t1p0:" + UUID().uuidString), .sessionNotFound)
@@ -189,6 +195,111 @@ final class LattermCLITests: XCTestCase {
         XCTAssertNil(info.commandID)
         XCTAssertNil(info.exitCode)
         XCTAssertNil(list.output)
+    }
+
+    func testWatchRecoversFastCommandsAndOnlySignalsObservedShellInput() throws {
+        let harness = TerminalTestHarness()
+        let pane = LattermQueryService.Pane(id: UUID().uuidString,
+                                           history: PTYSessionCommandOutput(screen: harness.screen))
+        var watch = LattermQuery.Watch()
+        func sample() throws -> [LattermQuery.Event.Kind] {
+            harness.sync()
+            let query = LattermQuery(operation: .status, session: pane.id,
+                                     changesSince: watch.last.map { $0.commandID ?? "" })
+            guard case .immediate(let reply) = try LattermQueryService.prepare(query, panes: [pane]) else {
+                XCTFail("Observing a task must not capture output")
+                return []
+            }
+            XCTAssertNil(reply.output)
+            let events = try watch.events(for: reply)
+            for event in events {
+                let line = try LattermQuery.jsonString(event)
+                XCTAssertFalse(line.contains("private"))
+                XCTAssertFalse(line.contains("\n"))
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+                XCTAssertEqual(json["formatVersion"] as? Int, 1)
+                XCTAssertEqual(json["event"] as? String, event.event.rawValue)
+                XCTAssertEqual((json["status"] as? [String: Any])?["sessionID"] as? String, pane.id)
+            }
+            return events.map(\.event)
+        }
+        XCTAssertEqual(try sample(), [.unavailable])
+        harness.sendPromptStart()
+        harness.appendText("$ ")
+        harness.sendCommandStart()
+        harness.appendText("private argument")
+        XCTAssertEqual(try sample(), [.waitingForInput])
+        XCTAssertEqual(try sample(), [])
+        harness.newline()
+        harness.sendCommandEnd()
+        harness.appendText("private output")
+        harness.newline()
+        XCTAssertEqual(try sample(), [.running])
+        XCTAssertEqual(try sample(), [])
+        harness.sendReturnCode(7)
+        begin("quick", output: [], screen: harness.screen)
+        finish(0, screen: harness.screen)
+        begin("another", output: [], screen: harness.screen)
+        harness.sendReturnCode(nil)
+        harness.sendPromptStart()
+        harness.appendText("$ ")
+        harness.sendCommandStart()
+        XCTAssertEqual(try sample(), [.failed, .succeeded, .completed, .waitingForInput])
+        XCTAssertEqual(try sample(), [])
+        XCTAssertTrue(pane.history.recentStatuses(since: "", limit: 2).gap)
+        let stale = LattermQuery(operation: .status, session: pane.id, changesSince: UUID().uuidString)
+        guard case .immediate(let reply) = try LattermQueryService.prepare(stale, panes: [pane]) else {
+            return XCTFail("A stale cursor should report a gap")
+        }
+        XCTAssertTrue(reply.gap == true)
+        XCTAssertNil(reply.updates)
+        XCTAssertEqual(try watch.events(for: reply).map(\.event), [.gap, .completed, .waitingForInput])
+    }
+
+    func testWatchPinsSessionAndStopsAfterClosureWithoutReadingAReplacement() async throws {
+        let id = UUID().uuidString
+        let mark = UUID().uuidString
+        let query = LattermQuery(operation: .status, session: "3")
+        var requests = [LattermQuery]()
+        var events = [LattermQuery.Event]()
+        try await query.watch(timeout: 10, send: { request, _ in
+            requests.append(request)
+            guard requests.count == 1 else { throw LattermQuery.Failure.sessionNotFound }
+            return .init(status: .init(index: 3, sessionID: id, state: .running, commandID: mark))
+        }, emit: { events.append($0) })
+        XCTAssertEqual(requests.map(\.session), ["3", id])
+        XCTAssertEqual(requests.map(\.changesSince), [nil, mark])
+        XCTAssertEqual(events.map(\.event), [.running, .exited])
+        XCTAssertEqual(events.last?.status.sessionID, id)
+        XCTAssertNil(events.last?.status.commandID)
+    }
+
+    func testWatchRejectsForeignEventsAndIgnoresReordering() throws {
+        let id = UUID().uuidString
+        var watch = LattermQuery.Watch()
+        let first = LattermQuery.Session(index: 1, sessionID: id, state: .idle)
+        let moved = LattermQuery.Session(index: 2, sessionID: id, state: .idle)
+        let other = LattermQuery.Session(index: 1, sessionID: UUID().uuidString, state: .idle)
+        XCTAssertEqual(try watch.events(for: .init(status: first)).map(\.event), [.idle])
+        XCTAssertTrue(try watch.events(for: .init(status: moved)).isEmpty)
+        XCTAssertThrowsError(try watch.events(for: .init(status: other)))
+        XCTAssertThrowsError(try watch.events(for: .init(status: moved, updates: [other])))
+    }
+
+    func testWatchCancellationPreventsFurtherRequests() async throws {
+        let id = UUID().uuidString
+        let query = LattermQuery(operation: .status, session: id)
+        let task = Task {
+            try await query.watch(timeout: 10, send: { _, _ in
+                .init(status: .init(index: 1, sessionID: id, state: .idle))
+            }, emit: { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        do {
+            try await task.value
+            XCTFail("Cancellation should stop the watcher")
+        } catch is CancellationError {}
     }
 
     func testWaitRejectsAReplacementCommandOrSession() async throws {

@@ -44,6 +44,8 @@ final class PTYSessionCommandOutput {
     var hasOlder: Bool { adjacent(.older) != nil }
     var hasNewer: Bool { adjacent(.newer) != nil }
 
+    var atShellPrompt: Bool { (screen?.commandRange().start.x ?? -1) >= 0 }
+
     /// Polling never extracts screen text. Until OSC 133 C, a line still being
     /// edited is just a prompt and cannot replace the last executed command.
     func status(commandID: String? = nil) -> Status {
@@ -52,6 +54,31 @@ final class PTYSessionCommandOutput {
             if commandID != nil { return .notRetained }
             return screen.lastPromptMark() == nil ? .unavailable : .idle
         }
+        return status(of: mark, in: screen)
+    }
+
+    /// Recover commands that started and finished between observations. Include
+    /// the anchor itself because it may have exited since the caller saw it.
+    /// An empty anchor denotes a pane that previously had no command marks.
+    func recentStatuses(since anchor: String, limit: Int = 64) -> (updates: [Status], gap: Bool) {
+        guard let screen else { return ([], !anchor.isEmpty) }
+        var updates = [Status]()
+        var candidates = screen.lastMarks()
+        // Bound the scan even if a terminal program creates many empty marks.
+        for _ in 0..<max(0, limit) {
+            guard let group = candidates, let interval = group.first?.entry?.interval, interval.limit >= 0 else {
+                return (updates.reversed(), !anchor.isEmpty)
+            }
+            if let mark = group.first(where: { $0.isPrompt && $0.hasNonEmptyCommand }) {
+                updates.append(status(of: mark, in: screen))
+                if mark.guid == anchor { return (updates.reversed(), false) }
+            }
+            candidates = screen.marks(before: interval)
+        }
+        return (updates.reversed(), !anchor.isEmpty || candidates?.isEmpty == false)
+    }
+
+    private func status(of mark: VT100ScreenMarkReading, in screen: VT100Screen) -> Status {
         guard completed(mark, in: screen) else { return .running(commandID: mark.guid) }
         return .completed(commandID: mark.guid, exitCode: mark.hasCode ? Int(mark.code) : nil)
     }
