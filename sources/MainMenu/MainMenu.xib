@@ -23,6 +23,16 @@
                                     <action selector="showAbout:" target="201" id="509"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Check for Updates…" identifier="Check For Updates…" id="Lut-Ve-rs1">
+                                <connections>
+                                    <action selector="checkForLattermUpdates:" target="201" id="Lut-Ve-ac1"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Automatically Check for Updates" identifier="Automatically Check for Updates" id="Lut-Ve-rs2">
+                                <connections>
+                                    <action selector="toggleLattermUpdateChecks:" target="201" id="Lut-Ve-ac2"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="Dxk-DH-qzi">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>

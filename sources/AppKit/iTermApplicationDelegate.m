@@ -468,6 +468,13 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     const SEL action = [menuItem action];
+    if (action == @selector(checkForLattermUpdates:)) {
+        return !LattermUpdates.shared.checking;
+    }
+    if (action == @selector(toggleLattermUpdateChecks:)) {
+        menuItem.state = LattermUpdates.shared.automatic ? NSControlStateValueOn : NSControlStateValueOff;
+        return YES;
+    }
     if (action == @selector(newSessionInTabAtIndex:) ||
         action == @selector(newSession:) ||
         action == @selector(newSessionWithSameProfile:)) {
@@ -1226,6 +1233,9 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
     DLog(@"Ordered windows are\n%@", NSApp.orderedWindows);
 
     hasBecomeActive = YES;
+    if (!NSApp.isRunningUnitTests) {
+        [LattermUpdates.shared becameActive];
+    }
     [self hideStuckToolTips];
     iTermPreciseTimerClearLogs();
 }
@@ -2841,6 +2851,14 @@ static iTermKeyEventReplayer *gReplayer;
 
 - (IBAction)openQuickly:(id)sender {
     [[iTermOpenQuicklyWindowController sharedInstance] presentWindow];
+}
+
+- (IBAction)checkForLattermUpdates:(id)sender {
+    [LattermUpdates.shared checkManually];
+}
+
+- (IBAction)toggleLattermUpdateChecks:(id)sender {
+    [LattermUpdates.shared toggleAutomatic];
 }
 
 - (IBAction)showAbout:(id)sender {

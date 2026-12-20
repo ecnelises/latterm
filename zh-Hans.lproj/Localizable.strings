@@ -2791,3 +2791,13 @@
 "Show the last command with a nonzero exit code" = "查看最近一条退出码非零的命令";
 "No failed command in retained output" = "保留的输出中没有失败的命令";
 "Include 2 lines before and after" = "包含前后各两行";
+
+/* Latterm updates */
+"Couldn’t check for updates." = "无法检查更新。";
+"Latterm is up to date." = "Latterm 已是最新版本。";
+"This update requires macOS %@ or later." = "此更新需要 macOS %@ 或更高版本。";
+"Latterm %@ is available." = "Latterm %@ 已发布。";
+"Download the ZIP from aozy.app and replace Latterm when you’re ready to quit." = "从 aozy.app 下载 ZIP。待终端任务完成后，退出 Latterm 并用解压出的应用替换旧版本。";
+"Download ZIP" = "下载 ZIP";
+"Later" = "稍后";
+"Skip This Version" = "跳过此版本";
