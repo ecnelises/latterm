@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Use the bundled latterm CLI to list sessions,
+  read marked output or wait for a command.
+  Filter failures and diagnostics as text or
+  JSON. Run latterm --help for examples.
 - Browse command output with Control-Command-O.
   Find the last failure, filter diagnostics
   and open local source files by letter.

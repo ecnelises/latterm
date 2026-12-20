@@ -71,6 +71,18 @@ struct CommandOutputModel: Sendable {
         }
     }
 
+    /// Expand matches in the original output, merging overlapping ranges in line order.
+    func includingContext(_ count: Int, around indices: [Int]) -> [Int] {
+        let radius = max(0, count)
+        var expanded = IndexSet()
+        for index in indices where lines.indices.contains(index) {
+            let before = min(radius, index)
+            let after = min(radius, lines.count - index - 1)
+            expanded.insert(integersIn: (index - before)...(index + after))
+        }
+        return Array(expanded)
+    }
+
     // Match a diagnostic label, not incidental words such as “no errors”.
     // Prefer the first label when a warning discusses an error or vice versa.
     private static let diagnostic = try! NSRegularExpression(pattern: #"""
@@ -168,6 +180,8 @@ struct CommandOutputModel: Sendable {
 
         let formatVersion = 1
         let source: Source
+        let sessionID: String?
+        let commandID: String?
         // Filtering or selecting a subset is intentional. Reserve “truncated”
         // for data lost at the screen or excerpt budget limits.
         let capturedLineCount: Int
@@ -177,16 +191,20 @@ struct CommandOutputModel: Sendable {
         var lines = [Row]()
     }
 
-    func jsonExcerpt(indices: [Int], command: String?, exitCode: Int?, truncated: Bool) -> String {
+    func jsonExcerpt(indices: [Int], command: String?, exitCode: Int?, truncated: Bool,
+                     sessionID: String? = nil, commandID: String? = nil) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let title = command.map { Self.prefix($0, bytes: 1024) }
-        var payload = JSONExcerpt(source: source, capturedLineCount: lines.count, command: title,
+        var payload = JSONExcerpt(source: source, sessionID: sessionID, commandID: commandID,
+                                  capturedLineCount: lines.count, command: title,
                                   exitCode: exitCode, truncated: truncated || title != command)
+        let fallback = #"{"formatVersion":1,"source":"\#(source.rawValue)","capturedLineCount":\#(lines.count),"truncated":true,"lines":[]}"#
         do {
             // Account for actual JSON escaping. Changing false to true saves
             // a byte, so the initial empty envelope is a safe upper bound.
             var remaining = Self.excerptLimit - (try encoder.encode(payload).count)
+            guard remaining >= 0 else { return fallback }
             for index in indices where lines.indices.contains(index) {
                 var row = JSONExcerpt.Row(lines[index])
                 if !payload.lines.isEmpty { remaining -= 1 } // comma
@@ -219,7 +237,7 @@ struct CommandOutputModel: Sendable {
             encoder.outputFormatting.remove(.prettyPrinted)
             return String(decoding: try encoder.encode(payload), as: UTF8.self)
         } catch {
-            return #"{"formatVersion":1,"source":"\#(source.rawValue)","capturedLineCount":\#(lines.count),"truncated":true,"lines":[]}"#
+            return fallback
         }
     }
 

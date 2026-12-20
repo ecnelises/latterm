@@ -30,7 +30,15 @@ import Foundation
         if iTermAdvancedSettingsModel.addUtilitiesToPATH(), let executable = iTermPathToSSH() {
             let directory = (executable as NSString).deletingLastPathComponent
             let path = env["PATH"] as? String ?? PTYTask.mutableEnvironmentDictionary()?["PATH"] as? String ?? _PATH_STDPATH
-            env["PATH"] = path + ":" + directory
+            var searchPath = path + ":" + directory
+            // Keep user-installed commands first. The GUI executable in
+            // Contents/MacOS also matches “latterm” on case-insensitive volumes.
+            let helpers = Bundle.main.bundlePath + "/Contents/Helpers"
+            if local, !helpers.contains(":"), !path.components(separatedBy: ":").contains(helpers),
+               FileManager.default.isExecutableFile(atPath: helpers + "/latterm") {
+                searchPath += ":" + helpers
+            }
+            env["PATH"] = searchPath
         }
 
         updateLocale(in: &env, context: context, arrangement: arrangement, fromArrangement: fromArrangement)

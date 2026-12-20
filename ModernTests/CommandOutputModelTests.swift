@@ -18,6 +18,8 @@ final class CommandOutputModelTests: XCTestCase {
         }
         let formatVersion: Int
         let source: String
+        let sessionID: String?
+        let commandID: String?
         let capturedLineCount: Int
         let command: String?
         let exitCode: Int?
@@ -60,6 +62,17 @@ final class CommandOutputModelTests: XCTestCase {
         XCTAssertNil(model.lines[3].location)
     }
 
+    func testContextMergesOverlappingRangesAndPreservesGaps() {
+        let model = CommandOutputModel(text: "error: first\nline\nerror: third\nline\nskip\nline\nerror: last")
+        let errors = model.filtered(scope: .errors, query: "")
+        XCTAssertEqual(model.includingContext(1, around: errors), [0, 1, 2, 3, 5, 6])
+        XCTAssertEqual(model.includingContext(0, around: [6, 2, 2, 0]), errors)
+        XCTAssertEqual(model.includingContext(.max, around: [2]), Array(model.lines.indices))
+        XCTAssertEqual(model.includingContext(.min, around: [3]), [3])
+        XCTAssertTrue(model.includingContext(2, around: [.min, -1, 7, .max]).isEmpty)
+        XCTAssertTrue(model.includingContext(2, around: []).isEmpty)
+    }
+
     func testRustArrowKeepsFilteredDiagnosticNavigable() {
         let model = CommandOutputModel(text: """
         error[E0308]: mismatched types
@@ -100,6 +113,8 @@ final class CommandOutputModelTests: XCTestCase {
         XCTAssertEqual(plain, "Exit code 1\n2 | 代码.swift:9:8: error: 🧪\n4 | [WARN] slow\n[truncated]\n")
         let payload = try decode(model.jsonExcerpt(indices: [-1, 1, 3, 99], command: nil, exitCode: 1, truncated: true))
         XCTAssertEqual(payload.formatVersion, 1)
+        XCTAssertNil(payload.sessionID)
+        XCTAssertNil(payload.commandID)
         XCTAssertNil(payload.command)
         XCTAssertEqual(payload.exitCode, 1)
         XCTAssertTrue(payload.truncated)
@@ -159,10 +174,24 @@ final class CommandOutputModelTests: XCTestCase {
         XCTAssertTrue(plain.hasPrefix("$ demo\nExit code 0\n1 | entry\n"))
         XCTAssertLessThanOrEqual(plain.utf8.count, 16 * 1024)
         XCTAssertTrue(plain.hasSuffix("[truncated]\n"))
-        let payload = try decode(model.jsonExcerpt(indices: indices, command: "demo", exitCode: 0, truncated: false))
+        let sessionID = UUID().uuidString
+        let commandID = UUID().uuidString
+        let payload = try decode(model.jsonExcerpt(indices: indices, command: "demo", exitCode: 0, truncated: false,
+                                                   sessionID: sessionID, commandID: commandID))
+        XCTAssertEqual(payload.sessionID, sessionID)
+        XCTAssertEqual(payload.commandID, commandID)
         XCTAssertTrue(payload.truncated)
         XCTAssertFalse(payload.lines.isEmpty)
         XCTAssertLessThan(payload.lines.count, indices.count)
         XCTAssertEqual(payload.lines.last?.number, payload.lines.count)
+    }
+
+    func testOversizedMetadataCannotExceedJSONBudget() throws {
+        let model = CommandOutputModel(text: "x")
+        let json = model.jsonExcerpt(indices: [0], command: nil, exitCode: 0, truncated: false,
+                                     sessionID: String(repeating: "\u{1}", count: 4096))
+        let payload = try decode(json)
+        XCTAssertTrue(payload.truncated)
+        XCTAssertTrue(payload.lines.isEmpty)
     }
 }

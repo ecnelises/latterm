@@ -42,6 +42,34 @@ final class PTYSessionLaunchEnvironmentTests: XCTestCase {
         XCTAssertEqual(build([:], context: context, local: true)["PWD"] as? String, ("~" as NSString).expandingTildeInPath)
     }
 
+    func testBundledCLIIsOnTheLocalPathOnlyWhenUtilitiesAreEnabled() throws {
+        let defaults = iTermUserDefaults.userDefaults()
+        let key = "AddUtilitiesToPATH"
+        let original = defaults.object(forKey: key)
+        defer {
+            defaults.set(original, forKey: key)
+            iTermAdvancedSettingsModel.loadAdvancedSettingsFromUserDefaults()
+        }
+        let helpers = Bundle.main.bundlePath + "/Contents/Helpers"
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helpers + "/latterm"))
+        let path = "/custom/bin:/bin"
+        func environmentPath(_ path: String, local: Bool) throws -> String {
+            try XCTUnwrap(build(["PATH": path], context: Context(), local: local)["PATH"] as? String)
+        }
+        defaults.set(true, forKey: key)
+        iTermAdvancedSettingsModel.loadAdvancedSettingsFromUserDefaults()
+        let local = try environmentPath(path, local: true)
+        XCTAssertTrue(local.hasPrefix(path + ":"))
+        XCTAssertTrue(local.hasSuffix(":" + helpers))
+        let restarted = try environmentPath(local, local: true)
+        XCTAssertEqual(restarted.components(separatedBy: ":").filter { $0 == helpers }.count, 1)
+        XCTAssertFalse(try environmentPath(path, local: false).contains(helpers))
+
+        defaults.set(false, forKey: key)
+        iTermAdvancedSettingsModel.loadAdvancedSettingsFromUserDefaults()
+        XCTAssertEqual(try environmentPath(path, local: true), path)
+    }
+
     func testTrailingDirectorySeparatorCanShareAGraphemeWithTheDirectoryName() {
         let directory = "/tmp/\u{0600}"
         let env = build(["PWD": directory + "/"], context: Context(), local: true)

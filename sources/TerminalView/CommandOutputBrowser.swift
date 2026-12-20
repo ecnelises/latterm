@@ -287,14 +287,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     @objc func updatePreview() {
         guard let model else { return }
         let command = panel.includeCommand.state == .on ? snapshot.command : nil
-        var indices = included
-        if panel.nearby.state == .on {
-            var expanded = IndexSet()
-            for index in indices {
-                expanded.insert(integersIn: max(0, index - 2)..<min(model.lines.count, index + 3))
-            }
-            indices = Array(expanded)
-        }
+        let indices = panel.nearby.state == .on ? model.includingContext(2, around: included) : included
         let json = panel.format.selectedSegment == 1
         let text = json
             ? model.jsonExcerpt(indices: indices, command: command, exitCode: snapshot.exitCode, truncated: snapshot.truncated)

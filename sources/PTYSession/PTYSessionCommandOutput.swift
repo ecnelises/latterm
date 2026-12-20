@@ -16,6 +16,14 @@ struct CommandOutputSnapshot: Sendable {
 /// turn an old row number into a different command's output.
 @MainActor
 final class PTYSessionCommandOutput {
+    enum Status: Equatable, Sendable {
+        case unavailable
+        case idle
+        case running(commandID: String)
+        case completed(commandID: String, exitCode: Int?)
+        case notRetained
+    }
+
     private weak var session: PTYSession?
     private weak var screen: VT100Screen?
     private weak var selected: VT100ScreenMarkReading?
@@ -36,6 +44,54 @@ final class PTYSessionCommandOutput {
     var hasOlder: Bool { adjacent(.older) != nil }
     var hasNewer: Bool { adjacent(.newer) != nil }
 
+    /// Polling never extracts screen text. Until OSC 133 C, a line still being
+    /// edited is just a prompt and cannot replace the last executed command.
+    func status(commandID: String? = nil) -> Status {
+        guard let screen else { return .unavailable }
+        guard let mark = markedCommand(in: screen, commandID: commandID, matching: { _ in true }) else {
+            if commandID != nil { return .notRetained }
+            return screen.lastPromptMark() == nil ? .unavailable : .idle
+        }
+        guard completed(mark, in: screen) else { return .running(commandID: mark.guid) }
+        return .completed(commandID: mark.guid, exitCode: mark.hasCode ? Int(mark.code) : nil)
+    }
+
+    /// Automation must not silently fall back to scrollback or an inferred
+    /// output start. Reading a result also leaves the browser cursor alone.
+    func markedOutput(commandID: String? = nil, failuresOnly: Bool = false,
+                      includeCommand: Bool = false) -> (commandID: String, snapshot: CommandOutputSnapshot)? {
+        guard let screen else { return nil }
+        let mark = markedCommand(in: screen, commandID: commandID) { mark in
+            failuresOnly ? mark.hasCode && mark.code != 0 : completed(mark, in: screen)
+        }
+        guard let mark, mark.entry != nil else { return nil }
+        let start = mark.outputStart
+        guard start.x >= 0, start.y >= screen.totalScrollbackOverflow() else { return nil }
+        return (mark.guid, capture(screen: screen, mark: mark, includeCommand: includeCommand))
+    }
+
+    private func markedCommand(in screen: VT100Screen, commandID: String?,
+                               matching matches: (VT100ScreenMarkReading) -> Bool) -> VT100ScreenMarkReading? {
+        guard let commandID else {
+            return command(in: screen.lastMarks(), direction: .older, screen: screen, matching: matches)
+        }
+        // Resolve against this screen only. Neither a recycled row number nor
+        // a newer command may satisfy a wait pinned to an evicted command.
+        let guid = UUID(uuidString: commandID)?.uuidString ?? commandID
+        guard let mark = screen.promptMark(withGUID: guid), mark.hasNonEmptyCommand, matches(mark) else { return nil }
+        return mark
+    }
+
+    private func completed(_ mark: VT100ScreenMarkReading, in screen: VT100Screen) -> Bool {
+        if mark.hasCode { return true }
+        guard mark.endDate != nil else { return false }
+        // A nested prompt stamps the outer mark's end date before the outer
+        // command exits. Check the live aid stack and allow aid reuse by a
+        // subsequent unrelated prompt.
+        guard let aid = mark.aid, screen.immutableState.openAidStack.contains(aid) else { return true }
+        return screen.immutableState.nextNonDescendantPromptMark(after: mark) != nil
+    }
+
     func latest() -> CommandOutputSnapshot? {
         guard let screen else { return nil }
         selected = nil
@@ -51,7 +107,7 @@ final class PTYSessionCommandOutput {
     func latestFailure() -> CommandOutputSnapshot? {
         guard let screen,
               let mark = command(in: screen.lastMarks(), direction: .older, screen: screen,
-                                 failuresOnly: true) else { return nil }
+                                 matching: { $0.hasCode && $0.code != 0 }) else { return nil }
         return snapshot(for: mark)
     }
 
@@ -68,15 +124,14 @@ final class PTYSessionCommandOutput {
     }
 
     private func command(in marks: [VT100ScreenMarkReading]?, direction: Direction,
-                         screen: VT100Screen, failuresOnly: Bool = false) -> VT100ScreenMarkReading? {
+                         screen: VT100Screen,
+                         matching matches: (VT100ScreenMarkReading) -> Bool = { $0.hasCode || $0.endDate != nil })
+        -> VT100ScreenMarkReading? {
         var candidates = marks
         while let group = candidates, let interval = group.first?.entry?.interval, interval.limit >= 0 {
             // A return code may arrive before the next prompt supplies the
             // end date. Some shells omit the return code altogether.
-            if let mark = group.first(where: {
-                guard $0.isPrompt, $0.hasNonEmptyCommand else { return false }
-                return failuresOnly ? $0.hasCode && $0.code != 0 : $0.hasCode || $0.endDate != nil
-            }) {
+            if let mark = group.first(where: { $0.isPrompt && $0.hasNonEmptyCommand && matches($0) }) {
                 return mark
             }
             candidates = direction == .older ? screen.marks(before: interval) : screen.marks(after: interval)
@@ -86,6 +141,12 @@ final class PTYSessionCommandOutput {
 
     private func snapshot(for mark: VT100ScreenMarkReading) -> CommandOutputSnapshot? {
         guard let screen, mark.entry != nil else { return nil }
+        selected = mark
+        return capture(screen: screen, mark: mark, includeCommand: true)
+    }
+
+    private func capture(screen: VT100Screen, mark: VT100ScreenMarkReading,
+                         includeCommand: Bool) -> CommandOutputSnapshot {
         var range = screen.rangeOfOutput(forCommandMark: mark)
         // Before the next prompt the screen uses the first row after the
         // prompt mark. A multiline command can occupy additional rows.
@@ -110,12 +171,12 @@ final class PTYSessionCommandOutput {
            screen.lastPromptMark()?.guid == mark.guid {
             range.end.y = cursorLine
         }
-        selected = mark
-        return capture(screen: screen, range: range, mark: mark, truncated: start.x < 0 || start.y < overflow)
+        return capture(screen: screen, range: range, mark: mark, truncated: start.x < 0 || start.y < overflow,
+                       includeCommand: includeCommand)
     }
 
     private func capture(screen: VT100Screen, range: VT100GridCoordRange, mark: VT100ScreenMarkReading?,
-                         truncated: Bool) -> CommandOutputSnapshot {
+                         truncated: Bool, includeCommand: Bool = false) -> CommandOutputSnapshot {
         let line = mark.map { screen.lineNumberRange(of: $0.entry?.interval).location }
         let remote = session?.conductor != nil ||
             session?.sshProfileStateActive == true ||
@@ -125,7 +186,7 @@ final class PTYSessionCommandOutput {
             mark?.endDate.map { max(0, $0.timeIntervalSince(start)) }
         }
         let output = extract(range, screen: screen, fallback: mark == nil)
-        return CommandOutputSnapshot(command: mark?.fullCommand,
+        return CommandOutputSnapshot(command: includeCommand ? mark?.fullCommand : nil,
                                      directory: line.flatMap { screen.workingDirectory(onLine: $0) },
                                      isRemote: remote,
                                      exitCode: mark.flatMap { $0.hasCode ? Int($0.code) : nil },

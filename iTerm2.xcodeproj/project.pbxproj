@@ -38,6 +38,8 @@
 		10D567B3DD4E3FB05673BF65 /* iTermAnnotatedScreenshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C74C12959E7040AF3A3B12F /* iTermAnnotatedScreenshot.swift */; };
 		1133A7B8FBFAD27FE4AA0BBC /* iTermSessionToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF9D13C38FB56DAF280BDA7 /* iTermSessionToolbarView.swift */; };
 		11DD5189929B8E4CFE9DEB1F /* iTermLaunchPromptScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */; };
+		46F4F7A99C86497486AA643E /* latterm in Embed Latterm CLI */ = {isa = PBXBuildFile; fileRef = 3C0C361FF2494E2DAE47FC48 /* latterm */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		B597D818716E60C7C2D74618 /* LattermCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31832F24F7D98C5461E9397 /* LattermCLI.swift */; };
 		C8D52E0F6B419A33D7E25F01 /* ApplicationMover.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D52E0F6B419A33D7E25F02 /* ApplicationMover.swift */; };
 		11F4BE4F6738B7A80B3B420A /* WindowArrangementEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B687E379A44A0519EBE992 /* WindowArrangementEncoder.swift */; };
 		120A0343A3399666A8DB1DF6 /* iTermWorkgroupSessionConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDAAC581B8C1D99C7CF3091C /* iTermWorkgroupSessionConfig.swift */; };
@@ -484,6 +486,7 @@
 		5A9B38999DE20ABF75B37873 /* WorkgroupNavigationToolbarItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18CB4B106AA1AA4EFB180EB7 /* WorkgroupNavigationToolbarItem.swift */; };
 		5E289834DF953168C3404A78 /* iTermAttributedStringBuilderBenchmark.m in Sources */ = {isa = PBXBuildFile; fileRef = CB761DEB4DEEACD76A01D701 /* iTermAttributedStringBuilderBenchmark.m */; };
 		5EEA7C6C9BEA8194F891E3F1 /* CCGitBaseSelectorItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 551CEFF56A53034E3FC7598A /* CCGitBaseSelectorItem.swift */; };
+		5F769EA74F7AA2FB554407F2 /* LattermQueryCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE5AF336DB6BAABC916600BF /* LattermQueryCommand.swift */; };
 		5FB1D39D38C0E66776647117 /* SessionLaunchOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC008DB8A6B31000560164A0 /* SessionLaunchOperation.swift */; };
 		5FDDDC1E767D8D0DFC5DD1E5 /* SettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1545F60D64197B76FE39C0F1 /* SettingsTabView.swift */; };
 		615631B0C6A14BCF9A56941D /* SearchableComboListView in Frameworks */ = {isa = PBXBuildFile; productRef = E1150A0F0CBD42F9BCEFB0DA /* SearchableComboListView */; };
@@ -546,6 +549,7 @@
 		82C1BB4D918C81532ED65EE4 /* iTermController+SessionLookupDiagnosis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B81856E5FFF3D6001EA8085 /* iTermController+SessionLookupDiagnosis.swift */; };
 		82C8876B3E6C833593501F97 /* SetTabStatusTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00885D5646181ED6CFE9A2DE /* SetTabStatusTrigger.swift */; };
 		833B6065F4848F124E956CCC /* WorkgroupVisualView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42ABD0E29FAE8BD4B694629 /* WorkgroupVisualView.swift */; };
+		8455583CA67D7541D84CC379 /* LattermQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C91177B65561A72AC98F596 /* LattermQuery.swift */; };
 		84914ABAD880FC4B174DFAF5 /* iTermTouchIDHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 207C83644F1E850C9F1E918A /* iTermTouchIDHelper.swift */; };
 		84ADC3D7A7ED48A3AB5F1210 /* ClippingsGutterPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E403008EA58864DB2A3AED2 /* ClippingsGutterPanel.swift */; };
 		8613648F56D1932482F507E6 /* SettingsSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D342D1911BA289922A7CEBDA /* SettingsSidebarView.swift */; };
@@ -2632,6 +2636,7 @@
 		E9EB9563EE5E26F13362F247 /* PTYSessionTerminalCursor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78DFAC3063D777BF808E1442 /* PTYSessionTerminalCursor.swift */; };
 		EAA30017F757F52E49AEDCA0 /* SettingDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3DFD4BA35B189A51AF37C6 /* SettingDefinition.swift */; };
 		EB9DAD36F4D5DB58BB88ACBB /* TerminalTextSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DFF92E606910FD16477F3B /* TerminalTextSaver.swift */; };
+		EBE559C74E832A5E92D4B630 /* LattermQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C91177B65561A72AC98F596 /* LattermQuery.swift */; };
 		EC88B2FDD01943E2B6C670B5 /* BackgroundCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D2E62BA0184A4C80519B6A /* BackgroundCommandRunner.swift */; };
 		ED400B2DB5BDF6655B5AD616 /* iTermGitStringMaker.h in Sources */ = {isa = PBXBuildFile; fileRef = 8479D131E84B1C22C982BFC1 /* iTermGitStringMaker.h */; };
 		EDD2335A6BDA84CE2B29C285 /* Box.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10731A1F54B9BF72FBAC682 /* Box.swift */; };
@@ -2678,6 +2683,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		54278FB26E064B2A948FCE72 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0464AB0C006CD2EC7F000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 09E72EB1491B4149B818DD26;
+			remoteInfo = LattermCLI;
+		};
 		69D89B58C881DE661DF12C0A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 0464AB0C006CD2EC7F000001 /* Project object */;
@@ -2744,6 +2756,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		572D334A165E45BEA160BCAD /* Embed Latterm CLI */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Helpers";
+			dstSubfolderSpec = 16;
+			files = (
+				46F4F7A99C86497486AA643E /* latterm in Embed Latterm CLI */,
+			);
+			name = "Embed Latterm CLI";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		874206560564169600CFC3F1 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 12;
@@ -3215,6 +3238,7 @@
 		3AAEB1E5C55D42E7BC8D64F0 /* GlobalSearchResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalSearchResult.swift; sourceTree = "<group>"; };
 		3B81856E5FFF3D6001EA8085 /* iTermController+SessionLookupDiagnosis.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "iTermController+SessionLookupDiagnosis.swift"; sourceTree = "<group>"; };
 		3C05599DA2E4F97B75124672 /* iTermOpenDirectory+MainApp.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "iTermOpenDirectory+MainApp.m"; sourceTree = "<group>"; };
+		3C0C361FF2494E2DAE47FC48 /* latterm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = latterm; sourceTree = BUILT_PRODUCTS_DIR; };
 		3E276F17CAE192D4C03F22C7 /* PTYSessionCommandOutput.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionCommandOutput.swift; sourceTree = "<group>"; };
 		3F19F8B951B272A53398CE6B /* FocusOrder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FocusOrder.swift; sourceTree = "<group>"; };
 		3F20922E7C56B246576E589A /* iTermPasswordInputDebouncer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermPasswordInputDebouncer.swift; sourceTree = "<group>"; };
@@ -3421,6 +3445,7 @@
 		581A5EEA45904BD841D277FA /* VT100ScreenState+RCDataSource.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "VT100ScreenState+RCDataSource.h"; sourceTree = "<group>"; };
 		581FAC4F7F070D658AD4B177 /* PTYSessionProcessLaunch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionProcessLaunch.swift; sourceTree = "<group>"; };
 		5A6A656EE96944AF96A2CA89 /* AnnouncementViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnouncementViewController.swift; sourceTree = "<group>"; };
+		5AA496E7B7D14627ACBB0E32 /* LattermCLI.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LattermCLI.entitlements; sourceTree = "<group>"; };
 		5AAA03C25E6A20C0DAF31F5B /* PTYSessionScreenConfiguration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionScreenConfiguration.swift; sourceTree = "<group>"; };
 		5ABE92ECBF4828C066F4B3C7 /* PTYSessionTerminalClipboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionTerminalClipboard.swift; sourceTree = "<group>"; };
 		5B0621789AFFEA6B7046DF40 /* HighContrastTabStyles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HighContrastTabStyles.swift; sourceTree = "<group>"; };
@@ -3443,6 +3468,7 @@
 		676FD3002D4D1F030EC5FFFF /* PTYSessionKeyLabels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionKeyLabels.swift; sourceTree = "<group>"; };
 		677BAE3BF6167A6719904C54 /* iTermJobTerminationMonitor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermJobTerminationMonitor.swift; sourceTree = "<group>"; };
 		686EE044139B440D8AE92BBC /* AnnouncementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnouncementView.swift; sourceTree = "<group>"; };
+		68B7B87B783F44669335661C /* LattermCLI.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = LattermCLI.plist; sourceTree = "<group>"; };
 		698A89FD3A725D31E135A5A6 /* iTermCursorBlinkFadePreset.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermCursorBlinkFadePreset.m; sourceTree = "<group>"; };
 		6A246079D1542ECA931A7AF1 /* ConductorUpload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConductorUpload.swift; sourceTree = "<group>"; };
 		6D70E7DE7E81B39DC29CC27B /* VT100PromptKind.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = VT100PromptKind.h; sourceTree = "<group>"; };
@@ -3485,6 +3511,7 @@
 		7BF1E9C79C30008CC546F987 /* iTermWordExtractor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermWordExtractor.swift; sourceTree = "<group>"; };
 		7C3FA23CE1316B7F1FE8E1FD /* SettingsPageHeaderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsPageHeaderView.swift; sourceTree = "<group>"; };
 		7C74C12959E7040AF3A3B12F /* iTermAnnotatedScreenshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermAnnotatedScreenshot.swift; sourceTree = "<group>"; };
+		7C91177B65561A72AC98F596 /* LattermQuery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermQuery.swift; sourceTree = "<group>"; };
 		7D3DFD4BA35B189A51AF37C6 /* SettingDefinition.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingDefinition.swift; sourceTree = "<group>"; };
 		7F7C79A0745E993B91C40235 /* WorkgroupToolbarBuilder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkgroupToolbarBuilder.swift; sourceTree = "<group>"; };
 		8082CB184F50E02B2E650C98 /* ProfileSwiftUIForm.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileSwiftUIForm.swift; sourceTree = "<group>"; };
@@ -3516,6 +3543,7 @@
 		91FA576A88BCF13676249576 /* iterm2-test-adapter */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "iterm2-test-adapter"; path = "../pwmplugin/binaries/iterm2-test-adapter"; sourceTree = "<group>"; };
 		9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermLaunchPromptScheduler.swift; sourceTree = "<group>"; };
 		92B831948EA1BDC1FA65CE9C /* TerminalUploadCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalUploadCoordinator.swift; sourceTree = "<group>"; };
+		A31832F24F7D98C5461E9397 /* LattermCLI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermCLI.swift; sourceTree = "<group>"; };
 		C8D52E0F6B419A33D7E25F02 /* ApplicationMover.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ApplicationMover.swift; sourceTree = "<group>"; };
 		937557326F8442BBB07A6506 /* CumulativeSumCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CumulativeSumCache.swift; sourceTree = "<group>"; };
 		93CF70AC7768A565D0C687C0 /* SessionView+DiffWaitingPromptOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "SessionView+DiffWaitingPromptOverlay.swift"; sourceTree = "<group>"; };
@@ -5398,6 +5426,7 @@
 		A7D100052EC0000100000001 /* AppIconPreferencesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppIconPreferencesView.swift; sourceTree = "<group>"; };
 		A862F9DFEEE401D431AC3B8D /* TerminalTabBarPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalTabBarPolicy.swift; sourceTree = "<group>"; };
 		AD3E5669EE25DFAFF265C895 /* WindowArrangementGeometry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowArrangementGeometry.swift; sourceTree = "<group>"; };
+		AE5AF336DB6BAABC916600BF /* LattermQueryCommand.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermQueryCommand.swift; sourceTree = "<group>"; };
 		AE6718DDCFD2CA382391CDFD /* iTermScreenshotPreviewOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermScreenshotPreviewOverlay.swift; sourceTree = "<group>"; };
 		AF19E441FF824539A275D8DA /* iTermLayoutCalculator.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = iTermLayoutCalculator.m; sourceTree = "<group>"; };
 		AF73E7832C84F926A6CE54CA /* ExpressionParserCore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExpressionParserCore.swift; sourceTree = "<group>"; };
@@ -5594,6 +5623,13 @@
 				1D6C18BE12951A3C00937A4A /* Carbon.framework in Frameworks */,
 				1DF0897113DBAF4C00A52AD8 /* Quartz.framework in Frameworks */,
 				A667195F1DCE36F8000CE608 /* libiTerm2SharedARC.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A5243CCEA2D44FE088A58F57 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5839,6 +5875,7 @@
 				A667195C1DCE36C3000CE608 /* libiTerm2SharedARC.a */,
 				A6866B6723CAA10A00ACD94C /* pidinfo.xpc */,
 				A663197822FF349700C502BD /* iTermServer */,
+				3C0C361FF2494E2DAE47FC48 /* latterm */,
 				A60593B2257DF9A500CACEE6 /* ShellLauncher */,
 				7596379A2593AE0700E278CC /* iTerm2SandboxedWorker.xpc */,
 				A6A5BDF72A070C3800F5FD44 /* iTerm2ImportStatus.app */,
@@ -5871,6 +5908,8 @@
 				1D8255F8146869D8007CAE78 /* DefaultPointerActions.plist */,
 				1D8C6BF4126592DF00E2744E /* EncodingsWithLowerCase.plist */,
 				DD57633605653C5F00F1905E /* iTerm2.plist */,
+				68B7B87B783F44669335661C /* LattermCLI.plist */,
+				5AA496E7B7D14627ACBB0E32 /* LattermCLI.entitlements */,
 				1DCF3EFF1224EEBD00AD56F1 /* MigrationMap.plist */,
 				1DCF3CB61222FF1400AD56F1 /* PresetKeyMappings.plist */,
 				1D395912134E75B5005A8021 /* SmartSelectionRules.plist */,
@@ -6573,6 +6612,9 @@
 				A6C7DE4E199F302C001E5C75 /* PTYWindow+Scripting.m */,
 				A62A784B2F987D7B007CAA0B /* iTermScriptingWindow.h */,
 				A62A784C2F987D7B007CAA0B /* iTermScriptingWindow.m */,
+				7C91177B65561A72AC98F596 /* LattermQuery.swift */,
+				A31832F24F7D98C5461E9397 /* LattermCLI.swift */,
+				AE5AF336DB6BAABC916600BF /* LattermQueryCommand.swift */,
 			);
 			path = Applescript;
 			sourceTree = "<group>";
@@ -10437,6 +10479,22 @@
 /* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
+		09E72EB1491B4149B818DD26 /* LattermCLI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8F05FEC01FAF458A8866F0FE /* Build configuration list for PBXNativeTarget "LattermCLI" */;
+			buildPhases = (
+				62F359652B84417CB37ED2A4 /* Sources */,
+				A5243CCEA2D44FE088A58F57 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LattermCLI;
+			productName = latterm;
+			productReference = 3C0C361FF2494E2DAE47FC48 /* latterm */;
+			productType = "com.apple.product-type.tool";
+		};
 		2549E8A336D6EEDF5F73151F /* PerformanceTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = AFE316DC78A36A80F9745F35 /* Build configuration list for PBXNativeTarget "PerformanceTests" */;
@@ -10488,6 +10546,7 @@
 				874206510564169600CFC3F1 /* Frameworks */,
 				874206560564169600CFC3F1 /* CopyFiles */,
 				A6866B7823CAA10A00ACD94C /* Embed XPC Services */,
+				572D334A165E45BEA160BCAD /* Embed Latterm CLI */,
 				A6725AD923D64A57001CA48A /* CopyFiles */,
 				A67A515026CCD54000281693 /* CopyFiles */,
 				A69FF3DC2E14A06D00AFF7A8 /* Make symlink to iTerm */,
@@ -10498,6 +10557,7 @@
 			);
 			dependencies = (
 				A6A5BE0F2A070F9C00F5FD44 /* PBXTargetDependency */,
+				AEE4900975CE498190ABC86C /* PBXTargetDependency */,
 				A60593DE257DFB0900CACEE6 /* PBXTargetDependency */,
 				A64FCD52238DDF61001D8199 /* PBXTargetDependency */,
 				A667195E1DCE36EF000CE608 /* PBXTargetDependency */,
@@ -10707,6 +10767,7 @@
 				A66717851DCE36C3000CE608 /* iTerm2SharedARC */,
 				A6866B6623CAA10A00ACD94C /* pidinfo */,
 				A663197722FF349700C502BD /* iTermServer */,
+				09E72EB1491B4149B818DD26 /* LattermCLI */,
 				A60593B1257DF9A500CACEE6 /* ShellLauncher */,
 				759637992593AE0700E278CC /* iTerm2SandboxedWorker */,
 				A6A5BDF62A070C3800F5FD44 /* iTerm2ImportStatus */,
@@ -11289,6 +11350,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		62F359652B84417CB37ED2A4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EBE559C74E832A5E92D4B630 /* LattermQuery.swift in Sources */,
+				B597D818716E60C7C2D74618 /* LattermCLI.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -12800,6 +12870,8 @@
 				CF5E039E0FBB6FF17D1CD936 /* CommandOutputPanel.swift in Sources */,
 				8170FF58EB639EEBD47E1D09 /* CommandOutputModel.swift in Sources */,
 				22164212FA752B99D95F0166 /* CommandOutputBrowser.swift in Sources */,
+				8455583CA67D7541D84CC379 /* LattermQuery.swift in Sources */,
+				5F769EA74F7AA2FB554407F2 /* LattermQueryCommand.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -12890,6 +12962,11 @@
 			target = 874206460564169600CFC3F1 /* Latterm */;
 			targetProxy = A6A723B22DC04C2200A8115D /* PBXContainerItemProxy */;
 		};
+		AEE4900975CE498190ABC86C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 09E72EB1491B4149B818DD26 /* LattermCLI */;
+			targetProxy = 54278FB26E064B2A948FCE72 /* PBXContainerItemProxy */;
+		};
 		CC48416BE7001BC48B0F9368 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 874206460564169600CFC3F1 /* Latterm */;
@@ -12937,6 +13014,21 @@
 				);
 			};
 			name = Beta;
+		};
+		0E113FA6D583493CBD99B472 /* Deployment */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = plists/LattermCLI.entitlements;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = plists/LattermCLI.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ecnelises.latterm.cli;
+				PRODUCT_MODULE_NAME = LattermCLI;
+				PRODUCT_NAME = latterm;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Deployment;
 		};
 		12D3E4F5061829394A5B6C7D /* Nightly */ = {
 			isa = XCBuildConfiguration;
@@ -13107,6 +13199,21 @@
 				ZERO_LINK = NO;
 			};
 			name = Nightly;
+		};
+		721E7853816B4490A48BB4E8 /* Beta */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = plists/LattermCLI.entitlements;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = plists/LattermCLI.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ecnelises.latterm.cli;
+				PRODUCT_MODULE_NAME = LattermCLI;
+				PRODUCT_NAME = latterm;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Beta;
 		};
 		759637A62593AE0700E278CC /* Development */ = {
 			isa = XCBuildConfiguration;
@@ -13385,6 +13492,21 @@
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "iTerm2SandboxedWorker/iTerm2SandboxedWorker-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Nightly;
+		};
+		93F1ABB4BFC3496FBEEBEA6A /* Nightly */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = plists/LattermCLI.entitlements;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = plists/LattermCLI.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ecnelises.latterm.cli;
+				PRODUCT_MODULE_NAME = LattermCLI;
+				PRODUCT_NAME = latterm;
+				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Nightly;
@@ -15226,6 +15348,22 @@
 			};
 			name = Nightly;
 		};
+		B12C5311B3A24CBB93EC5E09 /* Development */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = plists/LattermCLI.entitlements;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				INFOPLIST_FILE = plists/LattermCLI.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ecnelises.latterm.cli;
+				PRODUCT_MODULE_NAME = LattermCLI;
+				PRODUCT_NAME = latterm;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Development;
+		};
 		BB024D36096EE4080021E793 /* Development */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -15583,6 +15721,17 @@
 				759637A72593AE0700E278CC /* Deployment */,
 				759637A82593AE0700E278CC /* Beta */,
 				759637A92593AE0700E278CC /* Nightly */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Development;
+		};
+		8F05FEC01FAF458A8866F0FE /* Build configuration list for PBXNativeTarget "LattermCLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B12C5311B3A24CBB93EC5E09 /* Development */,
+				0E113FA6D583493CBD99B472 /* Deployment */,
+				721E7853816B4490A48BB4E8 /* Beta */,
+				93F1ABB4BFC3496FBEEBEA6A /* Nightly */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Development;

@@ -246,6 +246,13 @@
   </suite> 
 
   <suite name="iTerm2 Suite" code="Itrm" description="Classes just for the iTerm2 application.">
+    <command name="query terminal" code="ItrmLQry"
+      description="Read sessions, command status, or a bounded excerpt of marked command output.">
+      <cocoa class="LattermQueryCommand"/>
+      <direct-parameter type="text" description="A versioned Latterm query in JSON."/>
+      <result type="text" description="A JSON reply to the read-only query."/>
+    </command>
+
     <command name="close" code="coreclos" description="Close a document.">
       <cocoa class="NSCloseCommand"/>
       <direct-parameter type="specifier"
