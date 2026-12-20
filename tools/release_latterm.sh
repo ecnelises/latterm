@@ -12,7 +12,7 @@ die() {
   exit 1
 }
 
-if [[ $# -ne 1 || ! "$1" =~ ^[0-9]{2}\.([1-9]|1[0-2])\.[0-9]+$ ]]; then
+if [[ $# -ne 1 || ! "$1" =~ ^[0-9]{2}\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,3})$ ]]; then
   die "usage: tools/release_latterm.sh <YY.M.patch>, for example 26.9.1"
 fi
 
@@ -80,6 +80,14 @@ readonly SIGNING_INFO="$(codesign -dv --verbose=4 "$APP_PATH" 2>&1)"
 grep -q "^TeamIdentifier=$TEAM_ID$" <<<"$SIGNING_INFO" || die "app is not signed by team $TEAM_ID"
 grep -q "^Identifier=$BUNDLE_ID$" <<<"$SIGNING_INFO" || die "signature identifier is not $BUNDLE_ID"
 grep -q '^Authority=Developer ID Application:' <<<"$SIGNING_INFO" || die "app is not Developer ID signed"
+
+readonly CLI="$APP_PATH/Contents/Helpers/latterm"
+[[ -x "$CLI" ]] || die "missing latterm command-line helper"
+codesign --verify --strict -R "=identifier \"$BUNDLE_ID.cli\" and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$CLI"
+codesign --display --entitlements - "$CLI" > "$WORK_DIR/cli.plist"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.automation.apple-events' "$WORK_DIR/cli.plist")" == true ]] ||
+  die "latterm helper lacks the automation entitlement"
+"$CLI" --help | grep -F 'latterm watch' >/dev/null || die "latterm helper failed its smoke test"
 
 (cd "$BUILD_DIR/Deployment" && zip -qry "$PRENOTARIZED_ZIP" "$APP_NAME")
 xcrun notarytool submit "$PRENOTARIZED_ZIP" \

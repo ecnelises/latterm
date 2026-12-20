@@ -1,4 +1,4 @@
-Latterm 26.12.3
+Latterm 26.12.4
 
 Reviewed through upstream iTerm2 3.7.6.
 Applicable fixes are adapted to the terminal fork.
@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Check for updates from the Latterm menu.
+  Automatic daily checks are opt-in.
+- Follow command status with latterm watch.
+  Use --json for newline-delimited events.
 - Use the bundled latterm CLI to list sessions,
   read marked output or wait for a command.
   Filter failures and diagnostics as text or
