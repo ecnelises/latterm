@@ -2510,7 +2510,7 @@ ITERM_WEAKLY_REFERENCEABLE
         }
         NSRect rect = [geometry frameWithFallbackSize:term.window.frame.size];
         RLog(@"Initialize nonfullscreen window to saved frame %@", NSStringFromRect(rect));
-        rect = [self sanitizedWindowFrame:rect];
+        rect = [WindowArrangementGeometry sanitizedWindowFrame:rect];
         [[term window] setFrame:rect display:NO];
     }
 
@@ -2528,64 +2528,14 @@ ITERM_WEAKLY_REFERENCEABLE
     return term;
 }
 
-+ (NSRect)sanitizedWindowFrame:(NSRect)frame {
-    if (![iTermAdvancedSettingsModel restoreWindowsWithinScreens]) {
-        return frame;
-    }
-    NSRect allowed = NSZeroRect;
-    for (NSScreen *screen in [NSScreen screens]) {
-        allowed = NSUnionRect(allowed, screen.frame);
-    }
-
-    NSRect intersected = NSIntersectionRect(frame, allowed);
-    NSRect sanitized = frame;
-    if (NSWidth(intersected) < NSWidth(frame)) {
-        if (NSMinX(frame) < NSMinX(allowed)) {
-            sanitized.origin.x = NSMinX(allowed);
-        } else if (NSMaxX(frame) > NSMaxX(allowed)) {
-            const CGFloat rightOverhang = NSMaxX(frame) - NSMaxX(allowed);
-            const CGFloat leftSlop = NSMinX(frame) - NSMinX(allowed);
-            sanitized.origin.x -= MIN(leftSlop, rightOverhang);
-        }
-    }
-
-    if (NSHeight(intersected) < NSHeight(frame)) {
-        if (NSMinY(frame) < NSMinY(allowed)) {
-            sanitized.origin.y = NSMinY(allowed);
-        } else if (NSMaxY(frame) > NSMaxY(allowed)) {
-            const CGFloat topOverhang = NSMaxY(frame) - NSMaxY(allowed);
-            const CGFloat bottomSlop = NSMinY(frame) - NSMinY(allowed);
-            sanitized.origin.y -= MIN(topOverhang, bottomSlop);
-        }
-    }
-
-    return sanitized;
-}
-
 + (instancetype)terminalWithArrangement:(NSDictionary *)arrangement
                                   named:(NSString *)arrangementName
                                sessions:(NSArray *)sessions
                forceOpeningHotKeyWindow:(BOOL)force {
-    PseudoTerminal *term = [PseudoTerminal bareTerminalWithArrangement:arrangement
-                                              forceOpeningHotKeyWindow:force
-                                                             restoring:NO];
-    NSMutableArray *revivedSessions = sessions ? [NSMutableArray array] : nil;
-    for (PTYSession *session in sessions) {
-        if ([session revive]) {
-            [revivedSessions addObject:session];
-        } else {
-            RLog(@"Failed to revive session %@", session);
-        }
-    }
-    if ([term loadArrangement:arrangement
-                        named:arrangementName
-                     sessions:revivedSessions
-           partialAttachments:nil
-         largeContentProvider:nil]) {
-        return term;
-    } else {
-        return term;
-    }
+    return [TerminalWindowRestorationCoordinator windowWithArrangement:arrangement
+                                                                 named:arrangementName
+                                                              sessions:sessions
+                                              forceOpeningHotKeyWindow:force];
 }
 
 + (PseudoTerminal *)terminalWithArrangement:(NSDictionary *)arrangement
@@ -2780,7 +2730,7 @@ ITERM_WEAKLY_REFERENCEABLE
                sessions:(NSArray *)sessions
      partialAttachments:(NSDictionary *)partialAttachments
    largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider {
-    PtyLog(@"Restore arrangement: %@", arrangement);
+    if (_closing) return NO;
     [_windowSizeHelper willLoadArrangement:arrangement];
     WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:arrangement];
     const iTermWindowType windowType = geometry.windowType;
@@ -2804,6 +2754,7 @@ ITERM_WEAKLY_REFERENCEABLE
     }
 
     const BOOL savedRestoringWindow = _restoringWindow;
+    const BOOL suppressForHotkey = (_suppressMakeCurrentTerminal & iTermSuppressMakeCurrentTerminalHotkey) != 0;
     _restoringWindow = YES;
     if (self.hotkeyWindowType != iTermHotkeyWindowTypeNone) {
         _suppressMakeCurrentTerminal |= iTermSuppressMakeCurrentTerminalHotkey;
@@ -2813,7 +2764,9 @@ ITERM_WEAKLY_REFERENCEABLE
                                                        sessions:sessions
                                              partialAttachments:partialAttachments
                                            largeContentProvider:largeContentProvider];
-    _suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalHotkey;
+    if (!suppressForHotkey) {
+        _suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalHotkey;
+    }
     _restoringWindow = savedRestoringWindow;
     if (!restoreTabsOK) {
         return NO;
@@ -2832,135 +2785,17 @@ ITERM_WEAKLY_REFERENCEABLE
 
     [_toolbeltCoordinator restoreArrangementStateWithHidingToolbeltShouldResizeWindow:[arrangement[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] boolValue]];
 
-    if (arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH]) {
-        const CGFloat savedWidth = [arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] doubleValue];
-        const CGFloat preferredWidth = iTermScrollbarWidth();
-        // Set width adjustment here because it will be used below in the call to
-        // -rectByAdjustingWidth:.
-        [_screenAndMoveCoordinator updateWidthAdjustmentForSavedScrollerWidth:savedWidth
-                                                               preferredWidth:preferredWidth];
-        RLog(@"Computing scroller width adjustment. preferredWidth=%@ savedWidth=%@ adjustment=%@",
-              @(preferredWidth), @(savedWidth), @(_screenAndMoveCoordinator.widthAdjustment));
-    }
-
-    {
-        NSRect frame = rect;
-        BOOL setFrame = YES;
-        switch (windowType) {
-            case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            case WINDOW_TYPE_LION_FULL_SCREEN:
-                RLog(@"We shouldn't set the frame");
-                setFrame = NO;
-                break;
-            case WINDOW_TYPE_TOP_PERCENTAGE:
-            case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            case WINDOW_TYPE_LEFT_PERCENTAGE:
-            case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                if (_percentage.width >= 0) {
-                    // Width specified in percentage
-                    RLog(@"Neither width adjustment nor sanitization needed.");
-                } else {
-                    // Width specified in cells
-                    RLog(@"No sanitization but width adjustment.");
-                    frame = [self rectByAdjustingWidth:rect];
-                }
-                break;
-            case WINDOW_TYPE_MAXIMIZED:
-            case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                RLog(@"Neither width adjustment nor sanitization needed.");
-                break;
-
-            case WINDOW_TYPE_NORMAL:
-            case WINDOW_TYPE_ACCESSORY:
-            case WINDOW_TYPE_NO_TITLE_BAR:
-            case WINDOW_TYPE_COMPACT:
-                RLog(@"Needs width adjustment and sanitization.");
-                frame = [PseudoTerminal sanitizedWindowFrame:[self rectByAdjustingWidth:rect]];
-                RLog(@"Set width adjustment to 0 for %@", self);
-                [_screenAndMoveCoordinator clearWidthAdjustment];
-                break;
-
-            case WINDOW_TYPE_BOTTOM_CELLS:
-            case WINDOW_TYPE_TOP_CELLS:
-            case WINDOW_TYPE_LEFT_CELLS:
-            case WINDOW_TYPE_RIGHT_CELLS:
-            case WINDOW_TYPE_CENTERED:
-                RLog(@"No sanitization but width adjustment.");
-                // There's a good chance that sanitization would make sense here but I'm afraid of
-                // breaking things I don't understand by changing it.
-                frame = [self rectByAdjustingWidth:rect];
-                break;
-        }
-        if (setFrame) {
-            // As seen in issue 12167, orderWindow:relativeTo: (called by makeKeyAndOrderFront:), can cause the window's frame to change.
-            // The logic in -[NSWindow _reallyDoOrderWindowAboveOrBelow:] is
-            // a mess. It seems to happen when the window wouldn't fit ont he screen or it would be on a secondary screen with separate spaces, plus other bits and bobs.
-            // If you're using window restoration this code path is basically a
-            // no-op and otherwise we should respect the saved frames even if they're silly since an arrangement reflects the user's true intent, regardless of AppKit's opinion about secondary displays.
-            // I will follow that up by canonicalizing the window frame in case it is something like a X-of-screen or maximized frame that is configuration dependent. At least it should be on the intended display now.
-            //
-            // Note: this has no effect when using system window restoration because the window's size
-            // is set from the completion block passed to PseudoTerminalRestorer, which is controlled
-            // by the system. However, it is still effective when restoring a saved arrangement.
-            RLog(@"Set frame with adjustments %@ in %@", NSStringFromRect(frame), self);
-            [[self window] setFrame:frame display:YES];
-            RLog(@"Now canonicalize the frame %@", self);
-            [self canonicalizeWindowFrame];
-        } else {
-            RLog(@"No change needed");
-        }
-    }
-
-    const int tabIndex = [[arrangement objectForKey:TERMINAL_ARRANGEMENT_SELECTED_TAB_INDEX] intValue];
-    if (tabIndex >= 0 && tabIndex < [_contentView.tabView numberOfTabViewItems]) {
-        [_contentView.tabView selectTabViewItemAtIndex:tabIndex];
-    }
-
-    Profile* addressbookEntry = [[[[[self tabs] objectAtIndex:0] sessions] objectAtIndex:0] profile];
-    _spaceSetting = [addressbookEntry[KEY_SPACE] intValue];
-    switch ([addressbookEntry[KEY_SPACE] intValue]) {
-        case iTermProfileJoinsAllSpaces:
-            self.window.collectionBehavior = [self desiredWindowCollectionBehavior];
-        case iTermProfileOpenInCurrentSpace:
-            break;
-    }
-    if ([arrangement objectForKey:TERMINAL_GUID] &&
-        [[arrangement objectForKey:TERMINAL_GUID] isKindOfClass:[NSString class]]) {
-        NSString *savedGUID = [arrangement objectForKey:TERMINAL_GUID];
-        if ([[iTermController sharedInstance] terminalWithGuid:savedGUID] || ![self stringIsValidTerminalGuid:savedGUID]) {
-            // Refuse to create a window with an already-used or invalid guid.
-            self.terminalGuid = [NSString stringWithFormat:@"pty-%@", [NSString uuid]];
-        } else {
-            self.terminalGuid = savedGUID;
-        }
-    }
-
-    NSDictionary *archive = [NSDictionary castFrom:arrangement[TERMINAL_ARRANGEMENT_ARCHIVE]];
-    if (archive) {
-        [self sessionInitiatedResize:self.allSessions.firstObject
-                               width:[archive[@"columns"] intValue]
-                              height:[archive[@"rows"] intValue]];
-    } else {
-        [self fitTabsToWindow];
-    }
-
-    // Sessions were created at the wrong size, which means they might not have been able to position
-    // their cursors where they needed to be. Move the cursors to their rightful places. See the
-    // comment where preferredCursorPosition is set for more details.
-    for (PTYSession *session in self.allSessions) {
-        RLog(@"restore preferred cursor position for %@", session);
-        [session.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-            [mutableState restorePreferredCursorPositionIfPossible];
-        }];
-    }
+    [_restorationCoordinator restoreFrame:rect
+                                 windowType:windowType
+                                arrangement:arrangement
+                                     screen:_screenAndMoveCoordinator
+                     preferredScrollerWidth:iTermScrollbarWidth()];
+    [_restorationCoordinator selectTabFromArrangement:arrangement];
+    [self customizeCollectionBehaviorForProfile:self.tabs.firstObject.sessions.firstObject.profile];
+    [_restorationCoordinator restoreIdentityAndContents:arrangement];
     [_contentView updateToolbeltForWindow:self.window];
     [self updateTouchBarFunctionKeyLabels];
     return YES;
-}
-
-- (BOOL)stringIsValidTerminalGuid:(NSString *)string {
-    NSCharacterSet *characterSet = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"];
-    return [string rangeOfCharacterFromSet:characterSet.invertedSet].location == NSNotFound;
 }
 
 - (BOOL)restoreTabsFromArrangement:(NSDictionary *)arrangement
@@ -2968,35 +2803,11 @@ ITERM_WEAKLY_REFERENCEABLE
                           sessions:(NSArray<PTYSession *> *)sessions
                 partialAttachments:(NSDictionary *)partialAttachments
               largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider {
-    BOOL openedAny = NO;
-    for (NSDictionary *tabArrangement in arrangement[TERMINAL_ARRANGEMENT_TABS]) {
-        NSDictionary<NSString *, PTYSession *> *sessionMap = nil;
-        if (sessions) {
-            sessionMap = [PTYTab sessionMapWithArrangement:tabArrangement sessions:sessions];
-        }
-        NSMutableDictionary *options = [NSMutableDictionary dictionary];
-        if (arrangement[TERMINAL_ARRANGEMENT_ARCHIVE]) {
-            options[PTYSessionArrangementOptionsArchive] = @YES;
-        }
-        if (largeContentProvider) {
-            options[PTYSessionArrangementOptionsLargeContentProvider] = largeContentProvider;
-        }
-        if (![self openTabWithArrangement:tabArrangement
-                                    named:arrangementName
-                            hasFlexibleView:NO
-                                    viewMap:nil
-                                 sessionMap:sessionMap
-                       partialAttachments:partialAttachments
-                                  options:options.count > 0 ? options : nil]) {
-            return NO;
-        }
-        openedAny = YES;
-    }
-    if (!openedAny) {
-        return NO;
-    }
-    [self updateUseTransparency];
-    return YES;
+    return [self restoreSavedTabs:arrangement
+                            named:arrangementName
+                         sessions:sessions
+               partialAttachments:partialAttachments
+             largeContentProvider:largeContentProvider];
 }
 
 - (NSArray<PTYTab *> *)tabsToEncodeExcludingTmux:(BOOL)excludeTmux {
@@ -3218,11 +3029,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [_windowPositioner saveWindowPosition];
 
     // Exit synthetic sessions (filter, instant replay, screenshot mode) before
-    // creating the restorable session. Synthetic sessions are non-undoable so
-    // they go through hardStop during terminate, but hardStop can't remove the
-    // restorable session from _restorableSessions because it's still on the
-    // push stack. This leaves a non-revivable session in the committed
-    // restorable session, crashing on undo.
+    // capturing the group so Undo Close gets the live panes and their layout.
     for (PTYTab *tab in [self tabs]) {
         for (PTYSession *session in [tab sessions]) {
             if (session.liveSession) {
@@ -6458,137 +6265,14 @@ ITERM_WEAKLY_REFERENCEABLE
     withArrangement:(NSDictionary *)arrangement
            sessions:(NSArray *)sessions
              revive:(BOOL)revive {
-    RLog(@"Re-create tab");
-    NSInteger tabIndex = [_contentView.tabView indexOfTabViewItemWithIdentifier:tab];
-    if (tabIndex == NSNotFound) {
-        RLog(@"The requested tab does not exist any more");
-        return;
-    }
-    RLog(@"OK");
-    NSMutableArray *allSessions = [NSMutableArray array];
-    [allSessions addObjectsFromArray:sessions];
-    [allSessions addObjectsFromArray:[tab sessions]];
-    NSDictionary<NSString *, PTYSession *> *theMap = [PTYTab sessionMapWithArrangement:arrangement
-                                                                              sessions:allSessions];
-
-    BOOL ok = (theMap != nil);
-    if (ok) {
-        RLog(@"Found session map");
-        // Make sure the proposed tab has at least all the sessions already in the current tab.
-        for (PTYSession *sessionInExistingTab in [tab sessions]) {
-            BOOL found = NO;
-            for (PTYSession *sessionInProposedTab in [theMap allValues]) {
-                if (sessionInProposedTab == sessionInExistingTab) {
-                    RLog(@"A session in the tab matches a session in the map");
-                    found = YES;
-                    break;
-                }
-            }
-            if (!found) {
-                RLog(@"No session in the tab matches any session in the map");
-                ok = NO;
-                break;
-            }
-        }
-    }
-    if (!ok) {
-        RLog(@"Can't do it. Just add each session as its own tab.");
-        for (PTYSession *session in sessions) {
-            if (revive) {
-                [session revive];
-            }
-            [self addRevivedSession:session];
-        }
-        return;
-    }
-    if (revive) {
-        for (PTYSession *session in sessions) {
-            assert([session revive]);
-        }
-    }
-
-    RLog(@"Replace tab with temporary tab");
-    PTYSession *originalActiveSession = [tab activeSession];
-    PTYTab *temporaryTab = [PTYTab tabWithArrangement:arrangement
-                                                named:nil
-                                           inTerminal:nil
-                                      hasFlexibleView:NO
-                                              viewMap:nil
-                                           sessionMap:theMap
-                                       tmuxController:nil
-                                   partialAttachments:nil
-                                     reservedTabGUIDs:[self tabGUIDs]
-                                              options:nil];
-    [tab replaceWithContentsOfTab:temporaryTab];
-    [tab updatePaneTitles];
-    [tab setActiveSession:nil];
-    [tab setActiveSession:originalActiveSession];
+    [self restorePanesInTab:tab arrangement:arrangement sessions:sessions revive:revive];
 }
 
 - (void)addTabWithArrangement:(NSDictionary *)arrangement
                      uniqueId:(int)tabUniqueId
                      sessions:(NSArray *)sessions
                  predecessors:(NSArray *)predecessors {
-    RLog(@"Begin with %@ sessions", @(sessions.count));
-    DLog(@"construct session map with sessions: %@\nArrangement:\n%@", sessions, arrangement);
-    NSDictionary<NSString *, PTYSession *> *sessionMap = [PTYTab sessionMapWithArrangement:arrangement
-                                                                                  sessions:sessions];
-    if (!sessionMap) {
-        RLog(@"Failed to create a session map");
-        // Can't do it. Just add each session as its own tab.
-        for (PTYSession *session in sessions) {
-            RLog(@"Revive %@", session);
-            if ([session revive]) {
-                RLog(@"Succeeded. Add revived session as a tab");
-                [self addRevivedSession:session];
-            }
-        }
-        return;
-    }
-
-    RLog(@"Creating a tab to receive the arrangement");
-    PTYTab *tab = [PTYTab tabWithArrangement:arrangement
-                                       named:nil
-                                  inTerminal:self
-                             hasFlexibleView:NO
-                                     viewMap:nil
-                                  sessionMap:sessionMap
-                              tmuxController:nil
-                          partialAttachments:nil
-                            reservedTabGUIDs:[self tabGUIDs]
-                                     options:nil];
-    tab.uniqueId = tabUniqueId;
-    for (NSString *theKey in sessionMap) {
-        PTYSession *session = sessionMap[theKey];
-        RLog(@"Revive %@", session);
-        [session revive];
-    }
-
-    [self insertTab:tab atIndex:[self indexForTabWithPredecessors:predecessors]];
-    [tab didAddToTerminal:self withArrangement:arrangement];
-}
-
-- (NSUInteger)indexOfTabWithUniqueId:(int)uniqueId {
-    NSUInteger i = 0;
-    for (PTYTab *tab in self.tabs) {
-        if (tab.uniqueId == uniqueId) {
-            return i;
-        }
-        i++;
-    }
-    return NSNotFound;
-}
-
-- (int)indexForTabWithPredecessors:(NSArray *)predecessors {
-    int index = 0;
-    for (NSNumber *uniqueIdNumber in predecessors) {
-        int uniqueId = [uniqueIdNumber intValue];
-        NSUInteger theIndex = [self indexOfTabWithUniqueId:uniqueId];
-        if (theIndex != NSNotFound && theIndex + 1 > index) {
-            index = theIndex + 1;
-        }
-    }
-    return index;
+    [self restoreClosedTab:arrangement uniqueId:tabUniqueId sessions:sessions predecessors:predecessors];
 }
 
 // newSession is either a newly created session (if performSetup is YES) or an existing session that is joining a new split pane.
@@ -6836,6 +6520,7 @@ ITERM_WEAKLY_REFERENCEABLE
              performSetup:YES];
 
     __weak __typeof(self) weakSelf = self;
+    __weak PTYTask *launchingTask = newSession.shell;
     iTermSessionAttachOrLaunchRequest *launchRequest =
     [iTermSessionAttachOrLaunchRequest launchRequestWithSession:newSession
                                                       canPrompt:YES
@@ -6853,7 +6538,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                                   substitutions:nil
                                                windowController:self
                                                           ready:^(BOOL ok) {
-        if (!ok) {
+        if (!ok && !newSession.exited && newSession.shell == launchingTask) {
             RLog(@"Launch failed");
             [newSession terminate];
             [[weakSelf tabForSession:newSession] removeSession:newSession];
@@ -7371,44 +7056,6 @@ typedef struct {
         minWidth = MAX(minWidth, [theTab minSize].width);
     }
     return minWidth;
-}
-
-- (PTYTab *)openTabWithArrangement:(NSDictionary *)arrangement
-                             named:(NSString *)arrangementName
-                   hasFlexibleView:(BOOL)hasFlexible
-                           viewMap:(NSDictionary<NSNumber *, SessionView *> *)viewMap
-                        sessionMap:(NSDictionary<NSString *, PTYSession *> *)sessionMap
-                partialAttachments:(NSDictionary *)partialAttachments
-                           options:(NSDictionary *)options {
-    PTYTab *theTab = [PTYTab tabWithArrangement:arrangement
-                                          named:arrangementName
-                                     inTerminal:self
-                                hasFlexibleView:hasFlexible
-                                        viewMap:viewMap
-                                     sessionMap:sessionMap
-                                 tmuxController:nil
-                             partialAttachments:partialAttachments
-                               reservedTabGUIDs:[self tabGUIDs]
-                                        options:options];
-    if ([[theTab sessionViews] count] == 0) {
-        return nil;
-    }
-
-    if (hasFlexible) {
-        // Tmux tab
-        [self appendTab:theTab];
-    } else {
-        [self addTabAtAutomaticallyDeterminedLocation:theTab];
-    }
-    [theTab didAddToTerminal:self
-             withArrangement:arrangement];
-    return theTab;
-}
-
-- (NSSet<NSString *> *)tabGUIDs {
-    return [NSSet setWithArray:[self.tabs mapWithBlock:^id(PTYTab *tab) {
-        return tab.stringUniqueIdentifier;
-    }]];
 }
 
 - (void)appendTab:(PTYTab*)aTab {

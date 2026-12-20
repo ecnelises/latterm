@@ -247,6 +247,28 @@ typedef struct {
     }
 }
 
+- (BOOL)canBypassGridForAsciiTokens:(NSArray<VT100Token *> *)tokens {
+    // The bulk scroll saves rows above the cursor and only the prefix of
+    // its row. Overwrites, cursor gaps and rows below it need normal edits.
+    VT100Grid *grid = self.currentGrid;
+    const VT100GridCoord cursor = grid.cursor;
+    if (cursor.y == 0 || cursor.y != grid.size.height - 1 ||
+        cursor.x != [grid lengthOfLineNumber:cursor.y]) {
+        return NO;
+    }
+
+    // The parser stamps one rendition per token. Only the scalar writer
+    // corrects it when the terminal's active rendition differs at execution.
+    const screen_char_t expected = self.terminal.processedDefaultChar;
+    for (VT100Token *token in tokens) {
+        const AsciiData *ascii = token.asciiData;
+        if (ascii->length && !ScreenCharFGBGEqual(ascii->screenChars->buffer[0], expected)) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 - (void)appendGangFastPath:(NSArray<VT100Token *> *)tokens {
     if (tokens.count == 1 && tokens[0].asciiData->length < self.height * 2) {
         // Quick check if this is tiny.
@@ -266,7 +288,7 @@ typedef struct {
     }];
     const VT100ScreenMutableStateAppendInfo info = [self appendInfoForTokens:tokens];
     const VT100GridCoord coord = info.cursor;
-    if (coord.y < self.height * 2) {
+    if (coord.y < self.height * 2 || ![self canBypassGridForAsciiTokens:tokens]) {
         [self appendGangSlowPath:tokens];
         return;
     }
@@ -867,6 +889,9 @@ typedef struct {
 - (void)terminalResetPreservingPrompt:(BOOL)preservePrompt modifyContent:(BOOL)modifyContent {
     DLog(@"begin preservePrompt=%@ modifyContent=%@", @(preservePrompt), @(modifyContent));
     [self invalidatePendingPromptState];
+    // A reset ends file reception. A stale inline receiver would consume
+    // the next regular download instead of forwarding it to the session.
+    self.inlineImageHelper = nil;
     [self resetPreservingPrompt:preservePrompt modifyContent:modifyContent];
 }
 
@@ -2854,14 +2879,11 @@ typedef struct {
         }
         BOOL promptIfBig = YES;
         // This has a runloop
-        const BOOL ok = [delegate screenConfirmDownloadAllowed:name
-                                                          size:size
-                                                 displayInline:NO
-                                                   promptIfBig:&promptIfBig];
-        if (ok) {
-            DLog(@"ok");
-            [delegate screenWillReceiveFileNamed:name ofSize:size preconfirmed:!promptIfBig];
-        }
+        const BOOL allowed = [delegate screenConfirmDownloadAllowed:name
+                                                              size:size
+                                                     displayInline:NO
+                                                       promptIfBig:&promptIfBig];
+        const BOOL ok = allowed && [delegate screenWillReceiveFileNamed:name ofSize:size preconfirmed:!promptIfBig];
         dispatch_async(queue, ^{
             DLog(@"finish");
             completion(ok);

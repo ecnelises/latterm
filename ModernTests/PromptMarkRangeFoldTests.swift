@@ -301,7 +301,7 @@ final class PromptMarkRangeFoldTests: XCTestCase {
         mark.commandRange = VT100GridAbsCoordRangeMake(2, 7, 14, 7)
         mark.outputStart = VT100GridAbsCoordMake(0, 8)
 
-        let dict = mark.dictionaryValue() ?? [:]
+        let dict = mark.dictionaryValue()
         let restored = VT100ScreenMark(dictionary: dict)
 
         XCTAssertEqual(restored?.promptRange.start.y, 7)
@@ -325,7 +325,7 @@ final class PromptMarkRangeFoldTests: XCTestCase {
         donor.promptRange = VT100GridAbsCoordRangeMake(0, 7, 80, 7)
         donor.commandRange = VT100GridAbsCoordRangeMake(2, 7, 14, 7)
         donor.outputStart = VT100GridAbsCoordMake(0, 8)
-        var dict = donor.dictionaryValue() ?? [:]
+        var dict = donor.dictionaryValue()
         dict.removeValue(forKey: "Prompt Range RC")
         dict.removeValue(forKey: "Command Range RC")
         dict.removeValue(forKey: "Output Start RC")
@@ -424,7 +424,7 @@ final class PromptMarkRangeFoldTests: XCTestCase {
         mark.commandRange = VT100GridAbsCoordRangeMake(2, 7, 14, 7)
         mark.outputStart = VT100GridAbsCoordMake(0, 8)
 
-        let dict = mark.dictionaryValue() ?? [:]
+        let dict = mark.dictionaryValue()
         XCTAssertNotNil(dict["Prompt Range RC"], "new RC promptRange key written")
         XCTAssertNotNil(dict["Command Range RC"], "new RC commandRange key written")
         XCTAssertNotNil(dict["Output Start RC"], "new RC outputStart key written")
@@ -625,7 +625,7 @@ final class PromptMarkRangeFoldTests: XCTestCase {
         // the post-resize reflow has to deal with an exclusive endpoint
         // sitting right at the original right margin.
         harness.screen.performBlock(joinedThreads: { _, mutableState, _ in
-            guard let saved = mutableState.mutableSavedIntervalTree() as? EventuallyConsistentIntervalTree else { return }
+            let saved = mutableState.mutableSavedIntervalTree()
             for obj in saved.allObjects() {
                 guard let m = obj as? VT100ScreenMark, m.guid == guid else { continue }
                 saved.mutate(m) { mutableObj in

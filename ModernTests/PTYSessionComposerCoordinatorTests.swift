@@ -11,6 +11,19 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionComposerCoordinatorTests: XCTestCase {
+    func testClearEchoPatternMatchesOnlyControlKeyEchoes() throws {
+        let pattern = PTYSessionComposerPolicy.clearEchoPattern(Data([0, 1, 21, 27, 28, 31, 32, 0xff]))
+        let regex = try NSRegularExpression(pattern: "^" + pattern + "$")
+        func matches(_ text: String) -> Bool {
+            regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+        }
+        XCTAssertEqual(regex.numberOfCaptureGroups, 5)
+        XCTAssertTrue(matches("^A^U^[^\\^_"))
+        XCTAssertTrue(matches("^U^_"))
+        XCTAssertFalse(matches("^_^["))
+        XCTAssertFalse(matches("A"))
+    }
+
     func testAutoComposerFrameUsesPromptMarkAndRespectsTitleBarAndClamping() {
         let withPromptMark = PTYSessionComposerLayoutCalculator.autoComposerFrame(
             .init(previousFrame: NSRect(x: 10, y: 0, width: 200, height: 40),

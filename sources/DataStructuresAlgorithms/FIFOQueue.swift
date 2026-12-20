@@ -12,7 +12,7 @@ import Foundation
 ///
 /// Conforms to Sequence for easy iteration and standard library interoperability.
 struct FIFOQueue<Element>: Sequence {
-    private var storage: [Element] = []
+    private var storage: [Element?] = []
     private var startIndex_: Int = 0
 
     /// Whether the queue is empty.
@@ -41,6 +41,9 @@ struct FIFOQueue<Element>: Sequence {
     mutating func dequeue() -> Element? {
         guard startIndex_ < storage.count else { return nil }
         let element = storage[startIndex_]
+        // Consumed entries can own large terminal buffers. Release them
+        // even when the backlog is too small to trigger compaction.
+        storage[startIndex_] = nil
         startIndex_ += 1
         compactIfNeeded()
         return element
@@ -56,7 +59,9 @@ struct FIFOQueue<Element>: Sequence {
     /// This keeps memory usage bounded while maintaining O(1) dequeue.
     private mutating func compactIfNeeded() {
         // Compact when we've consumed more than half and at least 64 elements
-        if startIndex_ > 64 && startIndex_ > storage.count / 2 {
+        if isEmpty {
+            removeAll()
+        } else if startIndex_ > 64 && startIndex_ > storage.count / 2 {
             storage.removeFirst(startIndex_)
             startIndex_ = 0
         }
@@ -71,10 +76,10 @@ struct FIFOQueue<Element>: Sequence {
     }
 
     struct Iterator: IteratorProtocol {
-        private let storage: [Element]
+        private let storage: [Element?]
         private var index: Int
 
-        init(storage: [Element], index: Int) {
+        init(storage: [Element?], index: Int) {
             self.storage = storage
             self.index = index
         }
@@ -92,7 +97,7 @@ struct FIFOQueue<Element>: Sequence {
 
 extension FIFOQueue: ExpressibleByArrayLiteral {
     init(arrayLiteral elements: Element...) {
-        self.storage = elements
+        self.storage = elements.map(Optional.some)
         self.startIndex_ = 0
     }
 }

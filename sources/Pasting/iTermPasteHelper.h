@@ -18,6 +18,13 @@ extern const NSInteger iTermQuickPasteBytesPerCallDefaultValue;
 @class iTermVariableScope;
 @class PasteContext;
 
+// An asynchronous writer occupies one position in the paste/key queue.
+// Abort discards its remaining input without writing to a replacement task.
+@protocol iTermPasteOperation <NSObject>
+- (void)startWithCompletion:(void (^)(void))completion NS_SWIFT_NAME(start(completion:));
+- (void)abort;
+@end
+
 @protocol iTermPasteHelperDelegate <NSObject>
 
 - (void)pasteHelperWriteString:(NSString *)string;
@@ -66,7 +73,7 @@ extern const NSInteger iTermQuickPasteBytesPerCallDefaultValue;
 
 // This performs all the transformations except for bracketing.
 + (void)sanitizePasteEvent:(PasteEvent *)pasteEvent
-                  encoding:(NSStringEncoding)encoding;
+                  encoding:(NSStringEncoding)encoding NS_SWIFT_NAME(sanitize(_:encoding:));
 
 // Queue up a string to paste. If the queue is empty, it will begin pasting immediately.
 - (void)pasteString:(NSString *)theString
@@ -101,6 +108,7 @@ extern const NSInteger iTermQuickPasteBytesPerCallDefaultValue;
 
 // Save an event to process after pasting is done.
 - (void)enqueueEvent:(NSEvent *)event;
+- (void)enqueueOperation:(id<iTermPasteOperation>)operation;
 
 // Remove all queued events and pending pastes, and hide the paste indicator if shown.
 - (void)abort;
@@ -108,7 +116,7 @@ extern const NSInteger iTermQuickPasteBytesPerCallDefaultValue;
 - (void)showPasteOptionsInWindow:(NSWindow *)window bracketingEnabled:(BOOL)bracketingEnabled;
 
 // Convert tabs to spaces in source, perhaps asking the user questions in modal alerts.
-- (int)numberOfSpacesToConvertTabsTo:(NSString *)source;
+- (int)numberOfSpacesToConvertTabsTo:(NSString *)source NS_SWIFT_NAME(spacesPerTab(for:));
 
 // Call this when a shell prompt begins. If pasting in "commands" mode this
 // allows one more line to be pasted.
@@ -124,7 +132,7 @@ extern const NSInteger iTermQuickPasteBytesPerCallDefaultValue;
                                      target:(id)aTarget
                                    selector:(SEL)aSelector
                                    userInfo:(id)userInfo
-                                    repeats:(BOOL)yesOrNo;
+                                    repeats:(BOOL)yesOrNo NS_SWIFT_NAME(schedulePasteTimer(interval:target:selector:userInfo:repeats:));
 
 - (PasteEvent *)pasteEventWithString:(NSString *)theString
                               slowly:(BOOL)slowly

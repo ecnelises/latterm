@@ -19,17 +19,21 @@ enum PTYSessionTriggerSupport {
         }
     }
 
-    static func enabledTriggerIndexes(from dicts: [[AnyHashable: Any]]) -> IndexSet {
-        var indexes = IndexSet()
-        for (index, dict) in dicts.enumerated() {
-            let disabledValue = dict[kTriggerDisabledKey]
-            let isDisabled = (disabledValue as? NSNumber)?.boolValue ??
-                ((disabledValue as? NSString)?.boolValue ?? false)
-            if !isDisabled {
-                indexes.insert(index)
-            }
+    static func isDisabled(_ trigger: [AnyHashable: Any]) -> Bool {
+        let value = trigger[kTriggerDisabledKey]
+        return (value as? NSNumber)?.boolValue ?? (value as? NSString)?.boolValue ?? false
+    }
+
+    static func menuTitle(for trigger: [AnyHashable: Any]) -> String {
+        for key in [kTriggerNameKey, kTriggerRegexKey] {
+            if let title = trigger[key] as? String, !title.isEmpty { return title }
         }
-        return indexes
+        if let title = Trigger(fromUntrustedDict: trigger)?.description, !title.isEmpty { return title }
+        return "(Unnamed trigger)"
+    }
+
+    static func enabledTriggerIndexes(from dicts: [[AnyHashable: Any]]) -> IndexSet {
+        IndexSet(dicts.indices.filter { !isDisabled(dicts[$0]) })
     }
 
     static func scrollRangeForStopScrolling(absLine: Int64,
@@ -62,17 +66,15 @@ enum PTYSessionTriggerSupport {
 
 // MARK: - iTermTriggerSideEffectExecutor
 
-extension PTYSession {
-    @objc(swift_triggerSessionSetBufferInput:)
-    func triggerSessionSetBufferInput(_ shouldBuffer: Bool) {
+extension PTYSession: iTermTriggerSideEffectExecutor {
+    public func triggerSessionSetBufferInput(_ shouldBuffer: Bool) {
         if buffering == shouldBuffer {
             return
         }
         toggleBufferInput()
     }
 
-    @objc(swift_triggerSideEffectShowAlertWithMessage:rateLimit:disable:)
-    func triggerSideEffectShowAlert(withMessage message: String,
+    public func triggerSideEffectShowAlert(withMessage message: String,
                                     rateLimit: iTermRateLimitedUpdate,
                                     disable: @escaping () -> Void) {
         iTermGCD.assertMainQueueSafe()
@@ -104,8 +106,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectLaunchCoprocessWithCommand:identifier:silent:triggerTitle:)
-    func triggerSideEffectLaunchCoprocess(withCommand command: String,
+    public func triggerSideEffectLaunchCoprocess(withCommand command: String,
                                           identifier: String?,
                                           silent: Bool,
                                           triggerTitle triggerName: String) {
@@ -148,8 +149,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectPostUserNotificationWithMessage:)
-    func triggerSideEffectPostUserNotification(withMessage message: String) {
+    public func triggerSideEffectPostUserNotification(withMessage message: String) {
         iTermGCD.assertMainQueueSafe()
         let notificationController = iTermNotificationController.sharedInstance()
         let tabNumber = delegate?.tabNumber() ?? 0
@@ -164,8 +164,7 @@ extension PTYSession {
     }
 
     // Scroll so that `absLine` is the last visible onscreen.
-    @objc(swift_triggerSideEffectStopScrollingAtLine:)
-    func triggerSideEffectStopScrolling(atLine absLine: Int64) {
+    public func triggerSideEffectStopScrolling(atLine absLine: Int64) {
         iTermGCD.assertMainQueueSafe()
         guard let range = PTYSessionTriggerSupport.scrollRangeForStopScrolling(
             absLine: absLine,
@@ -179,8 +178,7 @@ extension PTYSession {
         view?.scrollview.ptyVerticalScroller()?.userScroll = true
     }
 
-    @objc(swift_triggerSideEffectOpenPasswordManagerToAccountName:)
-    func triggerSideEffectOpenPasswordManager(toAccountName accountName: String?) {
+    public func triggerSideEffectOpenPasswordManager(toAccountName accountName: String?) {
         iTermGCD.assertMainQueueSafe()
         // Dispatch because you can't have a runloop in a side-effect and the password manager is a bunch of modal UI.
         DispatchQueue.main.async { [weak self] in
@@ -192,8 +190,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectRunBackgroundCommand:pool:)
-    func triggerSideEffectRunBackgroundCommand(_ command: String,
+    public func triggerSideEffectRunBackgroundCommand(_ command: String,
                                              pool: iTermBackgroundCommandRunnerPool) {
         iTermGCD.assertMainQueueSafe()
         guard let runner = pool.requestBackgroundCommandRunner(terminationBlock: nil) else {
@@ -206,19 +203,16 @@ extension PTYSession {
         runner.run()
     }
 
-    @objc(swift_triggerWriteTextWithoutBroadcasting:)
-    func triggerWriteTextWithoutBroadcasting(_ text: String) {
+    public func triggerWriteTextWithoutBroadcasting(_ text: String) {
         writeTaskNoBroadcast(text)
     }
 
-    @objc(swift_triggerSideEffectVariableScope)
-    func triggerSideEffectVariableScope() -> iTermVariableScope {
+    public func triggerSideEffectVariableScope() -> iTermVariableScope {
         iTermGCD.assertMainQueueSafe()
         return genericScope
     }
 
-    @objc(swift_triggerSideEffectSetTitle:)
-    func triggerSideEffectSetTitle(_ newName: String) {
+    public func triggerSideEffectSetTitle(_ newName: String) {
         iTermGCD.assertMainQueueSafe()
         genericScope.setValuesFrom([
             iTermVariableKeySessionTriggerName: newName,
@@ -229,8 +223,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectEnterWorkgroupWithIdentifier:)
-    func triggerSideEffectEnterWorkgroup(withIdentifier workgroupUniqueIdentifier: String) {
+    public func triggerSideEffectEnterWorkgroup(withIdentifier workgroupUniqueIdentifier: String) {
         iTermGCD.assertMainQueueSafe()
         guard PTYSessionTriggerSupport.canEnterWorkgroup(
             hasWorkgroup: workgroupInstance != nil,
@@ -249,8 +242,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectExitWorkgroupLeaderOnly:)
-    func triggerSideEffectExitWorkgroup(leaderOnly: Bool) {
+    public func triggerSideEffectExitWorkgroupLeaderOnly(_ leaderOnly: Bool) {
         iTermGCD.assertMainQueueSafe()
         guard PTYSessionTriggerSupport.canExitWorkgroup(
             hasWorkgroup: workgroupInstance != nil,
@@ -272,8 +264,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_triggerSideEffectInvokeFunctionCall:withVariables:captures:trigger:)
-    func triggerSideEffectInvokeFunctionCall(_ invocation: String,
+    public func triggerSideEffectInvokeFunctionCall(_ invocation: String,
                                              withVariables temporaryVariables: [AnyHashable: Any],
                                              captures captureStringArray: [String],
                                              trigger: Trigger) {
@@ -291,16 +282,55 @@ extension PTYSession {
         invokeFunctionCall(invocation, scope: scope, origin: "Trigger")
     }
 
-    @objc(swift_triggerSideEffectSetValue:forVariableNamed:)
-    func triggerSideEffectSetValue(_ value: Any?, forVariableNamed name: String) {
+    public func triggerSideEffectSetValue(_ value: Any?, forVariableNamed name: String) {
         iTermGCD.assertMainQueueSafe()
         genericScope.setValue(value, forVariableNamed: name)
     }
 
-    @objc(swift_triggerSideEffectCurrentDirectoryDidChange:)
-    func triggerSideEffectCurrentDirectoryDidChange(_ newPath: String) {
+    public func triggerSideEffectCurrentDirectoryDidChange(_ newPath: String) {
         iTermGCD.assertMainQueueSafe()
         didUpdateCurrentDirectory(newPath)
+    }
+}
+
+// MARK: - Trigger menu
+
+extension PTYSession {
+    // Menu commands can arrive before the screen configuration has synchronized.
+    private var profileTriggers: [[AnyHashable: Any]] {
+        profile?[KEY_TRIGGERS] as? [[AnyHashable: Any]] ?? []
+    }
+
+    @objc func anyTriggerCanBeEnabled() -> Bool {
+        profileTriggers.contains(where: PTYSessionTriggerSupport.isDisabled)
+    }
+
+    @objc func anyTriggerCanBeDisabled() -> Bool {
+        profileTriggers.contains { !PTYSessionTriggerSupport.isDisabled($0) }
+    }
+
+    @objc func triggerTuples() -> [iTermTuple<NSString, NSNumber>] {
+        profileTriggers.map { trigger in
+            iTermTuple(object: PTYSessionTriggerSupport.menuTitle(for: trigger) as NSString,
+                       andObject: NSNumber(value: !PTYSessionTriggerSupport.isDisabled(trigger)))
+        }
+    }
+
+    @objc func setAllTriggersEnabled(_ enabled: Bool) {
+        var triggers = profileTriggers
+        guard !triggers.isEmpty else { return }
+        for index in triggers.indices {
+            triggers[index][kTriggerDisabledKey] = !enabled
+        }
+        setSessionSpecificProfileValues([KEY_TRIGGERS: triggers])
+    }
+
+    @objc(toggleTriggerEnabledAtIndex:)
+    func toggleTriggerEnabled(at index: Int) {
+        var triggers = profileTriggers
+        guard triggers.indices.contains(index) else { return }
+        triggers[index][kTriggerDisabledKey] = !PTYSessionTriggerSupport.isDisabled(triggers[index])
+        setSessionSpecificProfileValues([KEY_TRIGGERS: triggers])
     }
 }
 
@@ -335,6 +365,62 @@ extension PTYSession: TriggersDataSource {
     }
 }
 
+// MARK: - Trigger editor
+
+extension PTYSession {
+    @objc func openTriggersViewController() {
+        guard let window = view?.window, let guid = profile?[KEY_GUID] as? String,
+              swiftState.triggerWindowController == nil else { return }
+        let controller = TriggerController()
+        controller.guid = guid
+        controller.delegate = self
+        controller.windowWillOpen()
+        guard let sheet = controller.window else { return }
+        swiftState.triggerWindowController = controller
+        window.beginSheet(sheet) { [weak self, weak controller] _ in
+            guard let self, let controller, self.swiftState.triggerWindowController === controller else { return }
+            self.closeTriggerWindowController()
+        }
+    }
+
+    private func closeTriggerWindowController() {
+        guard let controller = swiftState.triggerWindowController else { return }
+        swiftState.triggerWindowController = nil
+        controller.window?.undoManager?.removeAllActions(withTarget: self)
+        controller.close()
+    }
+
+    @objc(openAddTriggerViewControllerWithText:)
+    func openAddTriggerViewController(withText text: String) {
+        guard let window = view?.window else { return }
+        let map = screen.colorMap
+        let colors = iTermColorSuggester(
+            defaultTextColor: map.color(forKey: kColorMapForeground) ?? .textColor,
+            defaultBackgroundColor: map.color(forKey: kColorMapBackground) ?? .textBackgroundColor,
+            minimumDifference: 0.25, seed: (text as NSString).hash)
+        let interpolate = (profile?[KEY_TRIGGERS_USE_INTERPOLATED_STRINGS] as? NSNumber)?.boolValue ?? false
+        iTermAddTriggerViewController.addTrigger(forText: text, window: window,
+                                                 interpolatedStrings: interpolate,
+                                                 defaultTextColor: colors.suggestedTextColor,
+                                                 defaultBackgroundColor: colors.suggestedBackgroundColor) {
+            [weak self] trigger, updateProfile in
+            guard let trigger else { return }
+            self?.addTrigger(trigger, updateProfile: updateProfile)
+        }
+    }
+
+    func addTrigger(_ trigger: [AnyHashable: Any], updateProfile: Bool) {
+        if !updateProfile || !isDivorced || overriddenProfileFields.contains(KEY_TRIGGERS) {
+            setSessionSpecificProfileValues([KEY_TRIGGERS: profileTriggers + [trigger]])
+        }
+        guard updateProfile, let guid = profile?[isDivorced ? KEY_ORIGINAL_GUID : KEY_GUID] as? String,
+              let model = ProfileModel.sharedInstance(), var shared = model.bookmark(withGuid: guid) else { return }
+        let triggers = shared[KEY_TRIGGERS] as? [[AnyHashable: Any]] ?? []
+        shared[KEY_TRIGGERS] = triggers + [trigger]
+        model.setBookmark(shared, withGuid: guid)
+    }
+}
+
 // MARK: - TriggerDelegate
 
 extension PTYSession: TriggerDelegate {
@@ -343,7 +429,7 @@ extension PTYSession: TriggerDelegate {
         if let undoManager = triggerController.window?.undoManager {
             undoManager.registerUndo(withTarget: self,
                                      selector: #selector(setTriggersValue(_:)),
-                                     object: profile?[KEY_TRIGGERS])
+                                     object: profileTriggers)
             undoManager.setActionName("Edit Triggers")
         }
         setSessionSpecificProfileValues([KEY_TRIGGERS: value])
@@ -355,16 +441,16 @@ extension PTYSession: TriggerDelegate {
     @objc private func setTriggersValue(_ value: [Any]) {
         setSessionSpecificProfileValues([KEY_TRIGGERS: value])
         if let guid = profile?[KEY_GUID] as? String {
-            triggerWindowController?.guid = guid
+            swiftState.triggerWindowController?.guid = guid
         }
-        triggerWindowController?.profileDidChange()
+        swiftState.triggerWindowController?.profileDidChange()
     }
 
     @objc(triggerSetUseInterpolatedStrings:)
     public func triggerSetUseInterpolatedStrings(_ useInterpolatedStrings: Bool) {
         setSessionSpecificProfileValues([KEY_TRIGGERS_USE_INTERPOLATED_STRINGS: useInterpolatedStrings])
         if let guid = profile?[KEY_GUID] as? String {
-            triggerWindowController?.guid = guid
+            swiftState.triggerWindowController?.guid = guid
         }
     }
 

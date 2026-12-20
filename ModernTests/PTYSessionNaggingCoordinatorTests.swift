@@ -2,14 +2,84 @@
 //  PTYSessionNaggingCoordinatorTests.swift
 //  ModernTests
 //
-//  Unit tests for pure policy and arrangement cache logic extracted in
-//  PTYSessionNaggingCoordinator.swift.
+//  Unit tests for session announcements, policy, and arrangement cache logic.
 //
 
 import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionNaggingCoordinatorTests: XCTestCase {
+    private final class TransferSession: PTYSession {
+        var uploadAborts = 0
+        var downloadAborts = 0
+
+        override func abortFileUpload() { uploadAborts += 1 }
+        override func abortFileDownload() { downloadAborts += 1 }
+    }
+
+    private let uploadID = "AbortUploadOnKeyPressAnnouncement"
+    private let downloadID = "AbortDownloadOnKeyPressAnnouncement"
+
+    @MainActor
+    func testFinishingTransferInvalidatesOnlyItsOwnAbortPrompt() throws {
+        let session = try XCTUnwrap(TransferSession(synthetic: false))
+        let controller = session.naggingController
+        let announcements = session.swiftState.announcementCoordinator
+        controller.askAboutAbortingDownload()
+        controller.askAboutAbortingUpload()
+        let oldDownload = try XCTUnwrap(announcements.announcement(withIdentifier: downloadID)?.completion)
+        let oldUpload = try XCTUnwrap(announcements.announcement(withIdentifier: uploadID)?.completion)
+
+        controller.didFinishUpload()
+        XCTAssertFalse(announcements.hasAnnouncement(withIdentifier: uploadID))
+        XCTAssertTrue(announcements.hasAnnouncement(withIdentifier: downloadID))
+        controller.askAboutAbortingUpload()
+        controller.didFinishDownload()
+        XCTAssertFalse(announcements.hasAnnouncement(withIdentifier: downloadID))
+        controller.askAboutAbortingDownload()
+        oldUpload(0)
+        oldDownload(0)
+        XCTAssertEqual(session.uploadAborts, 0)
+        XCTAssertEqual(session.downloadAborts, 0)
+
+        let upload = try XCTUnwrap(announcements.announcement(withIdentifier: uploadID)?.completion)
+        let download = try XCTUnwrap(announcements.announcement(withIdentifier: downloadID)?.completion)
+        upload(0)
+        upload(0)
+        XCTAssertEqual(session.uploadAborts, 1)
+        XCTAssertEqual(session.downloadAborts, 0)
+        download(0)
+        download(0)
+        XCTAssertEqual(session.uploadAborts, 1)
+        XCTAssertEqual(session.downloadAborts, 1)
+    }
+
+    @MainActor
+    func testReplacedCancelledAndRecycledTransferPromptsIgnoreLateAnswers() throws {
+        let session = try XCTUnwrap(TransferSession(synthetic: false))
+        let controller = session.naggingController
+        let announcements = session.swiftState.announcementCoordinator
+        controller.askAboutAbortingUpload()
+        let replaced = try XCTUnwrap(announcements.announcement(withIdentifier: uploadID)?.completion)
+        controller.askAboutAbortingUpload()
+        let cancelled = try XCTUnwrap(announcements.announcement(withIdentifier: uploadID)?.completion)
+        replaced(0)
+        cancelled(1)
+        cancelled(0)
+
+        controller.askAboutAbortingDownload()
+        controller.askAboutAbortingUpload()
+        let download = try XCTUnwrap(announcements.announcement(withIdentifier: downloadID)?.completion)
+        let upload = try XCTUnwrap(announcements.announcement(withIdentifier: uploadID)?.completion)
+        controller.willRecycleSession()
+        XCTAssertFalse(announcements.hasAnnouncement(withIdentifier: downloadID))
+        XCTAssertFalse(announcements.hasAnnouncement(withIdentifier: uploadID))
+        download(0)
+        upload(0)
+        XCTAssertEqual(session.downloadAborts, 0)
+        XCTAssertEqual(session.uploadAborts, 0)
+    }
+
     func testAnnouncementObscuresCursorBoundariesAndZeroLineHeight() {
         // Exactly 2 lines high -> cursor on lines 0, 1, 2 is obscured; line 3 is not.
         XCTAssertTrue(PTYSessionNaggingPolicy.announcementObscuresCursor(

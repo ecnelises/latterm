@@ -33,7 +33,7 @@ extern NSString * const kTmuxGatewayErrorDomain;
 
 @protocol TmuxGatewayDelegate <NSObject>
 
-- (TmuxController *)tmuxController;
+@property(nonatomic, readonly) TmuxController *tmuxController;
 - (BOOL)tmuxUpdateLayoutForWindow:(int)windowId
                            layout:(NSString *)layout
                     visibleLayout:(NSString *)visibleLayout

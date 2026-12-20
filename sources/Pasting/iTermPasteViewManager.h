@@ -23,14 +23,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface iTermPasteViewManager : NSObject
 
-@property (nonatomic, strong) PasteContext *pasteContext;
+@property (nonatomic, strong, nullable) PasteContext *pasteContext;
 @property (nonatomic) NSUInteger bufferLength;
 @property (nonatomic, readonly) BOOL dropDownPasteViewIsVisible;
 @property (nonatomic, weak) id<iTermPasteViewManagerDelegate> delegate;
 @property (nonatomic, assign) int remainingLength;
 
-- (void)startWithViewForDropdown:(NSView *)dropdownSuperview
-         statusBarViewController:(iTermStatusBarViewController *)statusBarController;
+- (void)startWithViewForDropdown:(nullable NSView *)dropdownSuperview
+         statusBarViewController:(nullable iTermStatusBarViewController *)statusBarController
+    NS_SWIFT_NAME(start(in:statusBar:));
 
 - (void)didStop;
 

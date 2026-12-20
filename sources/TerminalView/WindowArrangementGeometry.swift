@@ -51,7 +51,12 @@ final class WindowArrangementGeometry: NSObject {
     }
 
     private static func type(_ value: Any?) -> iTermWindowType? {
-        int32(value).flatMap(iTermWindowType.init(rawValue:))
+        // NS_ENUM accepts arbitrary raw values. A retired type (3) or a
+        // future type must not reach iTermThemedWindowType's assertion.
+        guard let raw = int32(value),
+              (iTermWindowType.WINDOW_TYPE_NORMAL.rawValue...iTermWindowType.WINDOW_TYPE_CENTERED.rawValue).contains(raw),
+              raw != 3 else { return nil }
+        return iTermWindowType(rawValue: raw)
     }
 
     @objc(windowTypeInArrangement:)
@@ -102,6 +107,23 @@ final class WindowArrangementGeometry: NSObject {
     @objc(frameWithFallbackSize:)
     func frame(fallback: NSSize) -> NSRect {
         NSRect(origin: frame.origin, size: frame.size.width > 0 && frame.size.height > 0 ? frame.size : fallback)
+    }
+
+    @MainActor
+    @objc(sanitizedWindowFrame:)
+    static func sanitizedWindowFrame(_ frame: NSRect) -> NSRect {
+        guard iTermAdvancedSettingsModel.restoreWindowsWithinScreens() else { return frame }
+        return constrained(frame, to: NSScreen.screens.map(\.frame))
+    }
+
+    /// Preserve the user's saved size. If a display is gone, move the window
+    /// back inside the remaining desktop as far as that size permits.
+    static func constrained(_ frame: NSRect, to screens: [NSRect]) -> NSRect {
+        guard let first = screens.first else { return frame }
+        let bounds = screens.dropFirst().reduce(first) { $0.union($1) }
+        let x = max(bounds.minX, min(frame.minX, bounds.maxX - frame.width))
+        let y = max(bounds.minY, min(frame.minY, bounds.maxY - frame.height))
+        return NSRect(origin: NSPoint(x: x, y: y), size: frame.size)
     }
 
     /// Map the saved AppKit frame into the flipped coordinates of one monitor in the preview.

@@ -17,12 +17,9 @@
 #import "iTermObject.h"
 #import "iTermSessionHotkeyController.h"
 
-@class PTYSessionPublishRequest;
-
 @interface PTYSession () <
 PTYSessionBackgroundImageTarget,
 PTYSessionBellOutput,
-PTYSessionKeyBindingResponder,
 PTYSessionLaunchContext,
 PTYSessionMouseReportingOutput,
 PTYSessionTerminalKeyModeTarget,
@@ -35,13 +32,10 @@ iTermTmuxControllerSession> {
     // Changes are made in the main thread to this and it periodically copied to the mutation thread.
     iTermExpect *_expect;
 
-    BOOL _havePendingPublish;
-    NSMutableArray<PTYSessionPublishRequest *> *_pendingPublishRequests;
     iTermComposerManager *_composerManager;
 }
 
 @property(nonatomic, retain) TerminalFileDownload *download;
-@property(nonatomic, retain) TerminalFileUpload *upload;
 
 // Time since reference date when last output was received. New output in a brief period after the
 // session is resized is ignored to avoid making the spinner spin due to resizing.
@@ -57,27 +51,11 @@ iTermTmuxControllerSession> {
 @property(nonatomic, retain) NSColor *cursorGuideColor;
 @property(nonatomic, assign) BOOL useActivePaneBorder;
 @property(nonatomic, retain) NSColor *activePaneBorderColor;
-@property(nonatomic, copy) NSString *badgeFormat;
 
-// Info about what happens when the program is run so it can be restarted after
-// a broken pipe if the user so chooses. Contains $$MACROS$$ pre-substitution.
-@property(nonatomic, copy) NSString *program;
-@property(nonatomic, copy) NSString *customShell;
-@property(nonatomic, copy) NSDictionary *environment;
-@property(nonatomic, assign) BOOL isUTF8;
-@property(nonatomic, copy) NSDictionary *substitutions;
 @property(nonatomic, copy) NSString *guid;
 @property(nonatomic, copy) NSString *stableID;
-@property(nonatomic, retain) iTermExpectation *pasteBracketingOopsieExpectation;
-// Reference count for pending bracketed paste first-chunk writes. When > 0,
-// subsequent writes are queued in _dataQueue to prevent out-of-order delivery.
-@property(nonatomic, assign) NSInteger bracketedPastePending;
 @property(nonatomic, copy) NSString *cookie;
-@property(nonatomic, copy, nullable) NSDate *lastNonFocusReportingWrite;
 @property(nonatomic, copy, nullable) NSDate *lastFocusReportDate;
 @property(nonatomic) NSStringEncoding encoding;
-
-- (void)sendDataQueue;
-- (void)bracketedPasteDidExpect;
 
 @end

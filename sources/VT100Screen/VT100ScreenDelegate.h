@@ -81,7 +81,9 @@ typedef NS_ENUM(NSUInteger, VT100ScreenWorkingDirectoryPushType) {
     VT100ScreenWorkingDirectoryPushTypeStrongPush
 };
 
-@protocol VT100ScreenDelegate <NSObject, iTermImmutableColorMapDelegate, iTermObject, iTermTriggerSideEffectExecutor>
+@protocol VT100ScreenDelegate <NSObject, iTermImmutableColorMapDelegate, iTermObject>
+
+@property(nonatomic, readonly) id<iTermTriggerSideEffectExecutor> _Nonnull triggerExecutor;
 
 // Screen contents have become dirty and should be redrawn right away.
 - (void)screenNeedsRedraw;
@@ -308,7 +310,9 @@ typedef NS_ENUM(NSUInteger, PTYSessionResizePermission) {
 - (void)screenCopyBufferToPasteboard;
 - (void)screenAppendDataToPasteboard:(NSData * _Nonnull)data;
 
-- (void)screenWillReceiveFileNamed:(NSString * _Nonnull)name
+// Return NO if this request became stale while choosing a destination.
+// A cancelled save panel still consumes the remainder of the current file.
+- (BOOL)screenWillReceiveFileNamed:(NSString * _Nonnull)name
                             ofSize:(NSInteger)size
                       preconfirmed:(BOOL)preconfirmed;
 - (void)screenDidFinishReceivingFile;

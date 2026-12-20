@@ -1,23 +1,20 @@
 //
-//  PTYSessionAlertAndSubscriberCoordinator.swift
+//  PTYSessionAlertCoordinator.swift
 //  iTerm2SharedARC
 //
 //  Extracted from PTYSession.m (Wave 7) to isolate offscreen mark alert state,
-//  profile-change dirty tracking, content subscriber management, and text-view
+//  profile-change dirty tracking, and text-view
 //  file-drop / localhost / selected-text / custom-button helpers.
 //
 
 import Cocoa
 
-@objc final class PTYSessionAlertAndSubscriberCoordinator: NSObject {
+@objc final class PTYSessionAlertCoordinator: NSObject {
     private weak var session: PTYSession?
 
     @objc var alertOnMarksInOffscreenSessions: Bool
     @objc var temporarilySuspendOffscreenMarkAlerts: Bool = false
     @objc var profileDidChange: Bool = false
-
-    private let subscribers = NSMutableArray()
-    @objc var contentSubscribers: NSMutableArray { subscribers }
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -62,20 +59,6 @@ import Cocoa
             temporarilySuspendOffscreenMarkAlerts = false
             session?.sync()
         }
-    }
-
-    // MARK: - Content Subscribers
-
-    @objc(addContentSubscriber:)
-    func addContentSubscriber(_ subscriber: AnyObject) {
-        subscribers.add(subscriber)
-        session?.sync()
-    }
-
-    @objc(removeContentSubscriber:)
-    func removeContentSubscriber(_ subscriber: AnyObject) {
-        subscribers.remove(subscriber)
-        session?.sync()
     }
 
     // MARK: - Text View Helpers

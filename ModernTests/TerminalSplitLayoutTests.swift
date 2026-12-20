@@ -144,7 +144,7 @@ final class TerminalSplitLayoutTests: XCTestCase {
                                   arguments: ["--noprofile", "--norc", "-c", script, "pane", "\(index)", colors[index]],
                                   environment: ["BASH_ENV": "/dev/null", "PWD": NSTemporaryDirectory()],
                                   customShell: "/bin/bash", gridSize: pane.screen.size, viewSize: pane.screen.viewSize,
-                                  maybeScaleFactor: fixture.window.backingScaleFactor, isUTF8: true, completion: {})
+                                  maybeScaleFactor: fixture.window.backingScaleFactor, isUTF8: true, completion: { XCTAssertTrue($0) })
             }
 
             defer { for pane in panes { pane.writeTaskNoBroadcast("quit\n") } }

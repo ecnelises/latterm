@@ -7,6 +7,52 @@ import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionTriggersTests: XCTestCase {
+    func testScreenUsesSwiftExecutorAndBufferChangesAreIdempotent() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let delegate: VT100ScreenDelegate = session
+        let executor = delegate.triggerExecutor
+        XCTAssertTrue(executor === session)
+        XCTAssertTrue(executor.triggerSideEffectVariableScope() === session.genericScope)
+        for value in [true, true, false, false] {
+            executor.triggerSessionSetBufferInput(value)
+            XCTAssertEqual(session.buffering, value)
+        }
+    }
+
+    func testTriggerMenuUsesLiveProfileAndIgnoresRemovedRows() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let triggers: [[AnyHashable: Any]] = [
+            [kTriggerNameKey: "Named", kTriggerRegexKey: "ignored", kTriggerActionKey: "BellTrigger"],
+            [kTriggerNameKey: "", kTriggerRegexKey: "done", kTriggerActionKey: "BellTrigger", kTriggerDisabledKey: "YES"]
+        ]
+        session.profile = [KEY_GUID: ProfileModel.freshGuid()!, KEY_TRIGGERS: triggers]
+        let rows = session.triggerTuples()
+        XCTAssertEqual(rows.compactMap { $0.firstObject as String? }, ["Named", "done"])
+        XCTAssertEqual(rows.compactMap { $0.secondObject?.boolValue }, [true, false])
+        XCTAssertTrue(session.anyTriggerCanBeEnabled())
+        XCTAssertTrue(session.anyTriggerCanBeDisabled())
+        session.toggleTriggerEnabled(at: -1)
+        session.toggleTriggerEnabled(at: triggers.count)
+        XCTAssertFalse(session.isDivorced)
+        session.toggleTrigger(index: 1)
+        XCTAssertFalse(session.anyTriggerCanBeEnabled())
+        session.setAllTriggersEnabled(false)
+        XCTAssertFalse(session.anyTriggerCanBeDisabled())
+        session.setAllTriggersEnabled(true)
+        XCTAssertFalse(session.anyTriggerCanBeEnabled())
+        XCTAssertEqual(session.triggerTuples().compactMap { $0.firstObject as String? }, ["Named", "done"])
+    }
+
+    func testAddingALocalTriggerPreservesExistingRows() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.profile = [KEY_GUID: ProfileModel.freshGuid()!]
+        session.addTrigger([kTriggerRegexKey: "first", kTriggerActionKey: "BellTrigger"], updateProfile: false)
+        session.addTrigger([kTriggerRegexKey: "second", kTriggerActionKey: "BellTrigger"], updateProfile: false)
+        XCTAssertEqual(session.triggerTuples().compactMap { $0.firstObject as String? }, ["first", "second"])
+        XCTAssertTrue(session.overriddenProfileFields.contains(KEY_TRIGGERS))
+        XCTAssertEqual(PTYSessionTriggerSupport.menuTitle(for: [:]), "(Unnamed trigger)")
+    }
+
     func testTriggerNamesFormatsTitlesStripsEllipsisAndSkipsInvalidDicts() throws {
         let dicts: [[AnyHashable: Any]] = [
             [

@@ -8,6 +8,7 @@
 
 #import "PasteContext.h"
 #import "PasteEvent.h"
+#import "iTermPasteHelper.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermUserDefaults.h"
 
@@ -19,31 +20,16 @@
 @implementation PasteContext
 
 - (instancetype)initWithPasteEvent:(PasteEvent *)pasteEvent {
-    self = [self initWithBytesPerCallPrefKey:pasteEvent.chunkKey
-                                defaultValue:pasteEvent.defaultChunkSize
-                    delayBetweenCallsPrefKey:pasteEvent.delayKey
-                                defaultValue:pasteEvent.defaultDelay
-                                  pasteEvent:pasteEvent];
-    if (self) {
-        self.blockAtNewline = !!(pasteEvent.flags & kPasteFlagsCommands);
-        self.isUpload = pasteEvent.isUpload;
-        self.progress = pasteEvent.progress;
-    }
-    return self;
-}
-
-- (instancetype)initWithBytesPerCallPrefKey:(NSString*)bytesPerCallKey
-                     defaultValue:(int)bytesPerCallDefault
-         delayBetweenCallsPrefKey:(NSString*)delayBetweenCallsKey
-                     defaultValue:(float)delayBetweenCallsDefault
-                                 pasteEvent:(PasteEvent *)pasteEvent {
     self = [super init];
     if (self) {
-        _bytesPerCallKey = [bytesPerCallKey copy];
-        _bytesPerCall = bytesPerCallDefault;
-        _delayBetweenCallsKey = [delayBetweenCallsKey copy];
-        _delayBetweenCalls = delayBetweenCallsDefault;
         _pasteEvent = pasteEvent;
+        _bytesPerCallKey = [pasteEvent.chunkKey copy];
+        _delayBetweenCallsKey = [pasteEvent.delayKey copy];
+        _bytesPerCall = pasteEvent.defaultChunkSize;
+        _delayBetweenCalls = pasteEvent.defaultDelay;
+        _blockAtNewline = !!(pasteEvent.flags & kPasteFlagsCommands);
+        _isUpload = pasteEvent.isUpload;
+        _progress = [pasteEvent.progress copy];
         [self updateValues];
     }
     return self;
@@ -55,11 +41,19 @@
         _delayBetweenCalls = 0.01;
         return;
     }
+    // Missing or obsolete Paste Special settings must still make progress.
     if (_bytesPerCallKey && [[iTermUserDefaults userDefaults] objectForKey:_bytesPerCallKey]) {
         _bytesPerCall = [[iTermUserDefaults userDefaults] integerForKey:_bytesPerCallKey];
     }
     if (_delayBetweenCallsKey && [[iTermUserDefaults userDefaults] objectForKey:_delayBetweenCallsKey]) {
         _delayBetweenCalls = [[iTermUserDefaults userDefaults] floatForKey:_delayBetweenCallsKey];
+    }
+    if (_bytesPerCall <= 0) {
+        const int fallback = _pasteEvent.defaultChunkSize;
+        _bytesPerCall = fallback > 0 ? fallback : (int)iTermQuickPasteBytesPerCallDefaultValue;
+    }
+    if (!isfinite(_delayBetweenCalls) || _delayBetweenCalls < 0) {
+        _delayBetweenCalls = 0;
     }
 }
 

@@ -8,6 +8,26 @@
 import Cocoa
 
 enum PTYSessionPastePolicy {
+    enum TabAction: Equatable {
+        case keep
+        case escape
+        case spaces(Int32)
+        case advanced
+        case cancel
+    }
+
+    static func tabAction(shellEscaped: Bool, bracketed: Bool, preference: () -> Int32) -> TabAction {
+        // Looking up the preference can present a modal alert. Only ask if needed.
+        if shellEscaped { return .escape }
+        if bracketed { return .keep }
+        switch preference() {
+        case kNumberOfSpacesPerTabCancel: return .cancel
+        case kNumberOfSpacesPerTabOpenAdvancedPaste: return .advanced
+        case let count where count >= 0: return .spaces(count)
+        default: return .keep
+        }
+    }
+
     struct RemoteSCPTarget: Equatable {
         let hostname: String
         let username: String?
@@ -221,6 +241,7 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
     private weak var session: PTYSession?
     private var nonTextPasteHelperInstance: iTermNonTextPasteHelper?
     private var uploadBatch = PTYSessionUploadBatchState()
+    private let pasteExpectations = NSHashTable<iTermExpectation>.weakObjects()
 
     @objc(initWithSession:)
     init(session: PTYSession) {
@@ -249,8 +270,78 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
         cancelUploadAndPaste()
     }
 
-    @objc
-    func attemptNonTextPaste() {
+    func discardTaskPastes() {
+        nonTextPasteHelperInstance?.delegate = nil
+        nonTextPasteHelperInstance = nil
+        for pending in pasteExpectations.allObjects {
+            session?.expect.cancelExpectation(pending)
+        }
+        pasteExpectations.removeAllObjects()
+    }
+
+    @objc(paste:)
+    func paste(_ sender: Any?) {
+        guard let session else { return }
+        if session.haveAutoComposer() {
+            if !session.copyMode { session.existingComposerManager?.makeDropDownComposerFirstResponder() }
+            session.existingComposerManager?.paste(sender ?? session)
+            return
+        }
+        // Files take precedence when the pasteboard also offers text.
+        guard !NSPasteboard.general.hasFileURLs(), let text = NSString.fromPasteboard(), !text.isEmpty else {
+            attemptNonTextPaste()
+            return
+        }
+        let tag = (sender as? NSMenuItem)?.tag ?? 0
+        paste(text, flags: PTYSessionPasteFlags(rawValue: UInt32(truncatingIfNeeded: tag)))
+    }
+
+    @objc(pasteString:flags:)
+    func paste(_ string: String?, flags: PTYSessionPasteFlags) {
+        guard let string, !string.isEmpty, let session, !session.exited, let helper = session.pasteHelper else { return }
+        let queue = session.swiftState.inputQueueCoordinator
+        let generation = queue.generation
+        DLog("Paste \(string.utf16.count) characters, flags=\(flags.rawValue)")
+        let action = PTYSessionPastePolicy.tabAction(
+            shellEscaped: flags.contains(.withShellEscapedTabs),
+            bracketed: session.screen.terminalBracketedPasteMode
+        ) { helper.spacesPerTab(for: string) }
+        // The tab-conversion alert can run the event loop while a task exits.
+        guard queue.acceptsInput(for: generation) else { return }
+        let transform: iTermTabTransformTags
+        var spacesPerTab: Int32 = -1
+        switch action {
+        case .keep: transform = .tabTransformNone
+        case .escape: transform = .tabTransformEscapeWithCtrlV
+        case .spaces(let count):
+            transform = .tabTransformConvertToSpaces
+            spacesPerTab = count
+        case .advanced:
+            helper.showAdvancedPaste(with: flags)
+            return
+        case .cancel: return
+        }
+        helper.paste(string, slowly: flags.contains(.slowly),
+                     escapeShellChars: flags.contains(.escapingSpecialCharacters),
+                     isUpload: false, allowBracketing: !flags.contains(.bracketingDisabled),
+                     tabTransform: transform, spacesPerTab: spacesPerTab)
+    }
+
+    @objc(pasteCommand:)
+    func pasteCommand(_ text: String) {
+        guard let session, !session.exited, let helper = session.pasteHelper,
+              let event = helper.pasteEvent(with: text, slowly: false, escapeShellChars: false,
+                                            isUpload: false, allowBracketing: true, tabTransform: .tabTransformNone,
+                                            spacesPerTab: 0, progress: { _ in }) else { return }
+        event.defaultChunkSize = 80
+        event.defaultDelay = 0.02
+        event.chunkKey = ""
+        event.delayKey = ""
+        event.flags = [.pasteFlagsDisableWarnings, .pasteFlagsCommands]
+        helper.try(to: event)
+    }
+
+    private func attemptNonTextPaste() {
         DLog("attemptNonTextPaste")
         let handled = nonTextPasteHelper.pasteNonTextContent()
         DLog("pasteNonTextContent returned \(handled)")
@@ -316,7 +407,7 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
     // MARK: - iTermPasteHelperDelegate
 
     func pasteHelperWrite(_ string: String!) {
-        guard let session, let string else {
+        guard let session, !session.exited, let string else {
             return
         }
         if let context = session.pasteHelper?.pasteContext,
@@ -326,20 +417,53 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
                flags: pasteEvent.flags,
                terminalBracketedPasteMode: session.screen.terminalBracketedPasteMode
            ) {
-            DLog("Will write first chunk of bracketed paste: \(string)")
+            DLog("Will write first chunk of bracketed paste")
             let prefix = ((pasteEvent.originalString ?? "") as NSString).it_substring(to: 4)
-            session.watchForPasteBracketingOopsie(withPrefix: prefix, andWrite: string)
+            writeFirstBracketedChunk(string, prefix: prefix)
         } else {
             DLog("Writing regular chunk")
             session.writeTask(string)
         }
     }
 
-    func pasteHelperKeyDown(_ event: NSEvent!) {
-        guard let event else {
+    func writeFirstBracketedChunk(_ string: String, prefix: String) {
+        guard let session, !session.exited else { return }
+        let marker = "00~"
+        guard !prefix.hasPrefix(marker) else {
+            session.writeTask(string)
             return
         }
-        session?.textview?.keyDown(with: event)
+        // Enqueue synchronously so timer-driven chunks cannot overtake this
+        // one. Overlapping pastes each release their own gate on installation.
+        let queue = session.swiftState.inputQueueCoordinator
+        let generation = queue.beginBracketedPaste()
+        session.writeTask(string)
+        guard queue.acceptsInput(for: generation) else { return }
+
+        let pattern = "(\(marker))?" + (prefix as NSString).it_escapedForRegex()
+        let pending = session.expect.expectRegularExpression(
+            pattern, after: nil, deadline: Date(timeIntervalSinceNow: 0.5), willExpect: { [weak queue] in
+            queue?.bracketedPasteDidExpect(generation: generation)
+        }) { [weak session, weak queue] captures in
+            guard queue?.acceptsInput(for: generation) == true else { return }
+            // iTermExpect removes the matched expectation itself. Cancelling
+            // the most recent one here could cancel another paste's callback.
+            if captures.dropFirst().first == marker {
+                session?.maybeTurnOffPasteBracketing()
+            }
+        }
+        pasteExpectations.add(pending)
+        DispatchQueue.main.async { [weak session] in
+            guard let session, session.swiftState.inputQueueCoordinator.acceptsInput(for: generation) else { return }
+            session.sync()
+        }
+    }
+
+    func pasteHelperKeyDown(_ event: NSEvent!) {
+        guard let session, !session.exited, let event else {
+            return
+        }
+        session.textview?.keyDown(with: event)
     }
 
     func pasteHelperShouldBracket() -> Bool {
@@ -531,9 +655,10 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
     }
 
     private func uploadFilesAndPastePaths(_ localPaths: [String]) {
-        guard !localPaths.isEmpty, let session else {
+        guard !localPaths.isEmpty, let session, !session.exited else {
             return
         }
+        let inputGeneration = session.swiftState.inputQueueCoordinator.generation
         if uploadBatch.isUploading {
             DLog("Upload already in progress, blocking new upload")
             let alert = NSAlert()
@@ -564,6 +689,13 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
         }
 
         let generation = uploadBatch.beginGroup(fileCount: localPaths.count)
+        let finish: ([String?]) -> Void = { [weak self] paths in
+            self?.finishUploadAndPaste(remotePaths: paths,
+                                       destination: scpPath,
+                                       conductor: conductor,
+                                       generation: generation,
+                                       inputGeneration: inputGeneration)
+        }
         for (index, localPath) in localPaths.enumerated() {
             let transfer = uploadFile(localPath, to: scpPath) { [weak self] success, error, remotePath in
                 DLog("Upload of \(localPath) completed: success=\(success) error=\(String(describing: error)) remotePath=\(String(describing: remotePath))")
@@ -581,12 +713,7 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
                     }
                     return
                 }
-                self.finishUploadAndPaste(
-                    remotePaths: finishedPaths,
-                    destination: scpPath,
-                    conductor: conductor,
-                    generation: generation
-                )
+                finish(finishedPaths)
             }
             if let transfer {
                 uploadBatch.addTransfer(transfer, generation: generation)
@@ -594,12 +721,7 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
         }
 
         if let finishedPaths = uploadBatch.markAllStarted(generation: generation) {
-            finishUploadAndPaste(
-                remotePaths: finishedPaths,
-                destination: scpPath,
-                conductor: conductor,
-                generation: generation
-            )
+            finish(finishedPaths)
         }
     }
 
@@ -611,11 +733,14 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
     private func finishUploadAndPaste(remotePaths: [String?],
                                       destination: SCPPath,
                                       conductor: Conductor?,
-                                      generation: Int) {
+                                      generation: Int,
+                                      inputGeneration: Int) {
         uploadBatch.finishCompletedGroup(generation: generation)
         session?.view?.hideUploadIndicator()
 
-        guard let session else {
+        // Let the transfer finish, but never paste into a new task even if
+        // it reconnected to the same host with the same account.
+        guard let session, session.swiftState.inputQueueCoordinator.acceptsInput(for: inputGeneration) else {
             return
         }
         let currentConductor = nonTextPasteConductor()

@@ -323,7 +323,7 @@ class AsyncFilterStateMachineTests: XCTestCase {
         // Deliver new content - will be queued during catchUp
         let newLine = screenCharArrayWithDefaultStyle("hello line 100", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter2.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter2.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
 
         // Process to completion - should include the delivered line
         filter2.syncProcessToCompletion()
@@ -382,7 +382,7 @@ class AsyncFilterStateMachineTests: XCTestCase {
         // Deliver should be ignored after cancel
         let newLine = screenCharArrayWithDefaultStyle("hello c", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter2.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter2.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
         filter2.syncProcessToCompletion()
 
         XCTAssertEqual(destination2.appendedLines.count, countAfterCancel,
@@ -411,7 +411,7 @@ class AsyncFilterStateMachineTests: XCTestCase {
         )
         let newLine = screenCharArrayWithDefaultStyle("hello b", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter1.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter1.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
         // Should not crash, delivery ignored in idle state
         XCTAssertEqual(destination1.appendedLines.count, 0)
 
@@ -436,7 +436,7 @@ class AsyncFilterStateMachineTests: XCTestCase {
         XCTAssertEqual(countBeforeDelivery, 1, "Should have found 1 'hello' line")
 
         // Deliver new matching line after filter has completed - should be processed
-        filter2.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter2.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
         filter2.syncProcessToCompletion()
 
         // In completed state, delivery should still be processed (filter runs until cancelled)
@@ -491,7 +491,7 @@ class AsyncFilterDeliveryQueueTests: XCTestCase {
         // Deliver new line - should be processed
         let newLine = screenCharArrayWithDefaultStyle("hello new", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         XCTAssertEqual(destination.appendedLines.count, 3,
@@ -547,7 +547,7 @@ class AsyncFilterDeliveryQueueTests: XCTestCase {
         // Deliver new content during catchUp
         let newLine = screenCharArrayWithDefaultStyle("hello line 100", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter2.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter2.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
 
         // Process to completion
         filter2.syncProcessToCompletion()
@@ -605,7 +605,7 @@ class AsyncFilterDeliveryQueueTests: XCTestCase {
         for i in 0..<5 {
             let newLine = screenCharArrayWithDefaultStyle("hello line 5\(i)0", eol: EOL_HARD)
             let metadata = iTermImmutableMetadataDefault()
-            filter2.deliver(newLine, metadata: metadata, lineBufferGeneration: Int64(10000 + i))
+            filter2.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: Int64(10000 + i)))
         }
 
         // Cancel the filter
@@ -904,7 +904,7 @@ class AsyncFilterIntegrationTests: XCTestCase {
         // Deliver new content and process - should complete again
         let newLine = screenCharArrayWithDefaultStyle("hello c", eol: EOL_HARD)
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(newLine, metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(newLine, metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         XCTAssertEqual(completionCount, 2, "onComplete should be called again after processing new content")
@@ -1077,7 +1077,7 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Deliver content during catchUp (will be queued)
         let metadata = iTermImmutableMetadataDefault()
-        filter2.deliver(completeLine("hello line extra"), metadata: metadata, lineBufferGeneration: 99999)
+        filter2.deliver(ContentDelivery(completeLine("hello line extra"), metadata: metadata, lineBufferGeneration: 99999))
 
         filter2.syncProcessToCompletion()
 
@@ -1133,8 +1133,8 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Queue up multiple deliveries
         let metadata = iTermImmutableMetadataDefault()
-        filter2.deliver(completeLine("hello line new1"), metadata: metadata, lineBufferGeneration: 99990)
-        filter2.deliver(completeLine("hello line new2"), metadata: metadata, lineBufferGeneration: 99991)
+        filter2.deliver(ContentDelivery(completeLine("hello line new1"), metadata: metadata, lineBufferGeneration: 99990))
+        filter2.deliver(ContentDelivery(completeLine("hello line new2"), metadata: metadata, lineBufferGeneration: 99991))
 
         filter2.syncProcessToCompletion()
 
@@ -1172,7 +1172,7 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Deliver content that doesn't match
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(completeLine("no match here"), metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(completeLine("no match here"), metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         // Should not have added the non-matching line
@@ -1212,7 +1212,7 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Deliver more content - should be ignored
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(completeLine("hello ignored"), metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(completeLine("hello ignored"), metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         // Nothing should have changed
@@ -1249,10 +1249,10 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
         let metadata = iTermImmutableMetadataDefault()
 
         // Deliver several complete lines
-        filter.deliver(completeLine("hello second"), metadata: metadata, lineBufferGeneration: 10000)
+        filter.deliver(ContentDelivery(completeLine("hello second"), metadata: metadata, lineBufferGeneration: 10000))
         filter.syncProcessToCompletion()
 
-        filter.deliver(completeLine("hello third"), metadata: metadata, lineBufferGeneration: 10001)
+        filter.deliver(ContentDelivery(completeLine("hello third"), metadata: metadata, lineBufferGeneration: 10001))
         filter.syncProcessToCompletion()
 
         // Should have all three matching lines
@@ -1291,7 +1291,7 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Deliver more content that continues the partial line
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(partialLine(" continued"), metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(partialLine(" continued"), metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         // If there was a temporary line, it should have been removed
@@ -1397,7 +1397,7 @@ class AsyncFilterTemporaryLineTests: XCTestCase {
 
         // Deliver new content
         let metadata = iTermImmutableMetadataDefault()
-        filter.deliver(completeLine("hello again"), metadata: metadata, lineBufferGeneration: 9999)
+        filter.deliver(ContentDelivery(completeLine("hello again"), metadata: metadata, lineBufferGeneration: 9999))
         filter.syncProcessToCompletion()
 
         XCTAssertEqual(completionCount, 2, "onComplete should be called again after new content")

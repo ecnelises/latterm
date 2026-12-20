@@ -50,6 +50,9 @@ static NSString *const iTermNaggingControllerRestoreIconAndWindowNameChoiceNotif
 static NSString *const iTermNaggingControllerRestoreIconAndWindowNameChoiceAlwaysKey = @"always";
 
 @implementation iTermNaggingController {
+    // A late answer must not abort a subsequent transfer in the same session.
+    NSUInteger _downloadAbortGeneration;
+    NSUInteger _uploadAbortGeneration;
     BOOL _haveOutstandingTextReplacementOffer;
     NSString *_pendingRestoreIconName;
     NSString *_pendingRestoreWindowName;
@@ -318,33 +321,53 @@ static NSString *const iTermNaggingControllerRestoreIconAndWindowNameChoiceAlway
 }
 
 - (void)askAboutAbortingDownload {
+    const NSUInteger generation = ++_downloadAbortGeneration;
+    __weak __typeof(self) weakSelf = self;
     [self.delegate naggingControllerShowMessage:@"A file is being downloaded. Abort the download?"
                                      isQuestion:YES
                                       important:YES
                                      identifier:iTermNaggingControllerAbortDownloadIdentifier
                                         options:@[ @"OK", @"Cancel" ]
                                      completion:^(int selection) {
+        __strong __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || generation != strongSelf->_downloadAbortGeneration) {
+            return;
+        }
+        ++strongSelf->_downloadAbortGeneration;
         if (selection == 0) {
-            [self.delegate naggingControllerAbortDownload];
+            [strongSelf.delegate naggingControllerAbortDownload];
         }
     }];
 }
 
 - (void)askAboutAbortingUpload {
+    const NSUInteger generation = ++_uploadAbortGeneration;
+    __weak __typeof(self) weakSelf = self;
     [self.delegate naggingControllerShowMessage:@"A file is being uploaded. Abort the upload?"
                                      isQuestion:YES
                                       important:YES
                                      identifier:iTermNaggingControllerAbortUploadOnKeyPressAnnouncementIdentifier
                                         options:@[ @"OK", @"Cancel" ]
                                      completion:^(int selection) {
+        __strong __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || generation != strongSelf->_uploadAbortGeneration) {
+            return;
+        }
+        ++strongSelf->_uploadAbortGeneration;
         if (selection == 0) {
-            [self.delegate naggingControllerAbortUpload];
+            [strongSelf.delegate naggingControllerAbortUpload];
         }
     }];
 }
 
 - (void)didFinishDownload {
+    ++_downloadAbortGeneration;
     [self.delegate naggingControllerRemoveMessageWithIdentifier:iTermNaggingControllerAbortDownloadIdentifier];
+}
+
+- (void)didFinishUpload {
+    ++_uploadAbortGeneration;
+    [self.delegate naggingControllerRemoveMessageWithIdentifier:iTermNaggingControllerAbortUploadOnKeyPressAnnouncementIdentifier];
 }
 
 - (void)didRepairSavedArrangement {
@@ -353,14 +376,10 @@ static NSString *const iTermNaggingControllerRestoreIconAndWindowNameChoiceAlway
 
 - (void)willRecycleSession {
     _askedWhetherTmuxWindowsShouldCloseAfterDetach = NO;
-    NSArray<NSString *> *identifiers = @[
-        iTermNaggingControllerOrphanIdentifier,
-        iTermNaggingControllerReopenSessionAfterBrokenPipeIdentifier,
-        iTermNaggingControllerAbortDownloadIdentifier,
-        iTermNaggingControllerAbortUploadOnKeyPressAnnouncementIdentifier ];
-    for (NSString *identifier in identifiers) {
-        [self.delegate naggingControllerRemoveMessageWithIdentifier:identifier];
-    }
+    [self.delegate naggingControllerRemoveMessageWithIdentifier:iTermNaggingControllerOrphanIdentifier];
+    [self.delegate naggingControllerRemoveMessageWithIdentifier:iTermNaggingControllerReopenSessionAfterBrokenPipeIdentifier];
+    [self didFinishDownload];
+    [self didFinishUpload];
 }
 
 - (void)tmuxSupplementaryPlaneErrorForCharacter:(NSString *)string {

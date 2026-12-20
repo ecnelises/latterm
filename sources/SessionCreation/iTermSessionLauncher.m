@@ -24,10 +24,9 @@
 #import "PseudoTerminal.h"
 
 @implementation iTermSessionLauncher {
-    BOOL _finished;
+    NSNumber *_launchResult;
     BOOL _haveSetSession;
     BOOL _launched;
-    id _keepAlive;  // reference to self so I don't get released before completion.
 }
 
 + (BOOL)profileIsWellFormed:(Profile *)profile {
@@ -152,19 +151,20 @@
             windowController.fullScreenEnteredSeal = seal;
         }];
     }
-    __weak __typeof(self) weakSelf = self;
     [self makeSessionWithProfile:profile
                 windowController:windowController
                       completion:
      ^(PTYSession *session, BOOL willCallCompletionBlock) {
          RLog(@"session=%@ willCallCompletionBlock=%@", session, @(willCallCompletionBlock));
-         if (!session && windowController.numberOfTabs == 0) {
-             DLog(@"abort");
-             [[windowController window] close];
-             if (!willCallCompletionBlock) {
-                 [weakSelf setFinishedWithSuccess:NO];
+         if (self->_haveSetSession) {
+             return;
+         }
+         if (!session) {
+             if (windowController.numberOfTabs == 0) {
+                 [[windowController window] close];
              }
-             weakSelf.session = nil;
+             [self setFinishedWithSuccess:NO];
+             self.session = nil;
              return;
          }
          [self setSession:session withSideEffects:NO];
@@ -172,10 +172,10 @@
              DLog(@"toggle");
              [windowController delayedEnterFullscreen];
          }
-         [weakSelf makeKeyAndActivateIfNeeded:windowController];
+         [self makeKeyAndActivateIfNeeded:windowController];
 
          if (!willCallCompletionBlock) {
-             [weakSelf setFinishedWithSuccess:YES];
+             [self setFinishedWithSuccess:YES];
          }
          [self setSession:session withSideEffects:YES];
      }];
@@ -201,9 +201,10 @@
         }];
     }
     PTYSession *session = makeSession(profile, windowController);
-    if (!session && windowController.numberOfTabs == 0) {
-        DLog(@"abort");
-        [[windowController window] close];
+    if (!session) {
+        if (windowController.numberOfTabs == 0) {
+            [[windowController window] close];
+        }
         [self setFinishedWithSuccess:NO];
         self.session = nil;
         return nil;
@@ -231,7 +232,6 @@
     DLog(@"command: %@", _command);
     assert(!_launched);
     _launched = YES;
-    _keepAlive = self;
 }
 
 - (void)makeKeyAndActivateIfNeeded:(PseudoTerminal *)term {
@@ -292,7 +292,11 @@
                      windowController:(PseudoTerminal *)windowController
                            completion:(void (^)(PTYSession *, BOOL willCallCompletionBlock))completion {
     DLog(@"Create a session via callback");
-    _makeSession(profile, windowController, ^(PTYSession *session) {
+    // Keep only the caller's pending callback alive. A provider that drops
+    // its callback must not leave the launcher retaining itself forever.
+    __typeof(_makeSession) makeSession = _makeSession;
+    _makeSession = nil;
+    makeSession(profile, windowController, ^(PTYSession *session) {
         DLog(@"Created a session: %@", session);
         completion(session, NO);
     });
@@ -327,45 +331,20 @@
             windowController.automaticallySelectNewTabs = saved;
             break;
     }
-    __weak __typeof(self) weakSelf = self;
 
     if ([[NSNumber castFrom:profile[KEY_LOCK_SCROLL_ON_LAUNCH]] boolValue]) {
         // This is the earliest we can do this because the session needs to have a view for it to work.
         [session lockScroll];
     }
 
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:session
-                                                      canPrompt:YES
-                                                     objectType:self.objectType
-                                            hasServerConnection:NO
-                                               serverConnection:(iTermGeneralServerConnection){}
-                                                      urlString:_url
-                                                   allowURLSubs:YES
-                                                    environment:@{}
-                                                    customShell:[ITAddressBookMgr customShellForProfile:profile]
-                                                         oldCWD:nil
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:windowController
-                                                          ready:^(BOOL ok) {
-        if (ok) {
-            DLog(@"success");
-            completion(session, YES);
-        } else {
-            DLog(@"failure");
-            [self setFinishedWithSuccess:NO];
-            completion(nil, YES);
-        }
-    }
-                                                     completion:
-     ^(PTYSession *newSession, BOOL ok) {
-        RLog(@"launch by url finished with ok=%@", @(ok));
-        [weakSelf setFinishedWithSuccess:ok];
+    [windowController.sessionFactory launchPreparedSession:session
+                                               objectType:self.objectType
+                                                 inWindow:windowController
+                                                urlString:_url
+                                                didCreate:completion
+                                               completion:^(BOOL ok) {
+        [self setFinishedWithSuccess:ok];
     }];
-    [windowController.sessionFactory attachOrLaunchWithRequest:launchRequest];
 }
 
 - (void)makeSessionByDefaultWithProfile:(Profile *)profile
@@ -397,7 +376,6 @@
                            windowController:(PseudoTerminal *)windowController
                                  completion:(void (^)(PTYSession *, BOOL willCallCompletionBlock))completion {
     DLog(@"Make session by creating tab");
-    __weak __typeof(self) weakSelf = self;
     const BOOL saved = windowController.automaticallySelectNewTabs;
     windowController.automaticallySelectNewTabs = !self.disableAutomaticTabSelection;
     __weak __typeof(windowController) weakWindowController = windowController;
@@ -406,10 +384,10 @@
                                     environment:nil
                                        tabIndex:self.index
                                  didMakeSession:^(PTYSession *session) { completion(session, YES); }
-                                completion:^(PTYSession *newSession, BOOL ok) {
+                                     completion:^(PTYSession *newSession, BOOL ok) {
         weakWindowController.automaticallySelectNewTabs = saved;
-        [weakSelf setFinishedWithSuccess:ok]; }]
-    ;
+        [self setFinishedWithSuccess:ok];
+    }];
 }
 
 - (void)makeSessionByCreatingSplitPaneWithProfile:(Profile *)profile
@@ -430,39 +408,14 @@
                         addingSession:session
                         targetSession:windowController.currentSession
                          performSetup:YES];
-    __weak __typeof(self) weakSelf = self;
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:session
-                                                      canPrompt:YES
-                                                     objectType:self.objectType
-                                            hasServerConnection:NO
-                                               serverConnection:(iTermGeneralServerConnection){}
-                                                      urlString:_url
-                                                   allowURLSubs:YES
-                                                    environment:@{}
-                                                    customShell:[ITAddressBookMgr customShellForProfile:profile]
-                                                         oldCWD:nil
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:windowController
-                                                          ready:^(BOOL ok) {
-        if (ok) {
-            DLog(@"success");
-            completion(session, YES);
-        } else {
-            DLog(@"failure");
-            [self setFinishedWithSuccess:NO];
-            completion(nil, YES);
-        }
-    }
-                                                     completion:
-     ^(PTYSession *newSession, BOOL ok) {
-        RLog(@"launch by url finished with ok=%@", @(ok));
-        [weakSelf setFinishedWithSuccess:ok];
+    [windowController.sessionFactory launchPreparedSession:session
+                                               objectType:self.objectType
+                                                 inWindow:windowController
+                                                urlString:_url
+                                                didCreate:completion
+                                               completion:^(BOOL ok) {
+        [self setFinishedWithSuccess:ok];
     }];
-    [windowController.sessionFactory attachOrLaunchWithRequest:launchRequest];
 }
 
 - (NSDictionary *)profile:(NSDictionary *)aDict
@@ -891,37 +844,36 @@
     if (!sideEffects) {
         return;
     }
-    assert(!_haveSetSession);
-
     _haveSetSession = YES;
     if (_didCreateSession) {
-        _didCreateSession(session);
+        __typeof(_didCreateSession) created = _didCreateSession;
+        _didCreateSession = nil;
+        created(session);
     }
-    [self maybeBreakRetainCycle];
+    [self deliverCompletionIfReady];
 }
 
 - (void)setFinishedWithSuccess:(BOOL)ok {
-    RLog(@"setFinishedWithSuccess:%@", @(ok));
-    if (_finished) {
+    if (_launchResult) {
         return;
     }
-    _finished = YES;
-    if (_completion) {
-        // Ensure the completion block runs after the caller returns for better consistency.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.completion) {
-                self.completion(self.session, ok);
-            }
-        });
-    }
-    [self maybeBreakRetainCycle];
+    _launchResult = @(ok);
+    [self deliverCompletionIfReady];
 }
 
-- (void)maybeBreakRetainCycle {
-    if (_haveSetSession && _finished) {
-        DLog(@"Break retain cycle");
-        _keepAlive = nil;
+// A synchronous failure can arrive before the window supplies its session.
+// Wait for both callbacks, and clear the block before dispatching so reentry
+// cannot report completion twice. Each outstanding callback owns the launcher.
+- (void)deliverCompletionIfReady {
+    if (!_haveSetSession || !_launchResult || !_completion) {
+        return;
     }
+    const BOOL ok = _session != nil && _launchResult.boolValue;
+    void (^completion)(PTYSession *, BOOL) = _completion;
+    _completion = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        completion(self.session, ok);
+    });
 }
 
 @end

@@ -14,7 +14,62 @@ private final class MockTransferrableFile: TransferrableFile {
     }
 }
 
+private final class RecordingSessionPasteHelper: iTermPasteHelper {
+    var events = [PasteEvent]()
+
+    override func `try`(to pasteEvent: PasteEvent!) {
+        events.append(pasteEvent)
+    }
+}
+
 final class PTYSessionPasteCoordinatorTests: XCTestCase {
+    func testPasteFlagsAndCommandPacingReachTheQueuedEvents() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let helper = RecordingSessionPasteHelper()
+        session.pasteHelper = helper
+        let coordinator = session.swiftState.pasteCoordinator
+        coordinator.paste("", flags: [])
+        XCTAssertTrue(helper.events.isEmpty)
+        coordinator.paste("a\tb", flags: [.slowly, .escapingSpecialCharacters, .withShellEscapedTabs])
+        let text = try XCTUnwrap(helper.events.first)
+        XCTAssertTrue(text.slow)
+        XCTAssertEqual(text.tabTransform, .tabTransformEscapeWithCtrlV)
+        XCTAssertTrue(text.flags.contains(.pasteFlagsEscapeSpecialCharacters))
+
+        coordinator.pasteCommand("echo one\necho two")
+        XCTAssertEqual(helper.events.count, 2)
+        let commands = try XCTUnwrap(helper.events.last)
+        XCTAssertEqual(commands.flags, [.pasteFlagsCommands, .pasteFlagsDisableWarnings])
+        XCTAssertEqual(commands.defaultChunkSize, 80)
+        XCTAssertEqual(commands.defaultDelay, 0.02)
+        XCTAssertEqual(commands.chunkKey, "")
+        XCTAssertEqual(commands.delayKey, "")
+    }
+
+    func testTabPolicyAvoidsPromptForEscapedAndBracketedPastes() {
+        func unexpectedPrompt() -> Int32 {
+            XCTFail("Tab conversion should not prompt")
+            return kNumberOfSpacesPerTabCancel
+        }
+        XCTAssertEqual(PTYSessionPastePolicy.tabAction(shellEscaped: true, bracketed: true,
+                                                       preference: unexpectedPrompt), .escape)
+        XCTAssertEqual(PTYSessionPastePolicy.tabAction(shellEscaped: true, bracketed: false,
+                                                       preference: unexpectedPrompt), .escape)
+        XCTAssertEqual(PTYSessionPastePolicy.tabAction(shellEscaped: false, bracketed: true,
+                                                       preference: unexpectedPrompt), .keep)
+    }
+
+    func testUnbracketedPasteRespectsEachTabPromptResult() {
+        func resolve(_ result: Int32) -> PTYSessionPastePolicy.TabAction {
+            PTYSessionPastePolicy.tabAction(shellEscaped: false, bracketed: false) { result }
+        }
+        XCTAssertEqual(resolve(0), .spaces(0))
+        XCTAssertEqual(resolve(4), .spaces(4))
+        XCTAssertEqual(resolve(kNumberOfSpacesPerTabNoConversion), .keep)
+        XCTAssertEqual(resolve(kNumberOfSpacesPerTabCancel), .cancel)
+        XCTAssertEqual(resolve(kNumberOfSpacesPerTabOpenAdvancedPaste), .advanced)
+    }
+
     func testResolveNonTextPasteDestination() {
         XCTAssertEqual(
             PTYSessionPastePolicy.resolveNonTextPasteDestination(

@@ -1966,10 +1966,18 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
         case VT100_ASCIISTRING:
             [_delegate terminalAppendAsciiData:token.asciiData];
             break;
-        case VT100_MIXED_ASCII_CR_LF:
-            [_delegate terminalAppendMixedAsciiCRLFData:token.asciiData
-                                                  crlfs:token.crlfs];
+        case VT100_MIXED_ASCII_CR_LF: {
+            // A trailing CR split from its LF can prevent coalescing a whole
+            // read. Its preceding token may still fill several screens.
+            CTVector(int) *crlfs = token.crlfs;
+            const int breaks = CTVectorCount(crlfs) / 2;
+            if (breaks > 1 && breaks / 2 >= [_delegate terminalSizeInCells].height) {
+                [_delegate terminalAppendMixedAsciiGang:@[ token ]];
+            } else {
+                [_delegate terminalAppendMixedAsciiCRLFData:token.asciiData crlfs:crlfs];
+            }
             break;
+        }
         case VT100_GANG:
             [_delegate terminalAppendMixedAsciiGang:token.subtokens];
             break;
@@ -3997,7 +4005,7 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
     // File=<arg>;<arg>;...;<arg>
     // <arg> is one of:
     //   name=<base64-encoded filename>    Default: Unnamed file
-    //   size=<integer file size>          Default: 0
+    //   size=<integer file size>          Default: unknown for downloads, 0 for inline display
     //   width=auto|<integer>px|<integer>  Default: auto
     //   height=auto|<integer>px|<integer> Default: auto
     //   preserveAspectRatio=<bool>        Default: yes
@@ -4006,7 +4014,6 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
     //   mode=regular|wide                 Default: regular (only relevant for text documents)
     NSArray *parts = [value componentsSeparatedByString:@";"];
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    dict[@"size"] = @(0);
     dict[@"width"] = @"auto";
     dict[@"height"] = @"auto";
     dict[@"preserveAspectRatio"] = @YES;
@@ -4056,6 +4063,9 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
     }
 
     const BOOL forceWide = [dict[@"mode"] isEqualToString:@"wide"];
+    // A declared zero is an empty download. Only an omitted size means
+    // unknown. Inline images retain their historical default of zero.
+    NSString *declaredSize = dict[@"size"];
 
     __weak __typeof(self) weakSelf = self;
     if ([dict[@"inline"] boolValue]) {
@@ -4066,7 +4076,7 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
             .right = insetRight
         };
         [_delegate terminalWillReceiveInlineFileNamed:name
-                                               ofSize:[dict[@"size"] integerValue]
+                                               ofSize:declaredSize.integerValue
                                                 width:width
                                                 units:widthUnits
                                                height:height
@@ -4082,7 +4092,7 @@ static BOOL VT100TokenIsTmux(VT100Token *token) {
         }];
     } else {
         [_delegate terminalWillReceiveFileNamed:name
-                                         ofSize:[dict[@"size"] integerValue]
+                                         ofSize:declaredSize ? declaredSize.integerValue : -1
                                      completion:^(BOOL ok) {
             if (ok) {
                 [weakSelf startReceivingFile];

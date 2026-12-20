@@ -152,5 +152,7 @@ final class PTYSessionWave4CoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.popupWindowIsInFloatingHotkeyWindow())
         XCTAssertTrue(coordinator.popupVT100Screen() === session.screen)
         XCTAssertTrue(coordinator.popupPresenter() === session)
+        XCTAssertNil(session.popupHost())
+        XCTAssertEqual(session.popupWindowOriginRectInScreenCoords(), .zero)
     }
 }

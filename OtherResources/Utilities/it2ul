@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
 
-trap clean_up EXIT
-_STTY=$(stty -g)      ## Save current terminal setup
-stty -echo            ## Turn off echo
+set -o pipefail
+archive=
+_STTY=
 
 function clean_up() {
-  stty "$_STTY"            ## Restore terminal settings
+  if [[ -n $_STTY ]]; then stty "$_STTY"; fi
+  if [[ -n $archive ]]; then rm -f -- "$archive"; fi
 }
+
+trap clean_up EXIT
+trap 'exit 1' HUP INT TERM
+if [[ -t 0 ]]; then
+  _STTY=$(stty -g) || exit 1
+  stty -echo || exit 1
+fi
 
 function show_help() {
   echo "Usage: $(basename $0) [destination [tar flags]]" 1>& 2
@@ -25,14 +33,15 @@ function die() {
 }
 
 function read_base64_stanza() {
-  value=""
-  while read line;
-  do 
-    if [ "$line" == "" ]; then
-      break
+  local line
+  while IFS= read -r line; do
+    if [[ -z $line ]]; then
+      return 0
     fi
-    printf "%s" "$line"
+    printf '%s\n' "$line" || return 1
   done
+  # EOF without the empty line is an interrupted upload.
+  return 1
 }
 
 function decode() {
@@ -47,7 +56,7 @@ function decode() {
     BASE64ARG=-d
   fi
 
-  base64 "$BASE64ARG" <<< "$1"
+  base64 "$BASE64ARG"
 }
 
 # tmux requires unrecognized OSC sequences to be wrapped with DCS tmux;
@@ -86,7 +95,7 @@ function send_request_for_upload() {
 }
 
 location="$PWD"
-if [[ $# > 0 ]]
+if (( $# > 0 ))
 then
   location="$1"
   shift
@@ -97,9 +106,11 @@ read status
 
 if [[ $status == ok ]]
 then
-  data=$(read_base64_stanza)
-  clean_up
-  decode "$data" | tar -x -z -C "$location" -f - $* 1>& 2
+  # Stage the compressed bytes only. Do not start extracting into the
+  # destination if the sender cancels halfway through a file.
+  archive=$(mktemp "${TMPDIR:-/tmp}/it2ul.XXXXXXXX") || die "Cannot stage the upload"
+  read_base64_stanza | decode > "$archive" || die "Incomplete or invalid upload"
+  tar -x -z -C "$location" -f - "$@" < "$archive" 1>&2
 elif [[ $status == abort ]]
 then
   echo "Upload aborted" 1>& 2

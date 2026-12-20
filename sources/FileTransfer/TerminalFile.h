@@ -17,6 +17,7 @@ extern NSString *const kTerminalFileShouldStopNotification;
 @interface TerminalFile : TransferrableFile
 
 @property(nonatomic, copy) NSString *localPath;
+// Base64 characters received, excluding CR and LF, for the large-download prompt.
 @property(nonatomic, readonly) NSInteger length;
 
 // You must call -download after initWithName:size: to enter starting status.
@@ -29,11 +30,10 @@ extern NSString *const kTerminalFileShouldStopNotification;
 - (instancetype)initWithName:(NSString *)name size:(NSInteger)size window:(NSWindow *)window;
 
 // Appends data to a file in transferring status. Enters transferring status.
-// Returns NO if the transfer should be aborted.
+// Returns NO if the declared size was exceeded. Other errors update status.
 - (BOOL)appendData:(NSString *)data;
 
-// Marks the end of data, at which time the file is decoded and saved. If -stop
-// was called, the cancelled state is entered.
+// Validates the final block and publishes the quarantined file, or finishes cancellation.
 - (void)endOfData;
 
 @end

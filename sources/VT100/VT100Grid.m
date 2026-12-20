@@ -1760,11 +1760,12 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
             [self eraseDWCRightOnLine:lineNumber x:cursor_.x externalAttributeIndex:eaIndex];
         }
 
-        // This is an ugly little optimization--if we're inserting just one character, see if it would
-        // change anything (because the memcmp is really cheap). In particular, this helps vim out because
-        // it really likes redrawing pane separators when it doesn't need to.
+        // Vim often redraws an unchanged separator. A matching cell can still
+        // gain or lose a hyperlink, which lives outside screen_char_t.
         if (charsToInsert > 1 ||
-            memcmp(aLine + cursor_.x, buffer + idx, charsToInsert * sizeof(screen_char_t))) {
+            memcmp(aLine + cursor_.x, buffer + idx, sizeof(screen_char_t)) ||
+            (eaIndex && ![iTermExternalAttribute externalAttribute:eaIndex[cursor_.x]
+                                        isEqualToExternalAttribute:attributes[idx]])) {
             // copy charsToInsert characters into the line and set them dirty.
             memcpy(aLine + cursor_.x,
                    buffer + idx,

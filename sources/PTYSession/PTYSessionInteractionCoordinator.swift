@@ -215,3 +215,22 @@ enum PTYSessionBadgePolicy {
         session?.textview?.keyDown(with: event)
     }
 }
+
+extension PTYSession: iTermPopupWindowPresenter {
+    func popupHost() -> iTermPopupWindowHosting? {
+        var responder = view?.window?.firstResponder
+        while let current = responder {
+            if let host = current as? iTermPopupWindowHosting { return host }
+            responder = current.nextResponder
+        }
+        return nil
+    }
+
+    public func popupWindowWillPresent(_ popupWindowController: iTermPopupWindowController?) {
+        textview?.scrollEnd()
+    }
+
+    public func popupWindowOriginRectInScreenCoords() -> NSRect {
+        popupHost()?.popupWindowHostingInsertionPointFrameInScreenCoordinates() ?? textViewCursorFrameInScreenCoords()
+    }
+}

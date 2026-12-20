@@ -18,7 +18,7 @@
 
 @interface PasteViewController : NSViewController
 
-@property(nonatomic, assign) id<PasteViewControllerDelegate> delegate;
+@property(nonatomic, weak) id<PasteViewControllerDelegate> delegate;
 @property(nonatomic, assign) int remainingLength;
 @property(nonatomic, readonly) BOOL mini;
 

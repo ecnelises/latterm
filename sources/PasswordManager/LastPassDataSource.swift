@@ -508,10 +508,8 @@ class LastPassUtils {
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             let window = iTermController.sharedInstance().openSingleUseLoginWindowAndWrite("lpass login \(email)".data(using: .utf8)!) { session in
-                session?.addExpectation("^Success: Logged in as",
-                                        after: nil,
-                                        deadline: nil,
-                                        willExpect: nil) { _ in
+                _ = session?.expect.expectRegularExpression("^Success: Logged in as", after: nil,
+                                                            deadline: nil, willExpect: nil) { [weak session] _ in
                     let alert = NSAlert()
                     alert.messageText = "Login Successful"
                     alert.informativeText = "Please retry your action in the password manager."

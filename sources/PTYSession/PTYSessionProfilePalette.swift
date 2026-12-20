@@ -2,7 +2,7 @@ import AppKit
 
 /// Resolves the color-map entries sent to the screen when a profile is applied.
 @objc final class PTYSessionProfilePalette: NSObject {
-    private static let ansiDefaults = [
+    static let ansiDefaults = [
         NSColor(srgbRed: 0.078431375, green: 0.098039217, blue: 0.117647059, alpha: 1), // Black
         NSColor(srgbRed: 0.707443237, green: 0.236600697, blue: 0.163000375, alpha: 1), // Red
         NSColor(srgbRed: 0.0, green: 0.760784328, blue: 0.0, alpha: 1), // Green

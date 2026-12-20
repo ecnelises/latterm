@@ -11,20 +11,17 @@
 #import "NSStringITerm.h"
 #import "PasteContext.h"
 #import "PasteEvent.h"
-#import "PasteViewController.h"
-#import "PasteboardHistory.h"
 #import "NSString+CommonAdditions.h"
 #import "iTermAdvancedSettingsModel.h"
-#import "iTermApplicationDelegate.h"
 #import "iTermNumberOfSpacesAccessoryViewController.h"
 #import "iTermPasteHelper.h"
 #import "iTermPasteSpecialViewController.h"
 #import "iTermPasteSpecialWindowController.h"
 #import "iTermPasteViewManager.h"
 #import "iTermPreferences.h"
-#import "iTermUserDefaults.h"
 #import "iTermVariableScope+Session.h"
 #import "iTermWarning.h"
+#import "iTerm2SharedARC-Swift.h"
 
 const int kNumberOfSpacesPerTabCancel = -2;
 const int kNumberOfSpacesPerTabNoConversion = -1;
@@ -33,96 +30,11 @@ const int kNumberOfSpacesPerTabOpenAdvancedPaste = -3;
 // Was 1024, but this seemed to cause a lot of problems. Let's try this.
 const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
 
-@interface iTermCharacterQueue: NSObject
-@property (nonatomic, readonly) NSMutableString *string;
-@property (nonatomic, readonly) NSUInteger length;
-- (instancetype)initWithString:(NSString *)string NS_DESIGNATED_INITIALIZER;
-- (instancetype)init NS_UNAVAILABLE;
-- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)charset inRange:(NSRange)searchRange;
-- (NSRange)makeRangeSafe:(NSRange)unsafe;
-- (NSString *)substringWithRange:(NSRange)range;
-- (void)removeFirstCharacters:(NSUInteger)count;
-- (void)appendString:(NSString *)string;
-@end
-
-@implementation iTermCharacterQueue {
-    NSUInteger _offset;
-}
-- (instancetype)initWithString:(NSString *)string {
-    self = [super init];
-    if (self) {
-        _string = [string mutableCopy];
-    }
-    return self;
-}
-
-- (NSUInteger)length {
-    return _string.length - _offset;
-}
-
-- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)charset
-                           inRange:(NSRange)searchRange {
-    const NSRange actual = [_string rangeOfCharacterFromSet:charset
-                                                    options:0
-                                                      range:NSMakeRange(_offset + searchRange.location, searchRange.length)];
-    if (actual.location == NSNotFound) {
-        return actual;
-    }
-    return NSMakeRange(actual.location - _offset,
-                       actual.length);
-}
-
-- (unichar)characterAtIndex:(NSUInteger)i {
-    return [_string characterAtIndex:_offset + i];
-}
-
-- (NSRange)makeRangeSafe:(NSRange)range {
-    if (range.location == NSNotFound || range.length == 0) {
-        return range;
-    }
-    const unichar lastCharacter = [self characterAtIndex:NSMaxRange(range) - 1];
-    if (CFStringIsSurrogateHighCharacter(lastCharacter)) {
-        if (NSMaxRange(range) == self.length) {
-            range.length -= 1;
-        } else {
-            range.length += 1;
-        }
-    }
-    return range;
-}
-
-- (NSRange)underlyingRangeForRange:(NSRange)viewRange {
-    return NSMakeRange(_offset + viewRange.location,
-                       viewRange.length);
-}
-
-- (NSString *)substringWithRange:(NSRange)range {
-    return [_string substringWithRange:[self underlyingRangeForRange:range]];
-}
-
-- (void)removeFirstCharacters:(NSUInteger)count {
-    _offset += count;
-    if (_offset == _string.length) {
-        _string = [@"" mutableCopy];
-        _offset = 0;
-    }
-}
-
-- (void)appendString:(NSString *)string {
-    [_string appendString:string];
-}
-@end
-
 @interface iTermPasteHelper () <iTermPasteViewManagerDelegate>
 @end
 
 @implementation iTermPasteHelper {
-    NSMutableArray *_eventQueue;
-    PasteContext *_pasteContext;
-
-    // Paste from the head of this string from a timer until it's empty.
-    iTermCharacterQueue *_buffer;
-    NSTimer *_timer;
+    PasteScheduler *_scheduler;
     iTermPasteViewManager *_pasteViewManager;
 }
 
@@ -149,10 +61,9 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _eventQueue = [[NSMutableArray alloc] init];
-        _buffer = [[iTermCharacterQueue alloc] initWithString:@""];
         _pasteViewManager = [[iTermPasteViewManager alloc] init];
         _pasteViewManager.delegate = self;
+        _scheduler = [[PasteScheduler alloc] initWithHelper:self viewManager:_pasteViewManager];
     }
     return self;
 }
@@ -160,6 +71,7 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
 - (void)showPasteOptionsInWindow:(NSWindow *)window bracketingEnabled:(BOOL)bracketingEnabled {
     int chunkSize = [iTermPreferences intForKey:kPreferenceKeyPasteSpecialChunkSize];
     NSTimeInterval chunkDelay = [iTermPreferences floatForKey:kPreferenceKeyPasteSpecialChunkDelay];
+    const NSUInteger generation = _scheduler.generation;
     [iTermPasteSpecialWindowController showAsPanelInWindow:window
                                                  chunkSize:chunkSize
                                         delayBetweenChunks:chunkDelay
@@ -170,6 +82,9 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
                                         forceEscapeSymbols:NO
                                                      shell:[[_delegate pasteHelperScope] shell]
                                                 completion:^(PasteEvent *event) {
+                                                    if (generation != self->_scheduler.generation) {
+                                                        return;
+                                                    }
                                                     event.suppressMultilinePasteWarning = YES;
                                                     [self tryToPasteEvent:event];
                                                     [iTermPreferences setInt:event.defaultChunkSize
@@ -179,28 +94,21 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
                                                 }];
 }
 
-- (void)abort {
-    [self abortAndCancelPendingEvents:YES];
+- (void)dealloc {
+    _pasteViewManager.delegate = nil;
+    [_scheduler abort];
 }
 
-- (void)abortAndCancelPendingEvents:(BOOL)cancel {
-    if (_timer) {
-        [_timer invalidate];
-        _timer = nil;
-        if (cancel) {
-            [_eventQueue removeAllObjects];
-        }
-    }
-    _buffer = [[iTermCharacterQueue alloc] initWithString:@""];
-    [self hidePasteIndicator];
-    _pasteContext = nil;
-    if (!cancel) {
-        [self dequeueEvents];
-    }
+- (void)abort {
+    [_scheduler abort];
 }
 
 - (BOOL)isPasting {
-    return _timer != nil || _pasteContext.isBlocked;
+    return _scheduler.isPasting;
+}
+
+- (PasteContext *)pasteContext {
+    return _scheduler.pasteContext;
 }
 
 + (void)sanitizePasteEvent:(PasteEvent *)pasteEvent encoding:(NSStringEncoding)encoding {
@@ -393,7 +301,6 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
     [self tryToPasteEvent:event];
 }
 
-// this needs to take the delay, chunk size, key names, and the exact flags it wants
 - (void)tryToPasteEvent:(PasteEvent *)pasteEvent {
     DLog(@"-[iTermPasteHelper pasteString:flags:");
     DLog(@"length=%@, flags=%@", @(pasteEvent.string.length), @(pasteEvent.flags));
@@ -402,262 +309,37 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
         NSBeep();
         return;
     }
+    // A modal warning can outlive the job that requested the paste.
+    const NSUInteger generation = _scheduler.generation;
     if (!(pasteEvent.flags & (kPasteFlagsCommands | kPasteFlagsDisableWarnings))) {
         if (![self maybeWarnAboutMultiLinePaste:pasteEvent]) {
             RLog(@"Multiline paste declined.");
             return;
         }
     }
-    if ([self isPasting]) {
-        RLog(@"Already pasting. Enqueue event.");
-        [self enqueueEvent:pasteEvent];
-        return;
+    if (generation == _scheduler.generation) {
+        [_scheduler submit:pasteEvent];
     }
-
-    DLog(@"Sanitize control characters, escape, etc....");
-    [self pasteEventImmediately:pasteEvent];
-}
-
-- (void)pasteEventImmediately:(PasteEvent *)pasteEvent {
-    // A queued up paste command might have wanted bracketing but the host might not accept it
-    // any more.
-    if (pasteEvent.isUpload || ![_delegate pasteHelperShouldBracket]) {
-        pasteEvent.flags = pasteEvent.flags & ~kPasteFlagsBracket;
-    }
-
-    [iTermPasteHelper sanitizePasteEvent:pasteEvent encoding:[_delegate pasteHelperEncoding]];
-
-    // Save to history
-    if (!pasteEvent.isUpload && pasteEvent.string.length > 0) {
-        DLog(@"Save string being pasted to history");
-        [[PasteboardHistory sharedInstance] save:pasteEvent.string];
-    }
-
-    if (pasteEvent.flags & kPasteFlagsBracket) {
-        DLog(@"Bracketing string to paste.");
-        [pasteEvent addPasteBracketing];
-    }
-
-    DLog(@"String to paste now has length %@", @(pasteEvent.string.length));
-    if ([pasteEvent.string length] == 0) {
-        RLog(@"Beep: Tried to paste 0-byte string (became 0 length after removing controls). Beep.");
-        NSBeep();
-        return;
-    }
-
-    [self pasteLiteralEventUnconditionallyImmediately:pasteEvent];
-}
-
-// Outputs 16 bytes every 125ms so that clients that don't buffer input can handle pasting large buffers.
-// Override the constants by setting defaults SlowPasteBytesPerCall and SlowPasteDelayBetweenCalls
-- (void)pasteSlowly:(NSString *)theString {
-    DLog(@"pasteSlowly length=%@", @(theString.length));
-    PasteEvent *pasteEvent = [PasteEvent pasteEventWithString:theString
-                                                        flags:0
-                                             defaultChunkSize:16
-                                                     chunkKey:@"SlowPasteBytesPerCall"
-                                                 defaultDelay:0.125
-                                                     delayKey:@"SlowPasteDelayBetweenCalls"
-                                                tabTransform:kTabTransformNone
-                                                 spacesPerTab:4
-                                                        regex:nil
-                                                 substitution:nil
-                           shouldPasteNewlinesOutsideBrackets:NO];
-
-    [self pasteLiteralEventUnconditionallyImmediately:pasteEvent];
-}
-
-- (void)pasteNormally:(NSString *)aString {
-    DLog(@"pasteNormally length=%@", @(aString.length));
-    // This is the "normal" way of pasting. It's fast but tends not to
-    // outrun a shell's ability to read from its buffer. Why this crazy
-    // thing? See bug 1031.
-    PasteEvent *pasteEvent = [PasteEvent pasteEventWithString:aString
-                                                        flags:0
-                                             defaultChunkSize:iTermQuickPasteBytesPerCallDefaultValue
-                                                     chunkKey:@"QuickPasteBytesPerCall"
-                                                 defaultDelay:0.01
-                                                     delayKey:@"QuickPasteDelayBetweenCalls"
-                                                tabTransform:kTabTransformNone
-                                                 spacesPerTab:4
-                                                        regex:nil
-                                                 substitution:nil
-                           shouldPasteNewlinesOutsideBrackets:NO];
-
-    [self pasteLiteralEventUnconditionallyImmediately:pasteEvent];
-}
-
-- (NSInteger)normalChunkSize {
-    NSNumber *n = [[iTermUserDefaults userDefaults] objectForKey:@"QuickPasteBytesPerCall"];
-    if (!n) {
-        return iTermQuickPasteBytesPerCallDefaultValue;
-    } else {
-        return [n integerValue];
-    }
-}
-
-- (NSTimeInterval)normalDelay {
-    NSNumber *n = [[iTermUserDefaults userDefaults] objectForKey:@"QuickPasteDelayBetweenCalls"];
-    if (!n) {
-        return 0.01;
-    } else {
-        return [n doubleValue];
-    }
-}
-
-- (void)dequeueEvents {
-    DLog(@"Dequeueing paste events...");
-    while (_eventQueue.count) {
-        NSEvent *event = [_eventQueue firstObject];
-        [_eventQueue removeObjectAtIndex:0];
-        if ([event isKindOfClass:[PasteEvent class]]) {
-            DLog(@"Found a queued paste event");
-            PasteEvent *pasteEvent = (PasteEvent *)event;
-            [self pasteEventImmediately:pasteEvent];
-            // Can't empty while pasting.
-            break;
-        } else {
-            DLog(@"Found a queued keydown event");
-            [_delegate pasteHelperKeyDown:event];
-        }
-    }
-    DLog(@"Done dequeueing paste events.");
 }
 
 - (void)enqueueEvent:(NSEvent *)event {
-    DLog(@"Enqueue paste event %@", event);
-    [_eventQueue addObject:event];
+    [_scheduler enqueue:event];
 }
 
-- (void)showPasteIndicatorInView:(NSView *)view
-         statusBarViewController:(iTermStatusBarViewController *)statusBarViewController {
-    _pasteViewManager.pasteContext = _pasteContext;
-    _pasteViewManager.bufferLength = _buffer.length;
-    [_pasteViewManager startWithViewForDropdown:view
-                        statusBarViewController:statusBarViewController];
-}
-
-- (void)hidePasteIndicator {
-    [_pasteViewManager didStop];
-}
-
-- (void)updatePasteIndicator {
-    [_pasteViewManager setRemainingLength:_buffer.length];
-}
-
-- (void)pasteNextChunkAndScheduleTimer {
-    DLog(@"pasteNextChunkAndScheduleTimer");
-    BOOL block = NO;
-    NSRange range;
-    range.location = 0;
-    range.length = MIN(_pasteContext.bytesPerCall, [_buffer length]);
-    if (range.length > 0) {
-        if (_pasteContext.blockAtNewline) {
-            // If there is a newline in the range about to be pasted, only paste up to and including
-            // it and the block to YES.
-            NSCharacterSet *crlf = [NSCharacterSet characterSetWithCharactersInString:@"\n\r"];
-            const NSRange newlineRange = [_buffer rangeOfCharacterFromSet:crlf inRange:range];
-            if (newlineRange.location != NSNotFound) {
-                range.length = newlineRange.location + newlineRange.length;
-                block = YES;
-            }
-        }
-        range = [_buffer makeRangeSafe:range];
-        [_delegate pasteHelperWriteString:[_buffer substringWithRange:range]];
-        _pasteContext.bytesWritten = _pasteContext.bytesWritten + range.length;
-        if (_pasteContext.progress) {
-            _pasteContext.progress(_pasteContext.bytesWritten);
-        }
-    }
-    [_buffer removeFirstCharacters:range.length];
-
-    [self updatePasteIndicator];
-    if ([_buffer length] > 0) {
-        DLog(@"Schedule timer after %@", @(_pasteContext.delayBetweenCalls));
-        [_pasteContext updateValues];
-        if (!block) {
-            [self scheduleNextPasteForCurrentPasteContext];
-        } else {
-            _pasteContext.isBlocked = YES;
-            _timer = nil;
-        }
-    } else {
-        RLog(@"Done pasting");
-        _timer = nil;
-        [self hidePasteIndicator];
-        _pasteContext = nil;
-        [self dequeueEvents];
-    }
-}
-
-- (void)scheduleNextPasteForCurrentPasteContext {
-    [_timer invalidate];
-    _timer = [self scheduledTimerWithTimeInterval:_pasteContext.delayBetweenCalls
-                                           target:self
-                                         selector:@selector(pasteNextChunkAndScheduleTimer)
-                                         userInfo:nil
-                                          repeats:NO];
-    if (_pasteContext.isUpload) {
-        // Ensure the timer runs while the uploads menu is open.
-        [[NSRunLoop currentRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
-    }
+- (void)enqueueOperation:(id<iTermPasteOperation>)operation {
+    [_scheduler enqueueOperation:operation];
 }
 
 - (void)unblock {
-    if (_pasteContext.isBlocked) {
-        _pasteContext.isBlocked = NO;
-        [self pasteNextChunkAndScheduleTimer];
-    }
+    [_scheduler unblock];
 }
 
 - (void)temporaryRightStatusBarComponentDidBecomeAvailable {
     [_pasteViewManager temporaryRightStatusBarComponentDidBecomeAvailable];
 }
 
-- (void)pasteLiteralEventUnconditionallyImmediately:(PasteEvent *)pasteEvent {
-    [_buffer appendString:pasteEvent.string];
-
-    _pasteContext = [[PasteContext alloc] initWithPasteEvent:pasteEvent];
-    const int kPasteBytesPerSecond = 10000;  // This is a wild-ass guess.
-    const NSTimeInterval sumOfDelays =
-        _pasteContext.delayBetweenCalls * _buffer.length / _pasteContext.bytesPerCall;
-    const NSTimeInterval timeSpentWriting = _buffer.length / kPasteBytesPerSecond;
-    const NSTimeInterval kMinEstimatedPasteTimeToShowIndicator = 3;
-    if (!pasteEvent.isUpload) {
-        if ((sumOfDelays + timeSpentWriting > kMinEstimatedPasteTimeToShowIndicator) ||
-            _pasteContext.blockAtNewline) {
-            [self showPasteIndicatorInView:[_delegate pasteHelperViewForIndicator]
-                   statusBarViewController:[_delegate pasteHelperStatusBarViewController]];
-        }
-    }
-
-    if (_pasteContext.blockAtNewline && [_delegate pasteHelperShouldWaitForPrompt]) {
-        RLog(@"Not at shell prompt at start of paste.");
-        _pasteContext.isBlocked = YES;
-        return;
-    }
-
-    if (pasteEvent.initialDelay > 0) {
-        // Wait initialDelay before writing the first byte. Keep _timer set so
-        // isPasting stays true during the wait: nothing else can jump the queue,
-        // and the delay is honored whether this event ran immediately or was
-        // dequeued after a prior paste drained.
-        RLog(@"Paste has initial delay of %@ before writing %@ byte(s)",
-             @(pasteEvent.initialDelay), @(_buffer.length));
-        [_timer invalidate];
-        _timer = [self scheduledTimerWithTimeInterval:pasteEvent.initialDelay
-                                               target:self
-                                             selector:@selector(pasteNextChunkAndScheduleTimer)
-                                             userInfo:nil
-                                              repeats:NO];
-        return;
-    }
-
-    [self pasteNextChunkAndScheduleTimer];
-}
-
 - (BOOL)isWaitingForPrompt {
-    return _pasteContext.isBlocked;
+    return self.pasteContext.isBlocked;
 }
 
 // This may modify pasteEvent.string.
@@ -802,6 +484,7 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
                                                spacesPerTab:4
                                                    progress:nil];
     PasteContext *temporaryContext = [[PasteContext alloc] initWithPasteEvent:temporaryEvent];
+    const NSUInteger generation = _scheduler.generation;
     [iTermPasteSpecialWindowController showAsPanelInWindow:self.delegate.pasteHelperViewForIndicator.window
                                                  chunkSize:temporaryContext.bytesPerCall
                                         delayBetweenChunks:temporaryContext.delayBetweenCalls
@@ -812,6 +495,9 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
                                         forceEscapeSymbols:!!(flags & kPTYSessionPasteEscapingSpecialCharacters)
                                                      shell:[[_delegate pasteHelperScope] shell]
                                                 completion:^(PasteEvent *event) {
+                                                    if (generation != self->_scheduler.generation) {
+                                                        return;
+                                                    }
                                                     event.suppressMultilinePasteWarning = YES;
                                                     [self tryToPasteEvent:event];
                                                 }];
@@ -858,7 +544,7 @@ const NSInteger iTermQuickPasteBytesPerCallDefaultValue = 768;
 }
 
 - (void)pasteViewManagerUserDidCancel {
-    [self abortAndCancelPendingEvents:NO];
+    [_scheduler cancelCurrentPaste];
 }
 
 - (iTermVariableScope *)pasteViewManagerScope {

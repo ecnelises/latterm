@@ -316,7 +316,7 @@ protocol FilterDestination {
 class AsyncFilter: NSObject {
     // MARK: - State Machine Types
 
-    private typealias PendingDeliveries = FIFOQueue<(ScreenCharArray, iTermImmutableMetadata)>
+    private typealias PendingDeliveries = FIFOQueue<ContentDelivery>
     private typealias BoxedPendingDeliveries = Box<PendingDeliveries>
 
     /// Context for the catchUp phase when refining a previous filter.
@@ -553,22 +553,22 @@ class AsyncFilter: NSObject {
 }
 
 extension AsyncFilter: ContentSubscriber {
-    func deliver(_ array: ScreenCharArray, metadata: iTermImmutableMetadata, lineBufferGeneration: Int64) {
+    func deliver(_ delivery: ContentDelivery) {
         switch state {
         case .idle, .cancelled:
             return
 
         case .catchingUp(let context):
-            DLog("\(it_addressString): AsyncFilter: deliver: queuing delivery during catchUp, generation=\(lineBufferGeneration)")
-            context.pendingDeliveries.value.enqueue((array, metadata))
+            DLog("\(it_addressString): AsyncFilter: deliver: queuing delivery during catchUp, generation=\(delivery.lineBufferGeneration)")
+            context.pendingDeliveries.value.enqueue(delivery)
 
         case .drainingPendingDeliveries(let pending):
-            pending.value.enqueue((array, metadata))
+            pending.value.enqueue(delivery)
 
         case .searching, .completed:
             // In .completed state, we still process new content as it arrives.
             // The filter keeps running until cancelled.
-            appendToLineBuffer(array, metadata: metadata)
+            appendToLineBuffer(delivery)
             DLog("\(it_addressString): AsyncFilter: deliver: append line. Last position is now \(lineBufferCopy.lastPosition().description)")
             ensureTimerRunning()
         }
@@ -585,13 +585,17 @@ extension AsyncFilter: ContentSubscriber {
         timerFired()
     }
 // TODO: Check what happens with double width charas
-    private func appendToLineBuffer(_ array: ScreenCharArray, metadata: iTermImmutableMetadata) {
-        lineBufferCopy.appendLine(array.line,
-                                  length: array.length,
-                                  partial: array.eol != EOL_HARD,
-                                  width: width,
-                                  metadata: metadata,
-                                  continuation: array.continuation)
+    private func appendToLineBuffer(_ delivery: ContentDelivery) {
+        let array = delivery.array
+        // The C metadata borrows the external attributes held by the delivery.
+        withExtendedLifetime(delivery) {
+            lineBufferCopy.appendLine(array.line,
+                                      length: array.length,
+                                      partial: array.eol != EOL_HARD,
+                                      width: width,
+                                      metadata: delivery.metadata,
+                                      continuation: array.continuation)
+        }
         updater.didAppendToLineBuffer()
     }
 
@@ -632,8 +636,8 @@ extension AsyncFilter: ContentSubscriber {
             }
 
         case .drainingPendingDeliveries(let pending):
-            if let (array, metadata) = pending.value.dequeue() {
-                appendToLineBuffer(array, metadata: metadata)
+            if let delivery = pending.value.dequeue() {
+                appendToLineBuffer(delivery)
                 if pending.value.isEmpty {
                     state = .searching
                 }

@@ -134,6 +134,19 @@ final class PreconvertedStringTests: XCTestCase {
         XCTAssertEqual(a.backgroundColorMode, b.backgroundColorMode, "backgroundColorMode", file: file, line: line)
     }
 
+    func testPreconversionStorageStartsEmptyAndStaysWithItsToken() {
+        let first = VT100Token()
+        let second = VT100Token()
+        let slot = first.preconvertedStringData
+        XCTAssertFalse(slot.pointee.valid.boolValue)
+        XCTAssertNil(slot.pointee.buffer)
+        XCTAssertEqual(slot.pointee.length, 0)
+        slot.pointee.length = 11
+        XCTAssertEqual(first.preconvertedStringData, slot)
+        XCTAssertEqual(first.preconvertedStringData.pointee.length, 11)
+        XCTAssertEqual(second.preconvertedStringData.pointee.length, 0)
+    }
+
     // MARK: - Test 1: Basic non-ASCII conversion
 
     func testBasicNonASCII() {

@@ -204,7 +204,7 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
               viewSize:(NSSize)viewSize
       maybeScaleFactor:(CGFloat)maybeScaleFactor
                 isUTF8:(BOOL)isUTF8
-            completion:(void (^)(void))completion;
+            completion:(void (^)(BOOL launched))completion;
 
 - (void)writeTask:(NSData*)data;
 

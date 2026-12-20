@@ -50,7 +50,7 @@ enum PTYSessionFilterPolicy {
         guard let filterToClear = asyncFilter else {
             return
         }
-        session?.live?.removeContentSubscriber(filterToClear)
+        session?.live?.swiftState.contentPublisher.unsubscribe(filterToClear)
         filterToClear.cancel()
         asyncFilter = nil
     }
@@ -139,7 +139,7 @@ enum PTYSessionFilterPolicy {
             if let existingAsyncFilter = asyncFilter {
                 DLog("Nuke existing filter \(existingAsyncFilter)")
                 existingAsyncFilter.cancel()
-                session.live?.removeContentSubscriber(existingAsyncFilter)
+                session.live?.swiftState.contentPublisher.unsubscribe(existingAsyncFilter)
                 currentFilter = nil
                 asyncFilter = nil
             }
@@ -154,7 +154,7 @@ enum PTYSessionFilterPolicy {
 
         if let previous = asyncFilter {
             previous.cancel()
-            sourceSession.removeContentSubscriber(previous)
+            sourceSession.swiftState.contentPublisher.unsubscribe(previous)
         }
         let replacingFilter = (currentFilter != nil)
         currentFilter = newFilter
@@ -180,7 +180,7 @@ enum PTYSessionFilterPolicy {
             }
         )
         asyncFilter = newAsyncFilter
-        sourceSession.addContentSubscriber(newAsyncFilter)
+        sourceSession.swiftState.contentPublisher.subscribe(newAsyncFilter)
 
         if replacingFilter {
             session.swiftState.displayCoordinator.discardPendingFilterUpdates()

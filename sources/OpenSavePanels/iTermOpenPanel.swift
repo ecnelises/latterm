@@ -61,27 +61,26 @@ class iTermOpenPanel: NSObject {
     }
     @objc var accessoryView: NSView?
     @objc var showsHiddenFiles = false
-    private var switchingPanels = false
+    private weak var systemPanel: NSOpenPanel?
     private var completionHandler: ((NSApplication.ModalResponse, [URL]?) -> Void)?
 
-    private func loadURLs(_ closure: @escaping ([URL]) -> ()) {
-        let group = DispatchGroup()
-        var urls = [URL]()
-        for item in items {
-            group.enter()
-            item.urlPromise.then { url in
-                urls.append(url as URL)
-                group.leave()
+    // Gather settles both successes and failures in selection order. A
+    // failed remote download must never turn into a partial upload.
+    static func resolveSelection(_ promises: [iTermPromise<NSURL>],
+                                 handler: @escaping (NSApplication.ModalResponse, [URL]?) -> Void) {
+        let expectedCount = promises.count
+        iTermPromise<NSURL>.gather(promises, queue: .main) { results in
+            let urls = results.compactMap { $0.maybeFirst as URL? }
+            guard !urls.isEmpty, urls.count == expectedCount else {
+                handler(.cancel, nil)
+                return
             }
-        }
-        group.notify(queue: .main) {
-            closure(urls)
+            handler(.OK, urls)
         }
     }
 
     @objc(beginWithFallback:)
     func beginWithFallback(handler: @escaping (NSApplication.ModalResponse, [URL]?) -> Void) {
-        completionHandler = handler
         beginWithFallback(window: nil, handler: handler)
     }
 
@@ -113,40 +112,14 @@ class iTermOpenPanel: NSObject {
                         handler: @escaping (NSApplication.ModalResponse, [URL]?) -> Void) {
         let sshFilePanel = makePanel()
 
-        if let window = window {
-            sshFilePanel.beginSheetModal(for: window) { [weak self] response in
-                if self?.switchingPanels == true {
-                    return
-                }
-                self?.handleCompletion(sshFilePanel: sshFilePanel,
-                                       response: response,
-                                       handler: { modalResponse in
-                    if modalResponse == .OK {
-                        self?.loadURLs { urls in
-                            handler(modalResponse, urls)
-                        }
-                    } else {
-                        handler(modalResponse, nil)
-                    }
-                })
-            }
+        let finish = { [weak self, weak sshFilePanel] (response: NSApplication.ModalResponse) in
+            guard let self, let sshFilePanel, self.sshFilePanel === sshFilePanel else { return }
+            self.handleCompletion(sshFilePanel: sshFilePanel, response: response, handler: handler)
+        }
+        if let window {
+            sshFilePanel.beginSheetModal(for: window, completionHandler: finish)
         } else {
-            sshFilePanel.begin { [weak self] response in
-                self?.handleCompletion(sshFilePanel: sshFilePanel,
-                                       response: response,
-                                       handler: { [weak self] modalResponse in
-                    if self?.switchingPanels == true {
-                        return
-                    }
-                    if modalResponse == .OK {
-                        self?.loadURLs { urls in
-                            handler(modalResponse, urls)
-                        }
-                    } else {
-                        handler(modalResponse, nil)
-                    }
-                })
-            }
+            sshFilePanel.begin(finish)
         }
     }
 
@@ -181,7 +154,7 @@ class iTermOpenPanel: NSObject {
             }
             
             // Close the SSH panel first
-            switchingPanels = true
+            self.sshFilePanel = nil
             if let sheetParent = sshFilePanel.window?.sheetParent {
                 sheetParent.endSheet(sshFilePanel.window!)
             } else if NSApp.modalWindow == sshFilePanel.window {
@@ -190,7 +163,6 @@ class iTermOpenPanel: NSObject {
             } else {
                 sshFilePanel.window?.orderOut(nil)
             }
-            switchingPanels = false
 
             // Now open the system panel
             self.runSystem(window: parentWindow) { response, urls in
@@ -218,21 +190,27 @@ class iTermOpenPanel: NSObject {
 
     private func handleCompletion(sshFilePanel: SSHFilePanel,
                                   response: NSApplication.ModalResponse,
-                                  handler: @escaping (NSApplication.ModalResponse) -> Void) {
-        if response == .OK {
-            items = sshFilePanel.promiseItems().map { item in
-                iTermOpenPanelItem(urlPromise: item.promise,
-                                   filename: item.filename,
-                                   isDirectory: item.isDirectory,
-                                   host: item.host,
-                                   progress: item.progress,
-                                   cancellation: item.cancellation)
-            }
-        } else {
-            items = []
-        }
-        handler(response)
+                                  handler: @escaping (NSApplication.ModalResponse, [URL]?) -> Void) {
+        self.sshFilePanel = nil
+        completionHandler = nil
         Self.panels.remove(object: self)
+        items = []
+        guard response == .OK else {
+            handler(response, nil)
+            return
+        }
+        let selection = sshFilePanel.promiseItems().map { item in
+            iTermOpenPanelItem(urlPromise: item.promise,
+                               filename: item.filename,
+                               isDirectory: item.isDirectory,
+                               host: item.host,
+                               progress: item.progress,
+                               cancellation: item.cancellation)
+        }
+        Self.resolveSelection(selection.map { $0.urlPromise }) { [weak self] result, urls in
+            if result == .OK { self?.items = selection }
+            handler(result, urls)
+        }
     }
 
     // Show the panel non-modally with a completion handler
@@ -280,7 +258,7 @@ class iTermOpenPanel: NSObject {
     }
     
     @objc private func openSSHPanelButtonClicked(_ sender: SSHOpenPanelButton) {
-        guard let openPanel = sender.openPanel,
+        guard let openPanel = sender.openPanel, systemPanel === openPanel,
               let handler = sender.handler else {
             return
         }
@@ -293,10 +271,10 @@ class iTermOpenPanel: NSObject {
         let directoryURL = openPanel.directoryURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         _directoryURL = directoryURL
         
-        // Cancel the current open panel
-        switchingPanels = true
+        // Its cancellation callback can arrive after the SSH picker opens.
+        systemPanel = nil
+        systemPanelDelegate = nil
         openPanel.cancel(nil)
-        switchingPanels = false
 
         // Open SSH panel
         runSSH(window: parentWindow, handler: handler)
@@ -378,6 +356,7 @@ private extension iTermOpenPanel {
                    handler: @escaping (NSApplication.ModalResponse, [URL]?) -> Void) {
         Self.panels.append(self)
         let openPanel = NSOpenPanel()
+        systemPanel = openPanel
 
         // Copy settings
         openPanel.canChooseDirectories = canChooseDirectories
@@ -413,17 +392,16 @@ private extension iTermOpenPanel {
         }
         
         let responseHandler = { [weak self] (response: NSApplication.ModalResponse) in
-            guard let self else { return }
-            if switchingPanels {
-                return
-            }
+            guard let self, self.systemPanel === openPanel else { return }
+            systemPanel = nil
             systemPanelDelegate = nil
+            completionHandler = nil
+            Self.panels.remove(object: self)
             if response == .OK {
                 handler(response, openPanel.urls)
             } else {
                 handler(response, nil)
             }
-            Self.panels.remove(object: self)
         }
         
         if let window {

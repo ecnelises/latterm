@@ -8,7 +8,6 @@
 
 #import "PasteEvent.h"
 
-#import "NSArray+iTerm.h"
 #import "NSStringITerm.h"
 
 @implementation PasteEvent {
@@ -47,24 +46,6 @@
 
 - (void)setModifiedString:(NSString *)modifiedString {
     _modifiedString = [modifiedString copy];
-}
-
-- (void)addPasteBracketing {
-    if (self.shouldPasteNewlinesOutsideBrackets) {
-        NSArray<iTermTuple<NSString *, NSString *> *> *tuples = [self.string it_componentsSeparatedByAnyStringIn:@[@"\r", @"\n", @"\r\n"]];
-        tuples = [tuples mapWithBlock:^id _Nullable(iTermTuple<NSString *, NSString *> *tuple) {
-            return [tuple mapFirst:^id _Nonnull(NSString *line) {
-                return [line it_pasteBracketed];
-            }];
-        }];
-        NSArray<NSString *> *linesWithNewlines = [tuples mapWithBlock:^id _Nullable(iTermTuple<NSString *,NSString *> *tuple) {
-            return [tuple.firstObject stringByAppendingString:tuple.secondObject ?: @""];
-        }];
-        NSString *joined = [linesWithNewlines componentsJoinedByString:@""];
-        [self setModifiedString:joined];
-    } else {
-        [self setModifiedString:[self.string it_pasteBracketed]];
-    }
 }
 
 - (void)trimNewlines {

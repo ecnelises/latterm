@@ -11,6 +11,117 @@ final class PasteProgressViewsTests: XCTestCase {
         }
     }
 
+    private final class ManagerDelegate: NSObject, iTermPasteViewManagerDelegate {
+        let scope = iTermVariableScope()
+        var cancels = 0
+        var visibilityChanges = 0
+
+        func pasteViewManagerDropDownPasteViewVisibilityDidChange() {
+            visibilityChanges += 1
+        }
+
+        func pasteViewManagerUserDidCancel() {
+            cancels += 1
+        }
+
+        func pasteViewManagerScope() -> iTermVariableScope { scope }
+    }
+
+    func testStoppedDropdownReleasesPasteAndIgnoresLateCancel() throws {
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        let manager = iTermPasteViewManager()
+        let delegate = ManagerDelegate()
+        manager.delegate = delegate
+        weak var oldContext: PasteContext?
+        let oldController = try autoreleasepool {
+            let context = try XCTUnwrap(PasteContext())
+            oldContext = context
+            manager.pasteContext = context
+            manager.bufferLength = 500
+            manager.start(in: parent, statusBar: nil)
+            let view = try XCTUnwrap(parent.subviews.last)
+            let button = try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first)
+            let controller = try XCTUnwrap(button.target as? PasteViewController)
+            manager.didStop()
+            XCTAssertFalse(button.isEnabled)
+            return controller
+        }
+        XCTAssertNil(oldContext)
+        XCTAssertEqual(manager.bufferLength, 0)
+        XCTAssertFalse(manager.dropDownPasteViewIsVisible)
+        manager.pasteContext = try XCTUnwrap(PasteContext())
+        manager.bufferLength = 10
+        manager.start(in: parent, statusBar: nil)
+        defer { manager.didStop() }
+        oldController.cancel(nil)
+        XCTAssertEqual(delegate.cancels, 0)
+        XCTAssertTrue(manager.dropDownPasteViewIsVisible)
+    }
+
+    func testStatusBarHandoffPreservesNewOwnerAndDetachesOldCancel() throws {
+        let delegate = ManagerDelegate()
+        let layout = iTermStatusBarLayout(scope: delegate.scope)
+        let status = iTermStatusBarViewController(layout: layout, scope: delegate.scope)
+        status.view.frame = NSRect(x: 0, y: 0, width: 500, height: 24)
+        let first = iTermPasteViewManager()
+        first.delegate = delegate
+        first.bufferLength = 500
+        weak var oldContext: PasteContext?
+        autoreleasepool {
+            first.pasteContext = PasteContext()
+            oldContext = first.pasteContext
+            first.start(in: nil, statusBar: status)
+        }
+        XCTAssertNotNil(oldContext)
+        let original = try XCTUnwrap(status.temporaryRightComponent)
+        let button = try XCTUnwrap(original.statusBarComponentView().subviews.compactMap { $0 as? NSButton }.first)
+        let controller = try XCTUnwrap(button.target as? PasteViewController)
+        status.temporaryRightComponent = nil
+        first.temporaryRightStatusBarComponentDidBecomeAvailable()
+        XCTAssertTrue(status.temporaryRightComponent === original)
+
+        // While the slot is in use, a new paste can still show its own controls.
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        let second = iTermPasteViewManager()
+        second.delegate = delegate
+        second.pasteContext = try XCTUnwrap(PasteContext())
+        second.bufferLength = 100
+        second.start(in: parent, statusBar: status)
+        XCTAssertTrue(second.dropDownPasteViewIsVisible)
+        XCTAssertTrue(status.temporaryRightComponent === original)
+        second.didStop()
+
+        // Another feature now owns the slot while the first paste finishes.
+        status.temporaryRightComponent = nil
+        second.pasteContext = try XCTUnwrap(PasteContext())
+        second.bufferLength = 25
+        second.start(in: nil, statusBar: status)
+        defer { second.didStop() }
+        let replacement = try XCTUnwrap(status.temporaryRightComponent)
+        first.temporaryRightStatusBarComponentDidBecomeAvailable()
+        XCTAssertTrue(status.temporaryRightComponent === replacement)
+        first.didStop()
+        XCTAssertTrue(status.temporaryRightComponent === replacement)
+        XCTAssertNil(oldContext)
+        withExtendedLifetime(original) {
+            controller.cancel(button)
+            XCTAssertEqual(delegate.cancels, 0)
+        }
+    }
+
+    func testNoIndicatorWithoutViewOrStatusBar() {
+        let manager = iTermPasteViewManager()
+        let delegate = ManagerDelegate()
+        manager.delegate = delegate
+        manager.pasteContext = PasteContext()
+        manager.start(in: nil, statusBar: nil)
+        XCTAssertFalse(manager.dropDownPasteViewIsVisible)
+        manager.didStop()
+        manager.didStop()
+        XCTAssertNil(manager.pasteContext)
+        XCTAssertEqual(delegate.visibilityChanges, 0)
+    }
+
     func testMinimalPasteViewBuildsVisualEffectViewAndTracksProgress() throws {
         try withAdvancedSetting("UseOldStyleDropDownViews", false) {
             let context = try XCTUnwrap(PasteContext())

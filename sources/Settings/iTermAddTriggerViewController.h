@@ -33,7 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
                interpolatedStrings:(BOOL)interpolatedStrings
          defaultTextColor:(NSColor *)defaultTextColor
    defaultBackgroundColor:(NSColor *)defaultBackgroundColor
-               completion:(void (^)(NSDictionary *, BOOL))completion;
+               completion:(void (^)(NSDictionary * _Nullable, BOOL))completion;
 
 - (instancetype)initWithName:(NSString *)name
                    matchType:(iTermTriggerMatchType)matchType

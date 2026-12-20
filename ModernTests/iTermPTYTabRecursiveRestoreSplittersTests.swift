@@ -5,9 +5,7 @@
 //  Characterization tests for the recursive tree-build that turns an
 //  arrangement dictionary into a live NSSplitView/SessionView
 //  hierarchy. The implementation lives in
-//  iTermSplitTreeRebuilder.buildSplitterTree (Swift, since the port);
-//  PTYTab._recursiveRestoreSplitters is a thin ObjC shim that delegates
-//  to the same code path.
+//  iTermSplitTreeRebuilder.buildSplitterTree and PTYTabRestoration.
 //
 //  These tests act as a regression safety net for the leaf-resolver
 //  generalization and any future refactoring of the rebuild logic.
@@ -82,6 +80,147 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
     }
 
     // MARK: - Tests
+
+    private func savedPane(_ guid: String, active: Bool = false) -> [String: Any] {
+        var node = leaf(frame: NSRect(x: 0, y: 0, width: 80, height: 50))
+        node[TAB_ARRANGEMENT_SESSION] = [SESSION_ARRANGEMENT_GUID: guid]
+        node[TAB_ARRANGEMENT_IS_ACTIVE] = active
+        return node
+    }
+
+    private func savedTab(_ children: [[String: Any]]) -> PTYTab.Arrangement {
+        [TAB_ARRANGEMENT_ROOT: splitter(vertical: true, frame: NSRect(x: 0, y: 0, width: 240, height: 100),
+                                       children: children)]
+    }
+
+    @MainActor
+    func testIncompleteOrDuplicateUndoLeavesTheLiveTreeUntouched() throws {
+        let live = try XCTUnwrap(PTYSession(synthetic: true))
+        let view = SessionView(frame: NSRect(x: 10, y: 20, width: 300, height: 150))
+        live.view = view
+        let parent = NSView()
+        parent.addSubview(view)
+        let original = view.frame
+        let sessions = [live.guid: live]
+        let first = savedPane(live.guid)
+        let another = savedPane("expired")
+        let duplicate = splitter(vertical: false, frame: .zero, children: [first])
+        for layout in [savedTab([first, duplicate]), savedTab([first, another]), savedTab([first, [:]]), savedTab([])] {
+            XCTAssertFalse(PTYTab.canRestoreLayout(layout, sessions: sessions))
+            XCTAssertNil(PTYTabRestoration(arrangement: layout, viewMap: nil, sessionMap: sessions))
+            XCTAssertTrue(view.superview === parent)
+            XCTAssertEqual(view.frame, original)
+        }
+        XCTAssertTrue(PTYTab.canRestoreLayout(savedTab([first, another]), sessions: nil))
+        XCTAssertEqual(PTYTab.validatedSessionGUIDs(in: savedTab([duplicate, another])), Set([live.guid, "expired"]))
+        XCTAssertNil(PTYTab.validatedSessionGUIDs(in: savedTab([first, duplicate])))
+    }
+
+    @MainActor
+    func testDamagedTabMetadataCannotReplaceAValidIdentity() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        session.view = SessionView(frame: .zero)
+        var layout = savedTab([savedPane(session.guid)])
+        layout[TAB_GUID] = NSNull()
+        layout[TAB_ARRANGEMENT_TITLE_OVERRIDE] = [123]
+        layout["Pinned"] = NSNull()
+        let tab = try XCTUnwrap(PTYTab.restored(arrangement: layout, name: nil, terminal: nil, flexible: false,
+                                               viewMap: nil, sessionMap: [session.guid: session], tmuxController: nil,
+                                               partialAttachments: nil, reservedTabGUIDs: [], options: nil))
+        XCTAssertFalse(try XCTUnwrap(tab.stringUniqueIdentifier()).isEmpty)
+        XCTAssertEqual(tab.titleOverride, "")
+        XCTAssertFalse(tab.isPinned)
+        XCTAssertTrue(tab.activeSession === session)
+    }
+
+    @MainActor
+    func testReusedPanesFollowArchiveOrderWithoutLaunchingProcesses() throws {
+        let sessions = try (0..<3).map { _ in try XCTUnwrap(PTYSession(synthetic: true)) }
+        for session in sessions { session.view = SessionView(frame: .zero) }
+        let nested = splitter(vertical: false, frame: .zero,
+                              children: [savedPane(sessions[0].guid, active: true), savedPane(sessions[1].guid)])
+        let layout = savedTab([savedPane(sessions[2].guid), nested])
+        let map = try XCTUnwrap(PTYTab.sessionMap(withArrangement: layout, sessions: sessions))
+        XCTAssertTrue(PTYTab.canRestoreLayout(layout, sessions: map))
+        let plan = try XCTUnwrap(PTYTabRestoration(arrangement: layout, viewMap: nil, sessionMap: map))
+        let tab = try XCTUnwrap(PTYTab(root: plan.root, sessions: nil))
+        XCTAssertTrue(plan.restore(in: tab, objectType: .windowObject) { _, _, _ in
+            XCTFail("Undo must not create a new task")
+            return nil
+        })
+        XCTAssertTrue(plan.activeSession === sessions[0])
+        XCTAssertEqual((tab.sessions() ?? []).map(ObjectIdentifier.init), [2, 0, 1].map { ObjectIdentifier(sessions[$0]) })
+        for session in sessions {
+            XCTAssertTrue(session.delegate === tab)
+            XCTAssertTrue(tab.session(for: session.view) === session)
+        }
+    }
+
+    @MainActor
+    func testFailedMiddlePaneDoesNotDisplaceItsSiblingsOrAllowASecondLaunch() throws {
+        let nested = splitter(vertical: false, frame: .zero, children: [savedPane("a"), savedPane("b")])
+        let layout = savedTab([nested, savedPane("c", active: true)])
+        let plan = try XCTUnwrap(PTYTabRestoration(arrangement: layout, viewMap: nil, sessionMap: nil))
+        let tab = try XCTUnwrap(PTYTab(root: plan.root, sessions: nil))
+        let originalViews = try XCTUnwrap(tab.sessionViews())
+        var types = [iTermObjectType]()
+        var names = [String]()
+        XCTAssertTrue(plan.restore(in: tab, objectType: .tabObject) { saved, view, type in
+            XCTAssertTrue(view === originalViews[types.count])
+            types.append(type)
+            let name = PTYSession.guid(inArrangement: saved) ?? ""
+            names.append(name)
+            guard name != "b" else { return nil }
+            let session = PTYSession(synthetic: true)
+            session?.view = view
+            return session
+        })
+        XCTAssertEqual(types, [.tabObject, .paneObject, .paneObject])
+        XCTAssertEqual(names, ["a", "b", "c"])
+        XCTAssertEqual(tab.sessionViews(), [originalViews[0], originalViews[2]])
+        XCTAssertTrue(plan.activeSession?.view === originalViews[2])
+        XCTAssertNil(TerminalSplitTree.validationError(in: plan.root))
+        XCTAssertFalse(plan.restore(in: tab, objectType: .tabObject) { _, _, _ in
+            XCTFail("A consumed restoration must not launch a second copy")
+            return nil
+        })
+    }
+
+    @MainActor
+    func testDuplicateTmuxPaneIsRejectedBeforeDetachingItsView() {
+        let pane = SessionView(frame: .zero)
+        let parent = NSView()
+        parent.addSubview(pane)
+        let node = savedPane("first").merging([TAB_ARRANGEMENT_TMUX_WINDOW_PANE: 7]) { _, new in new }
+        let other = savedPane("second").merging([TAB_ARRANGEMENT_TMUX_WINDOW_PANE: 7]) { _, new in new }
+        let layout = savedTab([node, other])
+        XCTAssertNil(PTYTabRestoration(arrangement: layout, viewMap: [7: pane], sessionMap: nil))
+        XCTAssertTrue(pane.superview === parent)
+        var sibling = savedPane("second")
+        sibling[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] = 8
+        sibling[TAB_ARRANGEMENT_ID] = 99
+        // An old arrangement ID that does not match any live pane falls
+        // back to the tmux pane number. Both IDs here resolve to the same view.
+        XCTAssertNil(PTYTabRestoration(arrangement: savedTab([node, sibling]),
+                                       viewMap: [7: pane, 8: pane], sessionMap: nil))
+        XCTAssertTrue(pane.superview === parent)
+    }
+
+    @MainActor
+    func testMaximizationKeepsTreeOrderDistinctFromReadingOrder() throws {
+        let panes = (0..<3).map { _ in SessionView(frame: .zero) }
+        let readingOrder = [panes[2], panes[0], panes[1]]
+        let zoom = try XCTUnwrap(TerminalPaneZoom(pane: panes[0], readingOrder: readingOrder) { map in
+            for (index, pane) in panes.enumerated() { map[NSNumber(value: index)] = pane }
+            return [TAB_ARRANGEMENT_ROOT: [TAB_ARRANGEMENT_VIEW_TYPE: VIEW_TYPE_SPLITTER]]
+        })
+        XCTAssertEqual(zoom.panes, panes)
+        XCTAssertEqual(zoom.panesInReadingOrder, readingOrder)
+        let replacement = SessionView(frame: .zero)
+        zoom.replace(panes[0], with: replacement)
+        XCTAssertEqual(zoom.panes, [replacement, panes[1], panes[2]])
+        XCTAssertEqual(zoom.panesInReadingOrder, [panes[2], replacement, panes[1]])
+    }
 
     func testLiveAndMaximizedLayoutsEncodeTheSameHierarchy() throws {
         let frame = NSRect(x: 10, y: 20, width: 320, height: 180)

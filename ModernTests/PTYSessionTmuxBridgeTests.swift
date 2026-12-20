@@ -3,10 +3,113 @@
 //  ModernTests
 //
 
+import Darwin
 import XCTest
 @testable import iTerm2SharedARC
 
 final class PTYSessionTmuxBridgeTests: XCTestCase {
+    func testGatewayDelegateAndRoleFollowTheLatestTransition() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let gateway: TmuxGatewayDelegate = session
+        XCTAssertEqual(gateway.tmuxOwningSessionGUID(), session.guid)
+        session.setSessionTmuxMode(TMUX_GATEWAY)
+        session.setSessionTmuxMode(TMUX_NONE)
+        session.setSessionTmuxMode(TMUX_GATEWAY)
+        XCTAssertTrue(session.isTmuxGateway)
+        XCTAssertTrue(session.tmuxGateway === session)
+        drainMainQueue()
+        XCTAssertEqual(session.genericScope.value(forVariableName: iTermVariableKeySessionTmuxRole) as? String,
+                       "gateway")
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            XCTAssertTrue(state.isTmuxGateway)
+        })
+
+        session.setSessionTmuxMode(TMUX_NONE)
+        drainMainQueue()
+        XCTAssertNil(session.tmuxGateway)
+        XCTAssertNil(session.genericScope.value(forVariableName: iTermVariableKeySessionTmuxRole))
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            XCTAssertFalse(state.isTmuxGateway)
+        })
+    }
+
+    func testDetachedClientSkipsPendingMonitorSetup() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        session.setSessionTmuxMode(TMUX_CLIENT)
+        session.cleanUpAfterBrokenPipe()
+        drainMainQueue()
+        XCTAssertNil(session.genericScope.value(forVariableName: iTermVariableKeySessionTmuxRole))
+        session.setSessionTmuxMode(TMUX_NONE)
+        drainMainQueue()
+    }
+
+    private func drainMainQueue() {
+        let drained = expectation(description: "Apply pending tmux role changes")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+    }
+
+    func testClientNamePrefersHostThenTrimmedTitle() {
+        let host = VT100RemoteHost(username: "me", hostname: "server", locality: .remote)
+        XCTAssertEqual(PTYSession.preferredTmuxClientName(host: host, title: "title"), "me@server")
+        XCTAssertEqual(PTYSession.preferredTmuxClientName(host: nil, title: " title\n"), "title")
+        XCTAssertEqual(PTYSession.preferredTmuxClientName(host: nil, title: " \n"), "tmux")
+        XCTAssertEqual(PTYSession.preferredTmuxClientName(host: nil, title: nil), "tmux")
+    }
+
+    func testAutomaticUnpauseDoesNotResumeANewerPause() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let state = session.swiftState.tmuxState
+        state.setPaused(true)
+        let stale = state.automaticUnpause(for: session)
+        state.setPaused(false)
+        state.setPaused(true)
+        stale()
+        XCTAssertTrue(session.tmuxPaused)
+        let current = state.automaticUnpause(for: session)
+        current()
+        XCTAssertFalse(session.tmuxPaused)
+
+        state.setPaused(true)
+        let pendingAtDetach = state.automaticUnpause(for: session)
+        session.setSessionTmuxMode(TMUX_NONE)
+        XCTAssertFalse(session.tmuxPaused)
+        state.setPaused(true)
+        pendingAtDetach()
+        XCTAssertTrue(session.tmuxPaused)
+    }
+
+    func testPanePipePreservesByteOrderAndHasNonblockingReader() throws {
+        var reader: Int32 = -1
+        let pipe = try PTYSessionTmuxPipe { reader = $0 }
+        defer { close(reader) }
+        let flags = fcntl(reader, F_GETFL)
+        XCTAssertGreaterThanOrEqual(flags, 0)
+        XCTAssertNotEqual(flags & O_NONBLOCK, 0)
+
+        let expected = Data(UInt8.min...UInt8.max)
+        var received = Data()
+        withExtendedLifetime(pipe) {
+            pipe.write(expected.prefix(128))
+            pipe.write(expected.suffix(128))
+            var descriptor = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
+            var bytes = [UInt8](repeating: 0, count: expected.count)
+            while received.count < expected.count {
+                guard poll(&descriptor, 1, 5000) == 1 else {
+                    XCTFail("Timed out waiting for pane output")
+                    return
+                }
+                let count = Darwin.read(reader, &bytes, expected.count)
+                guard count > 0 else {
+                    XCTFail("Could not read pane output")
+                    return
+                }
+                received.append(contentsOf: bytes.prefix(count))
+            }
+        }
+        XCTAssertEqual(received, expected)
+    }
+
     func testTTLTrackerHysteresisAndReset() {
         var tracker = PTYSessionTmuxTTLTracker()
 
@@ -57,6 +160,8 @@ final class PTYSessionTmuxBridgeTests: XCTestCase {
         )
         XCTAssertEqual(PTYSessionTmuxSupport.safeRoundedTTL(.nan), Int.max)
         XCTAssertEqual(PTYSessionTmuxSupport.safeRoundedTTL(Double.infinity), Int.max)
+        XCTAssertEqual(PTYSessionTmuxSupport.safeRoundedTTL(-Double.infinity), 1)
+        XCTAssertEqual(PTYSessionTmuxSupport.safeRoundedTTL(-Double.greatestFiniteMagnitude), 1)
     }
 
     func testScrollbackLineCountCalculation() {

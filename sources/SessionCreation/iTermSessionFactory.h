@@ -32,12 +32,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, nullable, copy) NSString *command;   // Overrides profile's command if nonnil
 @property (nonatomic) BOOL isUTF8;
 @property (nonatomic, nullable, copy) NSDictionary *substitutions;
-@property (nonatomic, strong) PseudoTerminal *windowController;
+@property (nonatomic, nullable, strong) PseudoTerminal *windowController;
+@property (nonatomic, readonly, copy) NSDictionary *launchProfile;
+// Launch readiness follows parameter resolution. Adoption has no launch step,
+// so its ready callback reports whether the attachment actually succeeded.
 @property (nonatomic, nullable, copy) void (^ready)(BOOL ok);
 @property (nonatomic, nullable, copy) void (^completion)(PTYSession * _Nullable session, BOOL ok);  // If nonnil, attachorLaunch may be async
 // Name of the arrangement from which this request originated.
 @property (nullable, nonatomic, copy) NSString *arrangementName;
-@property (nonatomic, strong) id<iTermPartialAttachment> partialAttachment;
+@property (nonatomic, nullable, strong) id<iTermPartialAttachment> partialAttachment;
 @property (nonatomic) BOOL fromArrangement;
 
 + (instancetype)launchRequestWithSession:(PTYSession *)aSession

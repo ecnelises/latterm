@@ -163,6 +163,59 @@ class VT100ScreenTests: XCTestCase {
         screen.performBlock(joinedThreads: { _, _, _ in })
     }
 
+    func testFileDownloadDistinguishesOmittedSizeFromEmptyFile() {
+        final class DownloadSession: FakeSession {
+            var onRequest: ((Int, Bool) -> Void)?
+
+            override func screenConfirmDownloadAllowed(_ name: String, size: Int, displayInline: Bool,
+                                                       promptIfBig: UnsafeMutablePointer<ObjCBool>) -> Bool {
+                onRequest?(size, displayInline)
+                return false
+            }
+        }
+
+        for (header, size, inline) in [("File=name=YQ==:", -1, false),
+                                       ("File=size=0:", 0, false),
+                                       ("MultipartFile=size=42", 42, false),
+                                       ("File=inline=1:", 0, true)] {
+            let request = expectation(description: header)
+            let receiver = DownloadSession()
+            receiver.onRequest = { receivedSize, displayInline in
+                XCTAssertEqual(receivedSize, size, header)
+                XCTAssertEqual(displayInline, inline, header)
+                request.fulfill()
+            }
+            session = receiver
+            let screen = screen(width: 80, height: 24)
+            feed(screen, "\u{1b}]1337;\(header)\u{7}")
+            wait(for: [request], timeout: 5)
+        }
+    }
+
+    func testStaleDestinationDoesNotStartReceivingFile() {
+        final class StaleSession: FakeSession {
+            var askedForDestination = false
+
+            override func screenWillReceiveFileNamed(_ name: String, ofSize size: Int, preconfirmed: Bool) -> Bool {
+                askedForDestination = true
+                return false
+            }
+        }
+
+        let receiver = StaleSession()
+        session = receiver
+        let screen = screen(width: 80, height: 24)
+        let completion = expectation(description: "Download decision returned to the terminal")
+        screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalWillReceiveFileNamed("sample", ofSize: 3) { accepted in
+                XCTAssertFalse(accepted)
+                completion.fulfill()
+            }
+        })
+        wait(for: [completion], timeout: 5)
+        XCTAssertTrue(receiver.askedForDestination)
+    }
+
     // The per-row cache's combined screenCharArrayForLine:contentIdentity: must
     // return exactly what the two separate calls (screenCharArrayForLine: and
     // contentIdentityForLine:) return, for every displayed line across the history
@@ -1334,6 +1387,54 @@ class VT100ScreenTests: XCTestCase {
                        gangExpected(initialLines: [], mixedTokens: [prefix, suffix]))
     }
 
+    func testShortLinesAcrossReadsEndingBeforeAndInsideCRLF() {
+        let screen = self.screen(width: 10, height: 4)
+        screen.performBlock(joinedThreads: { _, state, _ in state.maxScrollbackLines = 2_000 })
+        // With one printable byte per line, consecutive 1 KiB reads end
+        // after the letter, after CR, then after LF. The lone CR makes the
+        // second read ineligible for ordinary token coalescing.
+        let rows = (0..<1024).map { String(UnicodeScalar(65 + $0 % 26)!) }
+        let bytes = Array((rows.joined(separator: "\r\n") + "\r\n").utf8)
+        for start in stride(from: 0, to: bytes.count, by: 1024) {
+            feed(screen, String(decoding: bytes[start..<(start + 1024)], as: UTF8.self))
+        }
+        XCTAssertEqual(screen.numberOfLines(), Int32(rows.count + 1))
+        for (index, expected) in rows.enumerated() {
+            XCTAssertEqual(screen.screenCharArray(forLine: Int32(index)).stringValue, expected, "row \(index)")
+        }
+        XCTAssertEqual(screen.cursorX(), 1)
+        XCTAssertEqual(screen.cursorY(), 4)
+    }
+
+    func testBulkOutputKeepsSuffixAfterCarriageReturnAndTextBelowCursor() {
+        for reposition in ["\r", "\u{1b}[A\r"] {
+            let screen = self.screen(width: 10, height: 4)
+            feed(screen, "0\r\n1\r\n2\r\n3\r\nupper\r\nlower" + reposition)
+            screen.performBlock(joinedThreads: { _, state, _ in
+                state.currentGrid.didAppendDWCFreeLines(state.height)
+                state.terminalAppendMixedAsciiGang([makeMixedToken(String(repeating: "x\r\n", count: 12))])
+            })
+            XCTAssertEqual(screen.screenCharArray(forLine: 4).stringValue, reposition == "\r" ? "upper" : "xpper")
+            XCTAssertEqual(screen.screenCharArray(forLine: 5).stringValue, "xower")
+        }
+    }
+
+    func testBulkOutputCorrectsStaleParserColorsThroughoutScrollback() {
+        let screen = self.screen(width: 10, height: 4)
+        feed(screen, String(repeating: "w\r\n", count: 8))
+        feed(screen, "\u{1b}[31;44m")
+        // makeMixedToken stamps default colors, as a fresh parser would.
+        screen.performBlock(joinedThreads: { _, state, _ in
+            XCTAssertTrue(state.currentGrid.canTakeFastPath)
+            state.terminalAppendMixedAsciiGang([makeMixedToken(String(repeating: "x\r\n", count: 12))])
+        })
+        for index in 8..<20 {
+            let row = screen.screenCharArray(forLine: Int32(index))
+            XCTAssertEqual(row.line[0].foregroundColor, 1, "row \(index)")
+            XCTAssertEqual(row.line[0].backgroundColor, 4, "row \(index)")
+        }
+    }
+
     func testGangKeepsHyperlinkAcrossTokenBoundaryInScrollback() {
         let screen = self.screen(width: 10, height: 4)
         let url = "https://example.com/"
@@ -1971,7 +2072,9 @@ struct SeededGenerator: RandomNumberGenerator {
     }
 }
 
-class FakeSession: NSObject, VT100ScreenDelegate {
+class FakeSession: NSObject, VT100ScreenDelegate, iTermTriggerSideEffectExecutor {
+    var triggerExecutor: iTermTriggerSideEffectExecutor { self }
+
     var getWorkingDirectoryCallCount = 0
     var promptDidStartCallCount = 0
     var keyReportingFlagsAtChange = [VT100TerminalKeyReportingFlags]()
@@ -2390,8 +2493,8 @@ class FakeSession: NSObject, VT100ScreenDelegate {
 
     }
     
-    func screenWillReceiveFileNamed(_ name: String, ofSize size: Int, preconfirmed: Bool) {
-
+    func screenWillReceiveFileNamed(_ name: String, ofSize size: Int, preconfirmed: Bool) -> Bool {
+        true
     }
     
     func screenDidFinishReceivingFile() {

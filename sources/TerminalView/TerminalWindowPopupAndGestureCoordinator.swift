@@ -99,11 +99,9 @@ import AppKit
 
     @objc(openPopupWindow:)
     func openPopupWindow(_ popupWindowController: iTermPopupWindowController) {
-        guard let terminal else {
-            return
-        }
+        guard let terminal, let session = terminal.currentSession() else { return }
         isOpeningPopupWindow = true
-        popupWindowController.pop(with: terminal.currentSession(), in: terminal.window)
+        popupWindowController.pop(with: session.swiftState.interactionCoordinator, in: terminal.window)
         isOpeningPopupWindow = false
     }
 
@@ -135,10 +133,11 @@ import AppKit
 
     @objc(clearPopupDelegatesForSession:)
     func clearPopupDelegates(for session: PTYSession) {
-        if pasteboardHistoryController?.delegate === session {
+        let delegate = session.swiftState.interactionCoordinator
+        if pasteboardHistoryController?.delegate === delegate {
             pasteboardHistoryController?.delegate = nil
         }
-        if autocompleteController?.delegate === session {
+        if autocompleteController?.delegate === delegate {
             autocompleteController?.delegate = nil
         }
     }

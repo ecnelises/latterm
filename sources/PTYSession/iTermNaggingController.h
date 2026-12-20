@@ -80,6 +80,7 @@ extern NSString *const kTurnOffBracketedPasteOnHostChangeAnnouncementIdentifier;
 - (void)askAboutAbortingDownload;
 - (void)askAboutAbortingUpload;
 - (void)didFinishDownload;
+- (void)didFinishUpload;
 
 - (void)tmuxSupplementaryPlaneErrorForCharacter:(NSString *)string;
 - (void)tryingToSendArrowKeysWithScrollWheel:(BOOL)isTrying;

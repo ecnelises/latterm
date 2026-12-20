@@ -206,7 +206,13 @@ final class iTermSessionRestorationTests: XCTestCase {
         XCTAssertEqual(session.swiftState.viewAwaitingTerminationUndo.map(ObjectIdentifier.init), originalViewID)
         XCTAssertFalse(fixture.terminal.currentSession() === session)
 
+        let expiry = try XCTUnwrap(session.swiftState.terminationUndoTimer)
         XCTAssertTrue(session.revive())
+        XCTAssertFalse(expiry.isValid)
+        XCTAssertFalse(session.revive())
+        XCTAssertNil(session.swiftState.terminationUndoTimer)
+        expiry.fire()
+        XCTAssertFalse(session.exited)
         iTermController.sharedInstance()?.removeSession(fromRestorableSessions: session)
         fixture.terminal.addRevivedSession(session)
         XCTAssertNil(session.swiftState.viewAwaitingTerminationUndo)
@@ -214,6 +220,22 @@ final class iTermSessionRestorationTests: XCTestCase {
         let revivedView = try XCTUnwrap(session.view)
         XCTAssertEqual(ObjectIdentifier(revivedView), originalViewID)
         XCTAssertTrue(revivedView.window === fixture.window)
+    }
+
+    @MainActor
+    func testUndoExpiryReleasesViewAndPreventsRevival() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = fixture.addTab()
+        session.terminate()
+        let expiry = try XCTUnwrap(session.swiftState.terminationUndoTimer)
+        XCTAssertNotNil(session.swiftState.viewAwaitingTerminationUndo)
+        expiry.fire()
+        XCTAssertNil(session.swiftState.terminationUndoTimer)
+        XCTAssertNil(session.swiftState.viewAwaitingTerminationUndo)
+        XCTAssertNil(session.textview)
+        XCTAssertNil(session.shell.delegate)
+        XCTAssertFalse(session.revive())
     }
 
     @MainActor
@@ -378,7 +400,54 @@ extension iTermSessionRestorationTests {
         var queue: DispatchQueue!
     }
 
+    @MainActor
+    func testRestorationSelectsExactlyOneSourceBeforeLaunching() {
+        var attempts = 0
+        func resolve(archive: Bool = false, pane: Int32? = nil, replay: Bool = false, attached: Bool = false,
+                     restartable: Bool = true, inhibit: Bool = false) -> PTYSessionRestoration.Source {
+            PTYSessionRestoration.source(archive: archive, pane: pane, replay: replay, restartable: restartable,
+                                         inhibit: { inhibit }, attach: { attempts += 1; return attached })
+        }
+        XCTAssertEqual(resolve(archive: true, attached: true), .archive)
+        XCTAssertEqual(resolve(pane: 0), .tmux(0))
+        XCTAssertEqual(resolve(replay: true), .replay)
+        XCTAssertEqual(attempts, 0)
+        XCTAssertEqual(resolve(attached: true, inhibit: true), .attached)
+        XCTAssertEqual(resolve(inhibit: true), .stopped)
+        XCTAssertEqual(resolve(restartable: false, inhibit: true), .launch)
+        XCTAssertEqual(resolve(), .launch)
+        XCTAssertEqual(attempts, 4)
+    }
+
+    @MainActor
+    func testRegisteredContentsSupplyScrollbackEvenWhenTheLayoutOmitsIt() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let guid = UUID().uuidString
+        let contents: NSDictionary = ["test": 17]
+        PTYSession.registerSession(inArrangement: [SESSION_ARRANGEMENT_GUID: guid, SESSION_ARRANGEMENT_CONTENTS: contents])
+        defer { PTYSession.removeAllRegisteredSessions() }
+        let plan = PTYSessionRestoration(session: session,
+                                         arrangement: [SESSION_ARRANGEMENT_GUID: guid, SESSION_ARRANGEMENT_LIVE_SESSION: [:]],
+                                         options: nil, attachments: nil, startingUp: false)
+        XCTAssertEqual(plan.source, .replay)
+        XCTAssertTrue(plan.adoptIdentity)
+        XCTAssertEqual(plan.contents, contents)
+        XCTAssertEqual(plan.restoreContents, iTermAdvancedSettingsModel.restoreWindowContents())
+    }
+
     private final class JobResult: NSObject, iTermJobManagerPartialResult {}
+
+    private final class AttachingTask: PTYTask {
+        var received = Attachment()
+
+        override func finishAttaching(toMultiserver partialResult: iTermJobManagerPartialResult!,
+                                      jobManager: iTermJobManager!, queue: DispatchQueue!) -> iTermJobManagerAttachResults {
+            received.partialResult = partialResult
+            received.jobManager = jobManager
+            received.queue = queue
+            return [.attached, .registered]
+        }
+    }
 
     private final class ReconnectingManager: iTermMultiServerJobManager {
         var socketNumber: Int32?
@@ -415,6 +484,15 @@ extension iTermSessionRestorationTests {
         XCTAssertTrue(restored.jobManager === manager)
         XCTAssertTrue(restored.partialResult === result)
         XCTAssertTrue(restored.queue === requestedQueue)
+
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let task = try XCTUnwrap(AttachingTask())
+        session.shell = task
+        XCTAssertTrue(session.finishAttaching(nil).isEmpty)
+        XCTAssertEqual(session.finishAttaching(restored), [.attached, .registered])
+        XCTAssertTrue(task.received.jobManager === manager)
+        XCTAssertTrue(task.received.partialResult === result)
+        XCTAssertTrue(task.received.queue === requestedQueue)
     }
 
     func testUnsupportedServerIdentifierCompletesWithoutOpeningAManager() {

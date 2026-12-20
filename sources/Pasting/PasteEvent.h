@@ -17,10 +17,10 @@ typedef NS_ENUM(NSInteger, iTermTabTransformTags) {
 
 // These flags can be used on the tags in menu items.
 typedef NS_OPTIONS(unsigned int, PTYSessionPasteFlags) {
-    kPTYSessionPasteEscapingSpecialCharacters = (1 << 0),  // Does not appear to be used
-    kPTYSessionPasteSlowly = (1 << 1),
-    kPTYSessionPasteWithShellEscapedTabs = (1 << 2),  // Does not appear to be used.
-    kPTYSessionPasteBracketingDisabled = (1 << 3)
+    kPTYSessionPasteEscapingSpecialCharacters NS_SWIFT_NAME(escapingSpecialCharacters) = (1 << 0),  // Does not appear to be used
+    kPTYSessionPasteSlowly NS_SWIFT_NAME(slowly) = (1 << 1),
+    kPTYSessionPasteWithShellEscapedTabs NS_SWIFT_NAME(withShellEscapedTabs) = (1 << 2),  // Does not appear to be used.
+    kPTYSessionPasteBracketingDisabled NS_SWIFT_NAME(bracketingDisabled) = (1 << 3)
 };
 
 typedef NS_OPTIONS(NSUInteger, iTermPasteFlags) {
@@ -94,7 +94,6 @@ typedef NS_OPTIONS(NSUInteger, iTermPasteFlags) {
   shouldPasteNewlinesOutsideBrackets:(BOOL)shouldPasteNewlinesOutsideBrackets;
 
 - (void)setModifiedString:(NSString *)modifiedString;
-- (void)addPasteBracketing;
 - (void)trimNewlines;
 
 @end

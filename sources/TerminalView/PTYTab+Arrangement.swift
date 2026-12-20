@@ -50,6 +50,17 @@ extension PTYTab {
         return complete ? matched : nil
     }
 
+    /// Validate the whole tree before moving the first live pane or launching a job.
+    @objc(canRestoreLayout:sessions:)
+    static func canRestoreLayout(_ arrangement: Arrangement, sessions: [String: PTYSession]?) -> Bool {
+        PTYTabRestoration.validatedRoot(in: arrangement, viewMap: nil, sessions: sessions) != nil
+    }
+
+    /// A window can check identities across tabs without walking each tree again.
+    static func validatedSessionGUIDs(in arrangement: Arrangement) -> Set<String>? {
+        PTYTabRestoration.validatedRoot(in: arrangement, viewMap: nil, sessions: nil)?.guids
+    }
+
     /// Register saved contents before startup restores sessions with matching identifiers.
     @objc(registerSessionsInArrangement:)
     static func registerSessions(in arrangement: Arrangement) {
@@ -121,7 +132,174 @@ extension PTYTab {
     }
 }
 
+/// Pair each pane with its archive while building the split tree. Session creation can
+/// reenter AppKit, so a second walk by mutable subview indices can bind the wrong pane.
+@objc(PTYTabRestoration)
+final class PTYTabRestoration: NSObject {
+    private struct Pane {
+        let view: SessionView
+        let saved: PTYTab.Arrangement
+        let revived: PTYSession?
+        let isTmuxPane: Bool
+        let isActive: Bool
+    }
+
+    @objc let root: NSSplitView
+    @objc private(set) var activeSession: PTYSession?
+    private var panes: [Pane]
+
+    fileprivate static func validatedRoot(
+        in arrangement: PTYTab.Arrangement,
+        viewMap: [NSNumber: SessionView]?,
+        sessions: [String: PTYSession]?
+    ) -> (root: [String: Any], guids: Set<String>)? {
+        guard let root = arrangement[TAB_ARRANGEMENT_ROOT] as? [String: Any],
+              root[TAB_ARRANGEMENT_VIEW_TYPE] as? String == VIEW_TYPE_SPLITTER else { return nil }
+        var guids = Set<String>()
+        var tmuxPanes = Set<NSNumber>()
+        var views = Set<ObjectIdentifier>()
+        func validate(_ node: [String: Any]) -> Bool {
+            let type = node[TAB_ARRANGEMENT_VIEW_TYPE] as? String
+            if type == VIEW_TYPE_SPLITTER {
+                guard let children = node[SUBVIEWS] as? [[String: Any]], !children.isEmpty else { return false }
+                return children.allSatisfy(validate)
+            }
+            // Early archives can omit the type on a leaf.
+            guard type == nil || type == VIEW_TYPE_SESSIONVIEW,
+                  let saved = node[TAB_ARRANGEMENT_SESSION] as? PTYTab.Arrangement else { return false }
+            let guid = PTYSession.guid(inArrangement: saved)
+            if let guid, !guids.insert(guid).inserted { return false }
+            let pane = node[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] as? NSNumber
+            if let pane, !tmuxPanes.insert(pane).inserted { return false }
+            // An undo must reuse every session. Never fall back to launching a
+            // replacement command for an expired or incomplete undo entry.
+            if let sessions {
+                guard let guid, let session = sessions[guid], session.guid == guid,
+                      let view = session.view else { return false }
+                return views.insert(ObjectIdentifier(view)).inserted
+            }
+            if let reused = iTermSplitTreeRebuilder.reusableView(in: node, map: viewMap) {
+                return views.insert(ObjectIdentifier(reused.view)).inserted
+            }
+            return true
+        }
+        return validate(root) ? (root, guids) : nil
+    }
+
+    @objc(initWithArrangement:viewMap:sessionMap:)
+    init?(arrangement: PTYTab.Arrangement, viewMap: [NSNumber: SessionView]?, sessionMap: [String: PTYSession]?) {
+        guard let savedRoot = Self.validatedRoot(in: arrangement, viewMap: viewMap, sessions: sessionMap)?.root else {
+            DLog("Cannot restore an incomplete or ambiguous pane layout")
+            return nil
+        }
+        var panes = [Pane]()
+        let tree = iTermSplitTreeRebuilder.buildSplitterTree(arrangement: savedRoot) { node in
+            guard let saved = node[TAB_ARRANGEMENT_SESSION] as? PTYTab.Arrangement else {
+                it_fatalError("A validated pane must have a session arrangement")
+            }
+            let revived = PTYSession.guid(inArrangement: saved).flatMap { sessionMap?[$0] }
+            let recycled = iTermSplitTreeRebuilder.reusableView(in: node, map: sessionMap == nil ? viewMap : nil)
+            let view = iTermSplitTreeRebuilder.resolveLeaf(in: node, recycled: recycled, revived: revived)
+            panes.append(Pane(view: view, saved: saved, revived: revived,
+                              isTmuxPane: node[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] != nil,
+                              isActive: (node[TAB_ARRANGEMENT_IS_ACTIVE] as? NSNumber)?.boolValue == true))
+            return view
+        }
+        guard let root = tree as? NSSplitView else { return nil }
+        self.root = root
+        self.panes = panes
+    }
+
+    @MainActor
+    @objc(restoreInTab:named:objectType:partialAttachments:options:)
+    func restore(in tab: PTYTab, named name: String?, objectType: iTermObjectType,
+                 partialAttachments: PTYTab.Arrangement?, options: PTYTab.Arrangement?) -> Bool {
+        restore(in: tab, objectType: objectType) { saved, view, type in
+            PTYSession(fromArrangement: saved, named: name, in: view, with: tab, for: type,
+                       partialAttachments: partialAttachments, options: options)
+        }
+    }
+
+    @MainActor
+    func restore(in tab: PTYTab, objectType: iTermObjectType,
+                 create: (PTYTab.Arrangement, SessionView, iTermObjectType) -> PTYSession?) -> Bool {
+        let pending = panes
+        panes.removeAll()
+        var restored = false
+        for (index, pane) in pending.enumerated() {
+            let session: PTYSession
+            if let revived = pane.revived {
+                session = revived
+                tab.adoptSession(revived)
+            } else if pane.isTmuxPane, let recycled = tab.session(for: pane.view) {
+                session = recycled
+                recycled.restoreGridSize(from: pane.saved)
+            } else if let created = create(pane.saved, pane.view, index == 0 ? objectType : .paneObject) {
+                session = created
+                tab.adoptSession(created)
+            } else {
+                TerminalSplitTree.remove(pane.view, in: root)
+                continue
+            }
+            restored = true
+            if pane.isActive { activeSession = session }
+        }
+        return restored
+    }
+}
+
 extension PTYTab {
+    @MainActor
+    @objc(renderArrangementPreview:frame:dark:)
+    static func renderArrangementPreview(_ arrangement: Arrangement, frame: NSRect, dark: Bool) {
+        func draw(_ node: Arrangement, frame: NSRect) {
+            guard node[TAB_ARRANGEMENT_VIEW_TYPE] as? String == VIEW_TYPE_SPLITTER else {
+                if let session = node[TAB_ARRANGEMENT_SESSION] as? Arrangement {
+                    PTYSession.drawArrangementPreview(session, frame: frame, dark: dark)
+                }
+                return
+            }
+            guard let children = node[SUBVIEWS] as? [Arrangement], !children.isEmpty else { return }
+            let vertical = (node[SPLITTER_IS_VERTICAL] as? NSNumber)?.boolValue == true
+            let count = CGFloat(children.count)
+            let width = vertical ? frame.width / count : frame.width
+            let height = vertical ? frame.height : frame.height / count
+            let dividers = NSBezierPath()
+            for (index, child) in children.enumerated() {
+                let x = frame.minX + (vertical ? CGFloat(index) * width : 0)
+                let y = frame.minY + (vertical ? 0 : CGFloat(index) * height)
+                draw(child, frame: NSRect(x: x, y: y, width: width, height: height))
+                dividers.move(to: NSPoint(x: x, y: y))
+                dividers.line(to: NSPoint(x: vertical ? x : frame.maxX, y: vertical ? frame.maxY : y))
+            }
+            NSColor.gray.setStroke()
+            dividers.stroke()
+        }
+        guard let root = arrangement[TAB_ARRANGEMENT_ROOT] as? Arrangement else { return }
+        draw(root, frame: frame)
+    }
+
+    @MainActor
+    @objc(encodeTabLayoutWithContents:captureMap:encoder:options:zoom:)
+    func encodeTabLayout(contents: Bool, captureMap: NSMutableDictionary?, encoder: iTermEncoderAdapter,
+                         options: Arrangement?, zoom: TerminalPaneZoom?) -> Bool {
+        // A screenshot or replay stands in for its live session.
+        let live = activeSession?.live
+        let title = titleOverride ?? ""
+        return Self.encodeLayout(withContents: contents, constructIDMap: captureMap != nil,
+                                 encoder: encoder, options: options, activeSession: live ?? activeSession,
+                                 tabGUID: stringUniqueIdentifier(), titleOverride: title.isEmpty ? nil : title,
+                                 isMaximized: zoom != nil, savedArrangement: zoom?.arrangement,
+                                 idMap: captureMap ?? zoom?.paneMapForEncoding, root: rootView,
+                                 sessionViewFinder: { guid in
+            if let live, live.guid == guid { return live.view }
+            return self.sessionViews()?.first { self.session(for: $0)?.guid == guid }
+        }, sessionFinder: { pane in
+            let session = self.session(for: pane)
+            return session?.live ?? session
+        })
+    }
+
     @objc(frameToDict:)
     static func arrangementFrame(_ frame: NSRect) -> [String: CGFloat] {
         [TAB_X: frame.origin.x, TAB_Y: frame.origin.y, TAB_WIDTH: frame.size.width, TAB_HEIGHT: frame.size.height]

@@ -7,6 +7,9 @@ final class TerminalPaneZoom: NSObject {
     @objc let arrangement: [String: Any]
     private var viewsByID: [NSNumber: SessionView]
     @objc var paneMapForEncoding: NSMutableDictionary { NSMutableDictionary(dictionary: viewsByID) }
+    // IDs were allocated in split-tree order. Reading-order navigation can
+    // differ from this sequence and is intentionally tracked separately.
+    private let treeOrder: [NSNumber]
     @objc let orderedIDs: [NSNumber]
     private let activePaneSize: NSSize
 
@@ -25,11 +28,12 @@ final class TerminalPaneZoom: NSObject {
         guard ordered.count == panes.count, Set(ordered).count == panes.count else { return nil }
         self.arrangement = arrangement
         viewsByID = panes
+        treeOrder = panes.keys.sorted { $0.intValue < $1.intValue }
         orderedIDs = ordered
         activePaneSize = size
     }
 
-    @objc var panes: [SessionView] { Array(viewsByID.values) }
+    @objc var panes: [SessionView] { treeOrder.compactMap { viewsByID[$0] } }
     @objc var panesInReadingOrder: [SessionView] { orderedIDs.compactMap { viewsByID[$0] } }
 
     @objc(idForPane:)

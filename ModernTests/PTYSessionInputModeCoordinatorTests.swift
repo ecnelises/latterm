@@ -19,6 +19,69 @@ private final class KeyBindingRecordingSession: PTYSession {
 }
 
 final class PTYSessionInputModeCoordinatorTests: XCTestCase {
+    func testMapperTracksProfileModeAcrossTemporaryKittyReporting() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let input = session.swiftState.inputModeCoordinator
+        session.sessionKeyMappingMode = .modifyOtherKeys1
+        XCTAssertTrue(input.keyMapper is iTermModifyOtherKeysMapper1)
+        session.sessionKeyMappingMode = .modifyOtherKeys2
+        XCTAssertTrue(input.keyMapper is iTermModifyOtherKeysMapper2)
+        session.sessionKeyMappingMode = .csIu
+        XCTAssertTrue(input.keyMapper is iTermTermkeyKeyMapper)
+        session.sessionKeyMappingMode = .raw
+        XCTAssertTrue(input.keyMapper is iTermRawKeyMapper)
+
+        input.updateKeyMapper(flags: .init(rawValue: 1))
+        let kitty = try XCTUnwrap(input.keyMapper as? ModernKeyMapper)
+        XCTAssertTrue(kitty.delegate === input)
+        input.updateKeyMapper(flags: .init(rawValue: 3))
+        XCTAssertTrue(input.keyMapper === kitty)
+        XCTAssertEqual(kitty.flags.rawValue, 3)
+        XCTAssertEqual(session.sessionKeyMappingMode, .raw)
+        input.updateKeyMapper(flags: [])
+        XCTAssertTrue(input.keyMapper is iTermRawKeyMapper)
+        session.sessionKeyMappingMode = .standard
+        XCTAssertTrue(input.keyMapper is iTermStandardKeyMapper)
+    }
+
+    func testTerminalMetaOverrideRespectsExplicitEscAndRightOptionInheritance() {
+        typealias Options = PTYSessionKeyboardInput.OptionKeys
+        var profile: [AnyHashable: Any] = [
+            KEY_OPTION_KEY_SENDS: iTermOptionKeyBehavior.OPT_META.rawValue,
+            KEY_LEFT_OPTION_KEY_CHANGEABLE: true,
+            KEY_RIGHT_OPTION_KEY_CHANGEABLE: false
+        ]
+        let inherited = Options(profile: profile, metaSendsEscape: false)
+        XCTAssertEqual(inherited.left, .OPT_META)
+        XCTAssertEqual(inherited.right, .OPT_META)
+        let overridden = Options(profile: profile, metaSendsEscape: true)
+        XCTAssertEqual(overridden.left, .OPT_ESC)
+        XCTAssertEqual(overridden.right, .OPT_ESC)
+        profile[KEY_RIGHT_OPTION_KEY_SENDS] = iTermOptionKeyBehavior.OPT_NORMAL.rawValue
+        let independent = Options(profile: profile, metaSendsEscape: true)
+        XCTAssertEqual(independent.left, .OPT_ESC)
+        XCTAssertEqual(independent.right, .OPT_NORMAL)
+        profile[KEY_RIGHT_OPTION_KEY_SENDS] = iTermOptionKeyBehavior.OPT_ESC.rawValue
+        let explicit = Options(profile: profile, metaSendsEscape: true)
+        XCTAssertEqual(explicit.left, .OPT_META)
+        XCTAssertEqual(explicit.right, .OPT_ESC)
+    }
+
+    func testWaitingPasteAbortsOnlyForEscapeOrControlC() throws {
+        func aborts(_ code: Int, _ text: String, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                       timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                                       charactersIgnoringModifiers: text, isARepeat: false,
+                                                       keyCode: UInt16(code)))
+            return PTYSessionKeyboardInput.abortsPasteWaitingForPrompt(event)
+        }
+        XCTAssertTrue(try aborts(kVK_Escape, "\u{1b}", [.option]))
+        XCTAssertTrue(try aborts(kVK_ANSI_C, "\u{3}", [.control, .capsLock]))
+        XCTAssertFalse(try aborts(kVK_ANSI_C, "\u{3}", [.control, .shift]))
+        XCTAssertFalse(try aborts(kVK_ANSI_C, "c", [.control]))
+        XCTAssertFalse(try aborts(kVK_ANSI_C, "\u{3}", []))
+    }
+
     func testTerminalStateMenuDistinguishesPaneKeyModeAndLocalRawMode() throws {
         let session = try XCTUnwrap(PTYSession(synthetic: false))
         let pane = try XCTUnwrap(TmuxPaneKeyMode.mode(for: "Kitty 5"))

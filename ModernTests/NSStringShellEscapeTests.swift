@@ -246,7 +246,7 @@ final class NSStringShellEscapeTests: XCTestCase {
         XCTAssertEqual(escapedCommand.utf16.count, 1741)
         XCTAssertEqual(escapedCommand.utf8.count, 1752)
 
-        let components = (escapedCommand as NSString).componentsInShellCommand() as? [String] ?? []
+        let components = (escapedCommand as NSString).componentsInShellCommand()
         XCTAssertEqual(components.count, 9)
         let cArg = components.last!
         // The trailing portion of the unescaped -c argument must include

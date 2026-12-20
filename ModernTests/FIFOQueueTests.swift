@@ -304,6 +304,19 @@ class FIFOQueueTests: XCTestCase {
         XCTAssertNil(queue.dequeue() as Any?)
     }
 
+    func testReleasesDequeuedObjectsBeforeCompaction() {
+        final class Payload {}
+        var queue = FIFOQueue<Payload>()
+        queue.enqueue(Payload())
+        queue.enqueue(Payload())
+        weak var first: Payload?
+        first = queue.first
+        XCTAssertNotNil(first)
+        queue.dequeue()
+        XCTAssertNil(first)
+        XCTAssertEqual(queue.count, 1)
+    }
+
     // MARK: - Description
 
     func testDescription() {

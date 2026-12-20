@@ -10,32 +10,23 @@
 
 #import "DebugLogging.h"
 #import "FileTransferManager.h"
-#import "FutureMethods.h"
 #import "NSSavePanel+iTerm.h"
-#import "NSString+CommonAdditions.h"
 #import "iTermWarning.h"
 
-#import <apr-1/apr_base64.h>
+#import "iTerm2SharedARC-Swift.h"
 
 NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopNotification";
 
 @interface TerminalFile ()
-@property(nonatomic, strong) NSMutableString *data;
+@property(nonatomic, strong) TerminalDownloadWriter *writer;
+@property(nonatomic, copy) NSString *lockedPath;
+@property(nonatomic) BOOL allowReplacement;
+@property(nonatomic) BOOL downloadEnded;
 @property(nonatomic, copy) NSString *filename;  // No path, just a name.
 @property(nonatomic, strong) NSString *error;
 @end
 
 @implementation TerminalFileDownload
-
-- (instancetype)initWithName:(NSString *)name size:(NSInteger)size window:(NSWindow *)window {
-    self = [super initWithName:name size:size window:window];
-    if (self) {
-        if (self.localPath) {
-            [TransferrableFile lockFileName:self.localPath];
-        }
-    }
-    return self;
-}
 
 // Only real downloads (not uploads, which share TerminalFile’s initializer) ask where to save.
 - (BOOL)offersDownloadLocationPrompt {
@@ -61,10 +52,20 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
             if ([self offersDownloadLocationPrompt] && [self shouldPromptForDownloadLocationInWindow:window]) {
                 [self promptForLocalPathWithSuggestedName:_filename];
             } else {
+                NSString *directory = [self downloadsDirectory];
+                NSString *candidate = [directory stringByAppendingPathComponent:_filename];
+                const BOOL existed = self.isDownloading && [[NSFileManager defaultManager] fileExistsAtPath:candidate];
                 _localPath = [[self finalDestinationForPath:_filename
-                                       destinationDirectory:[self downloadsDirectory]
+                                       destinationDirectory:directory
                                                      prompt:YES] copy];
+                // The original name is returned on a collision only after
+                // the user has chosen Replace. A Keep Both path stays exclusive.
+                _allowReplacement = existed && [_localPath isEqualToString:candidate];
             }
+        }
+        if (self.isDownloading && _localPath && ![TransferrableFile fileNameIsLocked:_localPath]) {
+            _lockedPath = [_localPath copy];
+            [TransferrableFile lockFileName:_lockedPath];
         }
         self.fileSize = size;
     }
@@ -97,8 +98,7 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
 // Unlike the "Save to Downloads" branch, the chosen path is used verbatim: we intentionally trust
 // the user's explicit selection rather than running it through finalDestinationForPath:, which would
 // rename it to "foo (1)" on collision. NSSavePanel already handles the replace-existing-file prompt
-// for on-disk collisions. The one uncovered case, two concurrent terminal downloads the user points
-// at the identical path, is rare enough to accept over surprising the user with a renamed file.
+// for on-disk collisions. A second active download cannot claim the same path.
 - (void)promptForLocalPathWithSuggestedName:(NSString *)suggestedName {
     NSSavePanel *panel = [NSSavePanel savePanel];
 
@@ -112,11 +112,14 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
     if ([panel runModal] == NSModalResponseOK) {
         _localPath = [panel.URL.path copy];
         _filename = [[_localPath lastPathComponent] copy];
+        _allowReplacement = [[NSFileManager defaultManager] fileExistsAtPath:_localPath];
     }
 }
 
 - (void)dealloc {
-    [TransferrableFile unlockFileName:_localPath];
+    if (_lockedPath) {
+        [TransferrableFile unlockFileName:_lockedPath];
+    }
 }
 
 #pragma mark - Overridden methods from superclass
@@ -141,21 +144,34 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
 }
 
 - (void)download {
-    self.status = kTransferrableFileStatusStarting;
-    [[FileTransferManager sharedInstance] transferrableFileDidStartTransfer:self];
-
-    if (!self.localPath) {
-        // The user canceled the save panel (or no destination could be chosen). Report the
-        // cancellation and leave self.data nil so appendData: no-ops on any further chunks and
-        // handleEndOfData treats the transfer as canceled instead of trying to write to nil.
-        NSError *error;
-        error = [self errorWithDescription:@"Canceled."];
-        self.error = [error localizedDescription];
-        [[FileTransferManager sharedInstance] transferrableFile:self
-                                 didFinishTransmissionWithError:error];
+    if (self.status != kTransferrableFileStatusUnstarted) {
         return;
     }
-    self.data = [NSMutableString string];
+    self.status = kTransferrableFileStatusStarting;
+    [[FileTransferManager sharedInstance] transferrableFileDidStartTransfer:self];
+    if (self.status != kTransferrableFileStatusStarting) {
+        return;
+    }
+    if (!_localPath) {
+        // The save panel was cancelled before a writer was opened.
+        [self endOfData];
+        return;
+    }
+    if (!_lockedPath) {
+        NSError *error = [NSError errorWithDomain:@"com.googlecode.iterm2.TerminalFile"
+                                             code:1
+                                         userInfo:@{ NSLocalizedDescriptionKey: @"Another download is using this location." }];
+        [self finishDownloadWithError:error];
+        return;
+    }
+    NSError *error = nil;
+    _writer = [[TerminalDownloadWriter alloc] initWithDestinationPath:_lockedPath
+                                                        expectedSize:self.fileSize
+                                                    allowReplacement:_allowReplacement
+                                                               error:&error];
+    if (!_writer) {
+        [self finishDownloadWithError:error];
+    }
 }
 
 - (void)upload {
@@ -163,13 +179,19 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
 }
 
 - (void)stop {
-    DLog(@"Stop file download.\n%@", [NSThread callStackSymbols]);
+    const TransferrableFileStatus status = self.status;
+    if (_downloadEnded || status == kTransferrableFileStatusCancelling ||
+        status == kTransferrableFileStatusCancelled ||
+        status == kTransferrableFileStatusFinishedSuccessfully ||
+        status == kTransferrableFileStatusFinishedWithError) {
+        return;
+    }
     self.status = kTransferrableFileStatusCancelling;
+    [self discardDownload];
     [[FileTransferManager sharedInstance] transferrableFileWillStop:self];
-    self.data = nil;
+    // The observer may synchronously call endOfData.
     [[NSNotificationCenter defaultCenter] postNotificationName:kTerminalFileShouldStopNotification
                                                         object:self];
-    [TransferrableFile unlockFileName:_localPath];
 }
 
 - (NSString *)destination  {
@@ -183,92 +205,69 @@ NSString *const kTerminalFileShouldStopNotification = @"kTerminalFileShouldStopN
 #pragma mark - APIs
 
 - (BOOL)appendData:(NSString *)data {
-    if (!self.data) {
+    if (!_writer) {
+        return YES;
+    }
+    NSError *error = nil;
+    if (![_writer appendEncodedString:data error:&error]) {
+        // The screen delegate reserves NO for its oversized-file warning.
+        if (_writer.exceededDeclaredSize) {
+            return NO;
+        }
+        [self finishDownloadWithError:error];
         return YES;
     }
     self.status = kTransferrableFileStatusTransferring;
-
-    // This keeps apr_base64_decode_len accurate.
-    data = [data stringByReplacingOccurrencesOfRegex:@"[\r\n]" withString:@""];
-
-    [self.data appendString:data];
-    double approximateSize = self.data.length;
-    approximateSize *= 3.0 / 4.0;
-    self.bytesTransferred = ceil(approximateSize);
-    if (self.fileSize >= 0) {
-        self.bytesTransferred = MIN(self.fileSize, self.bytesTransferred);
-    }
+    self.bytesTransferred = _writer.decodedLength;
     [[FileTransferManager sharedInstance] transferrableFileProgressDidChange:self];
-    if (approximateSize > self.fileSize + 5) {
-        RLog(@"Have %@ bytes of base64 which encodes as much as %@ but the file's declared size is %@",
-             @(self.data.length), @(approximateSize + 4), @(self.fileSize));
-        return NO;
-    }
     return YES;
 }
 
 - (NSInteger)length {
-    return self.data.length;
+    return _writer.encodedLength;
 }
 
 - (void)endOfData {
-    [self handleEndOfData];
-    [TransferrableFile unlockFileName:_localPath];
-}
-
-- (void)handleEndOfData {
-    if (!self.data) {
-        self.status = kTransferrableFileStatusCancelled;
-        [[FileTransferManager sharedInstance] transferrableFileDidStopTransfer:self];
+    if (_downloadEnded) {
         return;
     }
-    const char *buffer = [self.data UTF8String];
-    int destLength = apr_base64_decode_len(buffer);
-    if (destLength < 1) {
-        [[FileTransferManager sharedInstance] transferrableFile:self
-                                 didFinishTransmissionWithError:[self errorWithDescription:@"No data received."]];
-        return;
-    }
-    NSMutableData *data = [NSMutableData dataWithLength:destLength];
-    char *decodedBuffer = [data mutableBytes];
-    int resultLength = apr_base64_decode(decodedBuffer, buffer);
-    if (resultLength < 0) {
-        [[FileTransferManager sharedInstance] transferrableFile:self
-                                 didFinishTransmissionWithError:[self errorWithDescription:@"File corrupted (not valid base64)."]];
-        return;
-    }
-    [data setLength:resultLength];
     NSError *error = nil;
-    if (![data writeToFile:self.localPath options:NSDataWritingAtomic error:&error]) {
-        [[FileTransferManager sharedInstance] transferrableFile:self
-                                 didFinishTransmissionWithError:[self errorWithDescription:error.localizedDescription]];
-        return;
+    if (_writer) {
+        [_writer finishWithQuarantine:^BOOL(NSString *path) {
+            return [self quarantine:path sourceURL:nil];
+        } error:&error];
     }
-    if (![self quarantine:self.localPath sourceURL:nil]) {
-        [[FileTransferManager sharedInstance] transferrableFile:self
-                                 didFinishTransmissionWithError:[self errorWithDescription:@"Failed to set quarantine."]];
-        NSError *error = nil;
-        const BOOL ok = [[NSFileManager defaultManager] removeItemAtPath:self.localPath error:&error];
-        if (!ok || error) {
-            // Avoid runloop in side-effect.
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self failedToRemoveUnquarantinedFileAt:self.localPath];
-            });
-        }
-        return;
-    }
-    [[FileTransferManager sharedInstance] transferrableFile:self didFinishTransmissionWithError:nil];
-    return;
+    [self finishDownloadWithError:error];
 }
 
-#pragma mark - Private
-
-- (NSError *)errorWithDescription:(NSString *)description {
-    return [NSError errorWithDomain:@"com.googlecode.iterm2.TerminalFile"
-                               code:1
-                           userInfo:@{ NSLocalizedDescriptionKey:description }];
+- (void)finishDownloadWithError:(NSError *)error {
+    if (_downloadEnded) {
+        return;
+    }
+    _downloadEnded = YES;
+    const BOOL cancelled = !_writer && !error;
+    [self discardDownload];
+    if (cancelled) {
+        [[FileTransferManager sharedInstance] transferrableFileDidStopTransfer:self];
+    } else {
+        [[FileTransferManager sharedInstance] transferrableFile:self didFinishTransmissionWithError:error];
+    }
 }
 
+- (void)discardDownload {
+    [_writer cancel];
+    NSString *unremovedPath = _writer.stagingPath;
+    _writer = nil;
+    if (_lockedPath) {
+        [TransferrableFile unlockFileName:_lockedPath];
+        _lockedPath = nil;
+    }
+    if (unremovedPath) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self failedToRemoveUnquarantinedFileAt:unremovedPath];
+        });
+    }
+}
 
 @end
 

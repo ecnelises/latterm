@@ -2,22 +2,8 @@
 //  iTermSplitTreeRebuilder.swift
 //  iTerm2SharedARC
 //
-//  Builds NSSplitView/SessionView trees from arrangement dictionaries.
-//  Originally lived as `+_recursiveRestoreSplitters:fromIdMap:sessionMap:
-//  revivedSessions:` in PTYTab.m — extracted here to be the home for
-//  tree-rebuild logic that subsequent phases will generalize for the
-//  upcoming layout-application API.
-//
-//  The recursion is parameterized over a `LeafResolver` closure so the
-//  same tree-build serves the existing tmux/maximize/arrangement-restore
-//  callers and the upcoming layout-application API (which keys leaves by
-//  session GUID instead of tmux pane number).
-//
-//  Behavior is intentionally identical to the original ObjC implementation
-//  for the tmux/maximize/arrangement-restore call sites; characterization
-//  tests in
-//  ModernTests/iTermPTYTabRecursiveRestoreSplittersTests.swift act as a
-//  regression safety net.
+//  Builds saved tab layouts and live layout transactions using the same
+//  AppKit split views. Saved layouts supply their own pane resolver.
 //
 
 import AppKit
@@ -51,35 +37,23 @@ enum SplitTreeRebuilderError: Error {
 @objc(iTermSplitTreeRebuilder)
 class iTermSplitTreeRebuilder: NSObject {
 
-    /// Existing call sites entry point: tmux, maximize/unmaximize, and
-    /// arrangement-restore all converge here. Internally constructs a
-    /// leaf resolver that handles all three lookup styles.
+    /// Maximization uses numeric pane IDs. Older callers can also match
+    /// sessions by GUID and collect the sessions whose views were reused.
     @objc(buildSplitterTreeForArrangement:idMap:sessionMap:revivedSessions:)
     static func buildSplitterTree(arrangement: [String: Any],
                                   idMap: [NSNumber: SessionView]?,
                                   sessionMap: [String: PTYSession]?,
                                   revivedSessions: NSMutableArray?) -> NSView {
-        let resolver: iTermLeafResolver
-        if idMap != nil || sessionMap != nil {
-            resolver = { dict in
-                Self.resolveLeafForLegacyCallers(arrangement: dict,
-                                                 idMap: idMap,
-                                                 sessionMap: sessionMap,
-                                                 revivedSessions: revivedSessions)
-            }
-        } else {
-            resolver = { dict in
-                let frame = Self.frameFromDict(dict[TAB_ARRANGEMENT_SESSIONVIEW_FRAME])
-                return SessionView(frame: frame)
-            }
+        buildSplitterTree(arrangement: arrangement) { node in
+            let saved = node[TAB_ARRANGEMENT_SESSION] as? PTYTab.Arrangement
+            let session = PTYSession.guid(inArrangement: saved).flatMap { sessionMap?[$0] }
+            let recycled = reusableView(in: node, map: idMap)
+            if recycled == nil, let session { revivedSessions?.add(session) }
+            return resolveLeaf(in: node, recycled: recycled, revived: session)
         }
-        return buildSplitterTree(arrangement: arrangement, resolver: resolver)
     }
 
-    /// Generic Swift entry point: parameterized over a leaf-resolver
-    /// closure so the same recursion works for the existing tmux/
-    /// maximize/arrangement-restore callers and for the upcoming
-    /// layout-application API (which keys leaves by session GUID).
+    /// Visit panes in archive order and let the caller bind their sessions.
     static func buildSplitterTree(arrangement: [String: Any],
                                   resolver: iTermLeafResolver) -> NSView {
         let viewType = arrangement[TAB_ARRANGEMENT_VIEW_TYPE] as? String
@@ -256,40 +230,26 @@ class iTermSplitTreeRebuilder: NSObject {
         return splitter
     }
 
-    /// Replicates the leaf-handling logic of the original
-    /// `+_recursiveRestoreSplitters:fromIdMap:sessionMap:revivedSessions:`
-    /// for the tmux / maximize-restore / arrangement-restore call sites.
-    private static func resolveLeafForLegacyCallers(arrangement: [String: Any],
-                                                    idMap: [NSNumber: SessionView]?,
-                                                    sessionMap: [String: PTYSession]?,
-                                                    revivedSessions: NSMutableArray?) -> SessionView {
-        let frame = frameFromDict(arrangement[TAB_ARRANGEMENT_SESSIONVIEW_FRAME])
+    // Validation and tree construction must agree on which pane will move.
+    // A matching saved ID takes precedence over the current tmux pane number.
+    static func reusableView(in node: [String: Any],
+                             map: [NSNumber: SessionView]?) -> (view: SessionView, restoreSize: Bool)? {
+        guard let map else { return nil }
+        if let id = node[TAB_ARRANGEMENT_ID] as? NSNumber, let pane = map[id] { return (pane, true) }
+        if let id = node[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] as? NSNumber, let pane = map[id] { return (pane, false) }
+        return nil
+    }
 
-        // Maximize/unmaximize path: an arrangement-ID match preserves the
-        // SessionView's restored frame size (does not overwrite from the
-        // arrangement frame).
-        if let arrId = arrangement[TAB_ARRANGEMENT_ID] as? NSNumber,
-           let recycled = idMap?[arrId] {
-            recycled.restoreFrameSize()
-            return recycled
+    static func resolveLeaf(in node: [String: Any], recycled: (view: SessionView, restoreSize: Bool)?,
+                            revived: PTYSession?) -> SessionView {
+        let frame = frameFromDict(node[TAB_ARRANGEMENT_SESSIONVIEW_FRAME])
+        guard let view = recycled?.view ?? revived?.view else { return SessionView(frame: frame) }
+        if recycled?.restoreSize == true {
+            view.restoreFrameSize()
+        } else {
+            view.frame = frame
         }
-
-        var sessionView: SessionView? = nil
-        if let paneNumber = arrangement[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] as? NSNumber,
-           let recycled = idMap?[paneNumber] {
-            sessionView = recycled
-        } else if let sessionDict = arrangement[TAB_ARRANGEMENT_SESSION] as? [AnyHashable: Any],
-                  let uniqueId = PTYSession.guid(inArrangement: sessionDict),
-                  let session = sessionMap?[uniqueId] {
-            revivedSessions?.add(session)
-            sessionView = session.view
-        }
-
-        if let sessionView = sessionView {
-            sessionView.frame = frame
-            return sessionView
-        }
-        return SessionView(frame: frame)
+        return view
     }
 
     private static let useThinSplitters = true

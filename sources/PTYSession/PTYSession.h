@@ -79,7 +79,6 @@ extern NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger;
 @class iTermComposerManager;
 @class iTermConductor;
 @class iTermConductorRecovery;
-@protocol iTermContentSubscriber;
 @class iTermEchoProbe;
 @class iTermExpect;
 @class iTermImageWrapper;
@@ -117,7 +116,6 @@ extern NSString *const PTYSessionComposerPrefixUserDataKeyDetectedByTrigger;
 @class iTermQuickLookController;
 @protocol iTermSessionScope;
 @class SessionView;
-@class TriggerController;
 @protocol iTermTriggersDataSource;
 @class iTermSessionNoteModel;
 @class iTermSessionToolbarItem;
@@ -372,10 +370,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
     iTermTmuxControllerSession,
     iTermUniquelyIdentifiable,
     iTermWeaklyReferenceable,
-    PopupDelegate,
-    PTYTaskDelegate,
     PTYTextViewDelegate,
-    TmuxGatewayDelegate,
     VT100ScreenDelegate>
 @property(nonatomic, weak, nullable) id<PTYSessionDelegate> delegate;
 
@@ -703,7 +698,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 @property(nonatomic, readonly, nullable) NSString *userShell;  // Something like "/bin/bash".
 @property(nonatomic, copy, nullable) NSString *filter;
 @property(nonatomic, readonly, strong, nullable) iTermAsyncFilter *asyncFilter;
-@property(nonatomic, readonly, nullable) NSMutableArray<id<iTermContentSubscriber>> *contentSubscribers;
 @property(nonatomic, strong, nullable) PTYSessionZoomState *savedStateForZoom;  // set in synthetic sessions, not in live sessions.
 @property(nonatomic) BOOL inScreenshotMode;  // set for synthetic sessions used for screenshot capture
 // Set on the synthetic session when entering instant replay: the window frame from
@@ -743,8 +737,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 @property(nonatomic, assign) BOOL textViewWrapperUseMetal;
 @property(nonatomic, readonly) CGFloat effectiveBlend;
 @property(nonatomic, readonly) BOOL metalDriverCapturingDebugInfo;
-@property(nonatomic, readonly, nullable) TmuxGateway *sessionTmuxGateway;
-@property(nonatomic, readonly, nullable) NSFileHandle *tmuxClientWritePipe;
 @property(nonatomic, readonly) VT100GridSize savedGridSize;
 @property(nonatomic, readonly, strong) iTermComposerManager *composerManager;
 @property(nonatomic, readonly, nullable) iTermComposerManager *existingComposerManager;
@@ -790,16 +782,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // Session specific methods
 - (BOOL)setScreenSize:(NSSize)size parent:(nullable id<WindowControllerInterface>)parent;
 
-// triggers
-- (void)setAllTriggersEnabled:(BOOL)enabled;
-- (BOOL)anyTriggerCanBeEnabled;
-- (BOOL)anyTriggerCanBeDisabled;
-// (regex, enabled)
-- (NSArray<iTermTuple<NSString *, NSNumber *> *> *)triggerTuples;
-- (void)toggleTriggerEnabledAtIndex:(NSInteger)index;
-
 + (void)drawArrangementPreview:(NSDictionary *)arrangement frame:(NSRect)frame dark:(BOOL)dark;
-- (void)setSizeFromArrangement:(NSDictionary*)arrangement;
+- (void)setSizeFromArrangement:(NSDictionary*)arrangement NS_SWIFT_NAME(restoreGridSize(from:));
 + (nullable PTYSession*)sessionFromArrangement:(NSDictionary *)arrangement
                                          named:(nullable NSString *)arrangementName
                                         inView:(SessionView *)sessionView
@@ -839,7 +823,13 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // to an existing server. Use only if [iTermAdvancedSettingsModel runJobsInServers]
 // is YES.
 - (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-            completion:(nullable void (^)(void))completion;
+            completion:(nullable void (^)(BOOL attached))completion NS_SWIFT_NAME(attach(toServer:completion:));
+
+- (void)prepareParserForRestoration:(NSDictionary *)arrangement gateway:(BOOL)gateway;
+- (void)updateSizeAfterAttach;
+- (void)setExitedSilently:(BOOL)exited;
+- (void)checkRestoredDirectory:(NSString *)path arrangement:(NSString *)arrangement;
+- (void)showUnavailableWorkingDirectoryNoticeIfNeeded;
 
 // Acts like the user pressing cmd-W but without confirmation.
 - (void)close;
@@ -847,9 +837,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)softTerminate;
 - (void)terminate;
 
-// Tries to revive a terminated session. Returns YES on success. It should be re-added to a tab if
-// after reviving.
-- (BOOL)revive;
+- (void)restoreAfterUndo;
+- (void)releaseClosedTextView;
 
 // Preferences
 - (void)setPreferencesFromAddressBookEntry: (NSDictionary *)aePrefs;
@@ -890,6 +879,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)updateViewBackgroundImage;
 - (void)invalidateBlend;
 - (BOOL)updateTTYSize;
+- (void)updateTitles;
+- (void)cleanUpAfterBrokenPipe;
 - (void)updateAutoComposerSeparatorVisibility;
 - (void)loadColorsFromProfile:(Profile *)aDict;
 - (NSRect)textViewCursorFrameInScreenCoords;
@@ -1015,15 +1006,10 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // the main thread is expecting.
 - (void)startTmuxMode:(NSString *)dcsID;
 
-- (void)tmuxDetach;
 // Two sessions are compatible if they may share the same tab. Tmux clients
 // impose this restriction because they must belong to the same controller.
 - (BOOL)isCompatibleWith:(PTYSession *)otherSession;
 - (void)setTmuxPane:(int)windowPane;
-- (void)setTmuxHistory:(nullable TmuxHistory *)history
-            altHistory:(nullable TmuxHistory *)altHistory
-                 state:(NSDictionary *)state;
-- (void)toggleTmuxPausePane;
 
 - (void)addNoteAtCursor;
 - (void)addNoteToSelection;
@@ -1086,9 +1072,7 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)changeProfileInArrangement;
 
 - (void)toggleTmuxZoom;
-- (void)forceTmuxDetach;
 - (void)tmuxDidDisconnect;
-- (void)tmuxWindowTitleDidChange;
 
 // This is to work around a macOS bug where setNeedsDisplay: on the root view controller does not
 // cause the TextViewWrapper to be redrawn in its entirety.
@@ -1161,33 +1145,19 @@ backgroundColor:(nullable NSColor *)backgroundColor;
                   panelReservationPoints:(CGFloat)panelReservationPoints;
 - (void)uploadFiles:(NSArray<NSString *> *)localFilenames toPath:(SCPPath *)destinationPath;
 - (void)setSessionTmuxMode:(PTYSessionTmuxMode)tmuxMode;
-- (void)setSessionTmuxPaused:(BOOL)paused;
-- (void)setTmuxPaneKeyModeString:(nullable NSString *)paneKeyMode;
 - (void)hideSession;
 - (BOOL)unzoomIfPossible;
 - (void)revealProfileSettingWithKey:(NSString *)key;
-- (void)logRawTmuxDataIfEnabled:(NSData *)data;
 - (void)tearDownTmuxGatewayConnection;
-- (void)writeTaskForTmuxGateway:(NSString *)string;
-- (void)printTmuxMessage:(NSString *)message;
-- (void)printTmuxCommandOutputToScreen:(NSString *)response;
-- (void)kickOffTmuxForRestoration:(BOOL)restoration;
-- (void)setTmuxState:(NSDictionary *)state;
-- (void)handleTmuxData:(NSData *)data;
-- (void)askToMirrorTmuxPasteBuffer;
-- (void)setTmuxPaused:(BOOL)paused allowAutomaticUnpause:(BOOL)allowAutomaticUnpause;
-- (void)showTmuxPausedAnnouncement:(BOOL)notification;
-- (void)unpauseTmux;
-- (void)pauseTmux;
 - (void)injectData:(NSData *)data;
 - (void)replaceTerminatedShellWithNewInstance;
 - (void)abortFileUpload;
+- (void)abortFileDownload;
 - (void)screenSetWindowTitle:(NSString *)title;
 - (void)screenSetIconName:(NSString *)theName;
 - (void)enqueueComposerCommand:(NSString *)command;
 - (NSString *)bestGuessAtUserShellWithPath:(BOOL)withPath;
 - (NSString *)bestGuessAtUName;
-- (void)logCookedComposerCommand:(NSString *)trimmedCommand;
 - (void)openAdvancedPasteWithText:(NSString *)text escaping:(iTermSendTextEscaping)escaping;
 - (void)forwardComposerMenuItem:(NSMenuItem *)menuItem;
 - (void)findSlowCompletionsWithPrefix:(NSString *)prefix
@@ -1206,15 +1176,11 @@ backgroundColor:(nullable NSColor *)backgroundColor;
                   forInvocation:(NSString *)invocation
                          origin:(NSString *)origin
                          window:(nullable NSWindow *)window;
-- (void)sendInitialText;
 - (void)unhookSSHConductor;
-- (void)updateVariablesFromConductor;
 - (nullable iTermSSHReconnectionInfo *)popPendingSSHJump;
 - (NSArray<iTermSSHReconnectionInfo *> *)remainingPendingSSHJumps;
 - (void)replaceSSHConductorWith:(nullable iTermConductor *)newConductor
            removeChannelClients:(BOOL)removeChannelClients;
-- (void)flushSSHWriteQueue;
-- (void)clearSSHWriteQueue;
 
 // Call this when a session moves to a different tab or window to update the session ID.
 - (void)didMoveSession;
@@ -1230,8 +1196,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)openComposerWithString:(nullable NSString *)text escaping:(iTermSendTextEscaping)escaping;
 - (BOOL)closeComposer;
 - (void)didChangeScreen:(CGFloat)scaleFactor;
-- (void)addContentSubscriber:(id<iTermContentSubscriber>)contentSubscriber;
-- (void)removeContentSubscriber:(id<iTermContentSubscriber>)contentSubscriber;
 - (void)didFinishRestoration;
 - (void)userInitiatedReset;
 - (void)resetForRelaunch;
@@ -1255,20 +1219,15 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (CGFloat)desiredPanelReservation;
 + (CGFloat)desiredPanelReservationForProfile:(Profile *)profile
                                      session:(nullable PTYSession *)session;
-- (void)showError:(NSString *)message suppressionKey:(NSString *)key identifier:(NSString *)identifier;
 - (void)dismissAnnouncementWithIdentifier:(NSString *)identifier;
 - (void)sync;
-- (void)toggleSettingWithKey:(NSString *)key
-                   isProfile:(BOOL)isProfile;
+- (void)setXtermMouseReportingEverAllowed:(BOOL)enabled NS_SWIFT_NAME(setMouseReportingEnabled(_:));
+- (void)toggleSettingWithKey:(nullable NSString *)key
+                   isProfile:(BOOL)isProfile NS_SWIFT_NAME(toggleSetting(_:isProfile:));
 - (void)moveToolbarTo:(PTYSession *)destination;
 
 #pragma mark - Built-in Functions
 
-// Run a built-in function call. Can include composition, references to variables.
-// origin is used to show why the function was called and goes in the error's title. e.g., "Trigger".
-- (void)invokeFunctionCall:(NSString *)invocation
-                     scope:(iTermVariableScope *)scope
-                    origin:(NSString *)origin;
 - (void)setParentScope:(nullable iTermVariableScope *)parentScope;
 - (void)setOrAppendComposerString:(nullable NSString *)string;
 
@@ -1276,12 +1235,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 
 @property (nonatomic, readonly) BOOL buffering;
 @property (nonatomic, readonly, nullable) NSArray<NSDictionary *> *triggerProfileDicts;
-@property (nonatomic, readonly, nullable) TriggerController *triggerWindowController;
 
 - (void)toggleBufferInput;
-- (void)openAddTriggerViewControllerWithText:(NSString *)text;
-- (void)openTriggersViewController;
-- (void)closeTriggerWindowController;
 - (void)didUpdateCurrentDirectory:(NSString *)newPath;
 - (int)screenWindowIndex;
 - (int)screenTabIndex;
@@ -1291,11 +1246,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 
 @property(nonatomic, readonly) iTermOptionKeyBehavior optionKey;
 @property(nonatomic, readonly) iTermOptionKeyBehavior rightOptionKey;
-@property(nonatomic, readonly) iTermBuckyBit leftControlKey;
-@property(nonatomic, readonly) iTermBuckyBit rightControlKey;
-@property(nonatomic, readonly) iTermBuckyBit leftCommandKey;
-@property(nonatomic, readonly) iTermBuckyBit rightCommandKey;
-@property(nonatomic, readonly) iTermBuckyBit functionKey;
 @property(nonatomic, readonly, copy, nullable) NSDictionary *sessionEnvironment;
 @property(nonatomic, readonly, nullable) iTermSessionTabStatus *existingTabStatus;
 @property(nonatomic, readonly, nullable) iTermImageWrapper *effectiveBackgroundImage;
@@ -1320,7 +1270,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 #pragma mark - Wave 6 Coordinator Bridges
 
 @property(nonatomic, readonly) BOOL sessionExited;
-@property(nonatomic, readonly, nullable) NSString *tmuxForegroundJobLastValue;
 @property(nonatomic, readonly) BOOL terminalReportsFocus;
 - (BOOL)textViewOrComposerIsFirstResponder;
 - (void)recordFocusReportDate:(NSDate *)date;
@@ -1339,13 +1288,10 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)fireBellReceivedTrigger;
 - (void)flashBellIndicator;
 - (void)recordKeyReportingFlagsDidChangeWithWholeValueReplaced:(BOOL)wholeValueReplaced;
-- (void)refreshTmuxForegroundJobMonitor;
 - (void)runFileDropCoprocessWithCommandLine:(NSString *)commandLine;
 
 #pragma mark - Wave 8 Coordinator Bridges
 
-@property(nonatomic, readonly) BOOL screenSendingIsBlocked;
-- (void)writeQueuedInputData:(NSData *)data;
 - (void)showTextViewFireworks;
 - (void)beginFlashingFullScreenIndicator;
 - (void)requestRedraw;
@@ -1357,9 +1303,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 - (void)cadenceWillStartLiveResize;
 - (void)cadenceLiveResizeDidEnd;
 - (void)cadenceDidHandleInputWithThroughput:(NSInteger)throughput;
-- (void)setCurrentForegroundJobNameForTmux:(NSString *)command;
-- (void)setTitleFromTmuxTitleMonitor:(NSString *)title;
-- (int)delegateTmuxWindow;
 
 @end
 

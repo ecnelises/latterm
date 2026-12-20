@@ -50,6 +50,44 @@ class VT100GridTests: XCTestCase {
         }
     }
 
+    func testRewritingSameCellUpdatesHyperlinkAndOnlyDirtiesChangedRows() throws {
+        VT100LineInfoEnableGenerationTracking()
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(4, 2), delegate: nil))
+        let buffer = LineBuffer()
+        let cell = screenCharArrayWithDefaultStyle("x", eol: EOL_HARD)
+        let first = try XCTUnwrap(URL(string: "https://example.com/first"))
+        let second = try XCTUnwrap(URL(string: "https://example.com/second"))
+
+        func write(_ url: URL?, changed: Bool, line: UInt = #line) {
+            let link = url.map { iTermURL(url: $0, identifier: nil, target: nil) }
+            let attr = iTermExternalAttribute(havingUnderlineColor: false, underlineColor: VT100TerminalColorValue(),
+                                              url: link, blockIDList: nil, controlCode: nil,
+                                              dualModeForeground: iTermDualModeColor(), dualModeBackground: iTermDualModeColor())
+            grid.cursorX = 1
+            grid.markAllCharsDirty(false, updateTimestamps: false)
+            let before = grid.generation(forLine: 0)
+            let neighbor = grid.generation(forLine: 1)
+            grid.appendChars(atCursor: cell.line, length: cell.length, scrollingInto: buffer,
+                             unlimitedScrollback: true, useScrollbackWithRegion: false,
+                             wraparound: true, ansi: false, insert: false,
+                             externalAttributeIndex: attr.map { iTermUniformExternalAttributes.withAttribute($0) },
+                             rtlFound: false, dwcFree: true)
+            let index = grid.lineInfo(atLineNumber: 0).externalAttributesCreatingIfNeeded(false)
+            XCTAssertEqual(index?.attribute(at: 1)?.url?.url, url, line: line)
+            XCTAssertEqual(grid.dirtyIndexes, changed ? IndexSet(integer: 0) : IndexSet(), line: line)
+            XCTAssertEqual(grid.generation(forLine: 0) != before, changed, line: line)
+            XCTAssertEqual(grid.generation(forLine: 1), neighbor, line: line)
+        }
+
+        write(nil, changed: true)
+        write(nil, changed: false)
+        write(first, changed: true)
+        write(first, changed: false)
+        write(second, changed: true)
+        write(nil, changed: true)
+        write(nil, changed: false)
+    }
+
     func testAppendLineToLineBuffer() {
         let width = Int32(4)
         let grid = VT100Grid(size: VT100GridSize(width: width, height: 4), delegate: nil)!

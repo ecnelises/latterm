@@ -118,7 +118,8 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
                 tmuxController:(TmuxController *)tmuxController
             partialAttachments:(NSDictionary *)partialAttachments
               reservedTabGUIDs:(NSSet<NSString *> *)reservedTabGUIDs
-                       options:(NSDictionary *)options;
+                       options:(NSDictionary *)options
+    NS_SWIFT_NAME(restored(arrangement:name:terminal:flexible:viewMap:sessionMap:tmuxController:partialAttachments:reservedTabGUIDs:options:));
 
 + (PTYTab *)openTabWithTmuxLayout:(NSMutableDictionary *)parseTree
                     visibleLayout:(NSMutableDictionary *)visibleParseTree
@@ -256,9 +257,9 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 - (void)swapSession:(PTYSession *)session1 withSession:(PTYSession *)session2;
 
 - (void)didAddToTerminal:(NSWindowController<iTermWindowController> *)term
-         withArrangement:(NSDictionary *)arrangement;
+         withArrangement:(NSDictionary *)arrangement NS_SWIFT_NAME(didAdd(to:arrangement:));
 
-- (void)replaceWithContentsOfTab:(PTYTab *)tabToGut;
+- (void)replaceWithContentsOfTab:(PTYTab *)tabToGut NS_SWIFT_NAME(replaceContents(with:));
 
 - (NSDictionary*)arrangementWithContents:(BOOL)contents;
 - (BOOL)encodeWithContents:(BOOL)contents

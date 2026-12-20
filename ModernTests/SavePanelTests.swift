@@ -3,6 +3,41 @@ import XCTest
 @testable import iTerm2SharedARC
 
 @MainActor
+final class OpenPanelSelectionTests: XCTestCase {
+    func testFinishInSelectionOrderEvenWhenFirstDownloadArrivesLast() {
+        let directory = FileManager.default.temporaryDirectory
+        let first = directory.appendingPathComponent("first")
+        let second = directory.appendingPathComponent("second")
+        var seal: iTermPromiseSeal?
+        let pending = iTermRenegablePromise<NSURL> { seal = $0 }
+        let ready = iTermRenegablePromise<NSURL> { $0.fulfill(second as NSURL) }
+        let done = expectation(description: "Return the entire selection in order")
+        iTermOpenPanel.resolveSelection([pending, ready]) { response, urls in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(response, .OK)
+            XCTAssertEqual(urls, [first, second])
+            done.fulfill()
+        }
+        seal?.fulfill(first as NSURL)
+        wait(for: [done], timeout: 5)
+    }
+
+    func testRejectedRemoteFileCancelsTheWholeSelection() {
+        let local = FileManager.default.temporaryDirectory
+        let ready = iTermRenegablePromise<NSURL> { $0.fulfill(local as NSURL) }
+        let failed = iTermRenegablePromise<NSURL> { $0.reject(CocoaError(.fileReadNoSuchFile)) }
+        let done = expectation(description: "Reject partial selection")
+        iTermOpenPanel.resolveSelection([ready, failed]) { response, urls in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(response, .cancel)
+            XCTAssertNil(urls)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+}
+
+@MainActor
 final class SavePanelTests: XCTestCase {
     private func isolatedDefaults() throws -> UserDefaults {
         let suite = UUID().uuidString

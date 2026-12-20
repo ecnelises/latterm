@@ -2036,7 +2036,7 @@ launchCoprocessWithCommand:(NSString *)command
             identifier:(NSString * _Nullable)identifier
                 silent:(BOOL)silent {
     NSString *triggerTitle = [NSString stringWithFormat:@"%@ trigger", [[trigger.class title] stringByRemovingSuffix:@"…"]];
-    [self.delegate triggerSideEffectLaunchCoprocessWithCommand:command
+    [self.delegate.triggerExecutor triggerSideEffectLaunchCoprocessWithCommand:command
                                                     identifier:identifier
                                                         silent:silent
                                                   triggerTitle:triggerTitle];
@@ -2050,7 +2050,7 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)performBlockWithScope:(void (^)(iTermVariableScope *scope, id<iTermObject> object))block {
     // For event triggers on main thread, we can call directly
-    block([self.delegate triggerSideEffectVariableScope], (id<iTermObject>)self.delegate);
+    block([self.delegate.triggerExecutor triggerSideEffectVariableScope], (id<iTermObject>)self.delegate);
 }
 
 - (id<iTermTriggerCallbackScheduler>)triggerCallbackScheduler {
@@ -2070,7 +2070,7 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)triggerSession:(Trigger *)trigger postUserNotificationWithMessage:(NSString *)message rateLimit:(iTermRateLimitedUpdate *)rateLimit {
     [rateLimit performRateLimitedBlock:^{
-        [self.delegate triggerSideEffectPostUserNotificationWithMessage:message];
+        [self.delegate.triggerExecutor triggerSideEffectPostUserNotificationWithMessage:message];
     }];
 }
 
@@ -2096,22 +2096,22 @@ launchCoprocessWithCommand:(NSString *)command
         [mutableState saveCursorLine];
     }];
     if (stopScrolling) {
-        [self.delegate triggerSideEffectStopScrollingAtLine:line];
+        [self.delegate.triggerExecutor triggerSideEffectStopScrollingAtLine:line];
     }
 }
 
 - (void)triggerSession:(Trigger *)trigger openPasswordManagerToAccountName:(NSString *)accountName {
-    [self.delegate triggerSideEffectOpenPasswordManagerToAccountName:accountName];
+    [self.delegate.triggerExecutor triggerSideEffectOpenPasswordManagerToAccountName:accountName];
 }
 
 - (void)triggerSession:(Trigger *)trigger
             runCommand:(NSString *)command
         withRunnerPool:(iTermBackgroundCommandRunnerPool *)pool {
-    [self.delegate triggerSideEffectRunBackgroundCommand:command pool:pool];
+    [self.delegate.triggerExecutor triggerSideEffectRunBackgroundCommand:command pool:pool];
 }
 
 - (void)triggerSession:(Trigger *)trigger writeText:(NSString *)text {
-    [self.delegate triggerWriteTextWithoutBroadcasting:text];
+    [self.delegate.triggerExecutor triggerWriteTextWithoutBroadcasting:text];
 }
 
 - (void)triggerSession:(Trigger *)trigger setRemoteHostName:(NSString *)remoteHost {
@@ -2123,7 +2123,7 @@ launchCoprocessWithCommand:(NSString *)command
 }
 
 - (void)triggerSession:(Trigger *)trigger didChangeNameTo:(NSString *)newName {
-    [self.delegate triggerSideEffectSetTitle:newName];
+    [self.delegate.triggerExecutor triggerSideEffectSetTitle:newName];
 }
 
 - (void)triggerSession:(Trigger *)trigger didDetectPromptAtAbsLine:(long long)lineNumber range:(NSRange)wrappedRange {
@@ -2141,7 +2141,7 @@ launchCoprocessWithCommand:(NSString *)command
                 invoke:(NSString *)invocation
          withVariables:(NSDictionary *)temporaryVariables
               captures:(NSArray<NSString *> *)captureStringArray {
-    [self.delegate triggerSideEffectInvokeFunctionCall:invocation
+    [self.delegate.triggerExecutor triggerSideEffectInvokeFunctionCall:invocation
                                          withVariables:temporaryVariables
                                               captures:captureStringArray
                                                trigger:trigger];
@@ -2180,7 +2180,7 @@ launchCoprocessWithCommand:(NSString *)command
 }
 
 - (void)triggerSession:(Trigger *)trigger setVariableNamed:(NSString *)name toValue:(id)value {
-    [self.delegate triggerSideEffectSetValue:value forVariableNamed:name];
+    [self.delegate.triggerExecutor triggerSideEffectSetValue:value forVariableNamed:name];
 }
 
 - (void)triggerSession:(Trigger *)trigger setTabStatus:(VT100TabStatusUpdate *)status {
@@ -2189,18 +2189,18 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)triggerSession:(Trigger *)trigger
     enterWorkgroupWithIdentifier:(NSString *)workgroupUniqueIdentifier {
-    [self.delegate triggerSideEffectEnterWorkgroupWithIdentifier:workgroupUniqueIdentifier];
+    [self.delegate.triggerExecutor triggerSideEffectEnterWorkgroupWithIdentifier:workgroupUniqueIdentifier];
 }
 
 - (void)triggerSessionExitWorkgroup:(Trigger *)trigger leaderOnly:(BOOL)leaderOnly {
-    [self.delegate triggerSideEffectExitWorkgroupLeaderOnly:leaderOnly];
+    [self.delegate.triggerExecutor triggerSideEffectExitWorkgroupLeaderOnly:leaderOnly];
 }
 
 - (void)triggerSession:(Trigger *)trigger
   showAlertWithMessage:(NSString *)message
              rateLimit:(iTermRateLimitedUpdate *)rateLimit
                disable:(void (^)(void))disable {
-    [self.delegate triggerSideEffectShowAlertWithMessage:message
+    [self.delegate.triggerExecutor triggerSideEffectShowAlertWithMessage:message
                                                rateLimit:rateLimit
                                                  disable:disable];
 }
@@ -2230,7 +2230,7 @@ launchCoprocessWithCommand:(NSString *)command
 }
 
 - (void)triggerSetBufferInput:(Trigger *)trigger shouldBuffer:(BOOL)shouldBuffer {
-    [self.delegate triggerSessionSetBufferInput:shouldBuffer];
+    [self.delegate.triggerExecutor triggerSessionSetBufferInput:shouldBuffer];
 }
 
 @end

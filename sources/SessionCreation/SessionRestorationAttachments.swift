@@ -16,10 +16,21 @@ private final class RestoredJobAttachment: NSObject, iTermPartialAttachment {
 typealias RestorationAttachments = [NSDictionary: iTermPartialAttachment]
 
 extension PTYSession {
+    @objc(tryToFinishAttachingToMultiserverWithPartialAttachment:)
+    func finishAttaching(_ attachment: iTermPartialAttachment?) -> iTermJobManagerAttachResults {
+        guard let attachment else { return [] }
+        return withRestorationAttachment { task in
+            task.finishAttaching(toMultiserver: attachment.partialResult,
+                                 jobManager: attachment.jobManager, queue: attachment.queue)
+        }
+    }
+
     @objc(openPartialAttachmentsForArrangement:completion:)
     static func openPartialAttachments(forArrangement arrangement: PTYTab.Arrangement,
                                        completion: @escaping (RestorationAttachments) -> Void) {
         guard arrangement[SESSION_ARRANGEMENT_TMUX_PANE] == nil,
+              arrangement[SESSION_ARRANGEMENT_LIVE_SESSION] == nil,
+              arrangement[SESSION_ARRANGEMENT_SERVER_PID] == nil,
               iTermAdvancedSettingsModel.runJobsInServers(),
               iTermMultiServerJobManager.available(),
               let identifier = arrangement[SESSION_ARRANGEMENT_SERVER_DICT] as? PTYTab.Arrangement else {
@@ -114,6 +125,11 @@ extension PseudoTerminal {
     func openPartialAttachments(forArrangement arrangement: PTYTab.Arrangement,
                                 timeout: @escaping ([iTermPartialAttachment]) -> Void,
                                 completion: @escaping (RestorationAttachments) -> Void) {
+        // Snapshot windows must not claim a daemon child, even temporarily.
+        guard arrangement[TERMINAL_ARRANGEMENT_ARCHIVE] == nil else {
+            DispatchQueue.main.async { completion([:]) }
+            return
+        }
         let tabs = arrangement[TERMINAL_ARRANGEMENT_TABS] as? [PTYTab.Arrangement] ?? []
         let batch = RestorationAttachmentBatch(count: tabs.count, completion: completion, late: timeout)
         for tab in tabs {

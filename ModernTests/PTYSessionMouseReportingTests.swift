@@ -51,6 +51,47 @@ final class PTYSessionMouseReportingTests: XCTestCase {
         XCTAssertTrue(report(.leftMouseDragged, mode: .MOUSE_REPORTING_BUTTON_MOTION, x: 3, pointX: 11, allowDrag: true))
     }
 
+    func testFocusRecoveryUsesOneOfferAndRespectsTheSavedAnswer() throws {
+        let suite = "test.focus." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        var offers = [iTermAnnouncementViewController]()
+        let announcements = PTYSessionAnnouncementCoordinator(session: nil) { offers.append($0) }
+        let recovery = PTYSessionReportRecovery(screen: session.screen, expect: iTermExpect(dry: true),
+                                                 announcements: announcements, defaults: defaults)
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalEnabled = true
+            state.terminal?.reportFocus = true
+            recovery.disableOrOffer(.focus, in: state.terminal)
+            recovery.disableOrOffer(.focus, in: state.terminal)
+        })
+        XCTAssertEqual(offers.count, 1)
+        offers.first?.completion?(2)
+        recovery.dismissFocusOffer()
+        let key = "NoSyncTurnOffFocusReportingOnHostChange"
+        XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+        recovery.disableOrOffer(.focus, in: nil)
+        session.screen.performBlock(joinedThreads: { terminal, _, _ in
+            XCTAssertEqual(terminal?.reportFocus, true)
+        })
+        defaults.removeObject(forKey: key)
+        recovery.disableOrOffer(.focus, in: nil)
+        XCTAssertEqual(offers.count, 2)
+        offers.last?.completion?(1)
+        recovery.dismissFocusOffer()
+        XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
+        session.screen.performBlock(joinedThreads: { terminal, _, _ in
+            XCTAssertEqual(terminal?.reportFocus, false)
+            terminal?.reportFocus = true
+        })
+        recovery.disableOrOffer(.focus, in: nil)
+        session.screen.performBlock(joinedThreads: { terminal, _, _ in
+            XCTAssertEqual(terminal?.reportFocus, false)
+        })
+        XCTAssertEqual(offers.count, 2)
+    }
+
     func testResizeEchoExpectationIgnoresEscapesAndRetainsAtMostThirtyTwoBytes() {
         let expect = iTermExpect(dry: true)
         let announcements = PTYSessionAnnouncementCoordinator(session: nil) { _ in }

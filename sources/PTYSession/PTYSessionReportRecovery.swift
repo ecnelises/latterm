@@ -1,14 +1,30 @@
 import Foundation
 
 @objc enum PTYSessionReportKind: Int {
-    case mouse, resize
+    case mouse, resize, focus
 
-    var identifier: String { self == .mouse ? "TurnOffMouseReportingOnHostChange" : "TurnOffDEC2048OnHostChange" }
+    var identifier: String {
+        switch self {
+        case .mouse: return "TurnOffMouseReportingOnHostChange"
+        case .resize: return "TurnOffDEC2048OnHostChange"
+        case .focus: return "TurnOffFocusReportingOnHostChange"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .mouse: return "mouse"
+        case .resize: return "resize"
+        case .focus: return "focus"
+        }
+    }
+
     var preference: String { "NoSync" + identifier }
     var suppressed: Bool {
         switch self {
         case .mouse: return iTermAdvancedSettingsModel.noSyncNeverAskAboutMouseReportingFrustration()
         case .resize: return iTermAdvancedSettingsModel.noSyncNeverAskAboutDEC2048Frustration()
+        case .focus: return false
         }
     }
 
@@ -16,6 +32,7 @@ import Foundation
         switch self {
         case .mouse: terminal.mouseMode = .MOUSE_REPORTING_NONE
         case .resize: terminal.sendResizeNotifications = false
+        case .focus: terminal.reportFocus = false
         }
     }
 }
@@ -27,10 +44,17 @@ import Foundation
     private let screen: VT100Screen
     private let expect: iTermExpect
     private let announcements: PTYSessionAnnouncementCoordinator
+    private let defaults: UserDefaults
     private var pending: iTermExpectation?
 
     @objc(initWithScreen:expect:announcements:)
-    init(screen: VT100Screen, expect: iTermExpect, announcements: PTYSessionAnnouncementCoordinator) {
+    convenience init(screen: VT100Screen, expect: iTermExpect, announcements: PTYSessionAnnouncementCoordinator) {
+        self.init(screen: screen, expect: expect, announcements: announcements, defaults: iTermUserDefaults.userDefaults())
+    }
+
+    init(screen: VT100Screen, expect: iTermExpect, announcements: PTYSessionAnnouncementCoordinator,
+         defaults: UserDefaults) {
+        self.defaults = defaults
         self.screen = screen
         self.expect = expect
         self.announcements = announcements
@@ -82,34 +106,44 @@ import Foundation
         guard !kind.suppressed else { return }
         screen.performBlock(joinedThreads: { terminal, _, _ in
             guard let terminal else { return }
-            if kind == .mouse {
+            switch kind {
+            case .mouse:
                 guard self.mouseReportingAllowed, terminal.mouseMode != .MOUSE_REPORTING_NONE else { return }
-            } else if !terminal.sendResizeNotifications {
-                return
+            case .resize:
+                guard terminal.sendResizeNotifications else { return }
+            case .focus:
+                guard terminal.reportFocus else { return }
             }
             self.disableOrOffer(kind, in: terminal)
         })
     }
 
+    @objc func dismissFocusOffer() {
+        announcements.dismissAnnouncement(withIdentifier: PTYSessionReportKind.focus.identifier)
+    }
+
+    private func disable(_ kind: PTYSessionReportKind) {
+        screen.performBlock(joinedThreads: { terminal, _, _ in
+            if let terminal { kind.disable(in: terminal) }
+        })
+    }
+
     @objc(disableOrOffer:inTerminal:)
-    func disableOrOffer(_ kind: PTYSessionReportKind, in terminal: VT100Terminal) {
-        let defaults = iTermUserDefaults.userDefaults()
+    func disableOrOffer(_ kind: PTYSessionReportKind, in terminal: VT100Terminal?) {
         if let saved = defaults.object(forKey: kind.preference) {
-            if (saved as? NSNumber)?.boolValue == true { kind.disable(in: terminal) }
+            guard (saved as? NSNumber)?.boolValue == true else { return }
+            if let terminal { kind.disable(in: terminal) } else { disable(kind) }
             return
         }
         guard !announcements.hasAnnouncement(withIdentifier: kind.identifier) else { return }
-        let mode = kind == .mouse ? "mouse" : "resize"
-        let title = "Looks like \(mode) reporting was left on when an ssh session ended unexpectedly or an app misbehaved. Turn it off?"
+        let title = "Looks like \(kind.name) reporting was left on when an ssh session ended unexpectedly or an app misbehaved. Turn it off?"
         let announcement = iTermAnnouncementViewController.announcement(withTitle: title, style: .question,
                                                                         withActions: ["_Yes", "Always", "Never"]) {
-            [weak self] selection in
+            [weak self, defaults] selection in
             switch selection {
             case 0, 1:
                 if selection == 1 { defaults.set(true, forKey: kind.preference) }
-                self?.screen.performBlock(joinedThreads: { terminal, _, _ in
-                    if let terminal { kind.disable(in: terminal) }
-                })
+                self?.disable(kind)
             case 2: defaults.set(false, forKey: kind.preference)
             default: break
             }

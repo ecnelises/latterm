@@ -119,6 +119,14 @@ struct PTYSessionComposerPolicy {
         return !(sendsText || isNavigation)
     }
 
+    static func clearEchoPattern(_ data: Data) -> String {
+        data.compactMap { byte -> String? in
+            guard (1...31).contains(byte) else { return nil }
+            let caret = "^" + String(Unicode.Scalar(byte + 0x40))
+            return "(\(NSRegularExpression.escapedPattern(for: caret)))?"
+        }.joined()
+    }
+
     static func preparedAutoComposerCommand(_ command: String,
                                             haveShellProvidedText: Bool) -> String {
         guard haveShellProvidedText else {
@@ -134,6 +142,7 @@ struct PTYSessionComposerPolicy {
 final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegate {
     private weak var session: PTYSession?
     private var localFileChecker: LocalFileChecker?
+    private var clearEcho: iTermExpectation?
 
     init(session: PTYSession) {
         self.session = session
@@ -141,6 +150,53 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
     }
 
     // MARK: - Session Integration Helpers
+
+    func cancelClearEcho() {
+        guard let clearEcho else { return }
+        session?.expect.cancelExpectation(clearEcho)
+        self.clearEcho = nil
+    }
+
+    @objc func compose() {
+        guard let session else { return }
+        session.composerManager.isAutoComposer = session.shouldShowAutoComposer
+        if let command = session.currentCommand, !command.isEmpty {
+            setCommand(command, forceLarge: false)
+        }
+        session.composerManager.toggle()
+    }
+
+    @objc(setCommand:forceLarge:)
+    func setCommand(_ command: String, forceLarge: Bool) {
+        guard let session else { return }
+        let codes = iTermAdvancedSettingsModel.composerClearSequence() ?? ""
+        let data = NSString.data(forHexCodes: codes)
+        let pattern = PTYSessionComposerPolicy.clearEchoPattern(data)
+        let generation = session.swiftState.inputQueueCoordinator.generation
+        cancelClearEcho()
+        // Install before writing, but only arm cancellation on subsequent input.
+        let pending = session.expect.expectRegularExpression(pattern, after: nil,
+                                                              deadline: Date(timeIntervalSinceNow: 0.1),
+                                                              willExpect: nil) { [weak session] captures in
+            DispatchQueue.main.async { [weak session] in
+                guard let session, session.swiftState.inputQueueCoordinator.acceptsInput(for: generation),
+                      let backspace = session.backspaceData,
+                      let text = String(data: backspace, encoding: .init(rawValue: session.encoding)) else { return }
+                for _ in captures.dropFirst() {
+                    session.writeTaskNoBroadcast(text)
+                }
+            }
+        }
+        session.sync()
+        guard session.swiftState.inputQueueCoordinator.acceptsInput(for: generation) else { return }
+        session.sendHexCode(codes, broadcast: true)
+        clearEcho = pending
+        if forceLarge {
+            session.composerManager.showCommand(inLargeComposer: command)
+        } else {
+            session.composerManager.placeCommand(inComposer: command)
+        }
+    }
 
     @objc
     func haveAutoComposer() -> Bool {
@@ -179,9 +235,10 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
 
     @objc(sendCommand:)
     func sendCommand(_ command: String) {
-        guard let session else {
+        guard let session, !session.exited else {
             return
         }
+        let generation = session.swiftState.inputQueueCoordinator.generation
         if haveAutoComposer(), let composerManager = session.existingComposerManager {
             let finalCommand = PTYSessionComposerPolicy.preparedAutoComposerCommand(
                 command,
@@ -189,7 +246,7 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
             )
             if iTermAdvancedSettingsModel.smartLoggingWithAutoComposer() {
                 let trimmed = finalCommand.trimmingTrailingCharacters(from: .newlines)
-                session.logCookedComposerCommand(trimmed)
+                session.swiftState.logging.logComposerText(trimmed)
             }
             let detectedByTrigger = (composerManager.prefixUserData as? [AnyHashable: Any])?[PTYSessionComposerPrefixUserDataKeyDetectedByTrigger] as? Bool ?? false
             composerManager.setPrefix(nil, userData: nil)
@@ -205,7 +262,7 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
                     mutableState.didSendCommand()
                 }
                 DispatchQueue.main.async {
-                    self?.reallySendCommand(finalCommand)
+                    self?.reallySendCommand(finalCommand, generation: generation)
                 }
             }
             DLog("Dismiss composer and request redraw")
@@ -213,11 +270,11 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
             session.textview?.requestDelegateRedraw()
             return
         }
-        reallySendCommand(command)
+        reallySendCommand(command, generation: generation)
     }
 
-    private func reallySendCommand(_ command: String) {
-        guard let session else {
+    private func reallySendCommand(_ command: String, generation: Int) {
+        guard let session, session.swiftState.inputQueueCoordinator.acceptsInput(for: generation) else {
             return
         }
         DLog("reallySendCommand: \(command)")

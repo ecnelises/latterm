@@ -7323,7 +7323,7 @@ static NSString *iTermStringFromRange(NSRange range) {
     if (!eaIndex) {
         return nil;
     }
-    NSString *blockIDList = eaIndex.attributes[@0].blockIDList;
+    NSString *blockIDList = eaIndex[0].blockIDList;
     return blockIDList;
 }
 

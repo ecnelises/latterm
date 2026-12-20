@@ -70,7 +70,7 @@ static const CGFloat kLabelWidth = 124;
       interpolatedStrings:(BOOL)interpolatedStrings
          defaultTextColor:(NSColor *)defaultTextColor
    defaultBackgroundColor:(NSColor *)defaultBackgroundColor
-               completion:(void (^)(NSDictionary *, BOOL))completion {
+               completion:(void (^)(NSDictionary * _Nullable, BOOL))completion {
     NSPanel *panel = [[iTermFocusablePanel alloc] initWithContentRect:NSZeroRect
                                                             styleMask:NSWindowStyleMaskTitled
                                                               backing:NSBackingStoreBuffered

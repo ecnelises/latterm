@@ -33,7 +33,7 @@ typedef NS_ENUM(NSInteger, iTermRestorableSessionGroup) {
 @property(nonatomic, copy) NSString *windowTitle;
 @property(nonatomic, copy) NSString *channelParentGuid;
 // tab unique IDs of tabs that come before this one in the window.
-@property(nonatomic, copy) NSArray *predecessors;
+@property(nonatomic, copy) NSArray<NSNumber *> *predecessors;
 
 - (instancetype)initWithRestorableState:(NSDictionary *)restorableState;
 - (NSDictionary *)restorableState;

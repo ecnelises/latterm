@@ -36,7 +36,10 @@ class PTYSessionClipping: NSObject {
 class PTYSessionSwiftState: NSObject {
     // Keep the detached view available until the user revives the session
     // or its undo window expires.
-    @objc var viewAwaitingTerminationUndo: SessionView?
+    var viewAwaitingTerminationUndo: SessionView?
+    weak var terminationUndoTimer: Timer?
+    @objc var launchProgram: PTYSessionArrangementProgram?
+    var triggerWindowController: TriggerController?
     @objc let terminalCursor = TerminalCursorState()
 
     // The iTermWorkgroupInstance owns the peer port (held
@@ -133,6 +136,7 @@ class PTYSessionSwiftState: NSObject {
 
     @objc let hostHistory = PTYSessionHostHistory()
     @objc let pasteCoordinator: PTYSessionPasteCoordinator
+    @objc let terminalUpload: TerminalUploadCoordinator
     @objc let metalCoordinator: PTYSessionMetalCoordinator
     @objc let tmuxState: PTYSessionTmuxState
     @objc let naggingCoordinator: PTYSessionNaggingCoordinator
@@ -142,6 +146,7 @@ class PTYSessionSwiftState: NSObject {
     @objc let objectMethodsCoordinator: PTYSessionObjectMethodsCoordinator
     @objc let inputModeCoordinator: PTYSessionInputModeCoordinator
     @objc let profileAndLoggingCoordinator: PTYSessionProfileAndLoggingCoordinator
+    @objc let logging: PTYSessionLogging
     @objc let displayCoordinator: PTYSessionDisplayCoordinator
     @objc let echoProbeCoordinator: PTYSessionEchoProbeCoordinator
     @objc let interactionCoordinator: PTYSessionInteractionCoordinator
@@ -150,7 +155,8 @@ class PTYSessionSwiftState: NSObject {
     @objc let viewBridgeCoordinator: PTYSessionViewBridgeCoordinator
     @objc let focusAndGraphicCoordinator: PTYSessionFocusAndGraphicCoordinator
     @objc let terminalPolicyCoordinator: PTYSessionTerminalPolicyCoordinator
-    @objc let alertAndSubscriberCoordinator: PTYSessionAlertAndSubscriberCoordinator
+    @objc let contentPublisher: PTYSessionContentPublisher
+    @objc let alertCoordinator: PTYSessionAlertCoordinator
     @objc let inputQueueCoordinator: PTYSessionInputQueueCoordinator
     @objc let geometryAndBindingsCoordinator: PTYSessionGeometryAndBindingsCoordinator
     @objc let activityAndCadenceCoordinator: PTYSessionActivityAndCadenceCoordinator
@@ -159,6 +165,7 @@ class PTYSessionSwiftState: NSObject {
     @objc(initWithSession:)
     init(session: PTYSession) {
         self.pasteCoordinator = PTYSessionPasteCoordinator(session: session)
+        self.terminalUpload = TerminalUploadCoordinator(session: session)
         self.metalCoordinator = PTYSessionMetalCoordinator(session: session)
         self.tmuxState = PTYSessionTmuxState()
         self.naggingCoordinator = PTYSessionNaggingCoordinator(session: session)
@@ -168,6 +175,7 @@ class PTYSessionSwiftState: NSObject {
         self.objectMethodsCoordinator = PTYSessionObjectMethodsCoordinator(session: session)
         self.inputModeCoordinator = PTYSessionInputModeCoordinator(session: session)
         self.profileAndLoggingCoordinator = PTYSessionProfileAndLoggingCoordinator(session: session)
+        self.logging = PTYSessionLogging(session: session)
         self.displayCoordinator = PTYSessionDisplayCoordinator(session: session)
         self.echoProbeCoordinator = PTYSessionEchoProbeCoordinator(session: session)
         self.interactionCoordinator = PTYSessionInteractionCoordinator(session: session)
@@ -176,7 +184,8 @@ class PTYSessionSwiftState: NSObject {
         self.viewBridgeCoordinator = PTYSessionViewBridgeCoordinator(session: session)
         self.focusAndGraphicCoordinator = PTYSessionFocusAndGraphicCoordinator(session: session)
         self.terminalPolicyCoordinator = PTYSessionTerminalPolicyCoordinator(session: session)
-        self.alertAndSubscriberCoordinator = PTYSessionAlertAndSubscriberCoordinator(session: session)
+        self.contentPublisher = PTYSessionContentPublisher(session: session)
+        self.alertCoordinator = PTYSessionAlertCoordinator(session: session)
         self.inputQueueCoordinator = PTYSessionInputQueueCoordinator(session: session)
         self.geometryAndBindingsCoordinator = PTYSessionGeometryAndBindingsCoordinator(session: session)
         self.activityAndCadenceCoordinator = PTYSessionActivityAndCadenceCoordinator(session: session)
@@ -519,7 +528,8 @@ extension PTYSession {
             // receive returns nil if only part of a segmented message is received.
             if var data = channelClient.mux.receive() {
                 data.withUnsafeMutableBytes { (ptr: UnsafeMutableRawBufferPointer) in
-                    session?.threadedReadTask(ptr.baseAddress!, length: Int32(ptr.count))
+                    guard let bytes = ptr.baseAddress else { return }
+                    session?.screen.threadedReadTask(bytes.assumingMemoryBound(to: CChar.self), length: Int32(ptr.count))
                 }
             }
         } writeClosure: { data in

@@ -321,7 +321,7 @@ import Darwin
         MainActor.assumeIsolated {
             session.processInfoProvider?.setNeedsUpdate(true)
         }
-        session.refreshTmuxForegroundJobMonitor()
+        session.swiftState.tmuxMonitorCoordinator.tmuxForegroundJobMonitor()?.updateOnce()
         session.genericScope.setValue(NSNumber(value: showing), forVariableNamed: iTermVariableKeySessionShowingAlternateScreen)
     }
 }

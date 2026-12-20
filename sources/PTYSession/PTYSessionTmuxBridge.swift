@@ -58,7 +58,7 @@ enum PTYSessionTmuxSupport {
         if rounded.isNaN || rounded >= Double(Int.max) {
             return Int.max
         }
-        return max(1, Int(rounded))
+        return rounded < 1 ? 1 : Int(rounded)
     }
 
     static func pauseWarningMessage(for ttl: TimeInterval) -> String {
@@ -76,27 +76,12 @@ enum PTYSessionTmuxSupport {
     }
 }
 
-@objc
-final class PTYSessionTmuxState: NSObject {
-    @objc var haveKickedOffTmux = false
-    @objc var hideAfterTmuxWindowOpens = false
-    @objc var tmuxSecureLogging = false
-    @objc var tmuxWindowClosingByClientRequest = false
-    var ttlTracker = PTYSessionTmuxTTLTracker()
-}
-
-extension PTYSession {
-    private static let tmuxReadTaskQueue = DispatchQueue(label: "com.iterm2.tmuxReadTask")
-
-    // MARK: - TmuxGatewayDelegate Bridge
-
-    @objc(swift_tmuxOwningSessionGUID)
-    func swift_tmuxOwningSessionGUID() -> String {
+extension PTYSession: TmuxGatewayDelegate {
+    public func tmuxOwningSessionGUID() -> String {
         return guid
     }
 
-    @objc(swift_tmuxDidOpenInitialWindows)
-    func swift_tmuxDidOpenInitialWindows() {
+    public func tmuxDidOpenInitialWindows() {
         guard swiftState.tmuxState.hideAfterTmuxWindowOpens else {
             return
         }
@@ -116,12 +101,11 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_tmuxUpdateLayoutForWindow:layout:visibleLayout:zoomed:only:)
-    func swift_tmuxUpdateLayout(forWindow windowId: Int32,
-                                layout: String,
-                                visibleLayout: String,
-                                zoomed: NSNumber?,
-                                only: Bool) -> Bool {
+    public func tmuxUpdateLayout(forWindow windowId: Int32,
+                                 layout: String,
+                                 visibleLayout: String,
+                                 zoomed: NSNumber?,
+                                 only: Bool) -> Bool {
         DLog("tmuxUpdateLayoutForWindow:\(windowId) layout:\(layout) zoomed:\(String(describing: zoomed)) only:\(only)")
         guard let controller = tmuxController else {
             return false
@@ -145,8 +129,7 @@ extension PTYSession {
         return result
     }
 
-    @objc(swift_tmuxWindowAddedWithId:)
-    func swift_tmuxWindowAdded(withId windowId: Int32) {
+    public func tmuxWindowAdded(withId windowId: Int32) {
         guard let controller = tmuxController else {
             return
         }
@@ -161,8 +144,7 @@ extension PTYSession {
         controller.windowsChanged()
     }
 
-    @objc(swift_tmuxWindowClosedWithId:)
-    func swift_tmuxWindowClosed(withId windowId: Int32) {
+    public func tmuxWindowClosed(withId windowId: Int32) {
         guard let controller = tmuxController else {
             return
         }
@@ -172,28 +154,26 @@ extension PTYSession {
         controller.windowsChanged()
     }
 
-    @objc(swift_tmuxWindowRenamedWithId:to:)
-    func swift_tmuxWindowRenamed(withId windowId: Int32, to newName: String) {
+    public func tmuxWindowRenamed(withId windowId: Int32, to newName: String) {
         let representativeSession = tmuxController?.sessions(inWindow: windowId)?.first
         representativeSession?.delegate?.sessionDidChangeTmuxWindowName(to: newName)
         tmuxController?.windowWasRenamed(withId: windowId, to: newName)
     }
 
-    @objc(swift_tmuxInitialCommandDidCompleteSuccessfully)
-    func swift_tmuxInitialCommandDidCompleteSuccessfully() {
+    public func tmuxInitialCommandDidCompleteSuccessfully() {
         // This kicks off a chain reaction that leads to windows being opened.
         if !swiftState.tmuxState.haveKickedOffTmux {
             // In tmux 1.9+ this happens before `tmuxSessionsChanged`.
-            swift_kickOffTmux(forRestoration: false)
+            kickOffTmux(forRestoration: false)
         }
     }
 
     // When guessVersion finishes, if you have called openWindowsInitial, then windows will actually get
     // opened. Initial window opening is always blocked on establishing the server version.
-    @objc(swift_kickOffTmuxForRestoration:)
-    func swift_kickOffTmux(forRestoration restoration: Bool) {
+    @objc(kickOffTmuxForRestoration:)
+    func kickOffTmux(forRestoration restoration: Bool) {
         if restoration {
-            sessionTmuxGateway?.enableWritesAfterDelay()
+            swiftState.tmuxState.gateway?.enableWritesAfterDelay()
         }
         swiftState.tmuxState.haveKickedOffTmux = true
         // This must be first. See the note in -startTmuxMode:.
@@ -207,13 +187,11 @@ extension PTYSession {
         tmuxController?.guessVersion()  // NOTE: This kicks off more stuff that depends on knowing the version number.
     }
 
-    @objc(swift_tmuxInitialCommandDidFailWithError:)
-    func swift_tmuxInitialCommandDidFail(withError error: String) {
-        swift_printTmuxMessage("tmux failed with error: “\(error)”")
+    public func tmuxInitialCommandDidFailWithError(_ error: String?) {
+        printTmuxMessage("tmux failed with error: “\(error ?? "")”")
     }
 
-    @objc(swift_tmuxPrintLine:)
-    func swift_tmuxPrintLine(_ line: String) {
+    public func tmuxPrintLine(_ line: String) {
         DLog("\(line)")
         screen.mutateAsynchronously { _, mutableState, _ in
             mutableState.appendString(atCursor: line)
@@ -221,8 +199,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_tmuxGatewayDidTimeOutDuringInitialization:)
-    func swift_tmuxGatewayDidTimeOut(duringInitialization: Bool) {
+    public func tmuxGatewayDidTimeOutDuringInitialization(_ duringInitialization: Bool) {
         if duringInitialization {
             // "Reveal Setting" is a one-time navigation action and shouldn't be remembered.
             let warning = iTermWarning()
@@ -250,22 +227,19 @@ extension PTYSession {
             button = alert.runModal()
         }
         if button == .alertFirstButtonReturn {
-            sessionTmuxGateway?.forceDetach()
+            swiftState.tmuxState.gateway?.forceDetach()
         }
     }
 
-    @objc(swift_tmuxActiveWindowPaneDidChangeInWindow:toWindowPane:)
-    func swift_tmuxActiveWindowPaneDidChange(inWindow windowID: Int32, toWindowPane paneID: Int32) {
+    public func tmuxActiveWindowPaneDidChange(inWindow windowID: Int32, toWindowPane paneID: Int32) {
         tmuxController?.activeWindowPaneDidChange(inWindow: windowID, toWindowPane: paneID)
     }
 
-    @objc(swift_tmuxSessionWindowDidChangeTo:)
-    func swift_tmuxSessionWindowDidChange(to windowID: Int32) {
+    public func tmuxSessionWindowDidChange(to windowID: Int32) {
         tmuxController?.activeWindowDidChange(to: windowID)
     }
 
-    @objc(swift_tmuxGatewayShouldForceDetach)
-    func swift_tmuxGatewayShouldForceDetach() -> Bool {
+    public func tmuxGatewayShouldForceDetach() -> Bool {
         let alert = NSAlert()
         alert.messageText = "Force Detach?"
         alert.informativeText = "A previous detach request has not yet been honored. Force detach?"
@@ -280,13 +254,11 @@ extension PTYSession {
         return button == .alertFirstButtonReturn
     }
 
-    @objc(swift_tmuxGatewayWindow)
-    func swift_tmuxGatewayWindow() -> (NSWindowController & iTermWindowController)? {
+    public func tmuxGatewayWindow() -> (NSWindowController & iTermWindowController)? {
         return delegate?.realParentWindow()
     }
 
-    @objc(swift_tmuxHostDisconnected:)
-    func swift_tmuxHostDisconnected(_ dcsID: String) {
+    public func tmuxHostDisconnected(_ dcsID: String) {
         swiftState.tmuxState.hideAfterTmuxWindowOpens = false
 
         if iTermPreferences.bool(forKey: kPreferenceKeyAutoHideTmuxClientSession),
@@ -313,27 +285,23 @@ extension PTYSession {
         nameController.formattingDescriptorDidChange()
     }
 
-    @objc(swift_tmuxCannotSendCharactersInSupplementaryPlanes:windowPane:)
-    func swift_tmuxCannotSendCharactersInSupplementaryPlanes(_ string: String, windowPane: Int32) {
+    public func tmuxCannotSendCharacters(inSupplementaryPlanes string: String, windowPane: Int32) {
         let targetSession = tmuxController?.session(forWindowPane: windowPane)
         targetSession?.naggingController.tmuxSupplementaryPlaneError(forCharacter: string)
     }
 
-    @objc(swift_tmuxSetSecureLogging:)
-    func swift_tmuxSetSecureLogging(_ secureLogging: Bool) {
+    public func tmuxSetSecureLogging(_ secureLogging: Bool) {
         swiftState.tmuxState.tmuxSecureLogging = secureLogging
     }
 
-    @objc(swift_tmuxServerMayOmitEndGuardBeforeExit:)
-    func swift_tmuxServerMayOmitEndGuardBeforeExit(_ mayOmit: Bool) {
+    public func tmuxServerMayOmitEndGuard(beforeExit mayOmit: Bool) {
         DLog("\(self): tmux server may omit end guard before exit: \(mayOmit)")
         screen.mutateAsynchronously { terminal, _, _ in
             terminal?.parser?.setTmuxServerMayOmitEndGuardBeforeExit(mayOmit)
         }
     }
 
-    @objc(swift_tmuxWriteString:)
-    func swift_tmuxWrite(_ string: String) {
+    public func tmuxWrite(_ string: String) {
         if exited {
             return
         }
@@ -342,19 +310,19 @@ extension PTYSession {
         } else {
             DLog("Write to tmux: \"\(string)\"")
         }
-        if sessionTmuxGateway?.tmuxLogging == true {
-            swift_printTmuxMessage("> " + string)
+        if swiftState.tmuxState.gateway?.tmuxLogging == true {
+            printTmuxMessage("> " + string)
         }
         if let conductor, !exited, let data = string.data(using: .utf8) {
             // Running tmux inside an ssh client takes this path
             conductor.sendKeys(data)
         } else {
-            writeTask(forTmuxGateway: string)
+            writeToPTY(string as NSString, encoding: String.Encoding.utf8.rawValue, forceEncoding: true,
+                       canBroadcast: false, reporting: false)
         }
     }
 
-    @objc(swift_tmuxReadTask:windowPane:latency:)
-    func swift_tmuxReadTask(_ data: Data, windowPane wp: Int32, latency: NSNumber?) {
+    public func tmuxReadTask(_ data: Data, windowPane wp: Int32, latency: NSNumber?) {
         if let latency {
             tmuxController?.setCurrentLatency(latency.doubleValue, forPane: wp)
         }
@@ -365,32 +333,15 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_handleTmuxData:)
-    func swift_handleTmuxData(_ data: Data) {
+    private func handleTmuxData(_ data: Data) {
         if exited {
             return
         }
-        logRawTmuxDataIfEnabled(data)
-
-        // Send the bytes from %output in to the write end of a pipe. The data will come out
-        // iTermTmuxJobManager.fd, which TaskRegister selects on. The purpose of this pipe is to
-        // let tmux provide backpressure to the pty. We still do the write on tmuxQueue so we don't
-        // block the main queue while TaskNotifier exerts backpressure.
-        weak let handle = tmuxClientWritePipe
-        Self.tmuxReadTaskQueue.async {
-            guard let handle else {
-                return
-            }
-            do {
-                try handle.write(contentsOf: data)
-            } catch {
-                DLog("\(error) while writing to tmux pipe")
-            }
-        }
+        swiftState.logging.logRawTmuxData(data)
+        swiftState.tmuxState.pipe?.write(data)
     }
 
-    @objc(swift_tmuxSessionPasteDidChange:)
-    func swift_tmuxSessionPasteDidChange(_ pasteBufferName: String) {
+    public func tmuxSessionPasteDidChange(_ pasteBufferName: String) {
         if iTermPreferences.bool(forKey: kPreferenceKeyTmuxSyncClipboard) {
             tmuxController?.copyBuffer(toLocalPasteboard: pasteBufferName)
         } else {
@@ -398,52 +349,46 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_askToMirrorTmuxPasteBuffer)
-    func swift_askToMirrorTmuxPasteBuffer() {
+    private func askToMirrorTmuxPasteBuffer() {
         naggingController.tmuxDidUpdatePasteBuffer()
     }
 
-    @objc(swift_tmuxWindowPaneDidPause:notification:)
-    func swift_tmuxWindowPaneDidPause(_ wp: Int32, notification: Bool) {
+    public func tmuxWindowPaneDidPause(_ wp: Int32, notification: Bool) {
         let targetSession = tmuxController?.session(forWindowPane: wp)
         targetSession?.setTmuxPaused(true, allowAutomaticUnpause: notification)
     }
 
-    @objc(swift_tmuxClientSessionChanged:)
-    func swift_tmuxClientSessionChanged(_ clientName: String) {
+    public func tmuxClientSessionChanged(_ clientName: String) {
         DLog("Client session changed for \(clientName)")
         tmuxController?.clientSessionChanged(clientName)
     }
 
-    @objc(swift_tmuxClientDetached:)
-    func swift_tmuxClientDetached(_ clientName: String) {
+    public func tmuxClientDetached(_ clientName: String) {
         DLog("Client detached: \(clientName)")
         tmuxController?.clientDetached(clientName)
     }
 
-    @objc(swift_setTmuxPaused:allowAutomaticUnpause:)
-    func swift_setTmuxPaused(_ paused: Bool, allowAutomaticUnpause: Bool) {
+    @objc(setTmuxPaused:allowAutomaticUnpause:)
+    func setTmuxPaused(_ paused: Bool, allowAutomaticUnpause: Bool) {
         if tmuxPaused == paused {
             return
         }
-        setSessionTmuxPaused(paused)
+        swiftState.tmuxState.setPaused(paused)
         if paused {
             swiftState.tmuxState.ttlTracker.reset()
             tmuxController?.didPausePane(tmuxPane)
             if allowAutomaticUnpause && iTermPreferences.bool(forKey: kPreferenceKeyTmuxUnpauseAutomatically) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.setTmuxPaused(false, allowAutomaticUnpause: true)
-                }
+                let unpause = swiftState.tmuxState.automaticUnpause(for: self)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { unpause() }
                 return
             }
-            swift_showTmuxPausedAnnouncement(allowAutomaticUnpause)
+            showTmuxPausedAnnouncement(allowAutomaticUnpause)
         } else {
-            swift_unpauseTmux()
+            unpauseTmux()
         }
     }
 
-    @objc(swift_showTmuxPausedAnnouncement:)
-    func swift_showTmuxPausedAnnouncement(_ notification: Bool) {
+    private func showTmuxPausedAnnouncement(_ notification: Bool) {
         let title = notification
             ? "tmux paused this session because too much output was buffered."
             : "Session paused."
@@ -469,8 +414,8 @@ extension PTYSession {
         queueAnnouncement(announcement, identifier: PTYSessionTmuxPausedAnnouncementIdentifier)
     }
 
-    @objc(swift_setTmuxHistory:altHistory:state:)
-    func swift_setTmuxHistory(_ history: TmuxHistory?,
+    @objc(setTmuxHistory:altHistory:state:)
+    func setTmuxHistory(_ history: TmuxHistory?,
                               altHistory: TmuxHistory?,
                               state: [AnyHashable: Any]) {
         screen.performBlock(joinedThreads: { [weak self] terminal, mutableState, _ in
@@ -500,12 +445,12 @@ extension PTYSession {
         if let altData = altHistory?.data {
             mutableState.setAltScreen(altData)
         }
-        swift_setTmuxState(state)
+        setTmuxState(state)
         view?.scrollview.ptyVerticalScroller()?.userScroll = false
     }
 
-    @objc(swift_toggleTmuxPausePane)
-    func swift_toggleTmuxPausePane() {
+    @objc(toggleTmuxPausePane)
+    func toggleTmuxPausePane() {
         if tmuxPaused {
             setTmuxPaused(false, allowAutomaticUnpause: true)
         } else {
@@ -513,54 +458,43 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_setTmuxState:)
-    func swift_setTmuxState(_ state: [AnyHashable: Any]) {
-        setTmuxPaneKeyModeString(state[kStateDictPaneKeyMode] as? String)
+    @objc(setTmuxState:)
+    func setTmuxState(_ state: [AnyHashable: Any]) {
+        swiftState.tmuxMonitorCoordinator.setTmuxPaneKeyModeString(state[kStateDictPaneKeyMode] as? String)
         screen.performBlock(joinedThreads: { _, mutableState, _ in
             mutableState.setTmux(state)
         })
     }
 
-    @objc(swift_unpauseTmux)
-    func swift_unpauseTmux() {
+    private func unpauseTmux() {
         dismissAnnouncement(withIdentifier: PTYSessionTmuxPausedAnnouncementIdentifier)
         _ = unzoomIfPossible()
         tmuxController?.unpausePanes([NSNumber(value: tmuxPane)])
     }
 
-    @objc(swift_pauseTmux)
-    func swift_pauseTmux() {
-        tmuxController?.pausePanes([NSNumber(value: tmuxPane)])
-    }
-
-    @objc(swift_tmuxSessionChanged:sessionId:)
-    func swift_tmuxSessionChanged(_ sessionName: String, sessionId: Int32) {
+    public func tmuxSessionChanged(_ sessionName: String, sessionId: Int32) {
         tmuxController?.sessionChanged(to: sessionName, sessionId: sessionId)
         if !swiftState.tmuxState.haveKickedOffTmux {
             // Tell the tmux controller we want to open initial windows after version guessing finishes.
             tmuxController?.openWindowsInitial()
             // In tmux 1.8, this happens before `tmuxInitialCommandDidCompleteSuccessfully`.
-            swift_kickOffTmux(forRestoration: false)
+            kickOffTmux(forRestoration: false)
         }
     }
 
-    @objc(swift_tmuxSessionsChanged)
-    func swift_tmuxSessionsChanged() {
+    public func tmuxSessionsChanged() {
         tmuxController?.sessionsChanged()
     }
 
-    @objc(swift_tmuxWindowsDidChange)
-    func swift_tmuxWindowsDidChange() {
+    public func tmuxWindowsDidChange() {
         tmuxController?.windowsChanged()
     }
 
-    @objc(swift_tmuxSession:renamed:)
-    func swift_tmuxSession(_ sessionId: Int32, renamed newName: String) {
+    public func tmuxSession(_ sessionId: Int32, renamed newName: String) {
         tmuxController?.session(sessionId, renamedTo: newName)
     }
 
-    @objc(swift_tmuxClientSize)
-    func swift_tmuxClientSize() -> VT100GridSize {
+    public func tmuxClientSize() -> VT100GridSize {
         guard let delegate else {
             DLog("No delegate so use saved grid size \(VT100GridSizeDescription(savedGridSize))")
             return savedGridSize
@@ -570,8 +504,7 @@ extension PTYSession {
         return delegate.sessionTmuxSize(withProfile: tmuxController?.profile(forWindow: tmuxWindow) ?? [:])
     }
 
-    @objc(swift_tmuxNumberOfLinesOfScrollbackHistory)
-    func swift_tmuxNumberOfLinesOfScrollbackHistory() -> Int {
+    public func tmuxNumberOfLinesOfScrollbackHistory() -> Int {
         let tmuxWindow = delegate?.tmuxWindow() ?? -1
         var targetProfile = tmuxController?.profile(forWindow: tmuxWindow)
         if iTermPreferences.useTmuxProfile() {
@@ -585,8 +518,7 @@ extension PTYSession {
         )
     }
 
-    @objc(swift_tmuxDoubleAttachForSessionGUID:)
-    func swift_tmuxDoubleAttach(forSessionGUID sessionGUID: String) {
+    public func tmuxDoubleAttach(forSessionGUID sessionGUID: String) {
         let controller = TmuxControllerRegistry.sharedInstance()?.tmuxController(withSessionGUID: sessionGUID)
         let actions = controller != nil ? ["OK", "Reveal", "Force Detach Other"] : ["OK"]
         let selection = iTermWarning.show(
@@ -620,8 +552,8 @@ extension PTYSession {
         targetSession.reveal()
     }
 
-    @objc(swift_tmuxWillKillWindow:)
-    func swift_tmuxWillKillWindow(_ notification: Notification) {
+    @objc(tmuxWillKillWindow:)
+    func tmuxWillKillWindow(_ notification: Notification) {
         if let windowID = (notification.object as? NSNumber)?.int32Value,
            delegate?.tmuxWindow() == windowID {
             swiftState.tmuxState.tmuxWindowClosingByClientRequest = true
@@ -630,15 +562,14 @@ extension PTYSession {
 
     // MARK: - tmux Output
 
-    @objc(handleCharacterPressedInTmuxGateway:)
     func handleTmuxGatewayCharacter(_ character: UInt16) {
         switch character {
         case 0x1b:
             tmuxDetach()
         case 0x4c: // L
-            let enabled = !(sessionTmuxGateway?.tmuxLogging ?? false)
-            sessionTmuxGateway?.tmuxLogging = enabled
-            swift_printTmuxMessage("tmux logging " + (sessionTmuxGateway?.tmuxLogging == true ? "on" : "off"))
+            let enabled = !(swiftState.tmuxState.gateway?.tmuxLogging ?? false)
+            swiftState.tmuxState.gateway?.tmuxLogging = enabled
+            printTmuxMessage("tmux logging " + (swiftState.tmuxState.gateway?.tmuxLogging == true ? "on" : "off"))
         case 0x43: // C
             let alert = NSAlert()
             alert.messageText = "Enter command to send tmux:"
@@ -651,9 +582,12 @@ extension PTYSession {
             alert.layout()
             alert.window.makeFirstResponder(command)
             if alert.runModal() == .alertFirstButtonReturn, !command.stringValue.isEmpty {
-                swift_printTmuxMessage("Run command “\(command.stringValue)”")
-                sessionTmuxGateway?.sendCommand(command.stringValue, responseTarget: self,
-                                                responseSelector: #selector(swift_printTmuxCommandOutput(toScreen:)))
+                printTmuxMessage("Run command “\(command.stringValue)”")
+                swiftState.tmuxState.gateway?.sendCommand(
+                    command.stringValue,
+                    responseTarget: self,
+                    responseSelector: #selector(printTmuxCommandOutput(toScreen:))
+                )
             }
         case 0x58: // X
             forceTmuxDetach()
@@ -662,8 +596,7 @@ extension PTYSession {
         }
     }
 
-    @objc(swift_printTmuxMessage:)
-    func swift_printTmuxMessage(_ message: String) {
+    @objc func printTmuxMessage(_ message: String) {
         DLog("\(message)")
         if exited {
             return
@@ -675,38 +608,23 @@ extension PTYSession {
                 mutableState.appendCarriageReturnLineFeed()
                 return
             }
-            let savedFgColor = terminal.foregroundColorCode
-            let savedBgColor = terminal.backgroundColorCode
-            terminal.setForegroundColor(Int32(ALTSEM_DEFAULT), alternateSemantics: true)
-            terminal.setBackgroundColor(Int32(ALTSEM_DEFAULT), alternateSemantics: true)
-            terminal.updateDefaultChar()
-            mutableState.currentGrid.defaultChar = terminal.defaultChar
-            mutableState.appendString(atCursor: message)
-            mutableState.appendCarriageReturnLineFeed()
-            terminal.setForegroundColor(
-                Int32(savedFgColor.foregroundColor),
-                alternateSemantics: savedFgColor.foregroundColorMode == ColorModeAlternate.rawValue
-            )
-            terminal.setBackgroundColor(
-                Int32(savedBgColor.backgroundColor),
-                alternateSemantics: savedBgColor.backgroundColorMode == ColorModeAlternate.rawValue
-            )
-            terminal.updateDefaultChar()
-            mutableState.currentGrid.defaultChar = terminal.defaultChar
+            mutableState.withMessageColors(terminal: terminal) {
+                mutableState.appendString(atCursor: message)
+                mutableState.appendCarriageReturnLineFeed()
+            }
         }
     }
 
-    @objc(swift_printTmuxCommandOutputToScreen:)
-    func swift_printTmuxCommandOutput(toScreen response: String) {
+    @objc private func printTmuxCommandOutput(toScreen response: String) {
         for line in PTYSessionTmuxSupport.commandOutputLines(from: response) {
-            swift_printTmuxMessage(line)
+            printTmuxMessage(line)
         }
     }
 
     // MARK: - iTermTmuxControllerSession
 
-    @objc(swift_tmuxControllerSessionSetTTL:redzone:)
-    func swift_tmuxControllerSessionSetTTL(_ ttl: TimeInterval, redzone: Bool) {
+    @objc(applyTmuxPauseWarning:redzone:)
+    func applyTmuxPauseWarning(_ ttl: TimeInterval, redzone: Bool) {
         if tmuxPaused {
             return
         }

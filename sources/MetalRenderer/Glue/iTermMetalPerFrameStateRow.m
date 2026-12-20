@@ -81,7 +81,7 @@ NS_ASSUME_NONNULL_BEGIN
             _matches = findMatches;
         }
         _eaIndex = [[screen externalAttributeIndexForLine:i] copy];
-        _belongsToBlock = _eaIndex.attributes[@0].blockIDList != nil;
+        _belongsToBlock = _eaIndex[0].blockIDList != nil;
 
         const long long absoluteLine = totalScrollbackOverflow + i;
         _underlinedRange = [drawingHelper underlinedRangeOnLine:absoluteLine];

@@ -19,6 +19,7 @@ class PerformanceTests: XCTestCase {
         screen.performBlock(joinedThreads: { _, mutableState, _ in
             mutableState.terminalEnabled = true
             mutableState.terminal!.termType = "xterm"
+            mutableState.terminal!.encoding = String.Encoding.utf8.rawValue
             mutableState.maxScrollbackLines = 100_000
             screen.destructivelySetScreenWidth(120, height: 50, mutableState: mutableState)
         })
@@ -51,6 +52,10 @@ class PerformanceTests: XCTestCase {
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         return options
+    }
+
+    private var pipelineMetrics: [XCTMetric] {
+        [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()]
     }
 
     // Feed PTY-sized reads to the production parser and token executor. A join
@@ -99,7 +104,7 @@ class PerformanceTests: XCTestCase {
                                prefix: String = "",
                                verify: (ScreenCharArray) -> Void) {
         let data = Data((prefix + String(repeating: line + "\r\n", count: lines)).utf8)
-        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
             let session = self.makeSession()
             let terminal = session.screen
             self.startMeasuring()
@@ -108,6 +113,33 @@ class PerformanceTests: XCTestCase {
             XCTAssertEqual(terminal.numberOfLines(), Int32(lines + 1))
             verify(terminal.screenCharArray(forLine: Int32(lines / 2)))
             verify(terminal.screenCharArray(forLine: Int32(lines - 1)))
+        }
+    }
+
+    private final class WriteSink: PTYTask {
+        var descriptor: Int32 = -1
+        override var fd: Int32 { descriptor }
+    }
+
+    // Isolate PTY input queue work from shell scheduling and terminal echo.
+    // One call per 1 KiB write uses the same fairness limit as TaskNotifier.
+    func testPTYQueuedPasteDrain() throws {
+        let descriptor = open("/dev/null", O_WRONLY)
+        guard descriptor >= 0 else { return XCTFail("Could not open write sink") }
+        defer { close(descriptor) }
+        let task = try XCTUnwrap(WriteSink())
+        task.descriptor = descriptor
+        let paste = Data(repeating: 0x61, count: 1024 * 1024)
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            task.write(paste)
+            XCTAssertFalse(task.writeBufferHasRoom)
+            self.startMeasuring()
+            for _ in 0..<(paste.count / 1024) {
+                task.processWrite()
+            }
+            self.stopMeasuring()
+            XCTAssertTrue(task.writeBufferHasRoom)
+            XCTAssertFalse(task.hasBrokenPipe())
         }
     }
 
@@ -126,7 +158,7 @@ class PerformanceTests: XCTestCase {
             let row = String(repeating: Character(UnicodeScalar(marker)), count: 100) + "\r\n"
             return Data(String(repeating: row, count: lines).utf8)
         }
-        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
             let panes = streams.map { (self.makeSession(), $0) }
             self.startMeasuring()
             self.write(panes)
@@ -165,11 +197,33 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    // A link in the middle of each log line exercises bounded grid attributes
+    // and the ordinary parser path, including both OSC 8 transitions.
+    func testPTYLinkedLogLines() {
+        let url = "https://example.com/trace"
+        let label = String(repeating: "abcdefghij", count: 8)
+        let line = "Log: \u{1b}]8;;\(url)\u{7}\(label)\u{1b}]8;;\u{7} ok"
+        measureOutput(line: line, lines: 4_096) { row in
+            XCTAssertEqual(row.stringValue, "Log: \(label) ok")
+            XCTAssertNil(row.eaIndex?.attribute(at: 4)?.url)
+            XCTAssertEqual(row.eaIndex?.attribute(at: 5)?.url?.url.absoluteString, url)
+            XCTAssertEqual(row.eaIndex?.attribute(at: 84)?.url?.url.absoluteString, url)
+            XCTAssertNil(row.eaIndex?.attribute(at: 85)?.url)
+        }
+    }
+
+    func testPTYMixedUnicodeThroughput() {
+        let line = String(repeating: "build 完成 ", count: 8)
+        measureOutput(line: line, lines: 4_096) { row in
+            XCTAssertEqual(row.stringValue, line)
+        }
+    }
+
     func testLongScrollbackResize() {
         let lines = 16_384
         let line = String(repeating: "abcdefghij", count: 10) + "\r\n"
         let data = Data(String(repeating: line, count: lines).utf8)
-        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
             let session = self.makeSession()
             let terminal = session.screen
             self.write([(session, data)])
@@ -205,7 +259,7 @@ class PerformanceTests: XCTestCase {
     }
 
     private func measureScreenSynchronization(prepare: (VT100Screen) -> Void) {
-        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: sampleOptions) {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
             let session = self.makeSession()
             let terminal = session.screen
             prepare(terminal)
@@ -263,7 +317,9 @@ class PerformanceTests: XCTestCase {
 
 // MARK: - FakeSession
 
-class FakeSession: NSObject, VT100ScreenDelegate {
+class FakeSession: NSObject, VT100ScreenDelegate, iTermTriggerSideEffectExecutor {
+    var triggerExecutor: iTermTriggerSideEffectExecutor { self }
+
     let screen = VT100Screen()
     var configuration = VT100MutableScreenConfiguration()
     var selection = iTermSelection()
@@ -372,7 +428,7 @@ class FakeSession: NSObject, VT100ScreenDelegate {
     func screenDidAdd(_ porthole: any ObjCPorthole) {}
     func screenCopyBufferToPasteboard() {}
     func screenAppendData(toPasteboard data: Data) {}
-    func screenWillReceiveFileNamed(_ name: String, ofSize size: Int, preconfirmed: Bool) {}
+    func screenWillReceiveFileNamed(_ name: String, ofSize size: Int, preconfirmed: Bool) -> Bool { true }
     func screenDidFinishReceivingFile() {}
     func screenDidFinishReceivingInlineFile() {}
     func screenDidReceiveBase64FileData(_ data: String, confirm: (String, Int, Int) -> Void) { confirm("", 0, 1) }

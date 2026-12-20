@@ -10,38 +10,16 @@
 
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
-#import "iTermAdvancedSettingsModel.h"
-#import "iTermController.h"
-#import "iTermInitialDirectory.h"
 #import "iTermProfilePreferences.h"
 #import "iTermParameterPanelWindowController.h"
-#import "iTermScriptFunctionCall.h"
-#import "iTermVariableScope.h"
-#import "NSDictionary+iTerm.h"
 #import "NSObject+iTerm.h"
 #import "PTYSession.h"
-#import "PTYSession+ARC.h"
 #import "PseudoTerminal.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@protocol iTermSessionAttachOrLaunchRequestDelegate<NSObject>
-- (nullable NSString *)attachOrLaunchRequest:(iTermSessionAttachOrLaunchRequest *)request
-                          promptForParameter:(NSString *)name
-                           promptingDisabled:(BOOL)promptingDisabled
-                                    inWindow:(nonnull NSWindow *)window;
-@end
-
 @interface iTermSessionAttachOrLaunchRequest()
-@property (nonatomic, weak) id<iTermSessionAttachOrLaunchRequestDelegate> delegate;
-@property (nonatomic, readonly) Profile *profileForComputingCommand;
-@property (nonatomic, readonly) Profile *profile;
-@property (nonatomic, readonly, copy) NSString *computedCommand;
-@property (nonatomic, readonly) BOOL ssh;
-@property (nullable, nonatomic, readonly) NSString *name;
-@property (nullable, nonatomic, readonly) NSString *workingDirectory;
-@property (nullable, nonatomic, readonly) NSString *customWorkingDirectory;
-// Like -description but with secrets/private data omitted, for the always-on ring.
+@property (nonatomic) BOOL submitted;
 - (NSString *)redactedDescription;
 @end
 
@@ -50,7 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)launchRequestWithSession:(PTYSession *)aSession
                                canPrompt:(BOOL)canPrompt
                               objectType:(iTermObjectType)objectType
-                        hasServerConnection:(BOOL)hasServerConnection
+                     hasServerConnection:(BOOL)hasServerConnection
                         serverConnection:(iTermGeneralServerConnection)serverConnection
                                urlString:(nullable NSString *)urlString
                             allowURLSubs:(BOOL)allowURLSubs
@@ -88,17 +66,8 @@ NS_ASSUME_NONNULL_BEGIN
     request.substitutions = substitutions;
     request.windowController = windowController;
     request.ready = ready;
-    request->_profile = [aSession.profile copy];
-    if (forceUseOldCWD) {
-        request->_profileForComputingCommand = [request->_profile dictionaryBySettingObject:kProfilePreferenceInitialDirectoryCustomValue forKey:KEY_CUSTOM_DIRECTORY];
-    } else {
-        request->_profileForComputingCommand = request->_profile;
-    }
-    request.customShell = customShell ?: [ITAddressBookMgr customShellForProfile:request.profileForComputingCommand];
-    request->_name = [request.profile[KEY_NAME] copy];
-    if ([request.profile[KEY_CUSTOM_DIRECTORY] isEqualToString:@"Yes"]) {
-        request->_customWorkingDirectory = [request.profile[KEY_WORKING_DIRECTORY] copy];
-    }
+    request->_launchProfile = [aSession.profile copy] ?: @{};
+    request.customShell = customShell ?: [ITAddressBookMgr customShellForProfile:request.launchProfile];
     return request;
 }
 
@@ -136,233 +105,9 @@ NS_ASSUME_NONNULL_BEGIN
             @(self.isUTF8)];
 }
 
-- (void)realizeWithCompletion:(void (^)(BOOL realized))completion {
-    DLog(@"realizeWithCompletion %@", self);
-    [self computeCommandWithCompletion:^{
-        const BOOL ok = [self didComputeCommandWithCompletion:completion];
-        if (self.ready) {
-            DLog(@"Invoking ready callback");
-            self.ready(ok);
-        }
-    }];
-}
-
-#pragma mark - Private
-
-- (void)computeCommandWithCompletion:(void (^)(void))completion {
-    DLog(@"computeCommandWithCompletion %@ command=%@", self, self.command);
-    if (self.command) {
-        self->_computedCommand = self.command;
-        DLog(@"Computed command is %@", self->_computedCommand);
-        completion();
-        return;
-    }
-    [ITAddressBookMgr computeCommandForProfile:self.profileForComputingCommand
-                                    objectType:self.objectType
-                                         scope:self.session.variablesScope
-                                    completion:^(NSString *command, BOOL ssh) {
-        self->_computedCommand = command;
-        self->_ssh = ssh;
-        completion();
-    }];
-}
-
-- (void)computeWorkingDirectoryWithCompletion:(void (^)(void))completion {
-    DLog(@"computeWorkingDirectoryWithCompletion %@", self);
-    if (self.forceUseOldCWD) {
-        DLog(@"  setWorkingDirectory:%@", self.oldCWD);
-        [self setWorkingDirectory:self.oldCWD];
-        DLog(@"  done");
-        completion();
-        return;
-    }
-
-    if (!self.canPrompt) {
-        DLog(@"  can't prompt, set pwd to empty string");
-        [self setWorkingDirectory:@""];
-        DLog(@"  done");
-        completion();
-        return;
-    }
-
-    DLog(@"  create initial directory object");
-    iTermInitialDirectory *initialDirectory = [iTermInitialDirectory initialDirectoryFromProfile:self.profile
-                                                                                      objectType:self.objectType];
-    if (initialDirectory.mode == iTermInitialDirectoryModeHome && self.ssh) {
-        DLog(@"Not setting env[PWD] because we want home directory over ssh.");
-        completion();
-        return;
-    }
-    // Keep the initial directory alive
-    void *key = (void *)"iTermSessionFactory.initialDirectory";
-    [self.session it_setAssociatedObject:initialDirectory forKey:key];
-    DLog(@"  evaluating with old pwd %@", self.oldCWD);
-    [initialDirectory evaluateWithOldPWD:self.oldCWD
-                                   scope:self.session.variablesScope
-                           substitutions:self.substitutions
-                              completion:^(NSString *pwd) {
-        DLog(@"  evaluation finished with result %@", pwd);
-        [self.session it_setAssociatedObject:nil forKey:key];
-        DLog(@"  set pwd to %@", pwd);
-        [self setWorkingDirectory:pwd];
-        DLog(@"  done");
-        completion();
-    }];
-}
-
-- (BOOL)computeSubstitutions {
-    DLog(@"computeSubstitutions");
-    if (self.substitutions) {
-        DLog(@"  already have subs");
-        return YES;
-    }
-
-    // If the command or name have any $$VARS$$ not accounted for above, prompt the user for
-    // substitutions.
-    self.substitutions = [self substitutionsAfterPrompting];
-
-    if (self.substitutions) {
-        DLog(@"  have subs after prompting.");
-        return YES;
-    }
-
-    if (self.completion) {
-        DLog(@"  calling didFinishInitialization");
-        [self.session didFinishInitialization];
-        // Ensure the controller has it before removing it, since this might get called by the controller.
-        // TODO: Remove cyclic dependency
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[[iTermController sharedInstance] terminalWithSession:self.session] closeSessionWithoutConfirmation:self.session];
-        });
-        DLog(@"  Completing");
-        self.completion(nil, NO);
-    }
-    return NO;
-}
-
-- (BOOL)didComputeCommandWithCompletion:(void (^)(BOOL))completion {
-    DLog(@"didComputeCommandWithCompletion %@", self);
-    if (![self computeSubstitutions]) {
-        completion(NO);
-        return NO;
-    }
-    [self didComputeSubstitutions];
-    [self computeWorkingDirectoryWithCompletion:^{
-        DLog(@"Working directory computation finished.");
-        completion(YES);
-    }];
-    return YES;
-}
-
-- (void)didComputeSubstitutions {
-    DLog(@"didComputeSubstitutions %@", self);
-    _name = [self.name stringByPerformingSubstitutions:self.substitutions];
-    DLog(@"  update variables");
-    [self updateVariables];
-    DLog(@"  set name to %@", self.name);
-    
-    [self.session didInitializeSessionWithName:self.name ?: @""];
-    [self.session setSessionSpecificProfileValues:@{ KEY_NAME: self.name ?: @"" }];
-
-    DLog(@"  done setting name");
-}
-
-// Returns nil if the user pressed cancel, otherwise returns a dictionary that's a supeset of |substitutions|.
-- (nullable NSDictionary *)substitutionsAfterPrompting {
-    NSDictionary *baseSubstitutions = self.allowURLSubs ? [self substitutionsForURL:self.urlString] : @{};
-    baseSubstitutions = [baseSubstitutions dictionaryByMergingDictionary:@{ @"$$$$": @"$$" }];
-    NSSet *cmdVars = [self.computedCommand doubleDollarVariables];
-    NSSet *nameVars = [self.name doubleDollarVariables];
-    NSSet *pwdVars = [self.customWorkingDirectory doubleDollarVariables];
-
-    NSMutableSet *allVars = [cmdVars mutableCopy];
-    [allVars unionSet:nameVars];
-    [allVars unionSet:pwdVars];
-    NSMutableDictionary *allSubstitutions = [baseSubstitutions mutableCopy];
-    for (NSString *var in allVars) {
-        if (!baseSubstitutions[var]) {
-            NSString *value = [self.delegate attachOrLaunchRequest:self
-                                                promptForParameter:var
-                                                 promptingDisabled:!self.canPrompt
-                                                          inWindow:self.windowController.window];
-            if (!value) {
-                return nil;
-            }
-            allSubstitutions[var] = value;
-        }
-    }
-    return allSubstitutions;
-}
-
-- (NSDictionary *)substitutionsForURL:(NSString *)urlString {
-    NSURL *url = [NSURL URLWithString:urlString];
-    return @{ @"$$URL$$": urlString ?: @"",
-              @"$$HOST$$": [url host] ?: @"",
-              @"$$USER$$": [url user] ?: @"",
-              @"$$PASSWORD$$": [url password] ?: @"",
-              @"$$PORT$$": [url port] ? [[url port] stringValue] : @"",
-              @"$$PATH$$": [url path] ?: @"",
-              @"$$RES$$": [url resourceSpecifier] ?: @"" };
-}
-
-- (void)updateVariables {
-    NSString *hostSub = self.substitutions[@"$$HOST$$"];
-    if (hostSub) {
-        [self.session.variablesScope setValue:hostSub forVariableNamed:iTermVariableKeySessionHostname];
-    }
-
-    NSString *userSub = self.substitutions[@"$$USER$$"];
-    if (userSub) {
-        [self.session.variablesScope setValue:userSub forVariableNamed:iTermVariableKeySessionUsername];
-    }
-}
-
-- (void)setWorkingDirectory:(NSString *)suggestion {
-    NSString *pwd = suggestion;
-    DLog(@"using pwd of %@", pwd);
-    if ([pwd length] == 0) {
-        if (self.oldCWD) {
-            pwd = self.oldCWD;
-            DLog(@"pwd was empty. Use oldCWD of %@", pwd);
-        } else {
-            if (!suggestion.length && self.ssh) {
-                DLog(@"Not setting env[PWD] to home directory in ssh mode");
-                _workingDirectory = nil;
-                return;
-            }
-            pwd = NSHomeDirectory();
-            DLog(@"pwd was empty. Use home directory of %@", pwd);
-        }
-    }
-    const BOOL willLaunch = !self.hasServerConnection && self.partialAttachment == nil;
-    if (willLaunch && !self.ssh && pwd.length > 0) {
-        NSString *resolved = [pwd stringByStandardizingPath];
-        BOOL isDirectory = NO;
-        const BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:resolved
-                                                                  isDirectory:&isDirectory];
-        if (!exists || !isDirectory) {
-            DLog(@"Working directory %@ (resolved %@) is unavailable; falling back to home directory",
-                 pwd,
-                 resolved);
-            self.session.unavailableWorkingDirectory = pwd;
-            pwd = NSHomeDirectory();
-        }
-    }
-    _workingDirectory = [pwd copy];
-    _environment = [self.environment ?: @{} dictionaryBySettingObject:_workingDirectory
-                                                               forKey:@"PWD"];
-}
-
 @end
 
-@interface iTermSessionFactory()<iTermSessionAttachOrLaunchRequestDelegate>
-@end
-
-@implementation iTermSessionFactory {
-    iTermParameterPanelWindowController *_parameterPanelWindowController;
-}
-
-#pragma mark - API
+@implementation iTermSessionFactory
 
 // Allocate a new session and assign it a bookmark.
 - (PTYSession *)newSessionWithProfile:(Profile *)profile
@@ -391,89 +136,18 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)attachOrLaunchWithRequest:(iTermSessionAttachOrLaunchRequest *)request {
-    request.delegate = self;
+    if (request.submitted) {
+        DLog(@"Ignoring a duplicate session launch request");
+        return;
+    }
+    request.submitted = YES;
     RLog(@"attachOrLaunchWithRequest:%@", RLogRedact(request, request.redactedDescription));
-    [request realizeWithCompletion:^(BOOL realized) {
-        if (!realized) {
-            RLog(@"Realization failed");
-            return;
-        }
-        DLog(@"Realized ok");
-        [self handleRealizedRequest:request
-                         completion:^(BOOL ok) {
-            [self requestDidComplete:request ok:ok];
-        }];
+    [request performWithParameterPrompt:^NSString * _Nullable(NSString *name, NSWindow * _Nullable window) {
+        return self.promptingDisabled ? @"" : [self promptForParameter:name inWindow:window];
     }];
 }
 
-#pragma mark - Private
-
-- (void)handleRealizedRequest:(iTermSessionAttachOrLaunchRequest *)request
-                   completion:(void (^)(BOOL))completion {
-    DLog(@"handleRealizedRequest:%@", request);
-
-    if (request.hasServerConnection) {
-        // Attach to running server, if possible.
-        assert([iTermAdvancedSettingsModel runJobsInServers]);
-        [request.session attachToServer:request.xx_serverConnection completion:^{
-            if (completion) {
-                completion(YES);
-            }
-        }];
-        return;
-    }
-
-    if (request.partialAttachment) {
-        const iTermJobManagerAttachResults results = [request.session tryToFinishAttachingToMultiserverWithPartialAttachment:request.partialAttachment];
-        const BOOL ok = (results & iTermJobManagerAttachResultsAttached) == iTermJobManagerAttachResultsAttached;
-        completion(ok);
-        return;
-    }
-    // Fork & exec
-    [self startProgramForRequest:request completion:completion];
-}
-
-- (void)requestDidComplete:(iTermSessionAttachOrLaunchRequest *)request
-                        ok:(BOOL)ok {
-    DLog(@"factory completion wrapper starting");
-    [request.session didFinishInitialization];
-    DLog(@"factory did finish initialization");
-    if (request.completion) {
-        request.completion(request.session, ok);
-    }
-}
-
-// Execute the given program and set the window title if it is uninitialized.
-- (void)startProgramForRequest:(iTermSessionAttachOrLaunchRequest *)request
-                    completion:(void (^)(BOOL))completion {
-    [request.session startProgram:request.computedCommand
-                              ssh:request.ssh
-                      environment:request.environment
-                      customShell:request.customShell
-                           isUTF8:request.isUTF8
-                    substitutions:request.substitutions
-                      arrangement:request.arrangementName
-                  fromArrangement:request.fromArrangement
-                       completion:^(BOOL ok) {
-        [request.windowController setWindowTitle];
-        if (completion) {
-            completion(ok);
-        }
-    }];
-    if ([[[request.windowController window] title] isEqualToString:@"Window"]) {
-        [request.windowController setWindowTitle];
-    }
-}
-
-#pragma mark - iTermSessionAttachOrLaunchRequestDelegate
-
-- (nullable NSString *)attachOrLaunchRequest:(iTermSessionAttachOrLaunchRequest *)request
-                          promptForParameter:(NSString *)name
-                           promptingDisabled:(BOOL)promptingDisabled
-                                    inWindow:(nonnull NSWindow *)window {
-    if (promptingDisabled) {
-        return @"";
-    }
+- (nullable NSString *)promptForParameter:(NSString *)name inWindow:(nullable NSWindow *)window {
     // Make the name pretty.
     name = [name stringByReplacingOccurrencesOfString:@"$$" withString:@""];
     name = [name stringByReplacingOccurrencesOfString:@"_" withString:@" "];
@@ -483,28 +157,28 @@ NS_ASSUME_NONNULL_BEGIN
         NSString *lastLetters = [name substringFromIndex:1];
         name = [[firstLetter uppercaseString] stringByAppendingString:lastLetters];
     }
-    _parameterPanelWindowController = [[iTermParameterPanelWindowController alloc] init];
-    [_parameterPanelWindowController window];
-    [_parameterPanelWindowController.parameterName setStringValue:[NSString stringWithFormat:@"“%@”:", name]];
-    [_parameterPanelWindowController.parameterValue setStringValue:@""];
+    iTermParameterPanelWindowController *panel = [[iTermParameterPanelWindowController alloc] init];
+    [panel window];
+    [panel.parameterName setStringValue:[NSString stringWithFormat:@"“%@”:", name]];
+    [panel.parameterValue setStringValue:@""];
 
-    [window beginSheet:_parameterPanelWindowController.window completionHandler:nil];
+    [window beginSheet:panel.window completionHandler:nil];
 
-    const NSModalResponse response = iTermRunModalForWindowAbortingIfParentCloses(_parameterPanelWindowController.window, window);
+    const NSModalResponse response = iTermRunModalForWindowAbortingIfParentCloses(panel.window, window);
 
-    [window endSheet:_parameterPanelWindowController.window];
+    [window endSheet:panel.window];
 
-    [_parameterPanelWindowController.window orderOut:self];
+    [panel.window orderOut:self];
 
     // -canceled is only set when the user clicks a button (-parameterPanelEnd: calls
     // -stopModal, which returns NSModalResponseStop). If the parent window closed while
     // the sheet was up, the guard aborted the modal (NSModalResponseAbort) without that
     // running, and parameterValue is still the empty default -- treat that as a cancel
     // rather than launching with an empty substitution.
-    if (_parameterPanelWindowController.canceled || response == NSModalResponseAbort) {
+    if (panel.canceled || response == NSModalResponseAbort) {
         return nil;
     } else {
-        return [_parameterPanelWindowController.parameterValue.stringValue copy];
+        return [panel.parameterValue.stringValue copy];
     }
 }
 

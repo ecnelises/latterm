@@ -18,20 +18,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 @implementation iTermPasteViewManager {
     PasteViewController *_dropDownViewController;
+    NSUInteger _dropdownGeneration;
     iTermStatusBarViewController *_statusBarController;
     iTermStatusBarProgressComponent *_component;
 }
 
-- (void)startWithViewForDropdown:(NSView *)dropdownSuperview
-         statusBarViewController:(iTermStatusBarViewController *)statusBarController {
-    if (statusBarController) {
+- (void)startWithViewForDropdown:(nullable NSView *)dropdownSuperview
+         statusBarViewController:(nullable iTermStatusBarViewController *)statusBarController {
+    // A temporary composer or filter can already own the status bar slot.
+    if (statusBarController && !statusBarController.temporaryRightComponent) {
         [self showInStatusBar:statusBarController];
-    } else {
+    } else if (dropdownSuperview) {
         [self showDropDownInView:dropdownSuperview];
     }
 }
 
 - (void)didStop {
+    // The context owns the entire paste and any progress closure.
+    _pasteContext = nil;
+    _bufferLength = 0;
     if (_dropDownViewController) {
         [self hideDropdown];
     } else {
@@ -52,7 +57,7 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)temporaryRightStatusBarComponentDidBecomeAvailable {
-    if (!_component) {
+    if (!_component || _statusBarController.temporaryRightComponent) {
         return;
     }
     _statusBarController.temporaryRightComponent = _component;
@@ -74,22 +79,35 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)hideInStatusBar {
-    _statusBarController.temporaryRightComponent = nil;
+    iTermStatusBarViewController *statusBar = _statusBarController;
+    iTermStatusBarProgressComponent *component = _component;
+    component.progressDelegate = nil;
     _statusBarController = nil;
     _component = nil;
+    if (component && statusBar.temporaryRightComponent == component) {
+        statusBar.temporaryRightComponent = nil;
+    }
 }
 
 #pragma mark - Dropdown
 
 - (void)hideDropdown {
-    [_dropDownViewController closeWithCompletion:^{
-        [self.delegate pasteViewManagerDropDownPasteViewVisibilityDidChange];
-    }];
+    PasteViewController *controller = _dropDownViewController;
+    controller.delegate = nil;
     _dropDownViewController = nil;
     _dropDownPasteViewIsVisible = NO;
+    const NSUInteger generation = _dropdownGeneration;
+    __weak iTermPasteViewManager *weakSelf = self;
+    [controller closeWithCompletion:^{
+        iTermPasteViewManager *manager = weakSelf;
+        if (manager && manager->_dropdownGeneration == generation) {
+            [manager.delegate pasteViewManagerDropDownPasteViewVisibilityDidChange];
+        }
+    }];
 }
 
 - (void)showDropDownInView:(NSView *)superview {
+    _dropdownGeneration++;
     _dropDownViewController = [[PasteViewController alloc] initWithContext:_pasteContext
                                                                     length:_bufferLength
                                                                       mini:NO];

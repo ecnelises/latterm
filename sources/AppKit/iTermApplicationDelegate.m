@@ -2698,8 +2698,10 @@ static iTermKeyEventReplayer *gReplayer;
                                    revive:YES];
                     } else {
                         // Create a new tab and add the session to it.
-                        [restorableSession.sessions[0] revive];
-                        [term addRevivedSession:restorableSession.sessions[0]];
+                        PTYSession *session = restorableSession.sessions.firstObject;
+                        if ([session revive]) {
+                            [term addRevivedSession:session];
+                        }
                     }
                 } else {
                     DLog(@"Create a new window");
@@ -2710,11 +2712,11 @@ static iTermKeyEventReplayer *gReplayer;
                                                              percentage:(iTermPercentage){ .width = -1, .height = -1 }
                                                                  screen:-1
                                                                 profile:nil];
-                    if (term) {
-                        [[iTermController sharedInstance] addTerminalWindow:term];
+                    PTYSession *session = restorableSession.sessions.firstObject;
+                    if (term && [session revive]) {
+                        [controller addTerminalWindow:term];
                         term.terminalGuid = restorableSession.terminalGuid;
-                        [restorableSession.sessions[0] revive];
-                        [term addRevivedSession:restorableSession.sessions[0]];
+                        [term addRevivedSession:session];
                         [term fitWindowToTabs];
                     }
                 }
@@ -2734,7 +2736,10 @@ static iTermKeyEventReplayer *gReplayer;
                                                              percentage:(iTermPercentage){ .width = -1, .height = -1 }
                                                                  screen:-1
                                                                 profile:nil];
-                    [[iTermController sharedInstance] addTerminalWindow:term];
+                    if (!term) {
+                        break;
+                    }
+                    [controller addTerminalWindow:term];
                     term.terminalGuid = restorableSession.terminalGuid;
                     fitTermToTabs = YES;
                 }
@@ -2750,14 +2755,15 @@ static iTermKeyEventReplayer *gReplayer;
                 break;
 
             case kiTermRestorableSessionGroupWindow:
-                // Restore a widow.
-                DLog(@"Restore a widow");
+                DLog(@"Restore a window");
                 term = [PseudoTerminal terminalWithArrangement:restorableSession.arrangement
                                                          named:nil
                                                       sessions:restorableSession.sessions
                                       forceOpeningHotKeyWindow:YES];
-                [[iTermController sharedInstance] addTerminalWindow:term];
-                term.terminalGuid = restorableSession.terminalGuid;
+                if (term) {
+                    [controller addTerminalWindow:term];
+                    term.terminalGuid = restorableSession.terminalGuid;
+                }
                 break;
         }
     }

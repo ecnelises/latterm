@@ -114,7 +114,7 @@ import Cocoa
 
         case "toggleTmuxPausePane:":
             let ok = (session?.isTmuxClient ?? false) &&
-                (session?.tmuxController()?.gateway?.pauseModeEnabled ?? false)
+                (session?.tmuxController?.gateway?.pauseModeEnabled ?? false)
             if ok {
                 item.state = (session?.tmuxPaused ?? false) ? .on : .off
             }

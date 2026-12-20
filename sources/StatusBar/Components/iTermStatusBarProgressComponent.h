@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface iTermStatusBarProgressComponent : iTermStatusBarBaseComponent
 
-@property (nonatomic, strong) PasteContext *pasteContext;
+@property (nonatomic, weak, nullable) PasteContext *pasteContext;
 @property (nonatomic) int bufferLength;
 @property (nonatomic) int remainingLength;
 @property (nonatomic, weak) id<iTermStatusBarProgressComponentDelegate> progressDelegate;

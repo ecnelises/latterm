@@ -8,6 +8,7 @@
 //
 
 import Cocoa
+import Carbon
 
 enum PTYSessionMetaFrustrationPolicy {
     enum Action: Equatable {
@@ -141,16 +142,183 @@ enum PTYSessionPasteboardPolicy {
     private static let metaFrustrationIdentifier = "OfferToChangeOptionKeyToSendESC"
 
     private weak var session: PTYSession?
+    private let metaDetector = iTermMetaFrustrationDetector()
+    @objc private(set) var keyMapper: iTermKeyMapper
+    @objc var keyMappingMode: iTermKeyMappingMode = .standard {
+        didSet { updateKeyMapper() }
+    }
 
     @objc(initWithSession:)
     init(session: PTYSession) {
         self.session = session
+        let standard = iTermStandardKeyMapper()
+        keyMapper = standard
         super.init()
+        standard.delegate = self
+        metaDetector.delegate = self
+    }
+
+    @objc func updateKeyMapper() {
+        guard let session else { return }
+        updateKeyMapper(flags: session.screen.terminalKeyReportingFlags)
+    }
+
+    // Kitty reporting temporarily overrides the configured mode. Keep the
+    // mapper alive across flag changes so it can pair key-down and key-up.
+    func updateKeyMapper(flags: VT100TerminalKeyReportingFlags) {
+        let previous = keyMapper
+        if !flags.isEmpty {
+            let modern = keyMapper as? ModernKeyMapper ?? ModernKeyMapper()
+            modern.delegate = self
+            modern.flags = flags
+            keyMapper = modern
+        } else {
+            switch keyMappingMode {
+            case .standard:
+                let standard = keyMapper as? iTermStandardKeyMapper ?? iTermStandardKeyMapper()
+                standard.delegate = self
+                keyMapper = standard
+            case .csIu:
+                let termkey = keyMapper as? iTermTermkeyKeyMapper ?? iTermTermkeyKeyMapper()
+                termkey.delegate = self
+                termkey.flags = flags
+                keyMapper = termkey
+            case .raw:
+                keyMapper = keyMapper as? iTermRawKeyMapper ?? iTermRawKeyMapper()
+            case .modifyOtherKeys1:
+                let mapper = keyMapper as? iTermModifyOtherKeysMapper1 ?? iTermModifyOtherKeysMapper1()
+                mapper.delegate = self
+                keyMapper = mapper
+            case .modifyOtherKeys2:
+                let mapper = keyMapper as? iTermModifyOtherKeysMapper2 ?? iTermModifyOtherKeysMapper2()
+                mapper.delegate = self
+                keyMapper = mapper
+            @unknown default:
+                it_assert(false, "Unexpected key mapping mode")
+                return
+            }
+        }
+        if keyMapper !== previous {
+            session?.textview?.keyboardHandler.keyMapper = keyMapper
+        }
+    }
+
+    private var hasFinalSelection: Bool {
+        guard let selection = session?.textview?.selection else { return false }
+        return selection.hasSelection && !selection.live
+    }
+
+    @objc(acceptKeyDown:uploading:directoryTracker:)
+    @MainActor func acceptKeyDown(_ event: NSEvent, uploading: Bool, directoryTracker: iTermSessionDirectoryTracker) -> Bool {
+        guard let session else { return false }
+        session.swiftState.alertCoordinator.enableOffscreenMarkAlertsIfNeeded()
+        let handler = session.modeHandler
+        if hasFinalSelection && handler.copyModeHandler.shouldAutoEnter(with: event) {
+            handler.enterCopyModeWithoutCleverness()
+            handler.copyModeHandler.handleAutoEnteringEvent(event)
+            return false
+        }
+        guard handler.mode == .default else {
+            _ = handler.handle(event)
+            return false
+        }
+        if event.keyCode == kVK_Return { session.screen.userDidPressReturn() }
+        if event.it_modifierFlags.contains(.control), event.charactersIgnoringModifiers == "c" {
+            if session.screen.terminalReceivingFile {
+                session.naggingController.askAboutAbortingDownload()
+            } else if uploading {
+                session.naggingController.askAboutAbortingUpload()
+                // The upload sends a directed interrupt only upon confirmation.
+                // Queuing the original key would replay it after a declined prompt.
+                return false
+            }
+        }
+        session.swiftState.activityAndCadenceCoordinator.lastInput = Date.timeIntervalSinceReferenceDate
+        directoryTracker.userDidPressKey()
+        if session.view?.currentAnnouncement?.handleKeyDown(event) == true { return false }
+        if session.isTmuxClient && session.tmuxPaused {
+            session.setTmuxPaused(false, allowAutomaticUnpause: true)
+            return false
+        }
+        metaDetector.didSendKeyEvent(event)
+        if let paste = session.pasteHelper, paste.isWaitingForPrompt,
+           PTYSessionKeyboardInput.abortsPasteWaitingForPrompt(event) {
+            paste.abort()
+            return false
+        }
+        session.cadenceController.didHandleKeystroke()
+        return true
+    }
+
+    @objc(sendTmuxControlModeKeyEvent:beforeInputMethod:)
+    func sendTmuxControlModeKeyEvent(_ event: NSEvent, beforeInputMethod: Bool) -> Bool {
+        // The gateway can outlive the pane. A conductor owns its own key
+        // encoding, and broadcasts must still visit the other recipients.
+        guard let session, !session.exited, session.tmuxMode == TMUX_CLIENT, session.conductor == nil,
+              let gateway = session.tmuxController?.gateway, gateway.serverSupportsExtendedKeys(),
+              session.delegate?.realParentWindow()?.broadcastInput(to: session, fromSessionWithGUID: session.guid) != true
+        else { return false }
+        let name = PTYSessionKeyboardInput.tmuxName(for: event, beforeInputMethod: beforeInputMethod,
+                                                   serverEncodesAllKeys: gateway.serverEncodesAllKeys(),
+                                                   mapper: keyMapper, mode: keyMappingMode) { right in
+            self.optionKey(right: right) != .OPT_NORMAL
+        }
+        guard let name else { return false }
+        DLog("tmux -CC: sending key by name to pane \(session.tmuxPane)")
+        gateway.sendKeyName(name, toWindowPane: session.tmuxPane)
+        session.didSendKeystroke()
+        return true
+    }
+
+    @objc(keyDown:cursorType:)
+    func keyDown(_ event: NSEvent, cursorType: ITermCursorType) {
+        guard let session else { return }
+        PTYSessionKeyboardInput.handleTouchBarEscape(event) { session.showEscapeCursor(currentType: cursorType) }
+        guard event.charactersIgnoringModifiers?.isEmpty == false else { return }
+        if event.type == .keyDown {
+            DLog("Key down code=\(event.keyCode) modifiers=\(event.it_modifierFlags.rawValue)")
+            session.swiftState.terminalPolicyCoordinator.resumeOutputIfNeeded()
+            if handleSpecialKey(event) { return }
+        }
+        regularKeyDown(event)
+    }
+
+    func regularKeyDown(_ event: NSEvent?) {
+        guard let session, let event else { return }
+        PTYSessionKeyboardInput.handlePostCocoa(event, session: session, mapper: keyMapper,
+                                                modifiers: iTermApplication.shared().it_modifierFlags) {
+            sendTmuxControlModeKeyEvent(event, beforeInputMethod: false)
+        }
+    }
+
+    @objc func keyUp(_ event: NSEvent) {
+        guard let session, session.screen.terminalReportKeyUp || keyMapper.keyMapperWantsKeyUp,
+              let data = keyMapper.keyMapperData(forKeyUp: event) else { return }
+        session.writeLatin1EncodedData(data, broadcastAllowed: true, reporting: false)
+    }
+
+    @objc func hasActionableKeyMapping(_ event: NSEvent) -> Bool {
+        if hasFinalSelection && session?.modeHandler.shouldAutoEnter(with: event) == true { return false }
+        return binding(for: event)?.isActionable == true
+    }
+
+    @objc func hasTextSendingKeyMapping(_ event: NSEvent) -> Bool {
+        guard let action = binding(for: event) else { return false }
+        // Ignore and bypass also reserve the shortcut against remapping.
+        return action.keyAction == .ACTION_IGNORE || action.keyAction == .ACTION_BYPASS || action.sendsText
+    }
+
+    @objc func keyMapsToBypassAction(_ event: NSEvent) -> Bool {
+        binding(for: event)?.keyAction == .ACTION_BYPASS
+    }
+
+    private func binding(for event: NSEvent) -> iTermKeyBindingAction? {
+        iTermKeyMappings.action(for: iTermKeystroke.withEvent(event),
+                                keyMappings: session?.profile?[KEY_KEYBOARD_MAP] as? [AnyHashable: Any])
     }
 
     /// The first handler to consume the event wins. Replay handles every key,
     /// while bindings can override unbound gateway commands and zoomed-pane input.
-    @objc(handleSpecialKey:)
     func handleSpecialKey(_ event: NSEvent) -> Bool {
         guard let session else { return false }
         if handleZoomEscape(event) { return true }
@@ -170,8 +338,7 @@ enum PTYSessionPasteboardPolicy {
             }
             return true
         }
-        if let binding = iTermKeyMappings.action(for: iTermKeystroke.withEvent(event),
-                                                  keyMappings: session.profile?[KEY_KEYBOARD_MAP] as? [AnyHashable: Any]) {
+        if let binding = binding(for: event) {
             session.perform(binding, event: event)
             return true
         }
@@ -182,7 +349,6 @@ enum PTYSessionPasteboardPolicy {
         return session.textViewIsZoomedIn()
     }
 
-    @objc(handleZoomEscape:)
     func handleZoomEscape(_ event: NSEvent) -> Bool {
         // Modified Escape remains available to user key bindings.
         guard let session, session.textViewIsZoomedIn(),
@@ -273,6 +439,18 @@ enum PTYSessionPasteboardPolicy {
         session.queueAnnouncement(announcement, identifier: Self.metaFrustrationIdentifier)
     }
 
+    private var optionKeys: PTYSessionKeyboardInput.OptionKeys {
+        let metaSendsEscape = iTermAdvancedSettingsModel.supportDecsetMetaSendsEscape() &&
+            session?.screen.terminalMetaSendsEscape == true
+        return .init(profile: session?.profile ?? [:], metaSendsEscape: metaSendsEscape)
+    }
+
+    @objc(optionKeyForRight:)
+    func optionKey(right: Bool) -> iTermOptionKeyBehavior {
+        let options = optionKeys
+        return right ? options.right : options.left
+    }
+
     // MARK: - ModernKeyMapperDelegate
 
     @objc(modernKeyMapperWillMapKey)
@@ -288,14 +466,20 @@ enum PTYSessionPasteboardPolicy {
                 functionKey: .regular
             )
         }
+        let options = optionKeys
+        let profile = session.profile ?? [:]
+        func buckyBit(_ key: String) -> iTermBuckyBit {
+            let raw = iTermProfilePreferences.unsignedInteger(forKey: key, inProfile: profile)
+            return iTermBuckyBit(rawValue: raw) ?? .regular
+        }
         return ObjCModernKeyMapperConfiguration(
-            leftOptionKey: session.optionKey,
-            rightOptionKey: session.rightOptionKey,
-            leftControlKey: session.leftControlKey,
-            rightControlKey: session.rightControlKey,
-            leftCommandKey: session.leftCommandKey,
-            rightCommandKey: session.rightCommandKey,
-            functionKey: session.functionKey
+            leftOptionKey: options.left,
+            rightOptionKey: options.right,
+            leftControlKey: buckyBit(KEY_LEFT_CONTROL),
+            rightControlKey: buckyBit(KEY_RIGHT_CONTROL),
+            leftCommandKey: buckyBit(KEY_LEFT_COMMAND),
+            rightCommandKey: buckyBit(KEY_RIGHT_COMMAND),
+            functionKey: buckyBit(KEY_FUNCTION)
         )
     }
 
@@ -315,8 +499,9 @@ enum PTYSessionPasteboardPolicy {
             forKey: KEY_CHARACTER_ENCODING,
             inProfile: session.profile ?? [:]
         )
-        configuration.leftOptionKey = session.optionKey
-        configuration.rightOptionKey = session.rightOptionKey
+        let options = optionKeys
+        configuration.leftOptionKey = options.left
+        configuration.rightOptionKey = options.right
         configuration.screenlike = session.isTmuxClient
         standardKeyMapper.configuration = configuration
     }
@@ -326,13 +511,14 @@ enum PTYSessionPasteboardPolicy {
     @objc(termkeyKeyMapperWillMapKey:)
     func termkeyKeyMapperWillMapKey(_ termkeyKeyMaper: iTermTermkeyKeyMapper) {
         guard let session, let output = session.screen.terminalOutput else { return }
+        let options = optionKeys
         let configuration = iTermTermkeyKeyMapperConfiguration(
             encoding: iTermProfilePreferences.unsignedInteger(
                 forKey: KEY_CHARACTER_ENCODING,
                 inProfile: session.profile ?? [:]
             ),
-            leftOptionKey: session.optionKey,
-            rightOptionKey: session.rightOptionKey,
+            leftOptionKey: options.left,
+            rightOptionKey: options.right,
             applicationCursorMode: ObjCBool(output.cursorMode),
             applicationKeypadMode: ObjCBool(output.keypadMode)
         )
@@ -352,13 +538,9 @@ enum PTYSessionPasteboardPolicy {
     func modifyOtherKeys(_ sender: iTermModifyOtherKeysMapper,
                          getOptionKeyBehaviorLeft left: UnsafeMutablePointer<iTermOptionKeyBehavior>,
                          right: UnsafeMutablePointer<iTermOptionKeyBehavior>) {
-        guard let session else {
-            left.pointee = .OPT_NORMAL
-            right.pointee = .OPT_NORMAL
-            return
-        }
-        left.pointee = session.optionKey
-        right.pointee = session.rightOptionKey
+        let options = optionKeys
+        left.pointee = options.left
+        right.pointee = options.right
         DLog("left=\(left.pointee.rawValue) right=\(right.pointee.rawValue)")
     }
 

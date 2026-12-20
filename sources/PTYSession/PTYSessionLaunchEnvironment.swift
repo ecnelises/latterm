@@ -89,3 +89,11 @@ import Foundation
         }
     }
 }
+
+extension PTYSession {
+    @objc func setTermIDIfPossible() {
+        guard (delegate?.tabNumberForItermSessionId() ?? 0) >= 0 else { return }
+        let termID = sessionId.replacingOccurrences(of: ":", with: ".")
+        genericScope.setValue(termID, forVariableNamed: iTermVariableKeySessionTermID)
+    }
+}

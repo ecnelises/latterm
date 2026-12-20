@@ -228,7 +228,7 @@
     iTermExternalAttributeIndex *eaIndex =
         [migrationIndex subAttributesFromIndex:startOffset
                                  maximumLength:length];
-    if (!eaIndex.attributes.count) {
+    if (!eaIndex || eaIndex.isEmpty) {
         NSDictionary *encodedExternalAttributes = components.count > j ? components[j++] : nil;
         if ([encodedExternalAttributes isKindOfClass:[NSDictionary class]]) {
             eaIndex = [[iTermExternalAttributeIndex alloc] initWithDictionary:encodedExternalAttributes];

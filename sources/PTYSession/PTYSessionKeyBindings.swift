@@ -1,14 +1,11 @@
 import AppKit
 import Carbon
 
-/// The remaining local operations that bypass terminal input routing or mutate
-/// private session state. Implemented in PTYSession's private interface.
-@objc protocol PTYSessionKeyBindingResponder {
-    @objc(writeTask:encoding:forceEncoding:canBroadcast:reporting:)
-    func write(_ text: String, encoding: UInt, forceEncoding: Bool, canBroadcast: Bool, reporting: Bool)
-    @objc(regularKeyDown:) func regularKeyDown(_ event: NSEvent?)
-    @objc(setXtermMouseReportingEverAllowed:) func setMouseReportingEnabled(_ enabled: Bool)
-    @objc(toggleSettingWithKey:isProfile:) func toggleSetting(_ key: String?, isProfile: Bool)
+extension PTYSession {
+    @objc(invokeFunctionCall:scope:origin:)
+    func invokeFunctionCall(_ invocation: String, scope: iTermVariableScope, origin: String) {
+        PTYSessionKeyBindings.invoke(invocation, scope: scope, origin: origin, session: self)
+    }
 }
 
 /// Resolves the apply mode before dispatching each binding. A global shortcut
@@ -16,7 +13,21 @@ import Carbon
 @objc final class PTYSessionKeyBindings: NSObject {
     typealias DispatchAction = (PTYSession, iTermKeyBindingAction, NSEvent?) -> Void
 
-    @objc(performAction:focusedSession:event:dispatch:)
+    @objc(handleShortcutWithoutTerminal:)
+    static func handleShortcutWithoutTerminal(_ event: NSEvent) -> Bool {
+        let action = iTermKeyMappings.action(for: iTermKeystroke.withEvent(event),
+                                             keyMappings: iTermKeyMappings.globalKeyMap())
+        return dispatch(action, focused: nil, event: event)
+    }
+
+    @objc(dispatchAction:focusedSession:event:)
+    @discardableResult
+    static func dispatch(_ action: iTermKeyBindingAction?, focused: PTYSession?, event: NSEvent?) -> Bool {
+        perform(action, focused: focused, event: event) { session, binding, keyEvent in
+            performBinding(binding, in: session, event: keyEvent)
+        }
+    }
+
     @discardableResult
     static func perform(_ action: iTermKeyBindingAction?, focused: PTYSession?, event: NSEvent?,
                         dispatch: DispatchAction) -> Bool {
@@ -39,14 +50,7 @@ import Carbon
         case .ACTION_PASTE_OR_SEND:
             return NSApp.mainMenu?.performActionForItemWithSelector(#selector(NSText.paste(_:))) == true
         case .ACTION_INVOKE_SCRIPT_FUNCTION:
-            _ = iTermScriptFunctionCall.callFunction(action.parameter, timeout: Date.distantFuture.timeIntervalSinceNow,
-                                                     sideEffectsAllowed: true, scope: iTermVariableScope.globals(),
-                                                     retainSelf: true) { _, error, _ in
-                if let error {
-                    PTYSession.reportFunctionCallError(error, forInvocation: action.parameter,
-                                                       origin: "Key Binding", window: nil)
-                }
-            }
+            invoke(action.parameter, scope: .globals(), origin: "Key Binding", session: nil)
         case .ACTION_SELECT_MENU_ITEM:
             PTYSession.selectMenuItem(action.parameter)
         case .ACTION_NEW_TAB_WITH_PROFILE, .ACTION_NEW_WINDOW_WITH_PROFILE:
@@ -90,8 +94,7 @@ import Carbon
         }
     }
 
-    @objc(performBinding:inSession:event:)
-    static func performBinding(_ action: iTermKeyBindingAction, in session: PTYSession & PTYSessionKeyBindingResponder,
+    private static func performBinding(_ action: iTermKeyBindingAction, in session: PTYSession,
                                event: NSEvent?) {
         if performNavigation(action, in: session, event: event) { return }
         switch action.keyAction {
@@ -155,13 +158,13 @@ import Carbon
             if session.hasSelection {
                 session.textview?.copy(nil as Any?)
             } else {
-                session.regularKeyDown(NSApp.currentEvent)
+                session.swiftState.inputModeCoordinator.regularKeyDown(NSApp.currentEvent)
             }
         case .ACTION_PASTE_OR_SEND:
             if let text = NSString.fromPasteboard(), !text.isEmpty {
                 session.textview?.paste(NSApp.mainMenu?.itemWithSelector(#selector(NSText.paste(_:)), tag: 0))
             } else {
-                session.regularKeyDown(NSApp.currentEvent)
+                session.swiftState.inputModeCoordinator.regularKeyDown(NSApp.currentEvent)
             }
         case .ACTION_COPY_INTERPOLATED_STRING:
             copyInterpolatedString(action.parameter, in: session)
@@ -169,7 +172,7 @@ import Carbon
             session.alertOnNextMark = true
         case .ACTION_COPY_MODE:
             if let error = session.performCopyModeCommands(action.parameter) {
-                session.showError(error, suppressionKey: "NoSyncSuppressCopyModeErrors", identifier: "Copy Mode Error")
+                showCopyModeError(error, in: session)
             }
         case .ACTION_TOGGLE_SETTING:
             session.toggleSetting(action.toggleSettingKey, isProfile: action.toggleSettingIsProfile)
@@ -178,8 +181,30 @@ import Carbon
         }
     }
 
+    fileprivate static func invoke(_ invocation: String, scope: iTermVariableScope, origin: String,
+                                   session: PTYSession?) {
+        _ = iTermScriptFunctionCall.callFunction(invocation, timeout: Date.distantFuture.timeIntervalSinceNow,
+                                                sideEffectsAllowed: true, scope: scope, retainSelf: true) {
+            [weak session] _, error, _ in
+            if let error {
+                PTYSession.reportFunctionCallError(error, forInvocation: invocation, origin: origin,
+                                                   window: session?.view?.window)
+            }
+        }
+    }
+
+    private static func showCopyModeError(_ message: String, in session: PTYSession) {
+        guard !iTermUserDefaults.userDefaults().bool(forKey: "NoSyncSuppressCopyModeErrors") else { return }
+        let identifier = "Copy Mode Error"
+        let announcements = session.swiftState.announcementCoordinator
+        guard !announcements.hasAnnouncement(withIdentifier: identifier) else { return }
+        let warning = iTermAnnouncementViewController.announcement(withTitle: message, style: .warning,
+                                                                   withActions: ["_OK"]) { _ in }
+        announcements.queueAnnouncement(warning, identifier: identifier)
+    }
+
     private static func sendInput(_ action: iTermKeyBindingAction,
-                                  to session: PTYSession & PTYSessionKeyBindingResponder) {
+                                  to session: PTYSession) {
         // Explicit scopes already enumerated their targets. Letting each target
         // broadcast again would repeat the input and could reach unrelated tabs.
         let broadcast = action.applyMode == .currentSession
@@ -196,8 +221,8 @@ import Carbon
             guard !action.parameter.isEmpty else { return }
             session.noteUserInput()
             let text = iTermKeyBindingAction.escapedText(action.parameter, mode: action.vimEscaping)
-            session.write(text, encoding: session.screen.terminalEncoding, forceEncoding: false,
-                          canBroadcast: false, reporting: false)
+            session.routeTaskInput(text as NSString, encoding: session.screen.terminalEncoding, forceEncoding: false,
+                                   canBroadcast: false, reporting: false)
         case .ACTION_SEND_SNIPPET:
             if let snippet = iTermSnippetsModel.sharedInstance().snippet(withActionKey: action.parameter) {
                 session.sendText(snippet.value, escaping: snippet.escaping, broadcast: broadcast)
@@ -270,8 +295,7 @@ import Carbon
 
     /// Window actions preserve the distinction between the pane's own window
     /// and actions that may fall back to the application's current window.
-    @objc(performNavigation:inSession:event:)
-    static func performNavigation(_ action: iTermKeyBindingAction, in session: PTYSession, event: NSEvent?) -> Bool {
+    private static func performNavigation(_ action: iTermKeyBindingAction, in session: PTYSession, event: NSEvent?) -> Bool {
         let delegate = session.delegate
         var parent: iTermWindowController? { delegate?.realParentWindow() }
         var window: iTermWindowController? { parent ?? iTermController.sharedInstance()?.currentTerminal }
@@ -326,7 +350,6 @@ import Carbon
         (textView?.enclosingScrollView as? PTYScrollView)?.detectUserScroll()
     }
 
-    @objc(handleMovementKey:inTextView:exited:)
     static func handleMovementKey(_ keyCode: UInt16, in textView: PTYTextView?, exited: Bool) -> Bool {
         let action: KEY_ACTION
         switch Int(keyCode) {
@@ -342,8 +365,7 @@ import Carbon
         return true
     }
 
-    @objc(selectMenuItemWithSelector:)
-    static func selectMenuItem(with selector: Selector) {
+    private static func selectMenuItem(with selector: Selector) {
         func select(in menu: NSMenu) -> Bool {
             for item in menu.items where item.isEnabled && !item.isHidden {
                 if let submenu = item.submenu {

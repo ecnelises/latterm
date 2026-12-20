@@ -43,9 +43,10 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
 
 @implementation PasteViewController {
     NSTextField *_label;
+    NSButton *_cancelButton;
     NSProgressIndicator *progressIndicator_;
     int totalLength_;
-    PasteContext *pasteContext_;
+    BOOL _isUpload;
 }
 
 @synthesize delegate = delegate_;
@@ -57,7 +58,7 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _mini = mini;
-        pasteContext_ = pasteContext;
+        _isUpload = pasteContext.isUpload;
         totalLength_ = remainingLength_ = length;
         [self view];
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -73,7 +74,7 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
 }
 
 - (void)loadView {
-    NSString *title = pasteContext_.isUpload
+    NSString *title = _isUpload
         ? NSLocalizedString(@"Sending…", @"Paste progress label")
         : NSLocalizedString(@"Pasting…", @"Paste progress label");
 
@@ -111,6 +112,7 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
         [container addSubview:label];
         [container addSubview:progress];
         [container addSubview:cancelButton];
+        _cancelButton = cancelButton;
         _label = label;
         progressIndicator_ = progress;
         self.view = container;
@@ -149,6 +151,7 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
         [container addSubview:label];
         [container addSubview:progress];
         [container addSubview:cancelButton];
+        _cancelButton = cancelButton;
         _label = label;
         progressIndicator_ = progress;
         self.view = container;
@@ -186,6 +189,7 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
     [container addSubview:label];
     [container addSubview:progress];
     [container addSubview:cancelButton];
+    _cancelButton = cancelButton;
     _label = label;
     progressIndicator_ = progress;
     self.view = container;
@@ -242,27 +246,23 @@ static NSTextField *iTermMakePasteLabel(NSRect frame,
 }
 
 - (void)updateFrame {
-    NSRect newFrame = self.view.frame;
-    newFrame.origin.y = self.view.superview.frame.size.height;
-    self.view.frame = newFrame;
-
-    newFrame.origin.y += self.view.frame.size.height;
-    newFrame = NSMakeRect(self.view.frame.origin.x,
-                          self.view.superview.frame.size.height - self.view.frame.size.height,
-                          self.view.frame.size.width,
-                          self.view.frame.size.height);
-    [[NSAnimationContext currentContext] setDuration:kAnimationDuration];
-    self.view.frame = newFrame;
-    self.view.animator.alphaValue = 1;
+    NSView *view = self.view;
+    [view setFrameOrigin:NSMakePoint(view.frame.origin.x, NSHeight(view.superview.frame) - NSHeight(view.frame))];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = kAnimationDuration;
+        view.animator.alphaValue = 1;
+    } completionHandler:nil];
 }
 
 - (void)closeWithCompletion:(void (^)(void))completion {
-    NSRect newFrame = self.view.frame;
-    newFrame.origin.y = self.view.superview.frame.size.height;
-    [[NSAnimationContext currentContext] setDuration:kAnimationDuration];
-    self.view.animator.alphaValue = 0;
-    [self.view performSelector:@selector(removeFromSuperview) withObject:nil afterDelay:kAnimationDuration];
-    [[NSAnimationContext currentContext] setCompletionHandler:^{
+    // A fading control must not consume Escape meant for the next paste.
+    _cancelButton.enabled = NO;
+    NSView *view = self.view;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = kAnimationDuration;
+        view.animator.alphaValue = 0;
+    } completionHandler:^{
+        [view removeFromSuperview];
         completion();
     }];
 }

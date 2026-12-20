@@ -4,12 +4,23 @@ import AppKit
 /// include only part of it. Those fields are restored on the session, but the
 /// new job takes its command, environment and encoding from the profile.
 @objc final class PTYSessionArrangementProgram: NSObject {
-    @objc let command: String?
+    @objc var command: String?
     @objc let customShell: String?
     @objc let environment: [AnyHashable: Any]?
     @objc let utf8: NSNumber?
     @objc let substitutions: [AnyHashable: Any]?
     let complete: Bool
+
+    @objc(initWithCommand:customShell:environment:isUTF8:substitutions:)
+    init(command: String, customShell: String?, environment: [AnyHashable: Any]?,
+         isUTF8: Bool, substitutions: [AnyHashable: Any]?) {
+        self.command = command
+        self.customShell = customShell
+        self.environment = environment ?? [:]
+        self.utf8 = NSNumber(value: isUTF8)
+        self.substitutions = substitutions ?? [:]
+        complete = true
+    }
 
     @objc(initWithArrangement:)
     init(arrangement: NSDictionary) {

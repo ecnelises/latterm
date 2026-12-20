@@ -51,6 +51,98 @@ final class iTermExternalAttributeSerializationTests: XCTestCase {
                                       dualModeBackground: dualBg)
     }
 
+    func testBoundedRunSurvivesSlicingEditingAndBothArchiveFormats() throws {
+        let attr = try XCTUnwrap(makeAttribute(blockIDList: "build"))
+        let index = iTermExternalAttributeIndex()
+        index.copy(from: iTermUniformExternalAttributes.withAttribute(attr), source: 1, destination: 4, count: 80)
+        index.setAttributes(attr, at: 84, count: 4)
+        XCTAssertNil(index.attribute(at: 3))
+        XCTAssertNil(index.attribute(at: 88))
+        XCTAssertEqual(index.attributes.count, 84)
+        let clipped = index.subAttributes(in: NSRange(location: 6, length: 5))
+        XCTAssertEqual(clipped.attribute(at: 4)?.blockIDList, "build")
+        XCTAssertNil(clipped.attribute(at: 5))
+        let encoded = index.data()
+        let decoded = try XCTUnwrap(iTermExternalAttributeIndex.fromData(encoded))
+        let legacy = try XCTUnwrap(iTermExternalAttributeIndex(dictionary: index.dictionaryValue))
+        XCTAssertTrue(iTermExternalAttributeIndex.externalAttributeIndex(index, isEqualToIndex: decoded))
+        XCTAssertTrue(iTermExternalAttributeIndex.externalAttributeIndex(legacy, isEqualToIndex: index))
+        XCTAssertEqual(legacy.data(), encoded)
+        let snapshot = index.copy()
+        index.erase(in: VT100GridRange(location: 0, length: 8))
+        index.erase(in: VT100GridRange(location: 86, length: 10))
+        XCTAssertEqual(index.attributes.count, 78)
+        index.setAttributes(nil, at: 42, count: 1)
+        XCTAssertNil(index.attribute(at: 42))
+        XCTAssertTrue(index.attribute(at: 41) === attr)
+        XCTAssertTrue(index.attribute(at: 43) === attr)
+        XCTAssertEqual(snapshot.data(), encoded)
+        XCTAssertTrue(snapshot.attribute(at: 42) === attr)
+        XCTAssertFalse(iTermExternalAttributeIndex.externalAttributeIndex(index, isEqualToIndex: snapshot))
+    }
+
+    func testOverlappingCopiesPreserveGapsAndDoNotChangeSnapshots() throws {
+        let a = try XCTUnwrap(makeAttribute(blockIDList: "A"))
+        let b = try XCTUnwrap(makeAttribute(blockIDList: "B"))
+        let index = iTermExternalAttributeIndex()
+        index.setAttributes(a, at: 1, count: 3)
+        let snapshot = index.copy()
+        index.copy(from: index, source: 0, destination: 2, count: 4)
+        func cells() -> [String] {
+            (0..<7).map { index.attribute(at: $0)?.blockIDList ?? "-" }
+        }
+        XCTAssertEqual(cells(), ["-", "A", "-", "A", "A", "A", "-"])
+        index.copy(from: index, source: 2, destination: 0, count: 5)
+        XCTAssertEqual(cells(), ["-", "A", "A", "A", "-", "A", "-"])
+        index.setAttributes(b, at: 1, count: 3)
+        XCTAssertEqual(cells(), ["-", "B", "B", "B", "-", "A", "-"])
+        XCTAssertFalse(iTermExternalAttributeIndex.externalAttributeIndex(
+            index.subAttributes(in: NSRange(location: 0, length: 4)), isEqualToIndex: snapshot))
+        snapshot.copy(into: index)
+        XCTAssertEqual(cells(), ["-", "A", "A", "A", "-", "-", "-"])
+        index.copy(from: nil, source: 0, destination: 1, count: 3)
+        XCTAssertTrue(index.isEmpty)
+        XCTAssertFalse(snapshot.isEmpty)
+    }
+
+    func testChangingLineWidthDoesNotMutateSharedAttributes() throws {
+        let value = try XCTUnwrap(makeAttribute(blockIDList: "row", controlCode: 65,
+                                                dualFg: makeDualIndexed(3, 4)))
+        let original = value.data()
+        let wide = try XCTUnwrap(value.copy(with: iTermLineAttribute.doubleWidth))
+        XCTAssertEqual(value.lineAttribute, .singleWidth)
+        XCTAssertEqual(value.data(), original)
+        XCTAssertEqual(wide.lineAttribute, .doubleWidth)
+        XCTAssertEqual(wide.blockIDList, "row")
+        XCTAssertEqual(wide.controlCodeNumber, 65)
+        XCTAssertTrue(dualEqual(wide.dualModeForeground, value.dualModeForeground))
+        let onlyWidth = try XCTUnwrap(iTermExternalAttribute(lineAttribute: .doubleWidth))
+        XCTAssertNil(onlyWidth.copy(with: iTermLineAttribute.singleWidth))
+        XCTAssertEqual(onlyWidth.lineAttribute, .doubleWidth)
+    }
+
+    func testBoundedWritesMatchPerCellValuesAcrossEveryOverlap() throws {
+        let first = try XCTUnwrap(makeAttribute(blockIDList: "A"))
+        let other = try XCTUnwrap(makeAttribute(blockIDList: "B"))
+        let replacements: [iTermExternalAttribute?] = [nil, first, other]
+        for start in 0...8 {
+            for end in start...8 {
+                for replacement in replacements {
+                    let index = iTermExternalAttributeIndex()
+                    index.setAttributes(first, at: 2, count: 4)
+                    index.setAttributes(replacement, at: Int32(start), count: Int32(end - start))
+                    for x in 0..<8 {
+                        let original = (2..<6).contains(x) ? first : nil
+                        let expected = (start..<end).contains(x) ? replacement : original
+                        XCTAssertTrue(index.attribute(at: Int32(x)) === expected)
+                    }
+                    let roundTrip = try XCTUnwrap(iTermExternalAttributeIndex.fromData(index.data()))
+                    XCTAssertTrue(iTermExternalAttributeIndex.externalAttributeIndex(index, isEqualToIndex: roundTrip))
+                }
+            }
+        }
+    }
+
     // MARK: - TLV round-trip
 
     func testTLVRoundTripDefaultIsNil() {

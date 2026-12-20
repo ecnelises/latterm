@@ -141,7 +141,11 @@ final class PseudoTerminalRestorer: NSObject, NSWindowRestoration {
             completion(nil, nil)
             return
         }
-        guard !iTermPreferences.bool(forKey: kPreferenceKeyOpenNoWindowsAtStartup), let arrangement = state.arrangement else {
+        // AppKit can register the window before asynchronous decoding finishes.
+        // Reject an unusable tree before allocating an empty window.
+        guard !iTermPreferences.bool(forKey: kPreferenceKeyOpenNoWindowsAtStartup),
+              let arrangement = state.arrangement,
+              TerminalWindowTabRestoration(arrangement, sessions: nil) != nil else {
             completion(nil, nil)
             return
         }

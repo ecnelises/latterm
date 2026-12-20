@@ -4,6 +4,41 @@ import AppKit
 @MainActor
 @objc(TerminalSplitTree)
 final class TerminalSplitTree: NSObject {
+    /// Ignore non-pane AppKit subviews and use the same depth-first order for all consumers.
+    private static func visit(_ root: NSSplitView, split: (NSSplitView) -> Void, pane: (SessionView) -> Void) {
+        split(root)
+        for view in root.subviews {
+            if let child = view as? NSSplitView { visit(child, split: split, pane: pane) }
+            else if let child = view as? SessionView { pane(child) }
+        }
+    }
+
+    @objc(splittersInRoot:)
+    static func splitters(in root: NSSplitView) -> [NSSplitView] {
+        var result = [NSSplitView]()
+        visit(root, split: { result.append($0) }, pane: { _ in })
+        return result
+    }
+
+    @objc(panesInRoot:)
+    static func panes(in root: NSSplitView) -> [SessionView] {
+        var result = [SessionView]()
+        visit(root, split: { _ in }, pane: { result.append($0) })
+        return result
+    }
+
+    @objc(sessionsInRoot:zoom:map:)
+    static func sessions(in root: NSSplitView?, zoom: TerminalPaneZoom?,
+                         map: NSMapTable<SessionView, PTYSession>) -> [PTYSession] {
+        if let zoom { return zoom.panes.compactMap { map.object(forKey: $0) } }
+        guard let root else { return [] }
+        var result = [PTYSession]()
+        visit(root, split: { _ in }) { pane in
+            if let session = map.object(forKey: pane) { result.append(session) }
+        }
+        return result
+    }
+
     @objc(validationErrorInRoot:)
     static func validationError(in root: NSSplitView) -> String? {
         func validate(_ split: NSSplitView) -> String? {

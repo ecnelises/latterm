@@ -81,20 +81,20 @@ final class iTermRowCacheIdentityTests: XCTestCase {
 
     // The grid copy is what feeds the renderer, so the line generation must
     // survive copying, else all static lines revert to 0 and collide.
-    func testGridLineGenerationSurvivesGridCopy() {
+    func testGridLineGenerationSurvivesGridCopy() throws {
         let grid = makeGrid()
         grid.markCharDirty(true, at: VT100GridCoord(x: 0, y: 0), updateTimestamp: false)
         let g = grid.generation(forLine: 0)
         XCTAssertNotEqual(g, 0)
-        let copy = grid.copy() as! VT100Grid
+        let copy = try XCTUnwrap(grid.copy())
         XCTAssertEqual(copy.generation(forLine: 0), g)
     }
 
-    func testDistinctGridLineGenerationsSurviveGridCopy() {
+    func testDistinctGridLineGenerationsSurviveGridCopy() throws {
         let grid = makeGrid()
         grid.markCharDirty(true, at: VT100GridCoord(x: 0, y: 0), updateTimestamp: false)
         grid.markCharDirty(true, at: VT100GridCoord(x: 0, y: 1), updateTimestamp: false)
-        let copy = grid.copy() as! VT100Grid
+        let copy = try XCTUnwrap(grid.copy())
         XCTAssertEqual(copy.generation(forLine: 0), grid.generation(forLine: 0))
         XCTAssertEqual(copy.generation(forLine: 1), grid.generation(forLine: 1))
         XCTAssertNotEqual(copy.generation(forLine: 0), copy.generation(forLine: 1))
@@ -142,17 +142,17 @@ final class iTermRowCacheIdentityTests: XCTestCase {
 
     // MARK: - iTermColorMap generation propagates on copy
 
-    func testColorMapCopyPreservesGeneration() {
+    func testColorMapCopyPreservesGeneration() throws {
         let map = iTermColorMap()
         map.setColor(.red, forKey: Int32(kColorMapForeground))
         let g = map.generation
-        let copy = map.copy() as! iTermColorMap
+        let copy = try XCTUnwrap(map.copy())
         XCTAssertEqual(copy.generation, g)
     }
 
-    func testColorMapCopyIsIndependentOfLaterMutation() {
+    func testColorMapCopyIsIndependentOfLaterMutation() throws {
         let map = iTermColorMap()
-        let copy = map.copy() as! iTermColorMap
+        let copy = try XCTUnwrap(map.copy())
         let copyGeneration = copy.generation
         map.setColor(.blue, forKey: Int32(kColorMapForeground))
         XCTAssertEqual(copy.generation, copyGeneration)   // copy unaffected

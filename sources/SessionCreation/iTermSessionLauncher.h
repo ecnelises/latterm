@@ -16,7 +16,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // Creates sessions.
-// It takes care of retaining itself until the completion block is called.
+// Outstanding creation and launch callbacks keep the launcher alive.
 @interface iTermSessionLauncher : NSObject
 
 @property (nullable, nonatomic, copy) NSString *url;
@@ -43,7 +43,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable, nonatomic, copy) void (^didCreateSession)(PTYSession * _Nullable session);
 
 // Called on completion. ok gives whether it succeeded.
-@property (nullable, nonatomic, copy) void (^completion)(PTYSession *session, BOOL ok);
+@property (nullable, nonatomic, copy) void (^completion)(PTYSession * _Nullable session, BOOL ok);
 
 // If a window is to be created, what kind of window?
 // Defaults to .none.
@@ -109,7 +109,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init NS_UNAVAILABLE;
 
 // Launch and call completion block asynchronously.
-- (void)launchWithCompletion:(void (^ _Nullable)(PTYSession *session, BOOL ok))completion;
+- (void)launchWithCompletion:(void (^ _Nullable)(PTYSession * _Nullable session, BOOL ok))completion;
 
 @end
 

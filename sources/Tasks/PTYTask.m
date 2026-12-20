@@ -60,9 +60,9 @@ static void HandleSigChld(int n) {
     NSString* path;
     BOOL hasOutput;
 
-    NSLock* writeLock;  // protects writeBuffer
-    NSMutableData* writeBuffer;
-
+    NSLock *writeLock;  // Protects the buffer and its consumed prefix.
+    NSMutableData *writeBuffer;
+    NSUInteger writeOffset;
 
     Coprocess *coprocess_;  // synchronized (self)
     BOOL brokenPipe_;  // synchronized (self)
@@ -218,9 +218,9 @@ static void HandleSigChld(int n) {
 }
 
 - (BOOL)writeBufferHasRoom {
-    const int kMaxWriteBufferSize = 1024 * 10;
+    const NSUInteger kMaxWriteBufferSize = 1024 * 10;
     [writeLock lock];
-    BOOL hasRoom = [writeBuffer length] < kMaxWriteBufferSize;
+    const BOOL hasRoom = writeBuffer.length - writeOffset < kMaxWriteBufferSize;
     [writeLock unlock];
     return hasRoom;
 }
@@ -262,7 +262,7 @@ static void HandleSigChld(int n) {
               viewSize:(NSSize)viewSize
       maybeScaleFactor:(CGFloat)maybeScaleFactor
                 isUTF8:(BOOL)isUTF8
-            completion:(void (^)(void))completion {
+            completion:(void (^)(BOOL launched))completion {
     // Keep argv and env out of the always-on ring (argv can carry passwords, env
     // can carry exported secrets); the opt-in debug log still gets the full values.
     RLog(@"launchWithPath:%@ args:%@ env:%@ grisSize:%@ isUTF8:%@",
@@ -365,14 +365,14 @@ static void HandleSigChld(int n) {
         [ioBuffer write:data];
         return;
     }
-    // Write as much as we can now through the non-blocking pipe
-    // Lock to protect the writeBuffer from the IO thread
-    id<iTermJobManager> jobManager = self.jobManager;
-    assert(!jobManager || !self.jobManager.isReadOnly);
+    if (!data.length) {
+        return;
+    }
+    assert(!self.jobManager.isReadOnly);
     [writeLock lock];
     [writeBuffer appendData:data];
-    [[TaskNotifier sharedInstance] unblock];
     [writeLock unlock];
+    [[TaskNotifier sharedInstance] unblock];
 }
 
 - (void)killWithMode:(iTermJobManagerKillingMode)mode {
@@ -455,30 +455,34 @@ static void HandleSigChld(int n) {
 }
 
 - (void)processWrite {
-    // Retain to prevent the object from being released during this method
-    // Lock to protect the writeBuffer from the main thread
     [writeLock lock];
-
-    // Only write up to MAXRW bytes, then release control
-    char* ptr = [writeBuffer mutableBytes];
-    unsigned int length = [writeBuffer length];
-    if (length > MAXRW) {
-        length = MAXRW;
-    }
-    ssize_t written = write(self.fd, [writeBuffer mutableBytes], length);
-
-    // No data?
-    if ((written < 0) && (!(errno == EAGAIN || errno == EINTR))) {
-        [self brokenPipe];
-    } else if (written > 0) {
-        // Shrink the writeBuffer
-        length = [writeBuffer length] - written;
-        memmove(ptr, ptr+written, length);
-        [writeBuffer setLength:length];
+    const NSUInteger pending = writeBuffer.length - writeOffset;
+    if (pending == 0) {
+        [writeLock unlock];
+        return;
     }
 
-    // Clean up locks
+    // Give other panes a turn after MAXRW bytes, including during large pastes.
+    const uint8_t *bytes = writeBuffer.bytes;
+    const ssize_t written = write(self.fd, bytes + writeOffset, MIN(pending, (NSUInteger)MAXRW));
+    const BOOL failed = written < 0 && errno != EAGAIN && errno != EINTR;
+    if (written > 0) {
+        writeOffset += (NSUInteger)written;
+        const NSUInteger remaining = pending - (NSUInteger)written;
+        // Copy at most one byte for each byte consumed since the last compaction.
+        // Replace large buffers to release their capacity even under continuous input.
+        if (writeOffset >= 64 * 1024 && writeOffset >= remaining) {
+            writeBuffer = [[NSMutableData alloc] initWithBytes:bytes + writeOffset length:remaining];
+            writeOffset = 0;
+        } else if (remaining == 0) {
+            writeBuffer.length = 0;
+            writeOffset = 0;
+        }
+    }
     [writeLock unlock];
+    if (failed) {
+        [self brokenPipe];
+    }
 }
 
 - (void)stopCoprocess {
@@ -725,7 +729,7 @@ static void HandleSigChld(int n) {
                     viewSize:(NSSize)pointSize
             maybeScaleFactor:(CGFloat)maybeScaleFactor
                       isUTF8:(BOOL)isUTF8
-                  completion:(void (^)(void))completion {
+                  completion:(void (^)(BOOL launched))completion {
     NSSize viewSize = pointSize;
     if (maybeScaleFactor > 0) {
         viewSize.width *= maybeScaleFactor;
@@ -793,7 +797,7 @@ static void HandleSigChld(int n) {
                       withStatus:status
                optionalErrorCode:optionalErrorCode];
             if (completion) {
-                completion();
+                completion(status == iTermJobManagerForkAndExecStatusSuccess);
             }
         });
     }];
@@ -812,6 +816,7 @@ static void HandleSigChld(int n) {
 
         case iTermJobManagerForkAndExecStatusTempFileError:
             [self showFailedToCreateTempSocketError];
+            [self.delegate taskDiedImmediately];
             break;
 
         case iTermJobManagerForkAndExecStatusFailedToFork: {
@@ -860,7 +865,7 @@ static void HandleSigChld(int n) {
         return NO;
     }
     [writeLock lock];
-    const BOOL wantsWrite = [writeBuffer length] > 0;
+    const BOOL wantsWrite = writeBuffer.length > writeOffset;
     [writeLock unlock];
     if (!wantsWrite) {
         return NO;

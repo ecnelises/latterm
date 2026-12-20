@@ -221,7 +221,7 @@ import AppKit
            let session = terminal.currentSession(),
            session.isTmuxClient,
            iTermAdvancedSettingsModel.tmuxIncludeClientNameInWindowTitle() {
-            tmuxClientName = session.tmuxController()?.clientName
+            tmuxClientName = session.tmuxController?.clientName
         }
         let styleMask = terminal.window?.styleMask ?? []
         let includeInlineWindowNumber = !terminal.hasShortcutAccessoryViewController || !styleMask.contains(.titled)

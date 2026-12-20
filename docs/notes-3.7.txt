@@ -15,6 +15,50 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Stream terminal file transfers in chunks,
+  including the bundled it2dl and it2ul tools.
+- Pack uploads in the background and send
+  them only to the requesting pane.
+- Preserve the original file if a download
+  is interrupted or fails validation.
+- Cancel multi-file uploads if a selected
+  remote file cannot be retrieved.
+- Keep queued keys and delayed submits in
+  order during long pastes.
+- Discard pending input when a job ends or
+  restarts in the same pane.
+- Close bracketed paste on user cancellation.
+- Wait once per command for CRLF input.
+- Keep paste progress from replacing the
+  command composer in the status bar.
+- Speed up short lines, colored output and
+  logs containing hyperlinks.
+- Reduce copying when large writes queue up.
+- Refresh links when only the URL changes.
+- Preserve existing text and colors when bulk
+  output starts at a repositioned cursor.
+- Undo close keeps surviving jobs when another
+  pane has expired or the layout has changed.
+- Avoid repeating commands when restoring a
+  closed tab with an incomplete pane layout.
+- Open archives without contacting job servers
+  or warning about a short-lived session.
+- Skip initial input when a job fails to start.
+- Ignore late launch and exit callbacks after
+  a session restarts.
+- Keep true color intact across tmux and
+  session exit messages.
+- Preserve pending profile edits on reload.
+- Ignore trigger menu items removed while the
+  menu is open.
+- Keep buffered input in order across terminal
+  reports and overlapping bracketed pastes.
+- Preserve line metadata while refining a live
+  filter and discard stale queued output.
+- Restore HTML and asciicast logging in the
+  format selected by the session profile.
+- Move task input, host changes, and session
+  logging to Swift.
 - Replace StatusBarSetup XIB with programmatic
   AppKit views and advanced panel.
 - Replace TmuxDashboard XIB with programmatic
@@ -37,8 +81,9 @@ Terminal-first fork changes:
   to TerminalWindowBorderAndChromeCoordinator.
 - Extract window screen and move handling into
   TerminalWindowScreenAndMoveCoordinator.
-- Extract mark alert and subscriber state into
-  PTYSessionAlertAndSubscriberCoordinator.
+- Separate mark alerts from content delivery in
+  PTYSessionAlertCoordinator and
+  PTYSessionContentPublisher.
 - Extract session terminal policies into Swift
   PTYSessionTerminalPolicyCoordinator.
 - Extract tab chrome and proxy icon logic into

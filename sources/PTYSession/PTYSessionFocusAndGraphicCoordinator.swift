@@ -112,7 +112,7 @@ import Cocoa
             reportingFocus = false
         }
         if newFocused && session.isTmuxClient {
-            session.tmuxController()?.selectPane(session.tmuxPane)
+            session.tmuxController?.selectPane(session.tmuxPane)
             session.delegate?.sessionDidReportSelectedTmuxPane(session)
         }
         session.textview?.requestDelegateRedraw()
@@ -151,7 +151,7 @@ import Cocoa
             return nil
         case .automatic:
             if session.isTmuxClient {
-                if let jobName = session.tmuxForegroundJobLastValue {
+                if let jobName = session.swiftState.tmuxMonitorCoordinator.tmuxForegroundJobMonitor()?.lastValue {
                     graphicSource.updateImage(forJobName: jobName, enabled: enabled)
                 }
             } else if let provider = session.processInfoProvider {
@@ -222,7 +222,7 @@ import Cocoa
         let rawIcon = iTermProfilePreferences.unsignedInteger(forKey: KEY_ICON, inProfile: profile)
         let icon = iTermProfileIcon(rawValue: rawIcon) ?? .none
         let enabled = shouldShowTabGraphic()
-        let tmuxJobName = session.tmuxForegroundJobLastValue
+        let tmuxJobName = session.swiftState.tmuxMonitorCoordinator.tmuxForegroundJobMonitor()?.lastValue
         let rootPid = (session.genericScope.value(forVariableName: iTermVariableKeySessionEffectiveSessionRootPid) as? NSNumber)?.int32Value
         let hasDeepestJob: Bool
         if let pid = rootPid, pid > 0, let provider = session.processInfoProvider {

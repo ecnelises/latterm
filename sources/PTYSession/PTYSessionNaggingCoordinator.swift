@@ -353,9 +353,7 @@ final class PTYSessionNaggingCoordinator: NSObject, iTermNaggingControllerDelega
     }
 
     func naggingControllerAbortDownload() {
-        session?.screen.performBlock(joinedThreads: { terminal, _, _ in
-            terminal?.stopReceivingFile()
-        })
+        session?.abortFileDownload()
     }
 
     func naggingControllerAbortUpload() {

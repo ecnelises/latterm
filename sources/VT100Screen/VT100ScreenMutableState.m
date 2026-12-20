@@ -7553,7 +7553,7 @@ lengthExcludingInBandSignaling:data.length
 - (void)performBlockWithScope:(void (^)(iTermVariableScope *scope, id<iTermObject> object))block {
     [self addPausedSideEffect:^(id<VT100ScreenDelegate> delegate, iTermTokenExecutorUnpauser *unpauser) {
         [iTermGCD assertMainQueueSafe];
-        block([delegate triggerSideEffectVariableScope], delegate);
+        block([delegate.triggerExecutor triggerSideEffectVariableScope], delegate);
         [unpauser unpause];
     } name:@"trigger requested scope"];
 }
@@ -7579,7 +7579,7 @@ lengthExcludingInBandSignaling:data.length
 - (void)triggerSetBufferInput:(Trigger *)trigger
                  shouldBuffer:(BOOL)shouldBuffer {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSessionSetBufferInput:shouldBuffer];
+        [delegate.triggerExecutor triggerSessionSetBufferInput:shouldBuffer];
     }
                    name:@"Buffer Input"];
 }
@@ -7589,7 +7589,7 @@ lengthExcludingInBandSignaling:data.length
              rateLimit:(iTermRateLimitedUpdate *)rateLimit
                disable:(void (^)(void))disable {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectShowAlertWithMessage:message
+        [delegate.triggerExecutor triggerSideEffectShowAlertWithMessage:message
                                               rateLimit:rateLimit
                                                 disable:disable];
     } name:@"trigger alert"];
@@ -7605,7 +7605,7 @@ launchCoprocessWithCommand:(NSString *)command
                 silent:(BOOL)silent {
     NSString *triggerName = [NSString stringWithFormat:@"%@ trigger", [[trigger.class title] stringByRemovingSuffix:@"…"]];
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectLaunchCoprocessWithCommand:command
+        [delegate.triggerExecutor triggerSideEffectLaunchCoprocessWithCommand:command
                                                    identifier:identifier
                                                        silent:silent
                                                  triggerTitle:triggerName];
@@ -7623,7 +7623,7 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)triggerSession:(Trigger *)trigger postUserNotificationWithMessage:(NSString *)message rateLimit:(nonnull iTermRateLimitedUpdate *)rateLimit {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
         [rateLimit performRateLimitedBlock:^{
-            [delegate triggerSideEffectPostUserNotificationWithMessage:message];
+            [delegate.triggerExecutor triggerSideEffectPostUserNotificationWithMessage:message];
         }];
     } name:@"trigger post notification"];
 }
@@ -7663,14 +7663,14 @@ launchCoprocessWithCommand:(NSString *)command
     const long long line = self.cumulativeScrollbackOverflow + self.numberOfScrollbackLines + self.currentGrid.cursorY;
     // Pause to avoid a visual stutter if more tokens cause scrolling.
     [self addPausedSideEffect:^(id<VT100ScreenDelegate> delegate, iTermTokenExecutorUnpauser *unpauser) {
-        [delegate triggerSideEffectStopScrollingAtLine:line];
+        [delegate.triggerExecutor triggerSideEffectStopScrollingAtLine:line];
         [unpauser unpause];
     } name:@"trigger save cursor line and stop scrolling"];
 }
 
 - (void)triggerSession:(Trigger *)trigger openPasswordManagerToAccountName:(NSString *)accountName {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectOpenPasswordManagerToAccountName:accountName];
+        [delegate.triggerExecutor triggerSideEffectOpenPasswordManagerToAccountName:accountName];
     } name:@"trigger open pw mgr"];
 }
 
@@ -7678,13 +7678,13 @@ launchCoprocessWithCommand:(NSString *)command
             runCommand:(nonnull NSString *)command
         withRunnerPool:(nonnull iTermBackgroundCommandRunnerPool *)pool {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectRunBackgroundCommand:command pool:pool];
+        [delegate.triggerExecutor triggerSideEffectRunBackgroundCommand:command pool:pool];
     } name:@"trigger run command"];
 }
 
 - (void)triggerSession:(Trigger *)trigger writeText:(NSString *)text {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerWriteTextWithoutBroadcasting:text];
+        [delegate.triggerExecutor triggerWriteTextWithoutBroadcasting:text];
     } name:@"trigger write text"];
 }
 
@@ -7695,7 +7695,7 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)triggerSession:(Trigger *)trigger setCurrentDirectory:(NSString *)currentDirectory {
     // Stop the world (this affects a variable)
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectCurrentDirectoryDidChange:currentDirectory];
+        [delegate.triggerExecutor triggerSideEffectCurrentDirectoryDidChange:currentDirectory];
     } name:@"trigger set pwd"];
     // This can be sync
     [self currentDirectoryDidChangeTo:currentDirectory completion:^{}];
@@ -7704,7 +7704,7 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)triggerSession:(Trigger *)trigger didChangeNameTo:(NSString *)newName {
     // This updates the profile so it must be paused.
     [self addPausedSideEffect:^(id<VT100ScreenDelegate> delegate, iTermTokenExecutorUnpauser *unpauser) {
-        [delegate triggerSideEffectSetTitle:newName];
+        [delegate.triggerExecutor triggerSideEffectSetTitle:newName];
         [unpauser unpause];
     } name:@"trigger name change"];
 }
@@ -7821,7 +7821,7 @@ launchCoprocessWithCommand:(NSString *)command
          withVariables:(NSDictionary *)temporaryVariables
               captures:(NSArray<NSString *> *)captureStringArray {
     [self addPausedSideEffect:^(id<VT100ScreenDelegate> delegate, iTermTokenExecutorUnpauser *unpauser) {
-        [delegate triggerSideEffectInvokeFunctionCall:invocation
+        [delegate.triggerExecutor triggerSideEffectInvokeFunctionCall:invocation
                                         withVariables:temporaryVariables
                                              captures:captureStringArray
                                               trigger:trigger];
@@ -7884,7 +7884,7 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)triggerSession:(Trigger *)trigger setVariableNamed:(NSString *)name toValue:(id)value {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectSetValue:value forVariableNamed:name];
+        [delegate.triggerExecutor triggerSideEffectSetValue:value forVariableNamed:name];
     } name:@"trigger set variable"];
 }
 
@@ -7897,13 +7897,13 @@ launchCoprocessWithCommand:(NSString *)command
 - (void)triggerSession:(Trigger *)trigger
     enterWorkgroupWithIdentifier:(NSString *)workgroupUniqueIdentifier {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectEnterWorkgroupWithIdentifier:workgroupUniqueIdentifier];
+        [delegate.triggerExecutor triggerSideEffectEnterWorkgroupWithIdentifier:workgroupUniqueIdentifier];
     } name:@"trigger enter workgroup"];
 }
 
 - (void)triggerSessionExitWorkgroup:(Trigger *)trigger leaderOnly:(BOOL)leaderOnly {
     [self addSideEffect:^(id<VT100ScreenDelegate>  _Nonnull delegate) {
-        [delegate triggerSideEffectExitWorkgroupLeaderOnly:leaderOnly];
+        [delegate.triggerExecutor triggerSideEffectExitWorkgroupLeaderOnly:leaderOnly];
     } name:@"trigger exit workgroup"];
 }
 

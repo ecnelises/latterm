@@ -918,7 +918,7 @@ static CGFloat iTermTextDrawingHelperAlphaValueForDefaultBackgroundColor(BOOL ha
 
     id<iTermExternalAttributeIndexReading> eaIndex = [self.delegate drawingHelperExternalAttributesOnLine:line];
 
-    if (eaIndex.attributes[@0].blockIDList) {
+    if (eaIndex[0].blockIDList) {
         if ([self canDrawLine:line]) {
             // Draw block indicator. This takes precedence over other marks because we don't want a
             // fold mark drawn over a folded block.

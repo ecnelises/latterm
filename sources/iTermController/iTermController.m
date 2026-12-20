@@ -85,8 +85,7 @@ static iTermController *gSharedInstance;
 @end
 
 @implementation iTermController {
-    NSMutableArray<iTermRestorableSession *> *_restorableSessions;
-    NSMutableArray *_currentRestorableSessionsStack;
+    SessionCloseHistory *_closeHistory;
 
     NSMutableArray<PseudoTerminal *> *_terminalWindows;
     PseudoTerminal *_frontTerminalWindowController;
@@ -139,8 +138,7 @@ static iTermController *gSharedInstance;
         _setCurrentTerminalHelper = [[iTermSetCurrentTerminalHelper alloc] init];
         _setCurrentTerminalHelper.delegate = self;
         _terminalWindows = [[NSMutableArray alloc] init];
-        _restorableSessions = [[NSMutableArray alloc] init];
-        _currentRestorableSessionsStack = [[NSMutableArray alloc] init];
+        _closeHistory = [[SessionCloseHistory alloc] init];
         [iTermNotificationController sharedInstance];
 
         [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
@@ -205,17 +203,12 @@ static iTermController *gSharedInstance;
             [[_terminalWindows objectAtIndex:0] close];
         }
 
-        // Kill restorable sessions. I've always been on the fence about whether to do this or not.
-        // If they were undoable when the app quits, shouldn't they be restored? Kind of but I think
-        // it's somewhat surprising. In order to support the auto-archiving feature, we'll kill them
-        // which IMO breaks the tie.
-        [_restorableSessions enumerateObjectsUsingBlock:^(iTermRestorableSession *restorableSession, NSUInteger idx, BOOL * _Nonnull stop) {
-            [restorableSession.sessions enumerateObjectsUsingBlock:^(PTYSession *session, NSUInteger idx, BOOL * _Nonnull stop) {
-                if (!session.isTmuxClient) {
-                    [session terminate];
-                }
-            }];
-        }];
+        // Termination may archive a pane and remove it from the undo history.
+        for (PTYSession *session in _closeHistory.sessions) {
+            if (!session.isTmuxClient) {
+                [session terminate];
+            }
+        }
     }
     _terminalWindows = nil;
 }
@@ -1333,68 +1326,39 @@ replaceInitialDirectoryForSessionWithGUID:(NSString *)guid
 }
 
 - (void)addRestorableSession:(iTermRestorableSession *)session {
-    if (!self.currentRestorableSession) {
-        [_restorableSessions addObject:session];
-    }
+    [_closeHistory add:session];
 }
 
 - (void)pushCurrentRestorableSession:(iTermRestorableSession *)session {
-    [_currentRestorableSessionsStack insertObject:session
-                                          atIndex:0];
+    [_closeHistory begin:session];
 }
 
 - (void)commitAndPopCurrentRestorableSession {
-    iTermRestorableSession *session = self.currentRestorableSession;
-    assert(session);
-    if (session) {
-        if (session.sessions.count > 0) {
-            [_restorableSessions addObject:session];
-        }
-        [_currentRestorableSessionsStack removeObjectAtIndex:0];
-    }
+    [_closeHistory commit];
 }
 
 - (iTermRestorableSession *)currentRestorableSession {
-    return _currentRestorableSessionsStack.count ? _currentRestorableSessionsStack[0] : nil;
+    return _closeHistory.current;
 }
 
 - (void)removeSessionFromRestorableSessions:(PTYSession *)session {
-    NSInteger index =
-        [_restorableSessions indexOfObjectPassingTest:^BOOL(id obj, NSUInteger idx, BOOL *stop) {
-            iTermRestorableSession *restorableSession = obj;
-            if ([restorableSession.sessions containsObject:session]) {
-                *stop = YES;
-                return YES;
-            } else {
-                return NO;
-            }
-        }];
-    if (index != NSNotFound) {
-        [_restorableSessions removeObjectAtIndex:index];
-    }
+    [_closeHistory removeSession:session];
 }
 
 - (iTermRestorableSession *)popRestorableSession {
-    if (!_restorableSessions.count) {
-        return nil;
-    }
-    iTermRestorableSession *restorableSession = [_restorableSessions lastObject];
-    [_restorableSessions removeLastObject];
-    return restorableSession;
+    return [_closeHistory pop];
 }
 
 - (BOOL)hasRestorableSession {
-    return _restorableSessions.count > 0;
+    return _closeHistory.canUndo;
 }
 
 - (void)killRestorableSessions {
     RLog(@"killRestorableSessions");
     assert([iTermAdvancedSettingsModel runJobsInServers]);
-    for (iTermRestorableSession *restorableSession in _restorableSessions) {
-        for (PTYSession *aSession in restorableSession.sessions) {
-            // Ensure servers are dead.
-            [aSession.shell killWithMode:iTermJobManagerKillingModeForceUnrestorable];
-        }
+    for (PTYSession *session in _closeHistory.sessions) {
+        // Ensure servers are dead.
+        [session.shell killWithMode:iTermJobManagerKillingModeForceUnrestorable];
     }
 }
 

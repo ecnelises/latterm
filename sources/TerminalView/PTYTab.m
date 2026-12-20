@@ -40,7 +40,6 @@
 #import "PTYNoteViewController.h"
 #import "PTYScrollView.h"
 #import "PTYSession.h"
-#import "PTYSession+ARC.h"
 #import "PTYTab+Scripting.h"
 #import "SessionView.h"
 #import "SolidColorView.h"
@@ -321,7 +320,10 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         return nil;
     }
     unsigned int i;
-    [[NSScanner scannerWithString:name] scanHexInt:&i];
+    NSScanner *scanner = [NSScanner scannerWithString:name];
+    if (![scanner scanHexInt:&i] || !scanner.isAtEnd) {
+        return nil;
+    }
     CGFloat r = (i >> 16) & 0xff;
     CGFloat g = (i >> 8) & 0xff;
     CGFloat b = (i >> 0) & 0xff;
@@ -393,7 +395,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         PtyLog(@"PTYTab initWithRoot - begin %p", self);
         [self commonInit];
         [self setRoot:root];
-        [PTYTab _recursiveSetDelegateIn:root_ to:self];
         for (SessionView *sessionView in [self sessionViews]) {
             [self.viewToSessionMap setObject:[sessions objectForKey:sessionView] forKey:sessionView];
         }
@@ -628,15 +629,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     }
     if (i == 9) {
         [(SessionView *)[[orderedSessions lastObject] view] setOrdinal:9];
-    }
-}
-
-+ (void)_recursiveSetDelegateIn:(NSSplitView *)node to:(id)delegate {
-    [node setDelegate:delegate];
-    for (NSView *subView in [node subviews]) {
-        if ([subView isKindOfClass:[NSSplitView class]]) {
-            [PTYTab _recursiveSetDelegateIn:(NSSplitView *)subView to:delegate];
-        }
     }
 }
 
@@ -1583,58 +1575,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSArray *)sessions {
-    if (_paneZoom) {
-        NSArray<SessionView *> *sessionViews = _paneZoom.panes;
-        NSMutableArray* result = [NSMutableArray arrayWithCapacity:[sessionViews count]];
-        for (SessionView* sessionView in sessionViews) {
-            PTYSession *session = [self sessionForSessionView:sessionView];
-            if (session) {
-                [result addObject:session];
-            }
-        }
-        return result;
-    } else {
-        return [self _recursiveSessions:[NSMutableArray arrayWithCapacity:1] atNode:root_];
-    }
-}
-
-- (NSArray<PTYSession *> *)_recursiveSessions:(NSMutableArray<PTYSession *> *)sessions
-                                       atNode:(NSSplitView *)node {
-    for (id subview in [node subviews]) {
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            [self _recursiveSessions:sessions atNode:(NSSplitView*)subview];
-        } else {
-            SessionView* sessionView = (SessionView*)subview;
-            PTYSession* session = [self sessionForSessionView:sessionView];
-            if (session) {
-                [sessions addObject:session];
-            }
-        }
-    }
-    return sessions;
+    return [TerminalSplitTree sessionsInRoot:root_ zoom:_paneZoom map:self.viewToSessionMap];
 }
 
 - (NSArray<SessionView *> *)sessionViews {
-    if (_paneZoom) {
-        return _paneZoom.panes;
-    } else {
-        return [self _recursiveSessionViews:[NSMutableArray arrayWithCapacity:1] atNode:root_];
-    }
-}
-
-- (NSArray<SessionView *> *)_recursiveSessionViews:(NSMutableArray<SessionView *> *)sessionViews
-                                            atNode:(NSSplitView*)node {
-    for (id subview in [node subviews]) {
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            [self _recursiveSessionViews:sessionViews atNode:(NSSplitView*)subview];
-        } else {
-            SessionView* sessionView = (SessionView*)subview;
-            if (sessionView) {
-                [sessionViews addObject:sessionView];
-            }
-        }
-    }
-    return sessionViews;
+    return _paneZoom ? _paneZoom.panes : [TerminalSplitTree panesInRoot:root_];
 }
 
 - (void)addHiddenLiveView:(SessionView *)hiddenLiveView {
@@ -2021,7 +1966,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         return;
     }
     [self.viewToSessionMap setObject:session forKey:session.view];
-    session.delegate = self;
+    // Newly restored sessions are already attached. Reassigning a tmux
+    // delegate also deregisters and registers its window.
+    if (session.delegate != self) {
+        session.delegate = self;
+    }
 }
 
 - (void)restoreFirstResponderAfterViewHierarchyRebuild {
@@ -2663,152 +2612,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [self updateFlexibleViewColors];
 }
 
-- (SessionView *)sessionViewWithGUID:(NSString *)guid {
-    for (SessionView *view in [self sessionViews]) {
-        PTYSession *session = [self sessionForSessionView:view];
-        if ([session.guid isEqualToString:guid]) {
-            return view;
-        }
-    }
-    return nil;
-}
-
-+ (void)_recursiveDrawArrangementPreview:(NSDictionary*)arrangement frame:(NSRect)frame dark:(BOOL)dark {
-    if ([[arrangement objectForKey:TAB_ARRANGEMENT_VIEW_TYPE] isEqualToString:VIEW_TYPE_SPLITTER]) {
-        BOOL isVerticalSplitter = [[arrangement objectForKey:SPLITTER_IS_VERTICAL] boolValue];
-        float xExtent = 0;
-        float yExtent = 0;
-        float dx = 0;
-        float dy = 0;
-        float pw, ph;
-        NSArray *subviews = [arrangement objectForKey:SUBVIEWS];
-        if (isVerticalSplitter) {
-            yExtent = frame.size.height;
-            dx = frame.size.width / [subviews count];
-            pw = dx;
-            ph = yExtent;
-        } else {
-            xExtent = frame.size.width;
-            dy = frame.size.height / [subviews count];
-            pw = xExtent;
-            ph = dy;
-        }
-        double x = frame.origin.x;
-        double y = frame.origin.y;
-        for (int i = 0; i < [subviews count]; i++) {
-            NSDictionary* subArrangement = [subviews objectAtIndex:i];
-            NSRect subFrame = NSMakeRect(x, y, pw, ph);
-            [PTYTab _recursiveDrawArrangementPreview:subArrangement frame:subFrame dark:dark];
-            x += dx;
-            y += dy;
-        }
-        [[NSColor grayColor] set];
-        x = frame.origin.x;
-        y = frame.origin.y;
-        for (int i = 0; i < [subviews count]; i++) {
-            NSBezierPath *line = [[NSBezierPath alloc] init];
-            [line moveToPoint:NSMakePoint(x, y)];
-            [line lineToPoint:NSMakePoint(x + xExtent, y + yExtent)];
-            [line stroke];
-            x += dx;
-            y += dy;
-        }
-    } else {
-        [PTYSession drawArrangementPreview:[arrangement objectForKey:TAB_ARRANGEMENT_SESSION] frame:frame dark:dark];
-    }
-}
-
-+ (__kindof NSView *)_recursiveRestoreSplitters:(NSDictionary<NSString *, id> *)arrangement
-                                      fromIdMap:(NSDictionary<NSNumber *, SessionView *> *)idMap
-                                     sessionMap:(NSDictionary<NSString *, PTYSession *> *)sessionMap
-                                revivedSessions:(NSMutableArray<PTYSession *> *)revivedSessions {
-    return [iTermSplitTreeRebuilder buildSplitterTreeForArrangement:arrangement
-                                                              idMap:idMap
-                                                         sessionMap:sessionMap
-                                                    revivedSessions:revivedSessions];
-}
-
-- (PTYSession *)_recursiveRestoreSessions:(NSDictionary<NSString *, id> *)arrangement
-                                    named:(NSString *)arrangementName
-                                   atNode:(__kindof NSView *)view
-                                    inTab:(PTYTab *)theTab
-                            forObjectType:(iTermObjectType)objectType
-                       partialAttachments:(NSDictionary *)partialAttachments
-                                  options:(NSDictionary *)options {
-    if ([[arrangement objectForKey:TAB_ARRANGEMENT_VIEW_TYPE] isEqualToString:VIEW_TYPE_SPLITTER]) {
-        assert([view isKindOfClass:[NSSplitView class]]);
-        NSSplitView* splitter = (NSSplitView*)view;
-        NSArray<NSDictionary<NSString *, id> *> *subArrangements = [arrangement objectForKey:SUBVIEWS];
-        PTYSession* active = nil;
-        iTermObjectType subObjectType = objectType;
-        for (NSInteger i = 0; i < [subArrangements count] && i < splitter.subviews.count; ++i) {
-            NSDictionary<NSString *, id> *subArrangement = subArrangements[i];
-            PTYSession *session = [self _recursiveRestoreSessions:subArrangement
-                                                            named:arrangementName
-                                                           atNode:[[splitter subviews] objectAtIndex:i]
-                                                            inTab:theTab
-                                                    forObjectType:subObjectType
-                                               partialAttachments:partialAttachments
-                                                          options:options];
-            if (session) {
-                active = session;
-            }
-            subObjectType = iTermPaneObject;
-        }
-        return active;
-    } else {
-        assert([view isKindOfClass:[SessionView class]]);
-        SessionView *sessionView = view;
-
-        NSNumber *windowPaneNumber = [arrangement objectForKey:TAB_ARRANGEMENT_TMUX_WINDOW_PANE];
-        NSString *uniqueId = [PTYSession guidInArrangement:arrangement[TAB_ARRANGEMENT_SESSION]];
-        PTYSession *session;
-        if (uniqueId && [self sessionForSessionView:sessionView]) {  // TODO: Is it right to check if session exists here?
-            session = [self sessionForSessionView:sessionView];
-            session.delegate = self;
-        } else if (windowPaneNumber && [self sessionForSessionView:sessionView]) {
-            // Re-use existing session because the session view was recycled
-            // from the existing view hierarchy when the tmux layout changed but
-            // this session was not added or removed.
-            session = [self sessionForSessionView:sessionView];
-            [session setSizeFromArrangement:[arrangement objectForKey:TAB_ARRANGEMENT_SESSION]];
-        } else {
-            session = [PTYSession sessionFromArrangement:[arrangement objectForKey:TAB_ARRANGEMENT_SESSION]
-                                                   named:arrangementName
-                                                  inView:view
-                                            withDelegate:theTab
-                                           forObjectType:objectType
-                                      partialAttachments:partialAttachments
-                                                 options:options];
-            [self.viewToSessionMap setObject:session forKey:view];
-        }
-        if ([[arrangement objectForKey:TAB_ARRANGEMENT_IS_ACTIVE] boolValue]) {
-            return session;
-        } else {
-            return nil;
-        }
-    }
-}
-
 + (void)drawArrangementPreview:(NSDictionary*)arrangement frame:(NSRect)frame dark:(BOOL)dark {
-    [PTYTab _recursiveDrawArrangementPreview:[arrangement objectForKey:TAB_ARRANGEMENT_ROOT]
-                                       frame:frame
-                                        dark:dark];
-}
-
-- (NSArray *)_recursiveSplittersFromNode:(NSSplitView *)node
-                               splitters:(NSArray<NSSplitView *> *)splitters {
-    NSArray<NSSplitView *> *result = [splitters arrayByAddingObject:node];
-    for (id subview in node.subviews) {
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            result = [self _recursiveSplittersFromNode:subview splitters:result];
-        }
-    }
-    return result;
-}
-
-- (NSArray<NSSplitView *> *)splitters {
-    return [self _recursiveSplittersFromNode:root_ splitters:@[ ]];
+    [self renderArrangementPreview:arrangement frame:frame dark:dark];
 }
 
 - (void)replaceWithContentsOfTab:(PTYTab *)tabToGut {
@@ -2822,12 +2627,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     for (PTYSession *aSession in [tabToGut sessions]) {
         aSession.delegate = self;
     }
-    for (PTYSplitView *splitview in [self splitters]) {
+    for (PTYSplitView *splitview in [TerminalSplitTree splittersInRoot:root_]) {
         if (splitview != root_) {
             splitview.delegate = nil;
         }
     }
-    for (PTYSplitView *splitview in [tabToGut splitters]) {
+    for (PTYSplitView *splitview in [TerminalSplitTree splittersInRoot:tabToGut->root_]) {
         if (splitview != tabToGut->root_) {
             splitview.delegate = self;
         }
@@ -2893,16 +2698,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
             partialAttachments:(NSDictionary *)partialAttachments
               reservedTabGUIDs:(NSSet<NSString *> *)reservedTabGUIDs
                        options:(NSDictionary *)options {
-    PTYTab *theTab;
-    NSMutableArray<PTYSession *> *revivedSessions = [NSMutableArray array];
-    // Build a tree with splitters and SessionViews but no PTYSessions.
-    NSSplitView *newRoot = (NSSplitView *)[PTYTab _recursiveRestoreSplitters:[arrangement objectForKey:TAB_ARRANGEMENT_ROOT]
-                                                                   fromIdMap:viewMap
-                                                                  sessionMap:sessionMap
-                                                             revivedSessions:revivedSessions];
-
-    // Create a tab.
-    theTab = [[PTYTab alloc] initWithRoot:newRoot sessions:nil];
+    PTYTabRestoration *plan = [[PTYTabRestoration alloc] initWithArrangement:arrangement
+                                                                   viewMap:viewMap
+                                                                sessionMap:sessionMap];
+    if (!plan) {
+        return nil;
+    }
+    PTYTab *theTab = [[PTYTab alloc] initWithRoot:plan.root sessions:nil];
     theTab->tmuxController_ = tmuxController;
     if (hasFlexible) {
         [theTab enableFlexibleView];
@@ -2910,38 +2712,23 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [theTab setParentWindow:term];
     theTab.delegate = term;
 
-    [theTab setObjectCount:[term numberOfTabs] + 1];
-
-    // Instantiate sessions in the skeleton view tree.
-    iTermObjectType objectType;
-    if ([term numberOfTabs] == 0) {
-        objectType = iTermWindowObject;
-    } else {
-        objectType = iTermTabObject;
+    const int count = [term numberOfTabs];
+    [theTab setObjectCount:count + 1];
+    if (![plan restoreInTab:theTab
+                     named:arrangementName
+                objectType:count ? iTermTabObject : iTermWindowObject
+        partialAttachments:partialAttachments
+                   options:options]) {
+        return nil;
     }
-    // Give the tab a mapping from view to session for sessions that were revived. These come from
-    // _recursiveRestoreSplitters:fromIdMap:sessionMap:revivedSession: matching up sessions in
-    // revivedSessions with their uinque IDs in the arrangement.
-    for (PTYSession *session in revivedSessions) {
-        [theTab.viewToSessionMap setObject:session forKey:session.view];
-    }
-    [theTab setActiveSession:[theTab _recursiveRestoreSessions:[arrangement objectForKey:TAB_ARRANGEMENT_ROOT]
-                                                         named:arrangementName
-                                                        atNode:theTab->root_
-                                                         inTab:theTab
-                                                 forObjectType:objectType
-                                            partialAttachments:partialAttachments
-                                                       options:options]];
-    theTab.titleOverride = [arrangement[TAB_ARRANGEMENT_TITLE_OVERRIDE] nilIfNull];
-    theTab->_pinned = [arrangement[TAB_ARRANGEMENT_PINNED] boolValue];
-    NSString *guid = arrangement[TAB_GUID];
-    if (guid) {
-        if ([[iTermController sharedInstance] tabWithGUID:guid] ||
-            [reservedTabGUIDs containsObject:guid]) {
-            theTab->_guid = [[NSUUID UUID] UUIDString];
-        } else {
-            theTab->_guid = arrangement[TAB_GUID];
-        }
+    theTab.activeSession = plan.activeSession ?: theTab.sessions.firstObject;
+    theTab.titleOverride = [NSString castFrom:arrangement[TAB_ARRANGEMENT_TITLE_OVERRIDE]];
+    id pinned = arrangement[TAB_ARRANGEMENT_PINNED];
+    theTab->_pinned = [pinned respondsToSelector:@selector(boolValue)] && [pinned boolValue];
+    // Keep the fresh identity from commonInit when an archive is damaged or duplicated.
+    NSString *guid = [NSString castFrom:arrangement[TAB_GUID]];
+    if (guid.length && ![reservedTabGUIDs containsObject:guid] && ![[iTermController sharedInstance] tabWithGUID:guid]) {
+        theTab->_guid = [guid copy];
     }
     [theTab updateTmuxTitleMonitor];
     return theTab;
@@ -2952,7 +2739,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 - (void)didAddToTerminal:(NSWindowController<iTermWindowController> *)term
          withArrangement:(NSDictionary *)arrangement {
     NSDictionary* root = [arrangement objectForKey:TAB_ARRANGEMENT_ROOT];
-    if ([root[TAB_ARRANGEMENT_IS_MAXIMIZED] boolValue]) {
+    id maximized = root[TAB_ARRANGEMENT_IS_MAXIMIZED];
+    if ([maximized respondsToSelector:@selector(boolValue)] && [maximized boolValue]) {
         [self maximize];
     }
 
@@ -2960,7 +2748,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [term setDimmingForSessions];
 
     // Handle old-style (now deprecated) tab color field.
-    NSString *colorName = [arrangement objectForKey:TAB_ARRANGEMENT_COLOR];
+    NSString *colorName = [NSString castFrom:arrangement[TAB_ARRANGEMENT_COLOR]];
     NSColor *tabColor = [[self class] colorForHtmlName:colorName];
     if (tabColor) {
         PTYSession *session = [self activeSession];
@@ -2999,22 +2787,12 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
                                      profile:(Profile *)profile
                                  saveProgram:(BOOL)saveProgram
                                 pendingJumps:(NSArray<iTermSSHReconnectionInfo *> *)pendingJumps {
-    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    iTermMutableDictionaryEncoderAdapter *adapter = [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:dict];
-
     NSDictionary *options = [@{ PTYTabArrangementOptionsOnlySessionID: session.guid,
                                 PTYTabArrangementOptionsReplacementProfile: profile,
                                 PTYTabArrangementOptionsPendingJumps: pendingJumps ?: [NSNull null],
                                 PTYTabArrangementOptionsReplacementSaveProgram: @(saveProgram),
                              } dictionaryByRemovingNullValues];
-    const BOOL commit = [self encodeWithContents:NO
-                                      captureMap:nil
-                                         encoder:adapter
-                                         options:options];
-    if (!commit) {
-        return nil;
-    }
-    return dict;
+    return [self arrangementWithContents:NO captureMap:nil options:options];
 }
 
 - (BOOL)encodeWithContents:(BOOL)contents
@@ -3028,44 +2806,12 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
                    options:(NSDictionary *)options {
     DLog(@"Encode tab %@", self);
     encoder[TAB_ARRANGEMENT_PINNED] = @(self.isPinned);
-    // If in screenshot mode, encode the live session instead of the synthetic one
-    PTYSession *sessionToEncode = self.activeSession;
-    BOOL inScreenshotMode = (sessionToEncode.liveSession != nil);
-    if (inScreenshotMode) {
-        DLog(@"In screenshot mode - encoding live session instead of synthetic");
-        sessionToEncode = sessionToEncode.liveSession;
-    }
-    return [PTYTab encodeWithContents:contents
-                       constructIdMap:captureMap != nil
-                              encoder:encoder
-                              options:options
-                        activeSession:sessionToEncode
-                              tabGuid:_guid
-                        titleOverride:self.titleOverride.length ? self.titleOverride : nil
-                          isMaximized:self.isMaximized
-                     savedArrangement:_paneZoom.arrangement
-                                idMap:captureMap ?: _paneZoom.paneMapForEncoding
-                                 root:root_
-                    sessionViewFinder:^SessionView *(NSString *guid) {
-                        // In screenshot mode, find the live session's view by guid
-                        if (inScreenshotMode) {
-                            PTYSession *liveSession = sessionToEncode;
-                            if ([liveSession.guid isEqualToString:guid]) {
-                                return liveSession.view;
-                            }
-                        }
-                        return [self sessionViewWithGUID:guid];
-                    }
-                        sessionFinder:^PTYSession *(SessionView *sessionView) {
-                            PTYSession *session = [self sessionForSessionView:sessionView];
-                            // In screenshot mode, return the live session instead of the synthetic one
-                            if (session.liveSession != nil) {
-                                return session.liveSession;
-                            }
-                            return session;
-                        }];
+    return [self encodeTabLayoutWithContents:contents
+                                 captureMap:captureMap
+                                    encoder:encoder
+                                    options:options
+                                       zoom:_paneZoom];
 }
-
 
 - (NSDictionary *)arrangementForDuplication {
     NSMutableDictionary *arrangement = [[self arrangementWithContents:NO captureMap:nil options:@{ PTYSessionArrangementOptionsForDuplication: @YES }] mutableCopy];
@@ -3275,15 +3021,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
                                                                    tmuxController:tmuxController
                                                                            window:window]
                     forKey:TAB_ARRANGEMENT_ROOT];
-    // -- BEGIN HACK --
-    // HACK! Set the first session we find as the active one.
-    NSMutableDictionary *temp = [arrangement objectForKey:TAB_ARRANGEMENT_ROOT];
-    while ([[temp objectForKey:TAB_ARRANGEMENT_VIEW_TYPE] isEqualToString:VIEW_TYPE_SPLITTER]) {
-        temp = [[temp objectForKey:SUBVIEWS] objectAtIndex:0];
-    }
-    [temp setObject:[NSNumber numberWithBool:YES] forKey:TAB_ARRANGEMENT_IS_ACTIVE];
-    // -- END HACK --
-
     return arrangement;
 }
 
@@ -3427,6 +3164,9 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
                              reservedTabGUIDs:[NSSet set]
                                       options:nil];
 
+    if (!theTab) {
+        return nil;
+    }
     NSArray *theChildren = [parseTree objectForKey:kLayoutDictChildrenKey];
     BOOL haveMultipleSessions = ([theChildren count] > 1);
     const BOOL titlesEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
@@ -3593,8 +3333,9 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         [root_ setDividerStyle:NSSplitViewDividerStyleThin];
     }
     [root_ setAutoresizesSubviews:YES];
-    [root_ setDelegate:self];
-    [PTYTab _recursiveSetDelegateIn:root_ to:self];
+    for (NSSplitView *split in [TerminalSplitTree splittersInRoot:root_]) {
+        split.delegate = self;
+    }
     [flexibleView_ setSubviews:[NSArray array]];
     [flexibleView_ addSubview:newRoot];
     if (!flexibleView_) {
@@ -3760,25 +3501,18 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         }
     }
     NSArray *preexistingPanes = [[idMap allKeys] copy];
-    NSSplitView *newRoot = (NSSplitView *)[PTYTab _recursiveRestoreSplitters:[arrangement objectForKey:TAB_ARRANGEMENT_ROOT]
-                                                                   fromIdMap:idMap
-                                                                  sessionMap:nil
-                                                             revivedSessions:nil];
-    // Instantiate sessions in the skeleton view tree.
-    iTermObjectType objectType;
-    if ([realParentWindow_ numberOfTabs] == 0) {
-        objectType = iTermWindowObject;
-    } else {
-        objectType = iTermTabObject;
+    PTYTabRestoration *plan = [[PTYTabRestoration alloc] initWithArrangement:arrangement
+                                                                   viewMap:idMap
+                                                                sessionMap:nil];
+    if (![plan restoreInTab:self
+                     named:nil
+                objectType:[realParentWindow_ numberOfTabs] ? iTermTabObject : iTermWindowObject
+        partialAttachments:nil
+                   options:nil]) {
+        return;
     }
-    // TODO does this preserve the active session correctly? i don't think so
-    PTYSession *activeSession = [self _recursiveRestoreSessions:[arrangement objectForKey:TAB_ARRANGEMENT_ROOT]
-                                                          named:nil
-                                                         atNode:newRoot
-                                                          inTab:self
-                                                  forObjectType:objectType
-                                             partialAttachments:nil
-                                                        options:nil];
+    NSSplitView *newRoot = plan.root;
+    PTYSession *activeSession = plan.activeSession;
     if (activeSession) {
         [self setActiveSession:activeSession];
     }
@@ -4145,7 +3879,6 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
                     @"Expected one visible pane while unmaximizing, found %@ in %@",
                     @(root_.subviews.count), self);
     NSSplitView *newRoot = [_paneZoom restoreSplitTreeFromRoot:root_];
-    [PTYTab _recursiveSetDelegateIn:newRoot to:self];
 
     // Create a tab.
     [self setRoot:newRoot];

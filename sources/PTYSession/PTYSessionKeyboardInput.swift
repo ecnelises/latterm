@@ -3,7 +3,33 @@ import Carbon
 
 /// Encodes physical key events for the session's selected mapper and input mode.
 @objc final class PTYSessionKeyboardInput: NSObject {
-    @objc(tmuxNameForEvent:beforeInputMethod:serverEncodesAllKeys:mapper:mode:optionActsAsMeta:)
+    struct OptionKeys: Equatable {
+        let left: iTermOptionKeyBehavior
+        let right: iTermOptionKeyBehavior
+
+        init(profile: [AnyHashable: Any], metaSendsEscape: Bool) {
+            func behavior(_ key: String) -> iTermOptionKeyBehavior? {
+                (profile[key] as? NSNumber).flatMap { iTermOptionKeyBehavior(rawValue: $0.int32Value) }
+            }
+            let lhs = behavior(KEY_OPTION_KEY_SENDS) ?? .OPT_NORMAL
+            let rhs = behavior(KEY_RIGHT_OPTION_KEY_SENDS)
+            // Explicit ESC on either side takes precedence over DECSET 1036.
+            let allowOverride = metaSendsEscape && lhs != .OPT_ESC && rhs != .OPT_ESC
+            func changeable(_ key: String) -> Bool {
+                allowOverride && iTermProfilePreferences.bool(forKey: key, inProfile: profile)
+            }
+            left = changeable(KEY_LEFT_OPTION_KEY_CHANGEABLE) ? .OPT_ESC : lhs
+            // Older profiles omit the right key, which inherits the effective left key.
+            right = changeable(KEY_RIGHT_OPTION_KEY_CHANGEABLE) ? .OPT_ESC : (rhs ?? left)
+        }
+    }
+
+    static func abortsPasteWaitingForPrompt(_ event: NSEvent) -> Bool {
+        if event.keyCode == kVK_Escape { return true }
+        let modifiers = event.modifierFlags.intersection([.option, .shift, .command, .control])
+        return modifiers == .control && event.characters == "\u{3}"
+    }
+
     static func tmuxName(for event: NSEvent, beforeInputMethod: Bool, serverEncodesAllKeys: Bool,
                          mapper: iTermKeyMapper?, mode: iTermKeyMappingMode,
                          optionActsAsMeta: (Bool) -> Bool) -> String? {
@@ -40,7 +66,6 @@ import Carbon
         return iTermTmuxControlModeKeyName(code, flags, meta, event.it_isNumericKeypadKey, modifyOtherKeys)
     }
 
-    @objc(handlePostCocoaEvent:session:mapper:modifiers:tryTmux:)
     static func handlePostCocoa(_ event: NSEvent, session: PTYSession, mapper: iTermKeyMapper?,
                                 modifiers: NSEvent.ModifierFlags, tryTmux: () -> Bool) {
         if !session.screen.terminalSoftAlternateScreenMode,
@@ -78,7 +103,6 @@ import Carbon
         return true
     }
 
-    @objc(handleTouchBarEscape:showCursor:)
     static func handleTouchBarEscape(_ event: NSEvent, showCursor: () -> Void) {
         // Touch Bar Esc reports keyboard type 198.
         guard event.keyCode == kVK_Escape, event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType) == 198,

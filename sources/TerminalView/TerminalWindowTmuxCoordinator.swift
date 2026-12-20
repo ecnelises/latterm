@@ -123,10 +123,10 @@ import AppKit
         guard let terminal else {
             return nil
         }
-        if let controller = terminal.currentSession()?.tmuxController() {
+        if let controller = terminal.currentSession()?.tmuxController {
             return controller
         }
-        return iTermController.sharedInstance().anyTmuxSession()?.tmuxController()
+        return iTermController.sharedInstance().anyTmuxSession()?.tmuxController
     }
 
     @objc func tmuxCompatibleSize() -> NSSize {
@@ -363,7 +363,7 @@ import AppKit
             }
         }
         if doTmuxDetach {
-            terminal.currentSession()?.tmuxController()?.requestDetach()
+            terminal.currentSession()?.tmuxController?.requestDetach()
         }
         return true
     }

@@ -7,21 +7,12 @@
 
 import Foundation
 
-@objc final class PTYSessionHostState: NSObject {
+struct PTYSessionHostState {
     fileprivate let remoteHost: VT100RemoteHostReading?
-    @objc let keyMappingMode: iTermKeyMappingMode
-    @objc let iconName: String?
-    @objc let windowName: String?
+    let keyMappingMode: iTermKeyMappingMode
+    let iconName: String?
+    let windowName: String?
 
-    fileprivate init(remoteHost: VT100RemoteHostReading?, keyMappingMode: iTermKeyMappingMode,
-                     iconName: String?, windowName: String?) {
-        self.remoteHost = remoteHost
-        self.keyMappingMode = keyMappingMode
-        self.iconName = iconName
-        self.windowName = windowName
-    }
-
-    @objc(titlesDifferFromIconName:windowName:)
     func titlesDiffer(iconName: String?, windowName: String?) -> Bool {
         return !((self.iconName ?? "") as NSString).isEqual(to: iconName ?? "") ||
             !((self.windowName ?? "") as NSString).isEqual(to: windowName ?? "")
@@ -31,7 +22,6 @@ import Foundation
 @objc final class PTYSessionHostHistory: NSObject {
     private var stack = [PTYSessionHostState]()
 
-    @objc(transitionToHost:leavingHost:keyMappingMode:iconName:windowName:)
     func transition(to destination: VT100RemoteHostReading?, leaving host: VT100RemoteHostReading?,
                     keyMappingMode: iTermKeyMappingMode, iconName: String?,
                     windowName: String?) -> PTYSessionHostState? {

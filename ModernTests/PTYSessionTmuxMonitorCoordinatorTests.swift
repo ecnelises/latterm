@@ -21,7 +21,8 @@ final class PTYSessionTmuxMonitorCoordinatorTests: XCTestCase {
     }
 
     func testEffectiveTmuxPaneKeyMode() {
-        let mode = TmuxPaneKeyMode.mode(for: "Vi")
+        let mode = TmuxPaneKeyMode.mode(for: "Ext 2")
+        XCTAssertNotNil(mode)
         XCTAssertNil(PTYSessionTmuxMonitorCoordinator.effectiveTmuxPaneKeyMode(
             isTmuxClient: false,
             serverEncodesAllKeys: true,
@@ -51,12 +52,18 @@ final class PTYSessionTmuxMonitorCoordinatorTests: XCTestCase {
         coordinator.profileSessionNameDidEndEditing(guid: "nonexistent")
         XCTAssertTrue(coordinator.tmuxTitleOutOfSync)
 
+        coordinator.setTmuxPaneKeyModeString("Kitty 7")
+        XCTAssertEqual(coordinator.tmuxPaneKeyMode?.kittyFlags, 7)
+        coordinator.setTmuxPaneKeyModeString(nil)
+        XCTAssertNil(coordinator.tmuxPaneKeyMode)
         coordinator.setTmuxPaneKeyModeString("unknown-mode-xyz")
         XCTAssertNil(coordinator.tmuxPaneKeyMode)
 
-        coordinator.uninstallTmuxForegroundJobMonitor()
-        coordinator.uninstallTmuxTitleMonitor()
-        coordinator.deactivateStatusBarMonitor()
-        coordinator.invalidateAllForDealloc()
+        coordinator.setTmuxPaneKeyModeString("Ext 2")
+        XCTAssertEqual(coordinator.tmuxPaneKeyMode?.modifyOtherKeys, 2)
+        coordinator.invalidateAll()
+        XCTAssertFalse(coordinator.tmuxTitleOutOfSync)
+        XCTAssertNil(coordinator.tmuxPaneKeyMode)
+        coordinator.invalidateAll()
     }
 }

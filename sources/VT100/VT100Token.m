@@ -24,7 +24,9 @@
     AsciiData _asciiData;
     ScreenChars _screenChars;
     CTVector(int) _crlfs;
-    PreconvertedStringData _preconvertedStringData;
+    // Only synchronously converted Unicode strings need the inline array of
+    // 64 screen cells. Keep it out of the common ASCII and control tokens.
+    PreconvertedStringData *_preconvertedStringData;
 }
 
 + (instancetype)token {
@@ -101,7 +103,10 @@ void iTermAsciiDataSet(AsciiData *asciiData, const char *bytes, int length, Scre
     }
 
     iTermAsciiDataFree(&_asciiData);
-    iTermPreconvertedStringDataFree(&_preconvertedStringData);
+    if (_preconvertedStringData) {
+        iTermPreconvertedStringDataFree(_preconvertedStringData);
+        free(_preconvertedStringData);
+    }
 }
 
 - (NSString *)codeName {
@@ -414,7 +419,10 @@ void iTermAsciiDataSet(AsciiData *asciiData, const char *bytes, int length, Scre
     if (_asyncStringConversion) {
         return [_asyncStringConversion resolve];
     }
-    return &_preconvertedStringData;
+    if (!_preconvertedStringData) {
+        _preconvertedStringData = iTermCalloc(1, sizeof(*_preconvertedStringData));
+    }
+    return _preconvertedStringData;
 }
 
 - (NSString *)stringForAsciiData {

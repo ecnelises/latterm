@@ -187,7 +187,7 @@ final class PTYSessionSSHCoordinator: NSObject, ConductorDelegate {
             mutableState.appendBannerMessage("Disconnected from \(identity)")
         }
         unhookSSHConductor()
-        session.clearSSHWriteQueue()
+        session.swiftState.inputQueueCoordinator.clearSSHWriteQueue()
     }
 
     func conductorStateDidChange() {
@@ -343,7 +343,7 @@ final class PTYSessionSSHCoordinator: NSObject, ConductorDelegate {
                 conductor.handleUnhook()
             }
         }
-        session.flushSSHWriteQueue()
+        session.swiftState.inputQueueCoordinator.flushSSHWriteQueue()
     }
 
     @objc(handleBeginSSHConductorCommandWithIdentifier:depth:)

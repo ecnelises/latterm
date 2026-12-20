@@ -14,6 +14,7 @@ import AppKit
     private weak var terminal: PseudoTerminal?
 
     private var lastArrangement: [AnyHashable: Any]?
+    private var pendingDecode: UUID?
 
     // After dealloc starts, the restorable state should not be updated
     // because the window's state is a shambles.
@@ -30,6 +31,7 @@ import AppKit
     @objc func invalidate() {
         doNotSetRestorableState = true
         lastArrangement = nil
+        pendingDecode = nil
     }
 
     // MARK: - Pure Policy Helpers
@@ -183,6 +185,113 @@ import AppKit
         return nil
     }
 
+    // MARK: - Window and tab restoration
+
+    @objc(windowWithArrangement:named:sessions:forceOpeningHotKeyWindow:)
+    static func window(arrangement: PTYTab.Arrangement, named name: String?,
+                       sessions: [PTYSession]?, forceOpeningHotKeyWindow force: Bool) -> PseudoTerminal? {
+        // Opening a hotkey window can be refused. Leave suspended sessions
+        // untouched until a window actually exists to receive them.
+        if sessions == nil && TerminalWindowTabRestoration(arrangement, sessions: nil) == nil { return nil }
+        guard let window = PseudoTerminal.bareTerminal(arrangement: arrangement,
+                                                        forceOpeningHotKeyWindow: force, restoring: false) else { return nil }
+        let revived = sessions.map(TerminalWindowTabRestoration.revivableSessions)
+        let loaded = window.loadArrangement(arrangement, named: name, sessions: revived,
+                                            partialAttachments: nil, largeContentProvider: nil)
+        if !loaded && window.numberOfTabs() == 0 {
+            window.close()
+            return nil
+        }
+        return window
+    }
+
+    @objc(restoreFrame:windowType:arrangement:screen:preferredScrollerWidth:)
+    func restoreFrame(_ frame: NSRect, windowType: iTermWindowType, arrangement: PTYTab.Arrangement,
+                      screen: TerminalWindowScreenAndMoveCoordinator, preferredScrollerWidth: CGFloat) {
+        guard let terminal, let window = terminal.window else { return }
+        if let width = Self.scrollerWidth(arrangement[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH]) {
+            screen.updateWidthAdjustment(savedScrollerWidth: width, preferredWidth: preferredScrollerWidth)
+        }
+        let restored: NSRect
+        switch windowType {
+        case .WINDOW_TYPE_TRADITIONAL_FULL_SCREEN, .WINDOW_TYPE_LION_FULL_SCREEN:
+            return
+        case .WINDOW_TYPE_TOP_PERCENTAGE, .WINDOW_TYPE_BOTTOM_PERCENTAGE,
+             .WINDOW_TYPE_LEFT_PERCENTAGE, .WINDOW_TYPE_RIGHT_PERCENTAGE:
+            restored = terminal.windowPercentageWidth() >= 0 ? frame : screen.rectByAdjustingWidth(frame)
+        case .WINDOW_TYPE_MAXIMIZED, .WINDOW_TYPE_COMPACT_MAXIMIZED:
+            restored = frame
+        case .WINDOW_TYPE_NORMAL, .WINDOW_TYPE_ACCESSORY, .WINDOW_TYPE_NO_TITLE_BAR, .WINDOW_TYPE_COMPACT:
+            restored = WindowArrangementGeometry.sanitizedWindowFrame(screen.rectByAdjustingWidth(frame))
+            screen.clearWidthAdjustment()
+        case .WINDOW_TYPE_BOTTOM_CELLS, .WINDOW_TYPE_TOP_CELLS, .WINDOW_TYPE_LEFT_CELLS,
+             .WINDOW_TYPE_RIGHT_CELLS, .WINDOW_TYPE_CENTERED:
+            restored = screen.rectByAdjustingWidth(frame)
+        @unknown default:
+            return
+        }
+        // AppKit can move an ordered window to a different display. Apply the
+        // saved position first, then recalculate any screen-relative sizing.
+        window.setFrame(restored, display: true)
+        terminal.canonicalizeWindowFrame()
+    }
+
+    private static func scrollerWidth(_ value: Any?) -> CGFloat? {
+        let width = (value as? NSNumber)?.doubleValue ?? (value as? NSString)?.doubleValue
+        guard let width, width.isFinite, width >= 0 else { return nil }
+        return width
+    }
+
+    @objc(selectTabFromArrangement:)
+    func selectTab(from arrangement: PTYTab.Arrangement) {
+        guard let view = terminal?.contentView?.tabView else { return }
+        let value = arrangement[TERMINAL_ARRANGEMENT_SELECTED_TAB_INDEX]
+        let index = (value as? NSNumber)?.intValue ?? (value as? NSString)?.integerValue ?? 0
+        // Missing panes can change the tab indices during Undo Close. Prefer
+        // the saved identity when the same tab is still available.
+        if let layouts = arrangement[TERMINAL_ARRANGEMENT_TABS] as? [PTYTab.Arrangement],
+           layouts.indices.contains(index), let guid = layouts[index][TAB_GUID] as? String,
+           let tab = terminal?.tabs()?.first(where: { $0.stringUniqueIdentifier() == guid }),
+           let item = tab.tabViewItem {
+            view.selectTabViewItem(item)
+        } else if (0..<view.numberOfTabViewItems).contains(index) {
+            view.selectTabViewItem(at: index)
+        }
+    }
+
+    static func windowID(_ saved: String, isUsed: (String) -> Bool) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+        guard !saved.isEmpty, saved.unicodeScalars.allSatisfy(allowed.contains), !isUsed(saved) else {
+            return "pty-\(UUID().uuidString)"
+        }
+        return saved
+    }
+
+    @objc(restoreIdentityAndContents:)
+    func restoreIdentityAndContents(_ arrangement: PTYTab.Arrangement) {
+        guard let terminal else { return }
+        if let saved = arrangement[TERMINAL_GUID] as? String {
+            terminal.terminalGuid = Self.windowID(saved) { iTermController.sharedInstance()?.terminal(withGuid: $0) != nil }
+        }
+
+        let sessions = terminal.allSessions() ?? []
+        if let session = sessions.first,
+           let archive = arrangement[TERMINAL_ARRANGEMENT_ARCHIVE] as? PTYTab.Arrangement,
+           let width = archive["columns"] as? Int32, let height = archive["rows"] as? Int32,
+           width > 0, height > 0 {
+            _ = terminal.sessionInitiatedResize(session, width: width, height: height)
+        } else {
+            terminal.fitTabsToWindow()
+        }
+
+        // Restore cursors after the final grid size has been applied.
+        for session in sessions {
+            session.screen.performBlock(joinedThreads: { _, state, _ in
+                state.restorePreferredCursorPositionIfPossible()
+            })
+        }
+    }
+
     // MARK: - Instance Restoration
 
     @objc func invalidateRestorableState() {
@@ -233,6 +342,7 @@ import AppKit
 
     @objc(restoreArrangement:)
     func restoreArrangement(_ arrangement: [AnyHashable: Any]?) {
+        pendingDecode = nil
         guard let terminal else {
             return
         }
@@ -255,27 +365,31 @@ import AppKit
         largeContentProvider: iTermLargeContentProvider?,
         completion: @escaping () -> Void
     ) {
-        guard let terminal else {
+        let request = UUID()
+        pendingDecode = request
+        guard let terminal, !terminal.closing, let arrangement,
+              TerminalWindowTabRestoration(arrangement, sessions: nil) != nil else {
+            pendingDecode = nil
+            terminal?.restorableStateDecodePending = false
+            terminal?.clearMiniaturizedSuppressMakeCurrentTerminal()
             completion()
             return
         }
-        terminal.openPartialAttachments(forArrangement: arrangement ?? [:], timeout: timeout) { [weak terminal] partialAttachments in
-            guard let terminal else {
-                completion()
-                return
+
+        terminal.openPartialAttachments(forArrangement: arrangement, timeout: timeout) { [weak self, weak terminal] attachments in
+            defer { completion() }
+            // A newer decode owns the window and its pending flag. Unused
+            // connections still belong to the orphan adopter.
+            if let terminal, self?.pendingDecode == request, !terminal.closing {
+                _ = terminal.loadArrangement(arrangement, named: nil, sessions: nil,
+                                             partialAttachments: attachments, largeContentProvider: largeContentProvider)
+            } else if !attachments.isEmpty {
+                timeout(Array(attachments.values))
             }
-            if let arrangement {
-                _ = terminal.loadArrangement(
-                    arrangement,
-                    named: nil,
-                    sessions: nil,
-                    partialAttachments: partialAttachments,
-                    largeContentProvider: largeContentProvider
-                )
-            }
-            terminal.restorableStateDecodePending = false
+            guard let self, let terminal, self.pendingDecode == request else { return }
+            self.pendingDecode = nil
             terminal.clearMiniaturizedSuppressMakeCurrentTerminal()
-            completion()
+            terminal.restorableStateDecodePending = false
         }
     }
 
