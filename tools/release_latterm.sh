@@ -84,8 +84,7 @@ grep -q '^Authority=Developer ID Application:' <<<"$SIGNING_INFO" || die "app is
 readonly CLI="$APP_PATH/Contents/Helpers/latterm"
 [[ -x "$CLI" ]] || die "missing latterm command-line helper"
 codesign --verify --strict -R "=identifier \"$BUNDLE_ID.cli\" and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$CLI"
-codesign --display --entitlements - "$CLI" > "$WORK_DIR/cli.plist"
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.automation.apple-events' "$WORK_DIR/cli.plist")" == true ]] ||
+codesign --verify --strict -R '=entitlement["com.apple.security.automation.apple-events"] exists' "$CLI" ||
   die "latterm helper lacks the automation entitlement"
 "$CLI" --help | grep -F 'latterm watch' >/dev/null || die "latterm helper failed its smoke test"
 
