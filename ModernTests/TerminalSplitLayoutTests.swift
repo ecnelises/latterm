@@ -149,36 +149,65 @@ final class TerminalSplitLayoutTests: XCTestCase {
 
             defer { for pane in panes { pane.writeTaskNoBroadcast("quit\n") } }
 
-            // Allocator diagnostics from the test host may precede the first marker.
-            @MainActor func received(_ marker: String) -> Bool {
-                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            // In a long AppKit suite an XCTNSPredicateExpectation can run
+            // its initial probe only. Observe subsequent frames on the same
+            // main queue that processes launch callbacks and publishes draws.
+            @MainActor func waitForFrame(_ name: String, _ check: @escaping @MainActor () -> Bool) -> Bool {
+                let ready = XCTestExpectation(description: name)
+                let probe = DispatchSource.makeTimerSource(queue: .main)
+                var completed = false
+                probe.setEventHandler {
                     MainActor.assumeIsolated {
-                        panes.allSatisfy { pane in
-                            pane.sync()
-                            let screen = pane.screen
-                            let count = screen.numberOfLines()
-                            let visible = screen.numberOfScrollbackLines()..<count
-                            return visible.contains {
-                                screen.screenCharArray(forLine: $0).stringValue == marker
-                            }
+                        if !completed && check() {
+                            completed = true
+                            ready.fulfill()
                         }
                     }
-                }, object: nil)
+                }
+                probe.schedule(deadline: .now(), repeating: .milliseconds(50))
+                probe.activate()
+                defer { probe.cancel() }
                 return XCTWaiter().wait(for: [ready], timeout: 15) == .completed
             }
-            guard received("ready") else { return XCTFail("Not all PTYs became ready") }
+
+            // Allocator diagnostics from the test host may precede the first marker.
+            @MainActor func received(_ marker: String) -> Bool {
+                waitForFrame(marker) {
+                    for pane in panes { pane.sync() }
+                    return panes.allSatisfy { pane in
+                        let screen = pane.screen
+                        let visible = screen.numberOfScrollbackLines()..<screen.numberOfLines()
+                        return visible.contains {
+                            screen.screenCharArray(forLine: $0).stringValue == marker
+                        }
+                    }
+                }
+            }
+            @MainActor func diagnostics() -> String {
+                panes.enumerated().map { index, pane in
+                    pane.sync()
+                    let screen = pane.screen
+                    let rows = screen.numberOfScrollbackLines()..<screen.numberOfLines()
+                    let lines = rows.map { screen.screenCharArray(forLine: $0).stringValue }
+                        .filter { !$0.isEmpty }
+                    var fd = pollfd(fd: pane.shell.fd, events: Int16(POLLIN), revents: 0)
+                    _ = poll(&fd, 1, 0)
+                    return "pane \(index) pid=\(pane.shell.pid) fd=\(fd.fd) events=\(fd.revents)" +
+                        " paused=\(pane.shell.paused) wantsRead=\(pane.shell.wantsRead)" +
+                        " output=\(pane.shell.hasOutput) rows=\(lines.suffix(3))"
+                }.joined(separator: "\n")
+            }
+            guard received("ready") else { return XCTFail("Not all PTYs became ready\n\(diagnostics())") }
             let action = try XCTUnwrap(iTermKeyBindingAction.withAction(.ACTION_TEXT, parameter: "left\n",
                                                                         escaping: .none, applyMode: .broadcasting))
             first.perform(action, event: nil)
             right.writeTask("right\n")
             for pane in panes { pane.writeTaskNoBroadcast("end\n") }
-            guard received("end") else { return XCTFail("Missing or displaced end marker") }
-            let displayed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                MainActor.assumeIsolated {
-                    panes.allSatisfy { $0.view?.metalView?.alphaValue == 1 && $0.textview?.suppressDrawing == true }
-                }
-            }, object: nil)
-            wait(for: [displayed], timeout: 15)
+            guard received("end") else { return XCTFail("Missing or displaced end marker\n\(diagnostics())") }
+            let displayed = waitForFrame("Metal drew all panes") {
+                panes.allSatisfy { $0.view?.metalView?.alphaValue == 1 && $0.textview?.suppressDrawing == true }
+            }
+            guard displayed else { return XCTFail("Missing Metal frame\n\(diagnostics())") }
             for (index, pane) in panes.enumerated() {
                 let token = index < 2 ? "left" : "right"
                 let end = pane.screen.numberOfLines() - 2
