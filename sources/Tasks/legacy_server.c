@@ -9,6 +9,7 @@
 
 #include <dirent.h>
 #include <err.h>
+#include <limits.h>
 #include <errno.h>
 #include <paths.h>
 #include <sys/msg.h>
@@ -96,8 +97,8 @@ closefrom_fallback(int lowfd) {
         maxfd = _POSIX_OPEN_MAX;
     }
 
-    for (long fd = lowfd; fd < maxfd; fd++) {
-        close(fd);
+    for (long fd = lowfd; fd < maxfd && fd <= INT_MAX; fd++) {
+        close((int)fd);
     }
 }
 
@@ -109,7 +110,7 @@ sudo_closefrom(int lowfd) {
         struct dirent *dent;
         while ((dent = readdir(dirp)) != NULL) {
             int fd = atoi(dent->d_name);
-            if (fd > lowfd && fd != dirfd(dirp)) {
+            if (fd >= lowfd && fd != dirfd(dirp)) {
                 close(fd);
             }
         }

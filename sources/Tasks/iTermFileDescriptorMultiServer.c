@@ -91,7 +91,7 @@ static void CleanUp(void);
 #pragma mark - Signal handlers
 
 static void SigChildHandler(int arg) {
-    // Wake the select loop.
+    // Wake the poll loop.
     write(gPipe[1], "", 1);
 }
 
@@ -117,7 +117,7 @@ static void LogChild(const iTermMultiServerChild *child) {
 static void AddChild(const iTermMultiServerRequestLaunch *launch,
                      int masterFd,
                      const char *tty,
-                     const iTermForkState *forkState) {
+                     pid_t pid) {
     if (!children) {
         children = calloc(1, sizeof(iTermMultiServerChild));
     } else {
@@ -148,7 +148,7 @@ static void AddChild(const iTermMultiServerRequestLaunch *launch,
 
     // Update for the remaining fields in children[i].
     children[i].masterFd = masterFd;
-    children[i].pid = forkState->pid;
+    children[i].pid = pid;
     children[i].willTerminate = 0;
     children[i].terminated = 0;
     children[i].status = 0;
@@ -195,82 +195,24 @@ static void RemoveChild(int i) {
 
 #pragma mark - Launch
 
-static int LaunchLegacy(const iTermMultiServerRequestLaunch *launch,
-                  iTermForkState *forkState,
-                  iTermTTYState *ttyStatePtr,
-                  int *errorPtr) {
-    iTermTTYStateInit(ttyStatePtr,
+static int Launch(const iTermMultiServerRequestLaunch *launch, pid_t *pid, iTermTTYState *tty) {
+    iTermTTYStateInit(tty,
                       iTermTTYCellSizeMake(launch->columns, launch->rows),
                       iTermTTYPixelSizeMake(launch->pixel_width, launch->pixel_height),
                       launch->isUTF8);
-    int fd;
-    forkState->numFileDescriptorsToPreserve = 3;
-    FDLog(LOG_DEBUG, "Forking...");
-    forkState->pid = forkpty(&fd, ttyStatePtr->tty, &ttyStatePtr->term, &ttyStatePtr->win);
-    if (forkState->pid == (pid_t)0) {
-        // Child
-        iTermExec(launch->path,
-                  launch->argv,
-                  1,  /* close file descriptors */
-                  0,  /* restore resource limits */
-                  forkState,
-                  launch->pwd,
-                  launch->envp,
-                  2);  // write errors to stderr
+    int fd = -1;
+    *pid = forkpty(&fd, tty->tty, &tty->term, &tty->win);
+    if (*pid == 0) {
+        if (use_spawn) {
+            iTermSpawn(launch->path, launch->argv, launch->pwd, launch->envp, disclaim);
+        }
+        iTermExec(launch->path, launch->argv, 1, launch->pwd, launch->envp, STDERR_FILENO);
     }
-    if (forkState->pid == -1) {
-        *errorPtr = errno;
+    if (*pid < 0) {
         FDLog(LOG_DEBUG, "forkpty failed: %s", strerror(errno));
         return -1;
     }
-    FDLog(LOG_DEBUG, "forkpty succeeded. Child pid is %d", forkState->pid);
-    *errorPtr = 0;
     return fd;
-}
-
-static int LaunchModern(const iTermMultiServerRequestLaunch *launch,
-                  iTermForkState *forkState,
-                  iTermTTYState *ttyStatePtr,
-                        int *errorPtr) {
-    iTermTTYStateInit(ttyStatePtr,
-                      iTermTTYCellSizeMake(launch->columns, launch->rows),
-                      iTermTTYPixelSizeMake(launch->pixel_width, launch->pixel_height),
-                      launch->isUTF8);
-    int fd;
-    forkState->numFileDescriptorsToPreserve = 3;
-    FDLog(LOG_DEBUG, "Forking...");
-    forkState->pid = forkpty(&fd, ttyStatePtr->tty, &ttyStatePtr->term, &ttyStatePtr->win);
-    if (forkState->pid == (pid_t)0) {
-        // Child
-        int fds[] = { 0, 1, 2 };
-        iTermSpawn(launch->path,
-                   launch->argv,
-                   fds,
-                   forkState->numFileDescriptorsToPreserve,
-                   launch->pwd,
-                   launch->envp,
-                   2,  // write errors to stderr
-                   disclaim,
-                   0);
-    }
-    if (forkState->pid == -1) {
-        *errorPtr = errno;
-        FDLog(LOG_DEBUG, "forkpty failed: %s", strerror(errno));
-        return -1;
-    }
-    FDLog(LOG_DEBUG, "forkpty succeeded. Child pid is %d", forkState->pid);
-    *errorPtr = 0;
-    return fd;
-}
-
-static int Launch(const iTermMultiServerRequestLaunch *launch,
-                  iTermForkState *forkState,
-                  iTermTTYState *ttyStatePtr,
-                  int *errorPtr) {
-    if (use_spawn) {
-        return LaunchModern(launch, forkState, ttyStatePtr, errorPtr);
-    }
-    return LaunchLegacy(launch, forkState, ttyStatePtr, errorPtr);
 }
 
 static int SendLaunchResponse(int fd, int status, pid_t pid, int masterFd, const char *tty, unsigned long long uniqueId) {
@@ -325,15 +267,9 @@ static int SendLaunchResponse(int fd, int status, pid_t pid, int masterFd, const
 
 static int HandleLaunchRequest(int fd, const iTermMultiServerRequestLaunch *launch) {
     FDLog(LOG_DEBUG, "HandleLaunchRequest fd=%d", fd);
-    iTermForkState forkState = {
-        .connectionFd = -1,
-        .deadMansPipe = { 0, 0 },
-    };
-    iTermTTYState ttyState;
-    memset(&ttyState, 0, sizeof(ttyState));
-
-    int error = 0;
-    int masterFd = Launch(launch, &forkState, &ttyState, &error);
+    pid_t pid = -1;
+    iTermTTYState ttyState = { 0 };
+    const int masterFd = Launch(launch, &pid, &ttyState);
     if (masterFd < 0) {
         return SendLaunchResponse(fd,
                                   -1 /* status */,
@@ -344,10 +280,10 @@ static int HandleLaunchRequest(int fd, const iTermMultiServerRequestLaunch *laun
     }
 
     // Happy path
-    AddChild(launch, masterFd, ttyState.tty, &forkState);
+    AddChild(launch, masterFd, ttyState.tty, pid);
     return SendLaunchResponse(fd,
                               0 /* status */,
-                              forkState.pid,
+                              pid,
                               masterFd,
                               ttyState.tty,
                               launch->uniqueId);
@@ -798,43 +734,27 @@ done:
 }
 
 // There is a client connected. Respond to requests from it until it disconnects, then return.
-static void SelectLoop(int acceptFd, int writeFd, int readFd) {
+static void ServeClient(int acceptFd, int writeFd, int readFd) {
     int version = 0;
-    FDLog(LOG_DEBUG, "Begin SelectLoop.");
+    struct pollfd events[] = {
+        { .fd = gPipe[0], .events = POLLIN },
+        { .fd = acceptFd, .events = POLLIN },
+        { .fd = readFd, .events = POLLIN }
+    };
     while (1) {
-        static const int fdCount = 3;
-        int fds[fdCount] = { gPipe[0], acceptFd, readFd };
-        int results[fdCount];
-        FDLog(LOG_DEBUG, "Calling select()");
-        iTermSelect(fds, sizeof(fds) / sizeof(*fds), results, 1 /* wantErrors */);
+        if (poll(events, 3, -1) < 0) {
+            if (errno == EINTR) { continue; }
+            break;
+        }
         CheckIfBootstrapPortIsDead();
-
-        if (results[2]) {
-            // readFd
-            FDLog(LOG_DEBUG, "select: have data to read");
-            if (ReadAndHandleRequest(readFd, writeFd, &version)) {
-                FDLog(LOG_DEBUG, "ReadAndHandleRequest returned failure code.");
-                if (results[0]) {
-                    FDLog(LOG_DEBUG, "Client hung up and also have SIGCHLD to deal with. Wait for processes.");
-                    WaitForAllProcesses(-1);
-                }
-                break;
-            }
+        if (events[2].revents && ReadAndHandleRequest(readFd, writeFd, &version)) {
+            if (events[0].revents) { WaitForAllProcesses(-1); }
+            break;
         }
-        if (results[0]) {
-            // gPipe[0]
-            FDLog(LOG_DEBUG, "select: SIGCHLD happened during select");
-            if (WaitForAllProcesses(version ? writeFd : -1)) {
-                break;
-            }
-        }
-        if (results[1]) {
-            // socketFd
-            FDLog(LOG_DEBUG, "select: socket is readable");
-            AcceptAndReject(acceptFd);
-        }
+        if (events[0].revents && WaitForAllProcesses(version ? writeFd : -1)) { break; }
+        if (events[1].revents & POLLIN) { AcceptAndReject(acceptFd); }
+        if (events[1].revents & (POLLNVAL | POLLHUP | POLLERR)) { break; }
     }
-    FDLog(LOG_DEBUG, "Exited select loop.");
     close(readFd);
     close(writeFd);
 }
@@ -926,7 +846,7 @@ static int iTermMultiServerAccept(int socketFd) {
     return connection;
 }
 
-// Alternates between running the select loop and accepting a new connection.
+// Serve the active client, then wait for a new connection.
 static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialReadFd) {
     FDLog(LOG_DEBUG, "Entering main loop.");
     assert(acceptFd >= 0);
@@ -941,7 +861,7 @@ static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialRe
 
     do {
         if (writeFd >= 0 && readFd >= 0) {
-            SelectLoop(acceptFd, writeFd, readFd);
+            ServeClient(acceptFd, writeFd, readFd);
         }
 
         if (GetNumberOfReportableChildren() == 0) {
@@ -1128,12 +1048,13 @@ static void CleanUp(void) {
         return;
     }
     FDLog(LOG_DEBUG, "Unlink %s", gPath);
-    unlink(gPath);
+    iTermRemoveOwnedSocket(gPath);
 }
 
-static int iTermFileDescriptorMultiServerRun(char *path, int socketFd, int writeFD, int readFD) {
+int iTermFileDescriptorMultiServerRun(char *path) {
+    gMultiServerSocketPath = path;
     // The parent starts us in a separate session with posix_spawn.
-    iTermResourceLimitsHelperApplySpawnLimits();
+    iTermResourceLimitsHelperApplySpawnLimits(getenv("ITERM_FDMS_LIMITS"));
     if (chdir("/") != 0) { return 1; }
 
     SetRunningServer();
@@ -1143,21 +1064,12 @@ static int iTermFileDescriptorMultiServerRun(char *path, int socketFd, int write
     if (rc) {
         FDLog(LOG_ERR, "Initialize failed with code %d", rc);
     } else {
-        MainLoop(path, socketFd, writeFD, readFD);
+        MainLoop(path,
+                 iTermMultiServerFileDescriptorAcceptSocket,
+                 iTermMultiServerFileDescriptorInitialWrite,
+                 iTermMultiServerFileDescriptorInitialRead);
         // MainLoop never returns, except by dying on a signal.
     }
     CleanUp();
-    return 1;
-}
-
-// There should be a single command-line argument, which is the path to the unix-domain socket
-// I'll use.
-int main(int argc, char *argv[]) {
-    assert(argc == 2);
-    gMultiServerSocketPath = argv[1];
-    iTermFileDescriptorMultiServerRun(argv[1],
-                                      iTermMultiServerFileDescriptorAcceptSocket,
-                                      iTermMultiServerFileDescriptorInitialWrite,
-                                      iTermMultiServerFileDescriptorInitialRead);
     return 1;
 }

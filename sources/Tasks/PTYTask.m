@@ -7,12 +7,10 @@
 #import "DebugLogging.h"
 #import "iTermMalloc.h"
 #import "iTermNotificationController.h"
-#import "iTermPosixTTYReplacements.h"
 #import "iTermProcessCache.h"
 #import "NSWorkspace+iTerm.h"
 #import "PreferencePanel.h"
 #import "PTYTask.h"
-#import "PTYTask+MRR.h"
 #import "TaskNotifier.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"
@@ -29,7 +27,6 @@
 #include "iTermFileDescriptorClient.h"
 #include "iTermFileDescriptorServer.h"
 #include "iTermFileDescriptorSocketPath.h"
-#include "legacy_server.h"
 #include <dlfcn.h>
 #include <libproc.h>
 #include <stdio.h>
@@ -140,7 +137,7 @@ static void HandleSigChld(int n) {
     @synchronized(self) {
         _paused = paused;
     }
-    // Start/stop selecting on our FD
+    // Refresh the reader's interests.
     [[TaskNotifier sharedInstance] unblock];
     [_delegate taskDidChangePaused:self paused:paused];
 }
@@ -271,33 +268,19 @@ static void HandleSigChld(int n) {
          progpath, RLogRedact(args, @(args.count)), RLogRedact(env, @(env.count)),
          VT100GridSizeDescription(gridSize), @(isUTF8));
 
-    if ([iTermAdvancedSettingsModel runJobsInServers] && ![iTermMultiServerJobManager available]) {
-        // We want to run
-        //   iTerm2 --server progpath args
-        NSArray *updatedArgs = [@[ @"--server", progpath ] arrayByAddingObjectsFromArray:args];
-        if (![iTermAdvancedSettingsModel bootstrapDaemon]) {
-            env = [env dictionaryBySettingObject:@"1" forKey:@"ITERM2_DISABLE_BOOTSTRAP"];
-        }
-        [self reallyLaunchWithPath:[[NSBundle mainBundle] executablePath]
-                         arguments:updatedArgs
-                       environment:env
-                       customShell:customShell
-                          gridSize:gridSize
-                          viewSize:viewSize
-                  maybeScaleFactor:maybeScaleFactor
-                            isUTF8:isUTF8
-                        completion:completion];
-    } else {
-        [self reallyLaunchWithPath:progpath
-                         arguments:args
-                       environment:env
-                       customShell:customShell
-                          gridSize:gridSize
-                          viewSize:viewSize
-                  maybeScaleFactor:maybeScaleFactor
-                            isUTF8:isUTF8
-                        completion:completion];
+    if ([self.jobManager isKindOfClass:iTermMonoServerJobManager.class] &&
+        ![iTermAdvancedSettingsModel bootstrapDaemon]) {
+        env = [env dictionaryBySettingObject:@"1" forKey:@"ITERM2_DISABLE_BOOTSTRAP"];
     }
+    [self reallyLaunchWithPath:progpath
+                     arguments:args
+                   environment:env
+                   customShell:customShell
+                      gridSize:gridSize
+                      viewSize:viewSize
+              maybeScaleFactor:maybeScaleFactor
+                        isUTF8:isUTF8
+                    completion:completion];
 }
 
 - (void)setTmuxClientProcessID:(NSNumber *)tmuxClientProcessID {
@@ -779,18 +762,13 @@ static void HandleSigChld(int n) {
             DLog(@"finished succesfully");
             break;
 
-        case iTermJobManagerForkAndExecStatusTempFileError:
-            [self showFailedToCreateTempSocketError];
-            [self.delegate taskDiedImmediately];
-            break;
-
         case iTermJobManagerForkAndExecStatusFailedToFork: {
-            RLog(@"Unable to fork %@: %s", progpath, strerror(optionalErrorCode.intValue));
-            NSString *error = @"Unable to fork child process: you may have too many processes already running.";
-            if (optionalErrorCode) {
-                error = [NSString stringWithFormat:@"%@ The system error was: %s", error, strerror(optionalErrorCode.intValue)];
+            RLog(@"Unable to launch terminal process, system error %@", optionalErrorCode);
+            NSString *error = NSLocalizedString(@"The terminal process couldn’t start.", @"Job launch failed");
+            if (optionalErrorCode.intValue > 0) {
+                error = [error stringByAppendingFormat:@" %s", strerror(optionalErrorCode.intValue)];
             }
-            [[iTermNotificationController sharedInstance] notify:@"Unable to fork!"
+            [[iTermNotificationController sharedInstance] notify:NSLocalizedString(@"Couldn’t start process", @"Job launch failure")
                                                  withDescription:error];
             [self.delegate taskDiedWithError:error];
             break;
@@ -803,14 +781,6 @@ static void HandleSigChld(int n) {
             break;
 
     }
-}
-
-- (void)showFailedToCreateTempSocketError {
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = @"Error";
-    alert.informativeText = [NSString stringWithFormat:@"An error was encountered while creating a temporary file with mkstemps. Verify that %@ exists and is writable.", NSTemporaryDirectory()];
-    [alert addButtonWithTitle:@"OK"];
-    [alert runModal];
 }
 
 #pragma mark I/O

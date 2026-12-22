@@ -9,8 +9,7 @@
 
 #import "DebugLogging.h"
 #import "iTermProcessCache.h"
-#import "NSArray+iTerm.h"
-#import "PTYTask+MRR.h"
+#import "PTYTask.h"
 #import "TaskNotifier.h"
 #import "iTerm2SharedARC-Swift.h"
 
@@ -79,20 +78,21 @@
                      completion:(void (^)(iTermJobManagerForkAndExecStatus,
                                           NSNumber *))completion  {
     dispatch_async(self.queue, ^{
+        NSError *error = nil;
         const iTermJobManagerForkAndExecStatus status =
         [self queueForkAndExecWithTtyState:ttyState
                                    argpath:argpath
                                       argv:argv
                                 initialPwd:initialPwd
                                 newEnviron:newEnviron
-                                      task:task];
+                                     error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (status == iTermJobManagerForkAndExecStatusSuccess) {
                 RLog(@"Register task for pid %@", @(self.childPid));
                 [[TaskNotifier sharedInstance] registerTask:task];
             }
             if (completion) {
-                completion(status, nil);
+                completion(status, error ? @(error.code) : nil);
             }
         });
     });
@@ -103,38 +103,21 @@
                                                             argv:(NSArray<NSString *> *)argv
                                                       initialPwd:(NSString *)initialPwd
                                                       newEnviron:(NSArray<NSString *> *)newEnviron
-                                                            task:(id<iTermTask>)task {
-    iTermForkState forkState = {
-        .connectionFd = -1,
-        .deadMansPipe = { 0, 0 },
-    };
-    char **cArgv = [argv nullTerminatedCStringArray];
-    char **cEnviron = [newEnviron nullTerminatedCStringArray];
-    self.fd = iTermForkAndExecToRunJobDirectly(&forkState,
-                                               &ttyState,
-                                               argpath.UTF8String,
-                                               cArgv,
-                                               YES,
-                                               initialPwd.UTF8String,
-                                               cEnviron);
-    iTermFreeeNullTerminatedCStringArray(cArgv);
-    iTermFreeeNullTerminatedCStringArray(cEnviron);
-
-    // If you get here you're the parent.
-    self.childPid = forkState.pid;
-    if (self.childPid > 0) {
-        [[iTermProcessCache sharedInstance] registerTrackedPID:self.childPid];
-    }
-    if (forkState.pid < (pid_t)0) {
+                                                           error:(NSError **)error {
+    PTYProcessLaunch *launch = [PTYProcessLaunch startWithCommand:argpath
+                                                       arguments:argv
+                                                     environment:newEnviron
+                                                       directory:initialPwd
+                                                           state:&ttyState
+                                                          server:NO
+                                                           error:error];
+    if (!launch) {
         return iTermJobManagerForkAndExecStatusFailedToFork;
     }
-
-    // Make sure the master side of the pty is closed on future exec() calls.
-    DLog(@"fcntl");
-    fcntl(self.fd, F_SETFD, fcntl(self.fd, F_GETFD) | FD_CLOEXEC);
-
-    self.tty = [NSString stringWithUTF8String:ttyState.tty];
-    fcntl(self.fd, F_SETFL, O_NONBLOCK);
+    self.fd = [launch takeMaster];
+    self.childPid = launch.pid;
+    self.tty = launch.tty;
+    [[iTermProcessCache sharedInstance] registerTrackedPID:self.childPid];
     return iTermJobManagerForkAndExecStatusSuccess;
 }
 

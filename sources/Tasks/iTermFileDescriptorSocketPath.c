@@ -8,6 +8,8 @@
 
 #include "iTermFileDescriptorSocketPath.h"
 #include <stdio.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -81,10 +83,12 @@ pid_t iTermFileDescriptorProcessIdFromPath(const char *path) {
     if (!dotPtr) {
         return -1;
     }
+    if (dotPtr[1] < '0' || dotPtr[1] > '9') { return -1; }
     char *endPtr;
-    long pid = strtol(dotPtr + 1, &endPtr, 10);
-    if (*endPtr) {
+    errno = 0;
+    const long pid = strtol(dotPtr + 1, &endPtr, 10);
+    if (*endPtr || errno == ERANGE || pid <= 0 || pid > INT_MAX) {
         return -1;
     }
-    return pid;
+    return (pid_t)pid;
 }

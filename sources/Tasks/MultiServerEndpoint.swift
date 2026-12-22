@@ -62,8 +62,9 @@ import Foundation
         }
     }
 
-    @objc(launchAtPath:executable:readFD:writeFD:)
-    static func launch(path: String, executable: String, readFD: UnsafeMutablePointer<Int32>,
+    @objc(launchAtPath:executable:spawn:disclaim:readFD:writeFD:)
+    static func launch(path: String, executable: String, spawn: Bool = false, disclaim: Bool = false,
+                       readFD: UnsafeMutablePointer<Int32>,
                        writeFD: UnsafeMutablePointer<Int32>) -> pid_t {
         readFD.pointee = -1
         writeFD.pointee = -1
@@ -71,33 +72,20 @@ import Foundation
         let handles = LaunchDescriptors()
         do {
             let lock = try handles.take(iTermAcquireAdvisoryLock(path + ".lock"))
-            // The shared bind helper removes a stale socket. Never let it
-            // remove an unrelated file at the configured path.
-            var existing = stat()
-            if lstat(path, &existing) == 0 {
-                guard existing.st_mode & S_IFMT == S_IFSOCK, existing.st_uid == getuid() else { return -1 }
-            } else if errno != ENOENT {
-                return -1
-            }
             let listener = try handles.take(iTermFileDescriptorServerSocketBindListen(path))
             var started = false
-            defer { if !started { unlink(path) } }
+            defer { if !started { iTermRemoveOwnedSocket(path) } }
             let (client, server) = try handles.socketPair()
             let (input, output) = try handles.pipe()
             let stderr = try handles.take(open("/dev/null", O_WRONLY | O_CLOEXEC))
 
             var environment = [String]()
-            let disclaim = iTermAdvancedSettingsModel.disclaimChildren()
-            if disclaim || iTermAdvancedSettingsModel.usePosixSpawn() {
+            if disclaim || spawn {
                 environment.append("ITERM_FDMS_USE_SPAWN=1")
             }
             if disclaim { environment.append("ITERM_FDMS_DISCLAIM=1") }
-            for resource in 0..<Int32(RLIM_NLIMITS) {
-                var original = rlimit()
-                if iTermResourceLimitsHelperChangedLimit(resource, &original) != 0 {
-                    environment.append("ITERM_FDMS_LIMIT_\(resource)=\(original.rlim_cur),\(original.rlim_max)")
-                }
-            }
+            let limits = ProcessSpawn.originalLimits
+            if !limits.isEmpty { environment.append("ITERM_FDMS_LIMITS=\(limits)") }
 
             // Keep the server a direct child but give it its own session so
             // a signal to the launching terminal cannot take down all jobs.

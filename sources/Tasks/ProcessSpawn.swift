@@ -5,6 +5,14 @@ import Foundation
 /// post-fork copy of the multithreaded GUI. Only the listed descriptors
 /// survive exec, in the order given. The caller retains its descriptors.
 enum ProcessSpawn {
+    static var originalLimits: String {
+        (0..<Int32(RLIM_NLIMITS)).compactMap { resource in
+            var original = rlimit()
+            guard iTermResourceLimitsHelperChangedLimit(resource, &original) != 0 else { return nil }
+            return "\(resource)=\(original.rlim_cur):\(original.rlim_max)/"
+        }.joined()
+    }
+
     static func start(executable: String, arguments: [String], environment: [String],
                       descriptors: [Int32], newSession: Bool) throws -> pid_t {
         guard executable.hasPrefix("/"), !executable.utf8.contains(0) else { throw POSIXError(.EINVAL) }
@@ -98,6 +106,18 @@ final class LaunchDescriptors {
         return fd
     }
 
+    func transfer(_ fd: Int32, from source: LaunchDescriptors) {
+        owned.insert(source.release(fd))
+    }
+
+    func adopt(_ first: Int32, _ second: Int32) throws {
+        owned.insert(first)
+        owned.insert(second)
+        for fd in [first, second] {
+            guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else { throw ProcessSpawn.error(errno) }
+        }
+    }
+
     func socketPair() throws -> (Int32, Int32) {
         try pair { socketpair(AF_UNIX, SOCK_STREAM, 0, $0) }
     }
@@ -109,10 +129,7 @@ final class LaunchDescriptors {
     private func pair(_ create: (UnsafeMutablePointer<Int32>) -> Int32) throws -> (Int32, Int32) {
         var fds = [Int32](repeating: -1, count: 2)
         guard create(&fds) == 0 else { throw ProcessSpawn.error(errno) }
-        owned.formUnion(fds)
-        for fd in fds {
-            guard fcntl(fd, F_SETFD, FD_CLOEXEC) >= 0 else { throw ProcessSpawn.error(errno) }
-        }
+        try adopt(fds[0], fds[1])
         return (fds[0], fds[1])
     }
 }

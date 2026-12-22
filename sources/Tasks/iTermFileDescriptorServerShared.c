@@ -16,7 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -40,14 +39,6 @@ void iTermFileDescriptorServerLog(char *format, ...) {
     snprintf(temp, sizeof(temp) - 1, "%s(%d) %s", gRunningServer ? "Server" : "ParentServer", getpid(), format);
     vsyslog(LOG_DEBUG, temp, args);
     va_end(args);
-}
-
-int iTermFileDescriptorServerAcceptAndClose(int socketFd) {
-    int fd = iTermFileDescriptorServerAccept(socketFd);
-    if (fd != -1) {
-        close(socketFd);
-    }
-    return fd;
 }
 
 int iTermFileDescriptorServerAccept(int socketFd) {
@@ -263,79 +254,19 @@ ssize_t iTermFileDescriptorServerSendMessageAndFileDescriptor(int connectionFd,
     return rc;
 }
 
-/* Selects for reading */
-int iTermSelect(int *fds, int count, int *results, int wantErrors) {
-    int result;
-    int theError;
-    fd_set readset;
-    fd_set errorset;
-    do {
-        FD_ZERO(&readset);
-        FD_ZERO(&errorset);
-        int max = 0;
-        for (int i = 0; i < count; i++) {
-            if (fds[i] > max) {
-                max = fds[i];
-            }
-            FD_SET(fds[i], &readset);
-            if (wantErrors) {
-                FD_SET(fds[i], &errorset);
-            }
-        }
-        FDLog(LOG_DEBUG, "Calling select...");
-        result = select(max + 1, &readset, NULL, wantErrors ? &errorset : NULL, NULL);
-        theError = errno;
-        FDLog(LOG_DEBUG, "select returned %d, error = %s", result, strerror(theError));
-    } while (result == -1 && theError == EINTR);
-
-    int n = 0;
-    for (int i = 0; i < count; i++) {
-        results[i] = FD_ISSET(fds[i], &readset) || (wantErrors && FD_ISSET(fds[i], &errorset));
-        if (results[i]) {
-            n++;
-        }
-    }
-    return n;
-}
-
-/* Selects for writing */
-int iTermSelectForWriting(int *fds, int count, int *results, int wantErrors) {
-    int result;
-    int theError;
-    fd_set writeset;
-    fd_set errorset;
-    do {
-        FD_ZERO(&writeset);
-        FD_ZERO(&errorset);
-        int max = 0;
-        for (int i = 0; i < count; i++) {
-            if (fds[i] > max) {
-                max = fds[i];
-            }
-            FD_SET(fds[i], &writeset);
-            if (wantErrors) {
-                FD_SET(fds[i], &errorset);
-            }
-        }
-        FDLog(LOG_DEBUG, "Calling select...");
-        result = select(max + 1, NULL, &writeset, wantErrors ? &errorset : NULL, NULL);
-        theError = errno;
-        FDLog(LOG_DEBUG, "select returned %d, error = %s", result, strerror(theError));
-    } while (result == -1 && theError == EINTR);
-
-    int n = 0;
-    for (int i = 0; i < count; i++) {
-        results[i] = FD_ISSET(fds[i], &writeset) || (wantErrors && FD_ISSET(fds[i], &errorset));
-        if (results[i]) {
-            n++;
-        }
-    }
-    return n;
-}
-
 static socklen_t SizeTToSockLenT(size_t size) {
     assert(size <= INT32_MAX);
     return (socklen_t)size;
+}
+
+int iTermRemoveOwnedSocket(const char *path) {
+    struct stat item;
+    if (lstat(path, &item) < 0) { return errno == ENOENT ? 0 : -1; }
+    if (!S_ISSOCK(item.st_mode) || item.st_uid != geteuid()) {
+        errno = EEXIST;
+        return -1;
+    }
+    return unlink(path);
 }
 
 int iTermFileDescriptorServerSocketBindListen(const char *path) {
@@ -354,7 +285,13 @@ int iTermFileDescriptorServerSocketBindListen(const char *path) {
         errno = ENAMETOOLONG;
         return -1;
     }
-    unlink(local.sun_path);
+    if (iTermRemoveOwnedSocket(local.sun_path) != 0) {
+        const int error = errno;
+        umask(oldMask);
+        close(socketFd);
+        errno = error;
+        return -1;
+    }
     socklen_t len = SizeTToSockLenT(strlen(local.sun_path)) + SizeTToSockLenT(sizeof(local.sun_family)) + 1;
     if (bind(socketFd, (struct sockaddr *)&local, len) == -1) {
         const int error = errno;
@@ -370,7 +307,7 @@ int iTermFileDescriptorServerSocketBindListen(const char *path) {
         const int error = errno;
         FDLog(LOG_DEBUG, "listen() failed: %s", strerror(error));
         umask(oldMask);
-        unlink(local.sun_path);
+        iTermRemoveOwnedSocket(local.sun_path);
         close(socketFd);
         errno = error;
         return -1;

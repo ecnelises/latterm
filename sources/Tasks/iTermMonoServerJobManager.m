@@ -12,9 +12,7 @@
 #import "iTermFileDescriptorSocketPath.h"
 #import "iTermOrphanServerAdopter.h"
 #import "iTermProcessCache.h"
-#import "NSArray+iTerm.h"
-#import "NSWorkspace+iTerm.h"
-#import "PTYTask+MRR.h"
+#import "PTYTask.h"
 #import "TaskNotifier.h"
 #import "iTerm2SharedARC-Swift.h"
 
@@ -77,13 +75,6 @@
     }
 }
 
-- (NSString *)pathToNewUnixDomainSocket {
-    // Create a temporary filename for the unix domain socket. It'll only exist for a moment.
-    NSString *tempPath = [[NSWorkspace sharedWorkspace] temporaryFileNameWithPrefix:@"iTerm2-temp-socket."
-                                                                             suffix:@""];
-    return tempPath;
-}
-
 - (void)forkAndExecWithTtyState:(iTermTTYState)ttyState
                         argpath:(NSString *)argpath
                            argv:(NSArray<NSString *> *)argv
@@ -127,124 +118,42 @@
                                 task:(id<iTermTask>)task
                           completion:(void (^)(iTermJobManagerForkAndExecStatus,
                                                NSNumber *))completion {
-    // Create a temporary filename for the unix domain socket. It'll only exist for a moment.
-    DLog(@"get path to UDS");
-    NSString *unixDomainSocketPath = [self pathToNewUnixDomainSocket];
-    DLog(@"done");
-    if (unixDomainSocketPath == nil) {
-        completion(iTermJobManagerForkAndExecStatusTempFileError, nil);
+    NSError *error = nil;
+    PTYProcessLaunch *launch = [PTYProcessLaunch startWithCommand:argpath
+                                                       arguments:argv
+                                                     environment:newEnviron
+                                                       directory:initialPwd
+                                                           state:&ttyState
+                                                          server:YES
+                                                           error:&error];
+    if (!launch) {
+        completion(iTermJobManagerForkAndExecStatusFailedToFork, @(error.code));
         return;
     }
-
-    // Begin listening on that path as a unix domain socket.
-    DLog(@"fork");
-
-    iTermForkState forkState = {
-        .connectionFd = -1,
-        .deadMansPipe = { 0, 0 },
-    };
-
-    char **cArgv = [argv nullTerminatedCStringArray];
-    char **cEnviron = [newEnviron nullTerminatedCStringArray];
-    self.fd = iTermForkAndExecToRunJobInServer(&forkState,
-                                               &ttyState,
-                                               unixDomainSocketPath,
-                                               argpath.UTF8String,
-                                               cArgv,
-                                               NO,
-                                               initialPwd.UTF8String,
-                                               cEnviron);
-    iTermFreeeNullTerminatedCStringArray(cArgv);
-    iTermFreeeNullTerminatedCStringArray(cEnviron);
-
-    const int fd = self.fd;
-    if (fd >= 0) {
-        fcntl(self.fd, F_SETFL, O_NONBLOCK);
-    }
-
-    // If you get here you're the parent.
-    _serverPid = forkState.pid;
-
-    if (forkState.pid < (pid_t)0) {
-        completion(iTermJobManagerForkAndExecStatusFailedToFork, nil);
-        return;
-    }
-
-    [self queueDidForkParent:&forkState
-                    ttyState:ttyState
-                        task:task
-                  completion:completion];
-}
-
-- (void)queueDidForkParent:(const iTermForkState *)forkStatePtr
-                  ttyState:(iTermTTYState)ttyState
-                      task:(id<iTermTask>)task
-                completion:(void (^)(iTermJobManagerForkAndExecStatus, NSNumber *))completion {
-    // Make sure the master side of the pty is closed on future exec() calls.
-    DLog(@"fcntl");
-    fcntl(self.fd, F_SETFD, fcntl(self.fd, F_GETFD) | FD_CLOEXEC);
-
-    // The client and server connected to each other before forking. The server
-    // will send us the child pid now. We don't really need the rest of the
-    // stuff in serverConnection since we already know it, but that's ok.
-    iTermForkState forkState = *forkStatePtr;
-    DLog(@"Begin handshake");
-    int connectionFd = forkState.connectionFd;
-    int deadmansPipeFd = forkState.deadMansPipe[0];
-    // This takes about 200ms on a fast machine so pop off to a background queue to do it.
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        iTermFileDescriptorServerConnection serverConnection = iTermFileDescriptorClientRead(connectionFd,
-                                                                                             deadmansPipeFd);
+    _serverPid = launch.pid;
+    self.tty = launch.tty;
+    const int socket = [launch takeConnection];
+    const int death = [launch takeDeathPipe];
+    // The server returns a copy of the PTY master in the handshake.
+    // Release our original immediately. The helper already owns its copy.
+    close([launch takeMaster]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        iTermFileDescriptorServerConnection connection = iTermFileDescriptorClientRead(socket, death);
+        close(death);
         dispatch_async(self.queue, ^{
-            iTermJobManagerForkAndExecStatus status =
-            [self queueDidCompleteHandshakeWithForkState:forkState
-                                                ttyState:ttyState
-                                        serverConnection:serverConnection
-                                                    task:task];
-            completion(status, nil);
+            if (!connection.ok) {
+                completion(iTermJobManagerForkAndExecStatusTaskDiedImmediately, nil);
+                return;
+            }
+            iTermGeneralServerConnection general = {
+                .type = iTermGeneralServerConnectionTypeMono,
+                .mono = connection
+            };
+            general.mono.serverPid = self->_serverPid;
+            [self queueAttachToServer:general task:task];
+            completion(iTermJobManagerForkAndExecStatusSuccess, nil);
         });
     });
-}
-
-- (iTermJobManagerForkAndExecStatus)queueDidCompleteHandshakeWithForkState:(iTermForkState)state
-                                                                  ttyState:(const iTermTTYState)ttyState
-                                                          serverConnection:(iTermFileDescriptorServerConnection)serverConnection
-                                                                      task:(id<iTermTask>)task {
-    RLog(@"Handshake complete");
-    close(state.deadMansPipe[0]);
-    if (serverConnection.ok) {
-        // We intentionally leave connectionFd open. If iTerm2 stops unexpectedly then its closure
-        // lets the server know it should call accept(). We now have two copies of the master PTY
-        // file descriptor. Let's close the original one because attachToServer: will use the
-        // copy in serverConnection.
-        close(_fd);
-        DLog(@"close fd");
-        _fd = -1;
-
-        // The serverConnection has the wrong server PID because the connection was made prior
-        // to fork(). Update serverConnection with the real server PID.
-        serverConnection.serverPid = state.pid;
-
-        // Connect this task to the server's PIDs and file descriptor.
-        DLog(@"attaching...");
-        iTermGeneralServerConnection general = {
-            .type = iTermGeneralServerConnectionTypeMono,
-            .mono = serverConnection
-        };
-        [self queueAttachToServer:general task:task];
-        DLog(@"attached. Set nonblocking");
-        self.tty = [NSString stringWithUTF8String:ttyState.tty];
-
-        int flags = fcntl(_fd, F_GETFL);
-        fcntl(_fd, F_SETFL, flags | O_NONBLOCK);
-
-        DLog(@"fini");
-        return iTermJobManagerForkAndExecStatusSuccess;
-    }
-    close(_fd);
-    RLog(@"Server died immediately!");
-    DLog(@"fini");
-    return iTermJobManagerForkAndExecStatusTaskDiedImmediately;
 }
 
 // After this returns you must do:
@@ -255,6 +164,8 @@
     assert(serverConnection.type == iTermGeneralServerConnectionTypeMono);
     assert([iTermAdvancedSettingsModel runJobsInServers]);
     _fd = serverConnection.mono.ptyMasterFd;
+    fcntl(_fd, F_SETFD, FD_CLOEXEC);
+    fcntl(_fd, F_SETFL, fcntl(_fd, F_GETFL) | O_NONBLOCK);
     _serverPid = serverConnection.mono.serverPid;
     _serverChildPid = serverConnection.mono.childPid;
     _socketFd = serverConnection.mono.socketFd;

@@ -222,6 +222,7 @@
 #import "PTYScrollView.h"
 #import "iTermMultiServerJobManager.h"
 #import "iTermFileDescriptorServerShared.h"
+#import "iTermFileDescriptorSocketPath.h"
 #import "iTermResourceLimitsHelper.h"
 #import "iTermFileDescriptorMultiClientChild.h"
 #import "iTermOrphanServerAdopter.h"

@@ -10,7 +10,6 @@
 // posix_spawn has no per-child setrlimit action on macOS. Pass only
 // changed limits to the private helper so shells see the original limits.
 int iTermResourceLimitsHelperChangedLimit(int resource, struct rlimit *original);
-void iTermResourceLimitsHelperApplySpawnLimits(void);
+void iTermResourceLimitsHelperApplySpawnLimits(const char *limits);
 
 void iTermResourceLimitsHelperSaveCurrentLimits(void);
-void iTermResourceLimitsHelperRestoreSavedLimits(void);

@@ -10,6 +10,7 @@
 #import "DebugLogging.h"
 #import "iTermCLogging.h"
 
+#include <util.h>
 #include <stdbool.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -151,4 +152,8 @@ int PTYTaskSizeEqual(PTYTaskSize lhs, PTYTaskSize rhs) {
             lhs.pixelSize.height == rhs.pixelSize.height &&
             lhs.cellSize.width == rhs.cellSize.width &&
             lhs.cellSize.height == rhs.cellSize.height);
+}
+
+int iTermOpenPTY(int *master, int *slave, iTermTTYState *state) {
+    return openpty(master, slave, state->tty, &state->term, &state->win);
 }

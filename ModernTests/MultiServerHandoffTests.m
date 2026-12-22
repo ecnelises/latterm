@@ -15,6 +15,7 @@
 // Exercise the C/Objective-C client protocol using a private socket and the
 // helper built for the tests. Never install a daemon or open a user's socket.
 @interface HandoffTestClient : iTermFileDescriptorMultiClient
+@property(nonatomic) BOOL usePosixSpawnForChildren;
 @end
 
 @implementation HandoffTestClient
@@ -444,6 +445,24 @@
     XCTAssertGreaterThan(self.recovered.replay.length, limit / 2);
     [self verifyTaskDelivery:expected client:last live:YES];
     XCTAssertTrue([NSFileManager.defaultManager fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"finished"]]);
+}
+
+- (void)testSpawnModePreservesDirectoryAndInteractiveJob {
+    HandoffTestClient *client = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    client.usePosixSpawnForChildren = YES;
+    if (![self connect:client launch:YES]) { return; }
+    iTermFileDescriptorMultiClientChild *job = [self launchShell:client directory:self.directory closed:NO];
+    if (job) {
+        XCTAssertEqual(write(self.gate, "job\n", 4), 4);
+        [self readFromChild:job untilMarker:@"offline-job"];
+        self.terminated = [self expectationWithDescription:@"Spawned shell exited"];
+        XCTAssertEqual(write(job.fd, "resumed\n", 8), 8);
+        [self readFromChild:job untilMarker:@"accepted"];
+        [self waitForExpectations:@[ self.terminated ] timeout:15];
+        [self verifyWait:job client:client];
+        [job closeFileDescriptor];
+    }
+    [self disconnect:client];
 }
 
 - (void)testVersionTwoReconnectLeavesBytesOnThePTY {

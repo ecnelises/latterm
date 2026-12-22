@@ -22,16 +22,6 @@ void iTermResourceLimitsHelperSaveCurrentLimits(void) {
     }
 }
 
-void iTermResourceLimitsHelperRestoreSavedLimits(void) {
-    if (!sHaveSavedLimits) { return; }
-    for (int i = 0; i < RLIM_NLIMITS; i++) {
-        if (!sGetRLimitStatus[i]) {
-            setrlimit(i, &sSavedLimits[i]);
-        }
-    }
-}
-
-
 int iTermResourceLimitsHelperChangedLimit(int resource, struct rlimit *original) {
     struct rlimit current;
     if (!sHaveSavedLimits || resource < 0 || resource >= RLIM_NLIMITS ||
@@ -42,18 +32,16 @@ int iTermResourceLimitsHelperChangedLimit(int resource, struct rlimit *original)
     return current.rlim_cur != original->rlim_cur || current.rlim_max != original->rlim_max;
 }
 
-void iTermResourceLimitsHelperApplySpawnLimits(void) {
-    for (int resource = 0; resource < RLIM_NLIMITS; ++resource) {
-        char key[48];
-        snprintf(key, sizeof(key), "ITERM_FDMS_LIMIT_%d", resource);
-        const char *value = getenv(key);
-        if (!value) { continue; }
+void iTermResourceLimitsHelperApplySpawnLimits(const char *limits) {
+    while (limits && *limits) {
+        int resource, length = 0;
         unsigned long long soft, hard;
-        char tail;
-        if (sscanf(value, "%llu,%llu%c", &soft, &hard, &tail) == 2 && soft <= hard) {
-            const struct rlimit limits = { .rlim_cur = soft, .rlim_max = hard };
-            setrlimit(resource, &limits);
+        if (sscanf(limits, "%d=%llu:%llu/%n", &resource, &soft, &hard, &length) != 3 ||
+            length <= 0 || resource < 0 || resource >= RLIM_NLIMITS || soft > hard) {
+            return;
         }
-        unsetenv(key);
+        const struct rlimit value = { .rlim_cur = soft, .rlim_max = hard };
+        setrlimit(resource, &value);
+        limits += length;
     }
 }

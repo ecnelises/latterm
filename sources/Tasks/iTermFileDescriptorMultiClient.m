@@ -10,6 +10,7 @@
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermFileDescriptorMultiClientState.h"
+#import "iTermAdvancedSettingsModel.h"
 #import "iTermFileDescriptorServer.h"
 #import "iTermMalloc.h"
 #import "iTermNotificationController.h"
@@ -884,6 +885,10 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     return desiredPath;
 }
 
+- (BOOL)usePosixSpawnForChildren {
+    return [iTermAdvancedSettingsModel usePosixSpawn];
+}
+
 // Launch a daemon synchronously.
 - (BOOL)launchNewDaemonWithState:(iTermFileDescriptorMultiClientState *)state {
     assert(state.readFD < 0);
@@ -897,6 +902,8 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     int writeFD = -1;
     const pid_t serverPID = [MultiServerEndpoint launchAtPath:_socketPath
                                                    executable:executable
+                                                        spawn:self.usePosixSpawnForChildren
+                                                     disclaim:[iTermAdvancedSettingsModel disclaimChildren]
                                                        readFD:&readFD
                                                       writeFD:&writeFD];
     if (serverPID < 0) {

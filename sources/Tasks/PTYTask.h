@@ -46,8 +46,7 @@
 
 typedef NS_ENUM(NSUInteger, iTermJobManagerForkAndExecStatus) {
     iTermJobManagerForkAndExecStatusSuccess,
-    iTermJobManagerForkAndExecStatusTempFileError,
-    iTermJobManagerForkAndExecStatusFailedToFork,
+    iTermJobManagerForkAndExecStatusFailedToFork = 2,
     iTermJobManagerForkAndExecStatusTaskDiedImmediately,
     iTermJobManagerForkAndExecStatusServerError,
     iTermJobManagerForkAndExecStatusServerLaunchFailed

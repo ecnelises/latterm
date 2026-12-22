@@ -6,7 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
+#include <poll.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -19,24 +20,16 @@ static pid_t gChildPid;
 static char *gPath;
 static int gPipe[2];
 
-static pid_t Wait(void) {
+static void SigChildHandler(int arg) {
+    const int savedErrno = errno;
     pid_t pid;
     do {
-        int status;
-        pid = waitpid(gChildPid, &status, 0);
-    } while (pid == -1 && errno == EINTR);
-    return pid;
-}
-
-static void SigChildHandler(int arg) {
-    if (Wait() == gChildPid) {
-        // Wake up the select loop and exit.
-        write(gPipe[1], "", 1);
-    } else {
-        // Something weird happened.
-        unlink(gPath);
-        exit(1);
+        pid = waitpid(gChildPid, NULL, WNOHANG);
+    } while (pid < 0 && errno == EINTR);
+    if (pid == gChildPid) {
+        while (write(gPipe[1], "", 1) < 0 && errno == EINTR) {}
     }
+    errno = savedErrno;
 }
 
 static void SigUsr1Handler(int arg) {
@@ -47,7 +40,7 @@ static void SigUsr1Handler(int arg) {
 
 static int SendFileDescriptorAndWait(int connectionFd) {
     FDLog(LOG_DEBUG, "send master fd and child pid %d", (int)gChildPid);
-    int rc = iTermFileDescriptorServerSendMessageAndFileDescriptor(connectionFd, &gChildPid, sizeof(gChildPid), 0);
+    const ssize_t rc = iTermFileDescriptorServerSendMessageAndFileDescriptor(connectionFd, &gChildPid, sizeof(gChildPid), 0);
     if (rc <= 0) {
         FDLog(LOG_NOTICE, "send failed %s", strerror(errno));
         close(connectionFd);
@@ -55,27 +48,37 @@ static int SendFileDescriptorAndWait(int connectionFd) {
     }
 
     FDLog(LOG_DEBUG, "All done. Waiting for client to disconnect or child to die.");
-    int fds[2] = { gPipe[0], connectionFd };
-    int results[2];
-    iTermSelect(fds, sizeof(fds) / sizeof(*fds), results, 0);
-    FDLog(LOG_DEBUG, "select returned. child dead=%d, connection closed=%d", results[0], results[1]);
+    struct pollfd events[] = {
+        { .fd = gPipe[0], .events = POLLIN },
+        { .fd = connectionFd, .events = POLLIN }
+    };
+    int ready;
+    do {
+        ready = poll(events, 2, -1);
+    } while (ready < 0 && errno == EINTR);
     close(connectionFd);
-
-    FDLog(LOG_DEBUG, "Connection closed.");
-    // If the pipe has been written to then results[0] will be nonzero. That
-    // means the child process has died and we can terminate. The server's
-    // termination signals the client that the child is dead.
-    return (results[0]);
+    return ready < 0 || events[0].revents != 0;
 }
 
+// The child can exit while the app is gone. Waiting on accept alone
+// would strand its helper and its socket until another app connects.
 static int PerformAcceptActivity(int socketFd) {
-    int connectionFd = iTermFileDescriptorServerAcceptAndClose(socketFd);
-    if (connectionFd == -1) {
-        FDLog(LOG_DEBUG, "accept failed %s", strerror(errno));
-        return 0;
+    struct pollfd events[] = {
+        { .fd = gPipe[0], .events = POLLIN },
+        { .fd = socketFd, .events = POLLIN }
+    };
+    int ready;
+    do {
+        ready = poll(events, 2, -1);
+    } while (ready < 0 && errno == EINTR);
+    if (ready < 0 || events[0].revents || !(events[1].revents & POLLIN)) {
+        close(socketFd);
+        return 1;
     }
-
-    return SendFileDescriptorAndWait(connectionFd);
+    const int connection = iTermFileDescriptorServerAccept(socketFd);
+    close(socketFd);
+    if (connection < 0) { return 0; }
+    return SendFileDescriptorAndWait(connection);
 }
 
 static int Initialize(char *path, pid_t childPid) {
@@ -87,7 +90,7 @@ static int Initialize(char *path, pid_t childPid) {
     FDLog(LOG_DEBUG, "Installing SIGHUP handler.");
     signal(SIGHUP, SIG_IGN);
 
-    pipe(gPipe);
+    if (pipe(gPipe) < 0) { return -1; }
 
     FDLog(LOG_DEBUG, "Installing SIGCHLD handler.");
     gChildPid = childPid;
@@ -134,7 +137,7 @@ int iTermFileDescriptorServerRun(char *path, pid_t childPid, int connectionFd) {
         // MainLoop never returns, except by dying on a signal.
     }
     FDLog(LOG_DEBUG, "Unlink %s", path);
-    unlink(path);
+    iTermRemoveOwnedSocket(path);
     return 1;
 }
 

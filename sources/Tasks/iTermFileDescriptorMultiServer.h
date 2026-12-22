@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
+int iTermFileDescriptorMultiServerRun(char *path);
+
 // Owned by the daemon's event loop. Memory is allocated lazily and never
 // spilled to disk. Exhausting either budget returns flow control to the PTY.
 typedef struct {

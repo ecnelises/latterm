@@ -37,6 +37,9 @@ void iTermTTYStateInit(iTermTTYState *ttyState,
                        iTermTTYPixelSize viewSize,
                        int isUTF8);
 
+// Allocate and configure a PTY while keeping the large tty array in C.
+int iTermOpenPTY(int *master, int *slave, iTermTTYState *state);
+
 void iTermSetTerminalSize(int fd, PTYTaskSize taskSize);
 int PTYTaskSizeEqual(PTYTaskSize lhs, PTYTaskSize rhs);
 
