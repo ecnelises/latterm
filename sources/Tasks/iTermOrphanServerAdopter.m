@@ -21,6 +21,7 @@
 #import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTermUserDefaults.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @implementation iTermOrphanServerAdopter {
     NSArray<NSString *> *_pathsOfOrphanedMonoServers;
@@ -120,7 +121,10 @@ static void iTermOrphanServerAdopterFindMultiServers(void (^completion)(NSArray<
 - (void)openWindowWithOrphansWithCompletion:(void (^)(void))completion {
     DLog(@"openWindowWithOrphansWithCompletion");
     dispatch_group_notify(_group, dispatch_get_main_queue(), ^{
-        [self reallyOpenWindowWithOrphansWithCompletion:completion];
+        // Buried and workgroup sessions may still be claiming their jobs.
+        [PTYSessionRestoration afterPendingLookups:^{
+            [self reallyOpenWindowWithOrphansWithCompletion:completion];
+        }];
     });
 }
 
@@ -244,7 +248,11 @@ static void iTermOrphanServerAdopterFindMultiServers(void (^completion)(NSArray<
 }
 
 - (void)adoptPartialAttachments:(NSArray<id<iTermPartialAttachment>> *)partialAttachments {
-    [partialAttachments enumerateObjectsUsingBlock:^(id  _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
+    [partialAttachments enumerateObjectsUsingBlock:^(id<iTermPartialAttachment> obj, NSUInteger idx, BOOL *stop) {
+        // A daemon reply can also be a failed lookup or an already reaped job.
+        if (!obj.partialResult.shouldRegister) {
+            return;
+        }
         [self.delegate orphanServerAdopterOpenSessionForPartialAttachment:obj
                                                                  inWindow:self->_window
                                                                completion:^(PTYSession *session) {

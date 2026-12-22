@@ -426,16 +426,18 @@ extension iTermSessionRestorationTests {
         let contents: NSDictionary = ["test": 17]
         PTYSession.registerSession(inArrangement: [SESSION_ARRANGEMENT_GUID: guid, SESSION_ARRANGEMENT_CONTENTS: contents])
         defer { PTYSession.removeAllRegisteredSessions() }
-        let plan = PTYSessionRestoration(session: session,
-                                         arrangement: [SESSION_ARRANGEMENT_GUID: guid, SESSION_ARRANGEMENT_LIVE_SESSION: [:]],
-                                         options: nil, attachments: nil, startingUp: false)
+        let arrangement: NSDictionary = [SESSION_ARRANGEMENT_GUID: guid, SESSION_ARRANGEMENT_LIVE_SESSION: [:]]
+        let plan = PTYSessionRestoration(session: session, arrangement: arrangement, startingUp: false)
+        plan.resolve(session, arrangement: arrangement, options: nil, attachments: nil) { _ in }
         XCTAssertEqual(plan.source, .replay)
         XCTAssertTrue(plan.adoptIdentity)
         XCTAssertEqual(plan.contents, contents)
         XCTAssertEqual(plan.restoreContents, iTermAdvancedSettingsModel.restoreWindowContents())
     }
 
-    private final class JobResult: NSObject, iTermJobManagerPartialResult {}
+    private final class JobResult: NSObject, iTermJobManagerPartialResult {
+        let shouldRegister = true
+    }
 
     private final class AttachingTask: PTYTask {
         var received = Attachment()
@@ -459,6 +461,114 @@ extension iTermSessionRestorationTests {
             socketNumber = connection.multi.number
             self.pid = pid
             reply = completion
+        }
+    }
+
+    func testReplayLooksUpOnlyItsInnermostLiveJob() {
+        let key = SESSION_ARRANGEMENT_SERVER_DICT
+        let child = SESSION_ARRANGEMENT_LIVE_SESSION
+        let identifier = ["Socket": 3, "Child PID": 314]
+        let wrapper: PTYTab.Arrangement = [key: ["Child PID": 315], child: [child: [key: identifier]]]
+        XCTAssertEqual(PTYSession.restorationServer(in: wrapper) as? [String: Int], identifier)
+        XCTAssertNil(PTYSession.restorationServer(in: [key: identifier, child: "invalid"]))
+        XCTAssertNil(PTYSession.restorationServer(in: [key: identifier, child: [:]]))
+        for other in [SESSION_ARRANGEMENT_TMUX_PANE, SESSION_ARRANGEMENT_SERVER_PID] {
+            XCTAssertNil(PTYSession.restorationServer(in: [child: [other: 7, key: identifier]]))
+        }
+    }
+
+    @MainActor
+    func testStandaloneLookupOwnsTheTaskAndFinishesBeforeOrphanDiscovery() async throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.shell = try XCTUnwrap(PTYTask())
+        let driver = try XCTUnwrap(session.shell.delegate as? PTYSessionLifecycle)
+        var order = [String]()
+        let orphanSweep = expectation(description: "The standalone lookup finished")
+        let attachment = Attachment()
+        let batch = try XCTUnwrap(PTYSessionRestoration.lookup(for: session, orphan: { _ in
+            XCTFail("A timely reply belongs to the original pane")
+        }, completion: { current, results in
+            XCTAssertTrue(current === session)
+            XCTAssertTrue(driver.canLaunch)
+            XCTAssertTrue(results.values.first as? Attachment === attachment)
+            order.append("attached")
+        }))
+        XCTAssertFalse(driver.canLaunch)
+        XCTAssertNil(PTYSessionRestoration.lookup(for: session, orphan: { _ in }, completion: { _, _ in }))
+        PTYSessionRestoration.afterPendingLookups {
+            order.append("discovery")
+            orphanSweep.fulfill()
+        }
+        XCTAssertTrue(order.isEmpty)
+        batch.receive([["id": 7]: attachment])
+        batch.finish()
+        await fulfillment(of: [orphanSweep], timeout: 5)
+        XCTAssertEqual(order, ["attached", "discovery"])
+    }
+
+    @MainActor
+    func testExpiredLookupRelaunchesOnceAndHandsOffTheLateJob() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.shell = try XCTUnwrap(PTYTask())
+        let driver = try XCTUnwrap(session.shell.delegate as? PTYSessionLifecycle)
+        var attempts = 0
+        var late = [iTermPartialAttachment]()
+        let batch = try XCTUnwrap(PTYSessionRestoration.lookup(for: session, orphan: { late += $0 }) { current, results in
+            XCTAssertTrue(current === session)
+            XCTAssertTrue(results.isEmpty)
+            XCTAssertTrue(driver.canLaunch)
+            attempts += 1
+            driver.startup = .launching
+        })
+        batch.finish()
+        batch.finish()
+        let attachment = Attachment()
+        batch.receive([["id": 7]: attachment])
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(late.count, 1)
+        XCTAssertTrue(late.first as? Attachment === attachment)
+        XCTAssertEqual(driver.startup, .launching)
+    }
+
+    @MainActor
+    func testReplacementDuringLookupCannotReceiveTheOldConnection() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.shell = try XCTUnwrap(PTYTask())
+        var late = [iTermPartialAttachment]()
+        let batch = try XCTUnwrap(PTYSessionRestoration.lookup(for: session, orphan: { late += $0 }) { _, _ in
+            XCTFail("Replacement has its own startup")
+        })
+        session.shell = try XCTUnwrap(PTYTask())
+        let attachment = Attachment()
+        batch.receive([["id": 7]: attachment])
+        XCTAssertTrue(late.first as? Attachment === attachment)
+        XCTAssertTrue(try XCTUnwrap(session.shell.delegate as? PTYSessionLifecycle).canLaunch)
+    }
+
+    @MainActor
+    func testLookupDuringUndoCloseOnlyResumesARevivedSession() throws {
+        for revive in [true, false] {
+            let fixture = TerminalWindowTestFixture()
+            defer { fixture.close() }
+            let session = fixture.addTab()
+            session.shell = try XCTUnwrap(PTYTask())
+            var restored = 0
+            var adopted = 0
+            let batch = try XCTUnwrap(PTYSessionRestoration.lookup(for: session, orphan: { adopted += $0.count }) { _, _ in
+                restored += 1
+            })
+            session.terminate()
+            let timer = try XCTUnwrap(session.swiftState.terminationUndoTimer)
+            batch.receive([["id": 7]: Attachment()])
+            XCTAssertEqual(restored + adopted, 0)
+            if revive {
+                XCTAssertTrue(session.revive())
+                iTermController.sharedInstance()?.removeSession(fromRestorableSessions: session)
+                fixture.terminal.addRevivedSession(session)
+            }
+            timer.fire()
+            XCTAssertEqual(restored, revive ? 1 : 0)
+            XCTAssertEqual(adopted, revive ? 0 : 1)
         }
     }
 
@@ -493,6 +603,12 @@ extension iTermSessionRestorationTests {
         XCTAssertTrue(task.received.jobManager === manager)
         XCTAssertTrue(task.received.partialResult === result)
         XCTAssertTrue(task.received.queue === requestedQueue)
+
+        let duplicate = try XCTUnwrap(PTYSession(synthetic: false))
+        let secondTask = try XCTUnwrap(AttachingTask())
+        duplicate.shell = secondTask
+        XCTAssertTrue(duplicate.finishAttaching(restored).isEmpty)
+        XCTAssertNil(secondTask.received.jobManager)
     }
 
     func testUnsupportedServerIdentifierCompletesWithoutOpeningAManager() {
@@ -508,7 +624,42 @@ extension iTermSessionRestorationTests {
         XCTAssertEqual(calls, 1)
     }
 
-    func testTimeoutDeliversOnlyReadyAttachmentsAndForwardsEveryLateTab() {
+    @MainActor
+    func testSlowSplitCannotHoldBackItsSiblingOrDuplicateAReplayJob() async throws {
+        let first: PTYTab.Arrangement = [SESSION_ARRANGEMENT_SERVER_DICT: ["pid": 1]]
+        let replay: PTYTab.Arrangement = [SESSION_ARRANGEMENT_LIVE_SESSION: first]
+        let second: PTYTab.Arrangement = [SESSION_ARRANGEMENT_SERVER_DICT: ["pid": 2]]
+        let tab: PTYTab.Arrangement = [TAB_ARRANGEMENT_ROOT: [
+            TAB_ARRANGEMENT_VIEW_TYPE: VIEW_TYPE_SPLITTER,
+            SUBVIEWS: [replay, first, second].map { [TAB_ARRANGEMENT_SESSION: $0] }
+        ] as PTYTab.Arrangement]
+        var replies = [Int: (RestorationAttachments) -> Void]()
+        var completions = 0
+        let fast = Attachment()
+        let slow = Attachment()
+        let late = expectation(description: "Only the slow pane reaches the orphan adopter")
+        let batch = RestorationAttachmentBatch.collect(tabs: [tab], open: { server, reply in
+            if let pid = server["pid"] as? Int {
+                XCTAssertNil(replies.updateValue(reply, forKey: pid))
+            }
+        }, completion: { results in
+            completions += 1
+            XCTAssertEqual(results.count, 1)
+            XCTAssertTrue(results[["pid": 1]] as? Attachment === fast)
+        }, late: { results in
+            XCTAssertTrue(results.first as? Attachment === slow)
+            late.fulfill()
+        })
+        XCTAssertEqual(replies.count, 2)
+        try XCTUnwrap(replies[1])([["pid": 1]: fast])
+        // Both replies and the simulated deadline use the same serial queue.
+        DispatchQueue.main.async { batch.finish() }
+        try XCTUnwrap(replies[2])([["pid": 2]: slow])
+        await fulfillment(of: [late], timeout: 5)
+        XCTAssertEqual(completions, 1)
+    }
+
+    func testTimeoutDeliversOnlyReadyAttachmentsAndForwardsEveryLatePane() {
         let first = Attachment()
         let lateFirst = Attachment()
         let lateSecond = Attachment()
@@ -529,7 +680,7 @@ extension iTermSessionRestorationTests {
         XCTAssertTrue(orphans.last?.first as? Attachment === lateSecond)
     }
 
-    func testAllTabsArriveBeforeDeadlineAndEqualIdentifiersMerge() {
+    func testAllPanesArriveBeforeDeadlineAndEqualIdentifiersMerge() {
         let first = Attachment()
         let replacement = Attachment()
         var deliveries = [RestorationAttachments]()
@@ -537,7 +688,7 @@ extension iTermSessionRestorationTests {
                                                 late: { _ in XCTFail("No tab arrived late") })
         batch.receive([["pid": 1]: first])
         batch.receive([["pid": 1]: replacement, ["pid": 2]: first])
-        XCTAssertEqual(deliveries.count, 1, "The last tab must finish restoration immediately")
+        XCTAssertEqual(deliveries.count, 1, "The last pane must finish restoration immediately")
         batch.finish()
         XCTAssertEqual(deliveries.count, 1)
         XCTAssertEqual(deliveries.first?.count, 2)
@@ -552,11 +703,16 @@ extension iTermSessionRestorationTests {
         let restored = expectation(description: "Every tab completes once")
         restored.expectedFulfillmentCount = layouts.count
         for layout in layouts {
-            PTYTab.openPartialAttachments(forArrangement: layout) { results in
+            RestorationAttachmentBatch.collect(tabs: [layout], open: { server, callback in
+                PTYSession.openJobAttachment(for: server, makeManager: { _ in
+                    XCTFail("Skipped and invalid records cannot open connections")
+                    return nil
+                }, completion: callback)
+            }, completion: { results in
                 XCTAssertTrue(Thread.isMainThread)
                 XCTAssertTrue(results.isEmpty)
                 restored.fulfill()
-            }
+            }, late: { _ in XCTFail("No late jobs") })
         }
         wait(for: [restored], timeout: 5)
     }

@@ -15,6 +15,9 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Reconnect saved jobs without blocking the UI.
+  Slow panes no longer displace ready jobs in
+  other splits of the same tab.
 - Check for updates from the Latterm menu.
   Automatic daily checks are opt-in.
 - Follow command status with latterm watch.

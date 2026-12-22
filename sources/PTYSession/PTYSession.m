@@ -945,6 +945,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                            arrangement:(NSDictionary *)arrangement
                                        arrangementName:(NSString *)arrangementName
                                       attachedToServer:(BOOL)attachedToServer
+                                    partialAttachments:(NSDictionary *)partialAttachments
                                               delegate:(id<PTYSessionDelegate>)delegate
                                     didRestoreContents:(BOOL)didRestoreContents
                                            needDivorce:(BOOL)needDivorce
@@ -1047,7 +1048,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (state) {
         [aSession setTmuxState:state];
     }
-    NSDictionary *liveArrangement = arrangement[SESSION_ARRANGEMENT_LIVE_SESSION];
+    NSDictionary *liveArrangement = [NSDictionary castFrom:arrangement[SESSION_ARRANGEMENT_LIVE_SESSION]];
     if (liveArrangement) {
         SessionView *liveView = [[SessionView alloc] initWithFrame:sessionView.frame];
         liveView.driver.dataSource = aSession->_metalGlue;
@@ -1057,7 +1058,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                                                         inView:liveView
                                                                   withDelegate:delegate
                                                                  forObjectType:objectType
-                                                            partialAttachments:nil
+                                                            partialAttachments:partialAttachments
                                                                        options:aSession.isArchive ? @{ PTYSessionArrangementOptionsArchive: @YES } : nil]];
     }
     if (shouldEnterTmuxMode) {
@@ -1165,10 +1166,7 @@ ITERM_WEAKLY_REFERENCEABLE
     PTYSessionRestoration *restoration =
     [[PTYSessionRestoration alloc] initWithSession:aSession
                                        arrangement:arrangement
-                                           options:options
-                                       attachments:partialAttachments
                                         startingUp:[iTermController sharedInstance].startingUp];
-    aSession->_abortBury = restoration.abortBury;
     aSession->_arrangementGUID = restoration.guid;
     if (restoration.adoptIdentity) {
         aSession.guid = restoration.guid;
@@ -1177,11 +1175,39 @@ ITERM_WEAKLY_REFERENCEABLE
             aSession.stableID = stableID;
         }
     }
+    __weak id<PTYSessionDelegate> weakDelegate = delegate;
+    [restoration resolveSession:aSession arrangement:arrangement options:options attachments:partialAttachments
+                     completion:^(PTYSession *current) {
+        [self restoreSession:current
+                    fromPlan:restoration
+                 arrangement:arrangement
+                       named:arrangementName
+                  objectType:objectType
+                    delegate:current.delegate ?: weakDelegate
+                     profile:restoredProfile
+                     options:options
+          partialAttachments:partialAttachments];
+    }];
+    return aSession;
+}
+
++ (void)restoreSession:(PTYSession *)aSession
+              fromPlan:(PTYSessionRestoration *)restoration
+           arrangement:(NSDictionary *)arrangement
+                 named:(NSString *)arrangementName
+            objectType:(iTermObjectType)objectType
+              delegate:(id<PTYSessionDelegate>)delegate
+               profile:(PTYSessionArrangementProfile *)restoredProfile
+               options:(NSDictionary *)options
+    partialAttachments:(NSDictionary *)partialAttachments {
+    aSession->_abortBury = restoration.abortBury;
+    SessionView *sessionView = aSession.view;
+    NSDictionary *state = arrangement[SESSION_ARRANGEMENT_TMUX_STATE];
     if (restoration.restoreContents) {
         [aSession setContentsFromLineBufferDictionary:restoration.contents
                              includeRestorationBanner:restoration.needsLaunch
                                            reattached:restoration.attached
-                                            isArchive:isArchive
+                                            isArchive:aSession.isArchive
                                  largeContentProvider:options[PTYSessionArrangementOptionsLargeContentProvider]];
     }
     if (!arrangement[SESSION_ARRANGEMENT_TMUX_PANE]) {
@@ -1210,7 +1236,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // it rebuilds the peer group (adopting the embedded buried members)
     // once the window/tab finishes restoring.
     NSDictionary *workgroupState = arrangement[SESSION_ARRANGEMENT_WORKGROUP];
-    if (workgroupState && !isArchive) {
+    if (workgroupState && !aSession.isArchive) {
         [iTermWorkgroupRestoration registerForRestorationWithSession:aSession
                                                               state:workgroupState];
     }
@@ -1220,6 +1246,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                                  arrangement:arrangement
                                              arrangementName:arrangementName
                                             attachedToServer:restoration.attached
+                                          partialAttachments:partialAttachments
                                                     delegate:delegate
                                           didRestoreContents:restoration.restoreContents
                                                  needDivorce:restoredProfile.needsDivorce
@@ -1231,8 +1258,6 @@ ITERM_WEAKLY_REFERENCEABLE
                                               missingProfile:restoredProfile.missingProfile];
         [aSession didFinishInitialization];
     }];
-
-    return aSession;
 }
 
 // WARNING: This leaves the screen with the wrong size! Call -restoreInitialSize afterwards.
@@ -1999,6 +2024,10 @@ ITERM_WEAKLY_REFERENCEABLE
     }
     _shell.sshIntegrationActive = NO;
 
+    if (_taskLifecycle.awaitingRestoration) {
+        // The lookup owns a separate job manager. There is no local child to kill.
+        [self setExitedSilently:YES];
+    }
     if (_exited) {
         [self replaceTerminatedShellWithNewInstance];
     } else {
@@ -2309,6 +2338,7 @@ ITERM_WEAKLY_REFERENCEABLE
     }
     if (_shell) {
         [self discardTaskInput];
+        [_taskLifecycle finishDeferredRestorationWithRevived:NO];
     }
     _shell.delegate = nil;
     _shell = task;

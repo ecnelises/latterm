@@ -267,14 +267,6 @@
          withProcessID:(NSNumber *)pidNumber
                   task:(id<iTermTask>)task
             completion:(void (^)(iTermJobManagerAttachResults results))completion {
-    completion([self attachToServer:serverConnection
-                      withProcessID:pidNumber
-                               task:task]);
-}
-
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection
-                                 withProcessID:(NSNumber *)pidNumber
-                                          task:(id<iTermTask>)task {
     const iTermJobManagerAttachResults results = iTermJobManagerAttachResultsAttached | iTermJobManagerAttachResultsRegistered;
     dispatch_sync(self.queue, ^{
         [self queueAttachToServer:serverConnection task:task];
@@ -282,7 +274,8 @@
     RLog(@"Register task for %@", pidNumber);
     [[TaskNotifier sharedInstance] registerTask:task];
     if (pidNumber == nil) {
-        return results;
+        completion(results);
+        return;
     }
 
     const pid_t thePid = pidNumber.integerValue;
@@ -291,7 +284,7 @@
     iTermFileDescriptorSocketPath(buffer, sizeof(buffer), thePid);
     [[iTermOrphanServerAdopter sharedInstance] removePath:[NSString stringWithUTF8String:buffer]];
     [[iTermProcessCache sharedInstance] setNeedsUpdate:YES];
-    return results;
+    completion(results);
 }
 
 - (void)closeSocketFd {

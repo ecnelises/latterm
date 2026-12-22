@@ -27,10 +27,8 @@ Attaching a session to a surviving process is split into two halves:
 | **Partial attach** | Before creating the window’s sessions | Connect to the daemon, ask whether the child PID is still alive, keep the connection and the answer | No |
 | **Finish attach** | After the session is created | Register the process with the task system and wire up its file descriptors to the new session | Yes |
 
-The window can stop waiting for replies at its deadline. A tab that misses
-the deadline can still contribute jobs to orphan adoption. The deadline
-applies only to the asynchronous batch. See “Synchronous opening and Undo
-Close” for the separate path used by a live session inside a replay.
+Each pane that replies by the window deadline can resume in its original
+split. A late job can still be recovered through orphan adoption.
 
 ### `iTermPartialAttachment`
 
@@ -70,7 +68,7 @@ database record and lets the driver satisfy the pending AppKit callback.
 1. Validate the saved tab layouts and session identifiers.
 2. Create the empty window and return it to the application delegate.
 3. Request partial attachments keyed by the saved server identifiers.
-4. Collect complete tabs until the window deadline.
+4. Collect individual jobs until the window deadline.
 5. Build the views and sessions using the available replies.
 
 ### Steps 1 and 2. Validate the layout and create an empty window
@@ -91,19 +89,18 @@ sets up the frame, geometry and hotkey handling. Two paths call it.
 
 `TerminalWindowTabRestoration` checks the layout and rejects duplicate session
 identifiers before opening jobs. `SessionRestorationAttachments.swift` walks
-the saved dictionaries with `PTYTab.visitSessionLeaves`. Each eligible leaf
-starts a partial attachment through `iTermMultiServerJobManager`. Archives,
-tmux panes, replay wrappers and legacy single-server records skip this phase.
+the saved dictionaries with `PTYTab.visitSessionLeaves`. For replays it
+follows the nested live session. Archives, tmux panes and legacy single-server
+records skip this phase. The window opens one connection per distinct saved
+server identifier. A reply can be claimed by only one PTY.
 
 ### Step 4. Enforce the deadline
 
-A `RestorationAttachmentBatch` collects replies for each tab. The window gets
-a tab’s results only when all its panes have replied. The window batch finishes
-once, when all tabs are ready or `timeoutForDaemonAttachment` expires
-(default **10 seconds**). If one pane is slow, even the replies already
-collected for its tab remain in the tab batch. When a late tab completes,
-its results go to `iTermOrphanServerAdopter`. Closing the window or replacing
-its pending restoration also redirects unused connections to the adopter.
+A single `RestorationAttachmentBatch` collects replies across tabs and splits.
+It completes once, when all jobs reply or `timeoutForDaemonAttachment`
+expires (default **10 seconds**). A slow pane cannot hold back replies from
+its siblings at the deadline. Late jobs and unused connections from closed
+or superseded windows go to `iTermOrphanServerAdopter`.
 
 ### Step 5. Choose the source of each pane
 
@@ -222,18 +219,22 @@ all.
 `sources/AppKit/iTermApplicationDelegate.m` (sets `ignoreSystemWindowRestoration`,
 calls the restorer with `system:NO`, sets the post-restoration block).
 
-## Synchronous opening and Undo Close
+## Opening saved sessions and Undo Close
 
-A missing multiserver entry in a completed batch is final for that restore.
-Even an empty dictionary suppresses a second synchronous attempt. With a nil
-batch, a saved arrangement can try a synchronous connection. Legacy
-single-server records use their saved PID.
+An empty attachment map is a final answer, including for the live session
+inside a replay. No second lookup runs after the window deadline.
 
-A replay wrapper in `PTYSession.m` passes `partialAttachments:nil` when
-restoring its embedded live session. Outside archive mode, this can reach
-the synchronous `iTermMultiServerJobManager.attachToServer:withProcessID:task:`.
-Its `dispatch_group_wait` uses `DISPATCH_TIME_FOREVER`, so the window’s
-batch deadline does not bound this wait.
+A nil map means no window batch ran. A saved layout, buried session or
+workgroup peer can therefore start an asynchronous multiserver lookup with
+its own deadline. The session publishes its identity immediately and reserves
+the original task until the lookup finishes. A late connection or one
+destined for a replaced task goes to the orphan adopter. The startup orphan
+sweep waits for these lookups. Legacy single-server records still use the
+separate PID-based path.
+
+A reply that arrives during the Undo Close interval stays pending until
+revival or expiry. Revival resumes the lookup result on the original task.
+Expiry passes an unclaimed live connection to the orphan adopter.
 
 Undo Close takes a separate path. The session pauses I/O and retains its view
 until the profile’s undo timer expires. `SessionCloseHistory` groups the panes
@@ -258,12 +259,12 @@ There are two distinct paths into adoption, both handled by
 
 ### Path 1: late partial attachments (the restore timeout fallback)
 
-The window’s timeout handler forwards late tab batches to
-`iTermOrphanServerAdopter.adoptPartialAttachments:`. Each reply goes to
+The window’s timeout handler forwards late replies to
+`iTermOrphanServerAdopter.adoptPartialAttachments:`. Only results marked
+`shouldRegister` reach
 `orphanServerAdopterOpenSessionForPartialAttachment:inWindow:completion:`.
-The reply can describe a failed lookup. `SessionLaunchOperation` checks
-the `attached` flag before reporting success. Only a child that is still
-running can be registered for I/O.
+A failed lookup or an already reaped job cannot create an empty tab.
+`SessionLaunchOperation` checks the `attached` flag before reporting success.
 
 ### Path 2: the filesystem sweep for fully-orphaned servers
 

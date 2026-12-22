@@ -144,12 +144,6 @@
     completion(iTermJobManagerAttachResultsAttached | iTermJobManagerAttachResultsRegistered);
 }
 
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection
-                                 withProcessID:(NSNumber *)thePid
-                                          task:(id<iTermTask>)task {
-    return iTermJobManagerAttachResultsAttached | iTermJobManagerAttachResultsRegistered;
-}
-
 - (void)sendSignal:(int)signo toProcessGroup:(BOOL)toProcessGroup {
     dispatch_async(self.queue, ^{
         [self queueSendSignal:signo toProcessGroup:toProcessGroup];

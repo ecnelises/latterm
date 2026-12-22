@@ -4,7 +4,7 @@ extension PTYSessionLifecycle {
     /// One attempt per PTY. A second command cannot replace an in-flight
     /// launch, even if resolving the logging path runs a nested event loop.
     enum Startup {
-        case idle, preparing, launching, attaching, running, snapshot, failed
+        case idle, restoring, preparing, launching, attaching, running, snapshot, failed
     }
 
     @MainActor

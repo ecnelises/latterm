@@ -386,25 +386,6 @@ typedef struct {
     }];
 }
 
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection
-                                 withProcessID:(NSNumber *)thePid
-                                          task:(id<iTermTask>)task {
-    __block iTermMultiServerJobManagerPartialAttachment *result;
-    dispatch_group_t group = dispatch_group_create();
-    dispatch_group_enter(group);
-    [self asyncPartialAttachToServer:serverConnection
-                       withProcessID:thePid
-                          completion:^(iTermMultiServerJobManagerPartialAttachment *value) {
-        result = value;
-        dispatch_group_leave(group);
-    }];
-    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-    if (result.brokenPipe) {
-        [task brokenPipe];
-    }
-    return [self finishAttaching:result task:task];
-}
-
 - (iTermJobManagerAttachResults)finishAttaching:(iTermMultiServerJobManagerPartialAttachment *)result
                                            task:(id<iTermTask>)task {
     if (result.shouldRegister) {

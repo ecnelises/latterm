@@ -80,6 +80,7 @@ typedef struct {
 } iTermGeneralServerConnection;
 
 @protocol iTermJobManagerPartialResult<NSObject>
+@property (nonatomic, readonly) BOOL shouldRegister;
 @end
 
 @protocol iTermJobManager<NSObject>
@@ -118,10 +119,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
          withProcessID:(NSNumber *)thePid
                   task:(id<iTermTask>)task
             completion:(void (^)(iTermJobManagerAttachResults results))completion;
-
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection
-                                 withProcessID:(NSNumber *)thePid
-                                          task:(id<iTermTask>)task;
 
 - (void)killWithMode:(iTermJobManagerKillingMode)mode;
 
@@ -224,9 +221,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 // If successful, it will be wired up as the task's file descriptor and process.
 - (BOOL)tryToAttachToServerWithProcessId:(pid_t)thePid tty:(NSString *)tty;
 
-// Multiserver
-- (iTermJobManagerAttachResults)tryToAttachToMultiserverWithRestorationIdentifier:(NSDictionary *)restorationIdentifier;
-
 // Wire up the server as the task's file descriptor and process. The caller
 // will have connected to the server to get this info. Requires
 // [iTermAdvancedSettingsModel runJobsInServers]. Multiservers may return failure (NO) here
@@ -234,17 +228,11 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 - (void)attachToServer:(iTermGeneralServerConnection)serverConnection
             completion:(void (^)(iTermJobManagerAttachResults results))completion;
 
-// Synchronous version of attachToServer:completion:
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection;
-
 - (void)killWithMode:(iTermJobManagerKillingMode)mode;
 
 - (void)registerTmuxTask;
 
 - (void)getWorkingDirectoryWithCompletion:(void (^)(NSString *pwd))completion;
-
-- (void)partiallyAttachToMultiserverWithRestorationIdentifier:(NSDictionary *)restorationIdentifier
-                                                   completion:(void (^)(id<iTermJobManagerPartialResult>))completion;
 
 - (iTermJobManagerAttachResults)finishAttachingToMultiserver:(id<iTermJobManagerPartialResult>)partialResult
                                                   jobManager:(id<iTermJobManager>)jobManager

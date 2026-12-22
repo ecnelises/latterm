@@ -540,17 +540,6 @@ static void HandleSigChld(int n) {
                      completion:completion];
 }
 
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection {
-    assert([self canAttach]);
-    [self setJobManagerType:serverConnection.type];
-    if (serverConnection.type == iTermGeneralServerConnectionTypeMulti) {
-        RLog(@"PTYTask: attach to multiserver %@", @(serverConnection.multi.number));
-    }
-    return [_jobManager attachToServer:serverConnection
-                         withProcessID:nil
-                                  task:self];
-}
-
 - (BOOL)canAttach {
     if (![iTermAdvancedSettingsModel runJobsInServers]) {
         return NO;
@@ -587,42 +576,6 @@ static void HandleSigChld(int n) {
                          completion:^(iTermJobManagerAttachResults results) {}];
     [self setTty:tty];
     return YES;
-}
-
-// Multiserver only. Used when restoring a non-orphan session. May block while connecting to the
-// server.
-- (iTermJobManagerAttachResults)tryToAttachToMultiserverWithRestorationIdentifier:(NSDictionary *)restorationIdentifier {
-    if (![self canAttach]) {
-        return 0;
-    }
-    iTermGeneralServerConnection generalConnection;
-    if (![iTermMultiServerJobManager getGeneralConnection:&generalConnection
-                                fromRestorationIdentifier:restorationIdentifier]) {
-        return 0;
-    }
-
-    RLog(@"tryToAttachToMultiserverWithRestorationIdentifier:%@", restorationIdentifier);
-    return [self attachToServer:generalConnection];
-}
-
-- (void)partiallyAttachToMultiserverWithRestorationIdentifier:(NSDictionary *)restorationIdentifier
-                                                   completion:(void (^)(id<iTermJobManagerPartialResult>))completion {
-    if (!self.canAttach) {
-        completion(0);
-        return;
-    }
-    iTermGeneralServerConnection generalConnection;
-    if (![iTermMultiServerJobManager getGeneralConnection:&generalConnection
-                                fromRestorationIdentifier:restorationIdentifier]) {
-        completion(0);
-        return;
-    }
-    if (generalConnection.type != iTermGeneralServerConnectionTypeMulti) {
-        assert(NO);
-    }
-    [_jobManager asyncPartialAttachToServer:generalConnection
-                              withProcessID:@(generalConnection.multi.pid)
-                                 completion:completion];
 }
 
 - (iTermJobManagerAttachResults)finishAttachingToMultiserver:(id<iTermJobManagerPartialResult>)partialResult

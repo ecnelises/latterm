@@ -19,6 +19,17 @@ import AppKit
     }
 
     var startup = Startup.idle
+    @objc var awaitingRestoration: Bool { startup == .restoring }
+
+    /// A lookup that completes during Undo Close must neither register the
+    /// suspended task nor relaunch its command while the pane is closed.
+    var deferredRestoration: ((Bool) -> Void)?
+
+    @objc func finishDeferredRestoration(revived: Bool) {
+        let resolve = deferredRestoration
+        deferredRestoration = nil
+        resolve?(revived)
+    }
 
     var activeSession: PTYSession? {
         guard let session, let task, task === session.shell else { return nil }
@@ -274,6 +285,7 @@ extension PTYSession {
         iTermController.sharedInstance()?.removeSession(fromRestorableSessions: self)
         screen.mutateAsynchronously { terminal, _, _ in terminal?.parser?.forceUnhookDCS(nil) }
         swiftState.viewAwaitingTerminationUndo = nil
+        (shell.delegate as? PTYSessionLifecycle)?.finishDeferredRestoration(revived: false)
         shell.stop()
         shell.delegate = nil
         releaseClosedTextView()
@@ -288,6 +300,7 @@ extension PTYSession {
         timer.invalidate()
         swiftState.terminationUndoTimer = nil
         restoreAfterUndo()
+        (shell.delegate as? PTYSessionLifecycle)?.finishDeferredRestoration(revived: true)
         swiftState.viewAwaitingTerminationUndo = nil
         NotificationCenter.default.post(name: .PTYSessionRevived, object: self)
         return true

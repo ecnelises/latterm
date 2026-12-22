@@ -75,12 +75,6 @@
     assert(NO);
 }
 
-- (iTermJobManagerAttachResults)attachToServer:(iTermGeneralServerConnection)serverConnection
-                                 withProcessID:(NSNumber *)thePid
-                                          task:(id<iTermTask>)task {
-    assert(NO);
-}
-
 - (void)killWithMode:(iTermJobManagerKillingMode)mode {
 }
 

@@ -9,12 +9,12 @@ import AppKit
         case archive, replay, tmux(Int32), attached, stopped, launch
     }
 
-    let source: Source
+    private(set) var source: Source?
     @objc let contents: NSDictionary?
     @objc let guid: String?
     @objc let adoptIdentity: Bool
-    @objc let abortBury: Bool
-    @objc let shouldEnterTmuxMode: Bool
+    @objc private(set) var abortBury = false
+    @objc private(set) var shouldEnterTmuxMode = false
     @objc let restoreContents: Bool
     @objc var attached: Bool { source == .attached }
     @objc var needsLaunch: Bool { source == .launch }
@@ -29,9 +29,84 @@ import AppKit
         return .launch
     }
 
-    @objc(initWithSession:arrangement:options:attachments:startingUp:)
-    init(session: PTYSession, arrangement: NSDictionary, options: NSDictionary?,
-         attachments: NSDictionary?, startingUp: Bool) {
+    // Publish identity synchronously even when the daemon needs time to
+    // reply. Tabs and workgroups index their panes before the next run loop.
+    @objc(initWithSession:arrangement:startingUp:)
+    init(session: PTYSession, arrangement: NSDictionary, startingUp: Bool) {
+        let pane = arrangement[SESSION_ARRANGEMENT_TMUX_PANE] as? NSNumber
+        let guid = pane == nil ? arrangement[SESSION_ARRANGEMENT_GUID] as? String : nil
+        self.guid = guid
+        let embedded = arrangement[SESSION_ARRANGEMENT_CONTENTS] as? NSDictionary
+        if session.isArchive {
+            contents = embedded
+        } else {
+            contents = guid.flatMap { PTYSession.registeredContents(forGUID: $0) } ?? embedded
+        }
+        adoptIdentity = guid != nil && (startingUp || contents != nil)
+        restoreContents = pane == nil && contents != nil && iTermAdvancedSettingsModel.restoreWindowContents()
+        super.init()
+    }
+
+    @objc(resolveSession:arrangement:options:attachments:completion:)
+    func resolve(_ session: PTYSession, arrangement: NSDictionary, options: NSDictionary?,
+                 attachments: NSDictionary?, completion: @escaping (PTYSession) -> Void) {
+        guard attachments == nil, !session.isArchive,
+              arrangement[SESSION_ARRANGEMENT_LIVE_SESSION] == nil,
+              let fields = arrangement as? PTYTab.Arrangement,
+              let identifier = PTYSession.restorationServer(in: fields),
+              iTermAdvancedSettingsModel.runJobsInServers(), iTermMultiServerJobManager.available() else {
+            selectSource(session, arrangement: arrangement, options: options, attachments: attachments)
+            completion(session)
+            return
+        }
+
+        // Saved layouts, buried sessions and workgroup peers can be opened
+        // outside a window batch. Use an independent manager so a late reply
+        // can never overwrite a freshly launched shell’s file descriptors.
+        guard let batch = Self.lookup(for: session, orphan: { attachments in
+            iTermOrphanServerAdopter.sharedInstance()?.adoptPartialAttachments(attachments)
+        }, completion: { [self] current, results in
+            selectSource(current, arrangement: arrangement, options: options, attachments: results as NSDictionary)
+            completion(current)
+        }) else { return }
+        PTYSession.openJobAttachment(for: identifier, makeManager: iTermMultiServerJobManager.init(queue:)) { results in
+            DispatchQueue.main.async { batch.receive(results) }
+        }
+        batch.scheduleDeadline()
+    }
+
+    private static let pendingLookups = DispatchGroup()
+
+    @objc static func afterPendingLookups(_ block: @escaping () -> Void) {
+        pendingLookups.notify(queue: .main, execute: block)
+    }
+
+    static func lookup(for session: PTYSession, orphan: @escaping ([iTermPartialAttachment]) -> Void,
+                       completion: @escaping (PTYSession, RestorationAttachments) -> Void) -> RestorationAttachmentBatch? {
+        guard let driver = session.shell.delegate as? PTYSessionLifecycle, driver.canLaunch else { return nil }
+        driver.startup = .restoring
+        pendingLookups.enter()
+        return RestorationAttachmentBatch(count: 1, completion: { [weak driver] results in
+            defer { pendingLookups.leave() }
+            let resolve = { [weak driver] (resume: Bool) in
+                guard resume, let driver, driver.awaitingRestoration, let current = driver.activeSession,
+                      current.shell.delegate === driver, !current.exited else {
+                    if !results.isEmpty { orphan(Array(results.values)) }
+                    return
+                }
+                driver.startup = .idle
+                completion(current, results)
+            }
+            if let driver, driver.activeSession?.swiftState.terminationUndoTimer != nil {
+                driver.deferredRestoration = resolve
+            } else {
+                resolve(true)
+            }
+        }, late: orphan)
+    }
+
+    private func selectSource(_ session: PTYSession, arrangement: NSDictionary, options: NSDictionary?,
+                              attachments: NSDictionary?) {
         let pane = (arrangement[SESSION_ARRANGEMENT_TMUX_PANE] as? NSNumber)?.int32Value
         let gateway = (arrangement[SESSION_ARRANGEMENT_IS_TMUX_GATEWAY] as? NSNumber)?.boolValue == true
         var failedGateway = false
@@ -52,18 +127,6 @@ import AppKit
         shouldEnterTmuxMode = source == .attached && gateway &&
             arrangement[SESSION_ARRANGEMENT_TMUX_GATEWAY_SESSION_NAME] != nil &&
             arrangement[SESSION_ARRANGEMENT_TMUX_GATEWAY_SESSION_ID] != nil
-
-        let guid = pane == nil ? arrangement[SESSION_ARRANGEMENT_GUID] as? String : nil
-        self.guid = guid
-        let embedded = arrangement[SESSION_ARRANGEMENT_CONTENTS] as? NSDictionary
-        if source == .archive {
-            contents = embedded
-        } else {
-            contents = guid.flatMap { PTYSession.registeredContents(forGUID: $0) } ?? embedded
-        }
-        adoptIdentity = guid != nil && (startingUp || contents != nil)
-        restoreContents = pane == nil && contents != nil && iTermAdvancedSettingsModel.restoreWindowContents()
-        super.init()
 
         switch source {
         case .archive, .stopped:
@@ -105,16 +168,9 @@ import AppKit
                 task.tryToAttachToServer(withProcessId: pid.int32Value, tty: tty) ? .attached : []
             }.contains(.attached)
         }
-        guard let identifier = arrangement[SESSION_ARRANGEMENT_SERVER_DICT] as? NSDictionary else { return false }
-        if let attachments {
-            guard let partial = attachments[identifier] as? iTermPartialAttachment else { return false }
-            return session.finishAttaching(partial).contains(.attached)
-        }
-        guard iTermMultiServerJobManager.available(),
-              let dictionary = identifier as? [AnyHashable: Any] else { return false }
-        return session.withRestorationAttachment { task in
-            task.tryToAttachToMultiserver(withRestorationIdentifier: dictionary)
-        }.contains(.attached)
+        guard let identifier = arrangement[SESSION_ARRANGEMENT_SERVER_DICT] as? NSDictionary,
+              let partial = attachments?[identifier] as? iTermPartialAttachment else { return false }
+        return session.finishAttaching(partial).contains(.attached)
     }
 
     @objc(resumeSession:arrangement:named:type:completion:)
