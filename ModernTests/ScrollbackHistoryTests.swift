@@ -188,6 +188,73 @@ final class ScrollbackHistoryTests: XCTestCase {
         XCTAssertEqual(expanded as? [ResultRange], [0, 3, 6].map { ResultRange(position: $0, length: 3) })
     }
 
+    private func multiline(_ query: String, in lines: [String], backwards: Bool,
+                           multiple: Bool = true, regex: Bool = false,
+                           partial: Bool = false) -> ([ResultRange], Bool) {
+        let buffer = history(partial ? Array(lines.dropLast()) : lines)
+        if partial, let last = lines.last {
+            buffer.forceSeal()
+            buffer.append(screenCharArrayWithDefaultStyle(last, eol: EOL_SOFT), width: 80)
+        }
+        let search = FindContext()
+        var options: FindOptions = .optMultiLine
+        if backwards { options.insert(.optBackwards) }
+        if multiple { options.insert(.multipleResults) }
+        buffer.prepareToSearch(for: query, startingAt: backwards ? buffer.lastPosition() : buffer.firstPosition(),
+                               options: options, mode: regex ? .caseSensitiveRegex : .caseSensitiveSubstring,
+                               with: search)
+        var hits = [ResultRange]()
+        var includesPartial = false
+        for _ in 0...lines.count {
+            buffer.findSubstring(search, stopAt: backwards ? buffer.firstPosition() : buffer.lastPosition())
+            hits += search.results
+            includesPartial = includesPartial || search.includesPartialLastLine
+            if search.status == .NotFound || (!multiple && !hits.isEmpty) { break }
+        }
+        return (hits, includesPartial)
+    }
+
+    func testOverlappingMatchesAcrossBlocksSurviveEachOther() {
+        let hits = [ResultRange(position: 0, length: 2), ResultRange(position: 1, length: 2)]
+        for backwards in [false, true] {
+            let repeated = multiline("a\na", in: ["a", "a", "a"], backwards: backwards)
+            XCTAssertEqual(repeated.0, backwards ? hits.reversed() : hits)
+            let forward = multiline("a\na\nb", in: ["a", "a", "a", "b"], backwards: backwards)
+            XCTAssertEqual(forward.0, [ResultRange(position: 1, length: 3)])
+            let reverse = multiline("b\na\na", in: ["b", "a", "a", "a"], backwards: backwards)
+            XCTAssertEqual(reverse.0, [ResultRange(position: 0, length: 3)])
+        }
+    }
+
+    func testMultilineEdgesAreAnchoredBeforeSingleResultLimit() {
+        for backwards in [false, true] {
+            for regex in [false, true] {
+                let (hits, partial) = multiline("aa\nbb", in: ["aaa", "bbb"], backwards: backwards,
+                                                multiple: false, regex: regex, partial: true)
+                XCTAssertEqual(hits, [ResultRange(position: 1, length: 4)])
+                XCTAssertTrue(partial)
+                let (_, incomplete) = multiline("aaa\nother", in: ["aaa", "bbb"], backwards: backwards,
+                                                 multiple: false, regex: regex, partial: true)
+                XCTAssertFalse(incomplete)
+            }
+        }
+    }
+
+    func testMultiLineSearchSpansWideAndEmptyRows() {
+        for backwards in [false, true] {
+            for regex in [false, true] {
+                let wide = multiline("界\n\nb", in: ["x界", "", "b!"], backwards: backwards, regex: regex)
+                XCTAssertEqual(wide.0, [ResultRange(position: 1, length: 3)])
+                let middle = multiline("界\n\nb", in: ["x界", "x", "b!"], backwards: backwards, regex: regex)
+                XCTAssertTrue(middle.0.isEmpty)
+                let before = multiline("\nb", in: ["aa", "bc"], backwards: backwards, regex: regex)
+                XCTAssertEqual(before.0, [ResultRange(position: 2, length: 1)])
+                let after = multiline("a\n", in: ["aa", "bc"], backwards: backwards, regex: regex)
+                XCTAssertEqual(after.0, [ResultRange(position: 1, length: 1)])
+            }
+        }
+    }
+
     func testAbsoluteBlockNumbersSurviveLongRunningSessions() throws {
         var state = archive(history(["first", "needle"]))
         let origin = Int64(Int32.max) + 9

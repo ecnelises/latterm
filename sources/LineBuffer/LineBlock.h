@@ -8,10 +8,8 @@
 
 #import <Foundation/Foundation.h>
 #import "CVector.h"
-#import "FindContext.h"
 #import "ScreenCharArray.h"
 #import "iTermEncoderAdapter.h"
-#import "iTermFindViewController.h"
 #import "iTermMetadata.h"
 #import "LineBlockMetadataArray.h"
 
@@ -218,22 +216,13 @@ firstSurvivorPartialOffset:(int * _Nullable)firstSurvivorPartialOffset;
 // Returns the total number of lines, including dropped lines.
 - (int)numEntries;
 
-// Searches for a substring, populating results with ResultRange objects.
-// For multi-line searches that may span blocks:
-// - Pass priorState if continuing a partial match from a previous block
-// - continuationState will be set if a partial match needs to continue on the next block
-// - crossBlockResultCount counts leading matches relative to the earlier
-//   block where a forward multiline query began.
-- (void)findSubstring:(NSString *)substring
-              options:(FindOptions)options
-                 mode:(iTermFindMode)mode
-             atOffset:(int)offset
-              results:(NSMutableArray *)results
-      multipleResults:(BOOL)multipleResults
-includesPartialLastLine:(BOOL * _Nullable)includesPartialLastLine
-  multiLinePriorState:(LineBlockMultiLineSearchState * _Nullable)priorState
-    continuationState:(LineBlockMultiLineSearchState * _Nullable * _Nullable)continuationState
-crossBlockResultCount:(NSInteger * _Nullable)crossBlockResultCount;
+// Borrow live raw rows for a synchronous read. Ends are block-relative,
+// including dropped cells. The first live row begins at head.
+- (void)withRawRows:(void (^ NS_NOESCAPE)(const screen_char_t *cells,
+                                          const int *ends,
+                                          int count,
+                                          int head,
+                                          BOOL partial))reader NS_SWIFT_NAME(withRawRows(_:));
 
 // Tries to convert a byte offset into the block to an x,y coordinate relative to the first char
 // in the block. Returns YES on success, NO if the position is out of range.

@@ -2437,29 +2437,20 @@ class LineBlockTests: XCTestCase {
                       "Precondition: appending 'hello world' should succeed")
 
         // When searching for "hello" starting at offset 0, forwards, single result
-        let results = NSMutableArray()
-        var includesPartialLastLine = ObjCBool(false)
-        block.findSubstring("hello",
-                            options: [],
-                            mode: .smartCaseSensitivity,
-                            atOffset: 0,
-                            results: results,
-                            multipleResults: false,
-                            includesPartialLastLine: &includesPartialLastLine,
-                            multiLinePriorState: nil,
-                            continuationState: nil,
-                            crossBlockResultCount: nil)
+        let batch = block.search("hello", options: [],
+                                 mode: .smartCaseSensitivity, atOffset: 0)
+        let results = batch.results
 
         // Then exactly one match should be returned
         XCTAssertEqual(results.count, 1, "Expected exactly one match when multipleResults=false")
 
         // And it should point to the first occurrence at position 0 with the correct length
-        let match = results[0] as! ResultRange
+        let match = results[0]
         XCTAssertEqual(match.position, 0, "Match should start at offset 0")
         XCTAssertEqual(match.length, Int32("hello".utf16.count), "Match length should equal the length of 'hello'")
 
         // And we should not include a partial last‐line flag for this input
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should be false for a single‐line, hard-EOL search")
     }
     func testFindSubstringPlainBackwardMultipleResults() {
@@ -2474,26 +2465,15 @@ class LineBlockTests: XCTestCase {
 
         // When searching for "foo" backwards with multipleResults enabled
         // and starting at the end of the buffer
-        let options = FindOptions(rawValue: FindOptions.optBackwards.rawValue | FindOptions.multipleResults.rawValue)
-        var includesPartialLastLine = ObjCBool(false)
-        let results = NSMutableArray()
-        block.findSubstring("foo",
-                            options: options,
-                            mode: .smartCaseSensitivity,
-                            atOffset: Int32(block.rawSpaceUsed() - 1),
-                            results: results,
-                            multipleResults: true,
-                            includesPartialLastLine: &includesPartialLastLine,
-                            multiLinePriorState: nil,
-                            continuationState: nil,
-                            crossBlockResultCount: nil)
+        let batch = block.search("foo", options: [.optBackwards, .multipleResults],
+                                 mode: .smartCaseSensitivity, atOffset: Int32(block.rawSpaceUsed() - 1))
+        let results = batch.results
 
         // Then we expect three matches in reverse order of occurrence
         XCTAssertEqual(results.count, 3, "Expected three matches when multipleResults=true")
 
         // Extract the match positions
         let positions = results
-            .compactMap { $0 as? ResultRange }
             .map { $0.position }
 
         // In "foo bar foo baz foo", "foo" occurs at offsets 0, 8, and 17
@@ -2502,7 +2482,7 @@ class LineBlockTests: XCTestCase {
                        "Backward multiple-results search should yield positions [17, 8, 0]")
 
         // And since this is a single hard-EOL line, includesPartialLastLine should be false
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should be false for a hard-EOL single-line search")
     }
     func testFindSubstringRegexCaseInsensitive() {
@@ -2518,31 +2498,22 @@ class LineBlockTests: XCTestCase {
 
         // When searching with a regex that anchors the entire line, in case-insensitive mode
         let pattern = "^foobar$"
-        let results = NSMutableArray()
-        var includesPartialLastLine = ObjCBool(false)
-        block.findSubstring(pattern,
-                            options: [],
-                            mode: .caseInsensitiveRegex,
-                            atOffset: 0,
-                            results: results,
-                            multipleResults: false,
-                            includesPartialLastLine: &includesPartialLastLine,
-                            multiLinePriorState: nil,
-                            continuationState: nil,
-                            crossBlockResultCount: nil)
+        let batch = block.search(pattern, options: [],
+                                 mode: .caseInsensitiveRegex, atOffset: 0)
+        let results = batch.results
 
         // Then exactly one match should be returned
         XCTAssertEqual(results.count, 1,
                        "Regex search should find one match for '^foobar$' ignoring case")
 
         // And it should cover the entire raw line (position 0, length 6)
-        let match = results[0] as! ResultRange
+        let match = results[0]
         XCTAssertEqual(match.position, 0, "Match should start at offset 0")
         XCTAssertEqual(match.length, Int32(text.utf16.count),
                        "Match length should equal the full raw line length")
 
         // And we should not set includesPartialLastLine for a hard-EOL single line
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should be false for a single hard-EOL line")
     }
 
@@ -2562,28 +2533,19 @@ class LineBlockTests: XCTestCase {
         //   - We set FindOptMultiLine so that the search may span across raw-line boundaries
         let needle = "foo\nbar"
         let options: FindOptions = .optMultiLine
-        let results = NSMutableArray()
-        var includesPartialLastLine = ObjCBool(false)
-        block.findSubstring(needle,
-                            options: options,
-                            mode: .caseSensitiveSubstring,
-                            atOffset: 0,
-                            results: results,
-                            multipleResults: false,
-                            includesPartialLastLine: &includesPartialLastLine,
-                            multiLinePriorState: nil,
-                            continuationState: nil,
-                            crossBlockResultCount: nil)
+        let batch = block.search(needle, options: options,
+                                 mode: .caseSensitiveSubstring, atOffset: 0)
+        let results = batch.results
         // Then exactly one match should be returned covering the concatenation of both lines
         XCTAssertEqual(results.count, 1,
                        "Multi-line mode should allow a single match spanning the EOL between 'foo' and 'bar'")
-        let match = results[0] as! ResultRange
+        let match = results[0]
         // 'foo' is 3 chars, newline is conceptual (zero-width in rope), 'bar' is 3 chars → total length 6
         XCTAssertEqual(match.position, 0,
                        "Match should start at the very beginning of the rope")
         XCTAssertEqual(match.length, 6,
                        "Match length should cover 'foo' + 'bar' across the line break (6 cells total)")
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should remain false for hard-EOL termination")
     }
 
@@ -3445,27 +3407,16 @@ class LineBlockTests: XCTestCase {
         //   - We set FindOptBackwards to search in reverse.
         //   - We do NOT set FindMultipleResults, so we expect exactly one match.
         let options: FindOptions = [.optBackwards]
-        var includesPartialLastLine = ObjCBool(false)
-        let results = NSMutableArray()
-        block.findSubstring(
-            "item\\d",
-            options: options,
-            mode: .caseSensitiveRegex,
-            atOffset: Int32(block.rawSpaceUsed() - 1),
-            results: results,
-            multipleResults: false,
-            includesPartialLastLine: &includesPartialLastLine,
-            multiLinePriorState: nil,
-            continuationState: nil,
-            crossBlockResultCount: nil
-        )
+        let batch = block.search("item\\d", options: options,
+                                 mode: .caseSensitiveRegex, atOffset: Int32(block.rawSpaceUsed() - 1))
+        let results = batch.results
 
         // Then we expect exactly one match (the last occurrence "item3")
         XCTAssertEqual(results.count, 1,
                        "Expected exactly one match when multipleResults=false and searching backwards")
 
         // And that match should correspond to the substring "item3" at the correct offset.
-        let match = results[0] as! ResultRange
+        let match = results[0]
         // In "item1 item2 item3", "item3" starts at offset 12 (0-based)
         XCTAssertEqual(match.position, 12,
                        "Backward regex search should find the last match at position 12")
@@ -3473,7 +3424,7 @@ class LineBlockTests: XCTestCase {
                        "Match length should equal the length of 'item3' (5)")
 
         // Because this is a single, hard-EOL line, includesPartialLastLine should remain false.
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should be false for a hard-EOL single-line regex search")
     }
 
@@ -3498,28 +3449,16 @@ class LineBlockTests: XCTestCase {
         //  • FindOptions.optFindOneResultPerRawLine (limit to one per raw line),
         //  • case-sensitive substring mode,
         // starting at offset 0...
-        let options = FindOptions(rawValue: FindOptions.oneResultPerRawLine.rawValue)
-        var includesPartialLastLine = ObjCBool(false)
-        let results = NSMutableArray()
-        block.findSubstring(
-            "foo",
-            options: options,
-            mode: .smartCaseSensitivity,
-            atOffset: 0,
-            results: results,
-            multipleResults: true,
-            includesPartialLastLine: &includesPartialLastLine,
-            multiLinePriorState: nil,
-            continuationState: nil,
-            crossBlockResultCount: nil
-        )
+        let batch = block.search("foo", options: [.oneResultPerRawLine, .multipleResults],
+                                 mode: .smartCaseSensitivity, atOffset: 0)
+        let results = batch.results
 
         // Then exactly two matches should be returned (one per raw line)
         XCTAssertEqual(results.count, 2,
                        "Expected one match per raw line when FindOneResultPerRawLine is enabled")
 
         // And the match in line0 should be at the first "foo" (offset 0)
-        let firstMatch = results[0] as! ResultRange
+        let firstMatch = results[0]
         XCTAssertEqual(firstMatch.position, 0,
                        "First raw-line match should start at offset 0 in the rope")
         XCTAssertEqual(firstMatch.length, Int32("foo".utf16.count),
@@ -3528,14 +3467,14 @@ class LineBlockTests: XCTestCase {
         // And the match in line1 should be at the first "foo" of that line:
         // which begins at offset = line0.count + 1 (for the EOL) + 0
         let expectedLine1Offset = Int32(line0.utf16.count)  // EOL is hard so no extra char in rope
-        let secondMatch = results[1] as! ResultRange
+        let secondMatch = results[1]
         XCTAssertEqual(secondMatch.position, expectedLine1Offset,
                        "Second raw-line match should start at the beginning of the second raw line")
         XCTAssertEqual(secondMatch.length, Int32("foo".utf16.count),
                        "Second match length should equal 'foo'.utf16.count")
 
         // Because each raw line ends in hard EOL, includesPartialLastLine remains false
-        XCTAssertFalse(includesPartialLastLine.boolValue,
+        XCTAssertFalse(batch.includesPartialLastLine,
                        "includesPartialLastLine should be false for hard-EOL lines")
     }
 

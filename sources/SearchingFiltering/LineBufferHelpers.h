@@ -11,8 +11,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class MutableResultRange;
-
 // When receiving search results, you'll get an array of this class. Positions
 // can be converted to x,y coordinates with -convertPosition:withWidth:toX:toY.
 // length gives the number of screen_char_t elements matching the search (which
@@ -28,46 +26,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) int upperBound;
 
 - (instancetype)initWithPosition:(int)position length:(int)length;
-- (MutableResultRange *)mutableCopy;
-
-@end
-
-@interface MutableResultRange : ResultRange
-
-@property (nonatomic, readwrite) int position;
-@property (nonatomic, readwrite) int length;
-
-@end
-
-// Holds the state for a multi-line search that may span multiple LineBlocks.
-// Used both as a return value and as input when resuming a search on a subsequent block.
-@interface LineBlockMultiLineSearchState : NSObject
-
-// When returning: the completed result if a full match was found, or nil if not found/incomplete.
-// When passing in: should be nil (we're resuming an incomplete search).
-@property (nonatomic, strong, nullable) MutableResultRange *result;
-
-// When returning: YES if we ran out of lines in this block and need to continue on the next block.
-// When passing in: not used.
-@property (nonatomic) BOOL needsContinuation;
-
-// When returning: the query line index we stopped at (only meaningful if needsContinuation is YES).
-// When passing in: the query line index to resume from.
-@property (nonatomic) NSInteger queryLineIndex;
-
-// When returning: the partial range built so far (only meaningful if needsContinuation is YES).
-// When passing in: the partial range to continue building from the previous block.
-@property (nonatomic, strong, nullable) MutableResultRange *partialResult;
-
-// Convenience initializer for starting a fresh search (not resuming).
-+ (instancetype)initialState;
-
-// Convenience initializer for creating a "found" result.
-+ (instancetype)stateWithResult:(MutableResultRange *)result;
-
-// Convenience initializer for creating a "needs continuation" result.
-+ (instancetype)stateNeedingContinuationAtIndex:(NSInteger)index
-                                  partialResult:(MutableResultRange *)partialResult;
 
 @end
 

@@ -273,7 +273,7 @@ class PerformanceTests: XCTestCase {
     }
 
     private func measureSearch(query: String, mode: iTermFindMode, normal: String, hit: String,
-                               perHit: Int = 1, perMiss: Int = 0) {
+                               perHit: Int = 1, perMiss: Int = 0, terminalCells: Bool = false) {
         let history = LineBuffer()
         let lines = 8_192
         var continuation = screen_char_t()
@@ -286,7 +286,15 @@ class PerformanceTests: XCTestCase {
                 cell.code = code
                 return cell
             }
-            let length = Int32(cells.count)
+            var length = Int32(cells.count)
+            if terminalCells {
+                cells = Array(repeating: screen_char_t(), count: text.utf16.count * 2)
+                length = Int32(cells.count)
+                var wide = ObjCBool(false)
+                StringToScreenChars(text, &cells, screen_char_t(), screen_char_t(), &length, false,
+                                    nil, &wide, .none, 9, false, nil)
+                if wide.boolValue { history.mayHaveDoubleWidthCharacter = true }
+            }
             history.appendLine(&cells, length: length, partial: false, width: 120,
                                metadata: metadata, continuation: continuation)
         }
@@ -325,6 +333,16 @@ class PerformanceTests: XCTestCase {
 
     func testPTYSearchUnicode() {
         measureSearch(query: "失败", mode: .caseSensitiveSubstring, normal: logLine + " 请求完成", hit: failureLine + " 请求失败")
+    }
+
+    func testPTYSearchWideLog() {
+        measureSearch(query: "失败", mode: .smartCaseSensitivity,
+                      normal: logLine + " 请求完成", hit: failureLine + " 请求失败", terminalCells: true)
+    }
+
+    func testPTYSearchAccentedLog() {
+        measureSearch(query: "echec", mode: .smartCaseSensitivity,
+                      normal: logLine + " terminé", hit: failureLine + " échec", terminalCells: true)
     }
 
     func testPTYSearchFrequent() {

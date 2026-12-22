@@ -51,6 +51,9 @@ Terminal-first fork changes:
   a line is replaced or edited in two panes.
 - Keep search results aligned as older rows
   scroll away, including in long sessions.
+- Find overlapping multiline matches across
+  scrollback blocks in either direction.
+- Speed up searches of terminal history.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

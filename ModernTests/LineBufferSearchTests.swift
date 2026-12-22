@@ -10,6 +10,14 @@
 import XCTest
 @testable import iTerm2SharedARC
 
+extension LineBlock {
+    func search(_ query: String, options: FindOptions, mode: iTermFindMode, atOffset offset: Int32) -> TerminalSearch.Batch {
+        var search = TerminalSearch(query, mode: mode, options: options)
+        return search.scan(self, number: 0, firstBlock: 0, lastBlock: true, origin: 0, dropped: 0,
+                           offset: offset, stop: options.contains(.optBackwards) ? 0 : .max)
+    }
+}
+
 final class LineBufferSearchTests: XCTestCase {
     private static let rawBufferSize = 8192
 
@@ -93,19 +101,7 @@ final class LineBufferSearchTests: XCTestCase {
                          options: FindOptions,
                          offset: Int32,
                          mode: iTermFindMode) -> [ResultRange] {
-        let results = NSMutableArray()
-        var includesPartialLastLine = ObjCBool(false)
-        block.findSubstring(needle,
-                            options: options,
-                            mode: mode,
-                            atOffset: offset,
-                            results: results,
-                            multipleResults: true,
-                            includesPartialLastLine: &includesPartialLastLine,
-                            multiLinePriorState: nil,
-                            continuationState: nil,
-                            crossBlockResultCount: nil)
-        return results.compactMap { $0 as? ResultRange }
+        block.search(needle, options: options, mode: mode, atOffset: offset).results
     }
 
     // `end` is inclusive.
@@ -156,6 +152,87 @@ final class LineBufferSearchTests: XCTestCase {
         let actual = backwardsMatches(for: "xx", in: block)
 
         XCTAssertEqual(actual, [ range(from: 1, to: 2) ])
+    }
+
+    func testPrintableASCIIRangesAgreeWithFoundationAcrossCursorPositions() {
+        var seed: UInt64 = 2147
+        func next(_ upper: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1
+            return Int((seed >> 32) % UInt64(upper))
+        }
+        let alphabet = Array("abBeABZ 0:-.1")
+        for _ in 0..<64 {
+            let value = "aaaabAABA" + String((0..<(64 + next(48))).map { _ in alphabet[next(alphabet.count)] })
+            let block = makeBlock(containing: value)
+            let text = value as NSString
+            for backwards in [false, true] {
+                let options: FindOptions = backwards ? [.optBackwards, .multipleResults] : [.multipleResults]
+                for query in ["a", "Ab", "aa", "aaab", "ABA", "."] {
+                    let offset = next(text.length)
+                    var flags: NSString.CompareOptions = backwards ? .backwards : []
+                    if query.lowercased() == query { flags.insert(.caseInsensitive) }
+                    var remaining = NSRange(location: 0, length: text.length)
+                    var expected = [ResultRange]()
+                    while remaining.length > 0 {
+                        let hit = text.range(of: query, options: flags, range: remaining)
+                        if hit.location == NSNotFound { break }
+                        if backwards ? hit.location <= offset : hit.location >= offset {
+                            expected.append(ResultRange(position: Int32(hit.location), length: Int32(hit.length)))
+                        }
+                        remaining = backwards ? NSRange(location: 0, length: hit.location) :
+                            NSRange(location: NSMaxRange(hit), length: text.length - NSMaxRange(hit))
+                    }
+                    let actual = matches(for: query, in: block, options: options,
+                                         offset: Int32(offset), mode: .smartCaseSensitivity)
+                    XCTAssertEqual(actual, expected, "\(value), \(query), \(backwards), \(offset)")
+                }
+            }
+        }
+    }
+
+    func testWideLiteralSearchAgreesWithUTF16AndColumnMap() {
+        let rows = ["A界界界a界世界a", "b文文b文한글文文", "失败失败，重试", "문字A文字A文字"]
+        for value in rows {
+            let block = makeBlock(containing: value)
+            let text = value as NSString
+            var column = 0
+            let columns = value.utf16.map { unit -> Int32 in
+                defer { column += unit >= 128 ? 2 : 1 }
+                return Int32(column)
+            }
+            XCTAssertEqual(block.length(ofRawLine: 0), Int32(column))
+            for backwards in [false, true] {
+                for i in 0..<text.length {
+                    let length = min(3, text.length - i)
+                    let query = text.substring(with: NSRange(location: i, length: length))
+                    var expected = [ResultRange]()
+                    var remaining = NSRange(location: 0, length: text.length)
+                    while remaining.length > 0 {
+                        let hit = text.range(of: query, options: backwards ? .backwards : [], range: remaining)
+                        guard hit.location != NSNotFound else { break }
+                        expected.append(range(from: columns[hit.location], to: columns[NSMaxRange(hit) - 1]))
+                        remaining = backwards ? NSRange(location: 0, length: hit.location) :
+                            NSRange(location: NSMaxRange(hit), length: text.length - NSMaxRange(hit))
+                    }
+                    let actual = backwards ? backwardsMatches(for: query, in: block, mode: .caseSensitiveSubstring) :
+                        forwardMatches(for: query, in: block, mode: .caseSensitiveSubstring)
+                    XCTAssertEqual(actual, expected, "\(value), \(query), \(backwards)")
+                }
+            }
+        }
+    }
+
+    func testFoldingAndRegexMapToVisibleColumns() {
+        let block = makeBlock(containing: "Ａcafe\u{301}🇦🇪ab")
+        XCTAssertEqual(forwardMatches(for: "acafe", in: block), [range(from: 0, to: 5)])
+        XCTAssertTrue(forwardMatches(for: "Acafe", in: block).isEmpty)
+        XCTAssertEqual(backwardsMatches(for: "ACAFÉ", in: block, mode: .caseInsensitiveSubstring),
+                       [range(from: 0, to: 5)])
+        XCTAssertEqual(forwardMatches(for: "e\\p{M}+", in: block, mode: .caseSensitiveRegex),
+                       [range(from: 5, to: 5)])
+        for pattern in ["[", "(?=a)", "$"] {
+            XCTAssertTrue(forwardMatches(for: pattern, in: block, mode: .caseSensitiveRegex).isEmpty)
+        }
     }
 
     // MARK: - Unwritten cells
