@@ -218,6 +218,45 @@ final class iTermExternalAttributeSerializationTests: XCTestCase {
         XCTAssertNil(restored.attribute(at: 7)?.url)
     }
 
+    func testBulkFormattingMapsRunsAndHolesWithoutExpandingTheRow() throws {
+        let width = 20_000_000
+        let all = NSRange(location: 0, length: width)
+        let mid = NSRange(location: 2, length: width - 4)
+        let link = iTermURL(url: try XCTUnwrap(URL(string: "https://example.org/log")), identifier: "a", target: "b")
+        let original = try XCTUnwrap(makeAttribute(controlCode: 9, dualFg: makeDualIndexed(4, 6)))
+        let row = iTermExternalAttributeIndex()
+        row.setAttributes(original, at: 1, count: 3)
+        row.setAttributes(original, at: Int32(width - 4), count: 3)
+        let snapshot = row.copy()
+        var visited = [Bool]()
+        row.transformRuns(in: all) { value in
+            visited.append(value != nil)
+            return value
+        }
+        XCTAssertEqual(visited, [false, true, false, true, false])
+        row.setLineAttribute(.doubleHeightTop, in: all)
+        row.setLink(link, in: mid)
+        row.setBlockIDList("trace", in: all)
+        XCTAssertLessThan(row.data().count, 1024)
+        XCTAssertEqual(row.uniformLineAttribute(), .doubleHeightTop)
+        XCTAssertNil(row.attribute(at: 1)?.url)
+        XCTAssertEqual(row.attribute(at: 2)?.url, link)
+        XCTAssertEqual(row.attribute(at: 2)?.controlCodeNumber, 9)
+        XCTAssertEqual(row.attribute(at: 2)?.dualModeForeground, original.dualModeForeground)
+        XCTAssertEqual(row.attribute(at: 4)?.url, link)
+        XCTAssertNil(row.attribute(at: 4)?.controlCodeNumber)
+        XCTAssertEqual(row.attribute(at: Int32(width - 2))?.lineAttribute, .doubleHeightTop)
+        XCTAssertNil(row.attribute(at: Int32(width - 2))?.url)
+        XCTAssertEqual(row.attribute(at: Int32(width - 1))?.blockIDList, "trace")
+        XCTAssertNil(row.attribute(at: Int32(width)))
+        row.setBlockIDList(nil, in: all)
+        row.setLink(nil, in: mid)
+        row.setLineAttribute(.singleWidth, in: all)
+        XCTAssertEqual(row.data(), snapshot.data())
+        XCTAssertEqual(snapshot.attribute(at: 2)?.lineAttribute, .singleWidth)
+        XCTAssertNil(snapshot.attribute(at: 4))
+    }
+
     func testUniformBinaryArchiveIsOneRecordAndCannotBeMixedWithBoundedRuns() throws {
         let value = try XCTUnwrap(makeAttribute(blockIDList: "same"))
         let uniform = iTermUniformExternalAttributes.withAttribute(value)

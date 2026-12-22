@@ -217,13 +217,20 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
     return result;
 }
 
-- (void)mutateAttributesFrom:(int)start
-                          to:(int)end
-                       block:(iTermExternalAttribute * _Nullable(^)(iTermExternalAttribute * _Nullable))block {
-    if (start < 0 || end < start) { return; }
-    for (NSInteger x = start; x <= end; x++) {
-        self[x] = block(self[x]);
+- (void)transformRunsInRange:(NSRange)range
+                       block:(iTermExternalAttribute * _Nullable (^NS_NOESCAPE)(iTermExternalAttribute * _Nullable))block {
+    if (!range.length || range.location > INT_MAX || range.length > INT_MAX) { return; }
+    if (!_runs) {
+        const NSRange overlap = NSIntersectionRange(_run, range);
+        if (!overlap.length || overlap.length == range.length) {
+            [self setAttributes:block(overlap.length ? _value : nil)
+                             at:(int)range.location count:(int)range.length];
+            return;
+        }
     }
+    TerminalAttributeRuns *storage = self.storage;
+    [storage transformRange:range block:block];
+    [self adoptStorage:storage];
 }
 
 - (id)objectForKeyedSubscript:(id)key {
@@ -537,9 +544,8 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
     [self doesNotRecognizeSelector:_cmd];
 }
 
-- (void)mutateAttributesFrom:(int)start
-                          to:(int)end
-                       block:(iTermExternalAttribute * _Nullable (^)(iTermExternalAttribute * _Nullable))block {
+- (void)transformRunsInRange:(NSRange)range
+                       block:(iTermExternalAttribute * _Nullable (^NS_NOESCAPE)(iTermExternalAttribute * _Nullable))block {
     [self doesNotRecognizeSelector:_cmd];
 }
 

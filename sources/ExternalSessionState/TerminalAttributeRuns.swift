@@ -111,6 +111,27 @@ import Foundation
         }
     }
 
+    /// Pure formatting changes can update a whole span at once, including
+    /// the unformatted gaps. No callback runs for an empty range.
+    @objc(transformRange:block:)
+    func transform(_ range: NSRange, block: (iTermExternalAttribute?) -> iTermExternalAttribute?) {
+        guard range.length > 0 else { return }
+        splice(range, length: range.length) { result in
+            var position = range.location
+            func emit(until end: Int, original: iTermExternalAttribute?) {
+                if position < end, let updated = block(original) {
+                    Self.append(position, end, updated, to: &result)
+                }
+                position = end
+            }
+            visit(range.location, range.upperBound) { start, end, value in
+                emit(until: start, original: nil)
+                emit(until: end, original: value)
+            }
+            emit(until: range.upperBound, original: nil)
+        }
+    }
+
     @objc(setValue:inRange:)
     func set(_ value: iTermExternalAttribute?, in range: NSRange) {
         if range.location >= end {

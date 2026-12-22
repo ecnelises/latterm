@@ -22,7 +22,7 @@ struct TerminalAttributeValue: Hashable {
 @objc(iTermExternalAttribute) public final class iTermExternalAttribute: NSObject, NSCopying {
     let value: TerminalAttributeValue
 
-    private init(_ value: TerminalAttributeValue) {
+    fileprivate init(_ value: TerminalAttributeValue) {
         self.value = value
     }
 
@@ -150,5 +150,32 @@ struct TerminalAttributeValue: Hashable {
         append(value.foreground, name: "dualFg", foreground: true)
         append(value.background, name: "dualBg", foreground: false)
         return parts.isEmpty ? "none" : parts.joined(separator: ",")
+    }
+}
+
+extension iTermExternalAttributeIndex {
+    private func apply<Value: Equatable>(_ field: WritableKeyPath<TerminalAttributeValue, Value>,
+                                         _ value: Value, in columns: NSRange) {
+        transformRuns(in: columns) { current in
+            var updated = current?.value ?? TerminalAttributeValue()
+            if updated[keyPath: field] == value { return current }
+            updated[keyPath: field] = value
+            return updated.isEmpty ? nil : iTermExternalAttribute(updated)
+        }
+    }
+
+    @objc(setLink:inColumns:)
+    func setLink(_ link: iTermURL?, in columns: NSRange) {
+        apply(\.url, link, in: columns)
+    }
+
+    @objc(setBlockIDList:inColumns:)
+    func setBlockIDList(_ list: String?, in columns: NSRange) {
+        apply(\.blockIDList, list, in: columns)
+    }
+
+    @objc(setLineAttribute:inColumns:)
+    func setLineAttribute(_ width: iTermLineAttribute, in columns: NSRange) {
+        apply(\.lineAttribute, width, in: columns)
     }
 }

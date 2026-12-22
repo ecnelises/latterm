@@ -75,9 +75,10 @@ typedef struct {
           source:(int)source
      destination:(int)destination
            count:(int)count;
-- (void)mutateAttributesFrom:(int)start
-                          to:(int)end
-                       block:(iTermExternalAttribute * _Nullable(^)(iTermExternalAttribute * _Nullable))block;
+// The transform is pure and runs once per span, including empty gaps.
+- (void)transformRunsInRange:(NSRange)range
+                       block:(iTermExternalAttribute * _Nullable (^NS_NOESCAPE)(iTermExternalAttribute * _Nullable))block
+    NS_SWIFT_NAME(transformRuns(in:_:));
 
 - (iTermExternalAttributeIndex *)subAttributesToIndex:(int)index;
 - (iTermExternalAttributeIndex *)subAttributesFromIndex:(int)index;

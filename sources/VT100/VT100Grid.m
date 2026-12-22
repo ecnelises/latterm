@@ -798,10 +798,7 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
         if (iTermLineAttributeIsDoubleWidth(lineAttr) && currentLineLength > 0) {
             iTermExternalAttributeIndex *eaIndex =
                 [lineInfo externalAttributesCreatingIfNeeded:YES];
-            [eaIndex mutateAttributesFrom:0 to:currentLineLength - 1 block:^iTermExternalAttribute *(iTermExternalAttribute *old) {
-                return old ? [old copyWithLineAttribute:lineAttr]
-                           : [iTermExternalAttribute attributeWithLineAttribute:lineAttr];
-            }];
+            [eaIndex setLineAttribute:lineAttr inColumns:NSMakeRange(0, currentLineLength)];
         }
         [lineBuffer appendLine:line
                         length:currentLineLength
@@ -1427,15 +1424,7 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
     for (int y = from.y; y <= to.y; y++) {
         VT100LineInfo *info = [self lineInfoAtLineNumber:y];
         iTermExternalAttributeIndex *eaIndex = [info externalAttributesCreatingIfNeeded:url != nil];
-        [eaIndex mutateAttributesFrom:from.x to:to.x block:^iTermExternalAttribute * _Nullable(iTermExternalAttribute * _Nullable old) {
-            return [iTermExternalAttribute attributeHavingUnderlineColor:old.hasUnderlineColor
-                                                          underlineColor:old.underlineColor
-                                                                     url:url
-                                                             blockIDList:old.blockIDList
-                                                             controlCode:old.controlCodeNumber
-                                                      dualModeForeground:old.dualModeForeground
-                                                      dualModeBackground:old.dualModeBackground];
-        }];
+        [eaIndex setLink:url inColumns:NSMakeRange(from.x, to.x - from.x + 1)];
         [self markCharsDirty:YES
                   inRectFrom:VT100GridCoordMake(from.x, y)
                           to:VT100GridCoordMake(to.x, y)];
@@ -1445,17 +1434,7 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft {
 - (void)setBlockIDList:(NSString *)blockIDList onLine:(int)line {
     VT100LineInfo *info = [self lineInfoAtLineNumber:line];
     iTermExternalAttributeIndex *eaIndex = [info externalAttributesCreatingIfNeeded:blockIDList != nil];
-    [eaIndex mutateAttributesFrom:0
-                               to:self.size.width - 1
-                            block:^iTermExternalAttribute * _Nullable(iTermExternalAttribute * _Nullable old) {
-        return [iTermExternalAttribute attributeHavingUnderlineColor:old.hasUnderlineColor
-                                                      underlineColor:old.underlineColor
-                                                                 url:old.url
-                                                         blockIDList:blockIDList
-                                                         controlCode:old.controlCodeNumber
-                                                  dualModeForeground:old.dualModeForeground
-                                                  dualModeBackground:old.dualModeBackground];
-    }];
+    [eaIndex setBlockIDList:blockIDList inColumns:NSMakeRange(0, self.size.width)];
     [self markCharsDirty:YES
               inRectFrom:VT100GridCoordMake(0, line)
                       to:VT100GridCoordMake(self.size.width - 1, line)];
@@ -3154,10 +3133,7 @@ static const screen_char_t *VT100GridDefaultLine(VT100Grid *self, int width) {
     if (iTermLineAttributeIsDoubleWidth(lineAttr) && len > 0) {
         iTermExternalAttributeIndex *eaIndex =
             [lineInfo externalAttributesCreatingIfNeeded:YES];
-        [eaIndex mutateAttributesFrom:0 to:len - 1 block:^iTermExternalAttribute *(iTermExternalAttribute *old) {
-            return old ? [old copyWithLineAttribute:lineAttr]
-                       : [iTermExternalAttribute attributeWithLineAttribute:lineAttr];
-        }];
+        [eaIndex setLineAttribute:lineAttr inColumns:NSMakeRange(0, len)];
     }
 
     [lineBuffer appendLine:line
