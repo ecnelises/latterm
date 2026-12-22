@@ -328,6 +328,97 @@ final class ScrollbackHistoryTests: XCTestCase {
         }
     }
 
+    private func checkFreshBuffer(_ state: [AnyHashable: Any], file: StaticString = #filePath,
+                                  line: UInt = #line) throws {
+        let buffer = try restore(state)
+        XCTAssertTrue(texts(buffer).isEmpty, file: file, line: line)
+        XCTAssertTrue(buffer.maintainBidiInfo, file: file, line: line)
+        XCTAssertEqual(buffer.numberOfDroppedBlocks(), 0, file: file, line: line)
+        XCTAssertEqual(buffer.numberOfDroppedChars, 0, file: file, line: line)
+        XCTAssertEqual(buffer.maxLines(), -1, file: file, line: line)
+        buffer.setCursor(1)
+        buffer.append(screenCharArrayWithDefaultStyle("ok", eol: EOL_HARD), width: 80)
+        XCTAssertEqual(texts(buffer), ["ok"], file: file, line: line)
+        var x: Int32 = 0
+        XCTAssertTrue(buffer.getCursorInLastLine(withWidth: 80, atX: &x), file: file, line: line)
+        XCTAssertEqual(x, 1, file: file, line: line)
+    }
+
+    func testMalformedBlockCannotLeaveHalfRestoredHistoryOrDisableBidi() throws {
+        let original = archive(history(["good", "bad", "later"]))
+        for position in 0..<3 {
+            var wrappers = try XCTUnwrap(original["Blocks"] as? [[String: Any]])
+            wrappers[position]["Block Wrapper"] = ["Cumulative Line Lengths": [-1]]
+            var state = original
+            state["Blocks"] = wrappers
+            try checkFreshBuffer(state)
+        }
+    }
+
+    func testInvalidHistoryFieldsAreRejectedBeforeAccess() throws {
+        let original = archive(history(["first", "next"]))
+        let invalid: [(String, Any)] = [
+            ("Version", 2), ("Version", NSNull()), ("Blocks", "invalid"),
+            ("Block Size", 0), ("Block Size", Int64(Int32.max) + 1),
+            ("Cursor X", -1), ("Cursor X", 2.5), ("Cursor Rawline", "abc"),
+            ("Max Lines", -2), ("Num Dropped Blocks", -1), ("Num Dropped Blocks", Int64.max),
+            ("Dropped Chars", Int64.max), ("Dropped Chars", -1),
+            ("May Have Double Width Character", 100), ("Truncated", "false"),
+            ("Blocks", [NSNull()]), ("Blocks", [["Block Wrapper": NSNull()]])
+        ]
+        for (key, value) in invalid {
+            var state = original
+            state[key] = value
+            try checkFreshBuffer(state)
+        }
+        let wrappers = try XCTUnwrap(original["Blocks"] as? [[String: Any]])
+        var duplicate = original
+        duplicate["Blocks"] = [wrappers[0], wrappers[0]]
+        try checkFreshBuffer(duplicate)
+    }
+
+    func testEmptyAndLegacyHistoryCanBeAppendedAfterRestore() throws {
+        var state = archive(history([]))
+        state["Blocks"] = []
+        state["Cursor Rawline"] = -1
+        state["Dropped Chars"] = 37
+        state["Num Dropped Blocks"] = 3
+        let restored = try restore(state)
+        XCTAssertEqual(restored.numberOfDroppedChars, 37)
+        XCTAssertEqual(restored.numberOfDroppedBlocks(), 3)
+        var column: Int32 = 0
+        XCTAssertFalse(restored.getCursorInLastLine(withWidth: 80, atX: &column))
+        restored.append(screenCharArrayWithDefaultStyle("next", eol: EOL_HARD), width: 80)
+        XCTAssertEqual(texts(restored), ["next"])
+        XCTAssertEqual(restored.lastPosition().absolutePosition, 41)
+
+        var old = archive(history(["abc"]))
+        let wrapper = try XCTUnwrap((old["Blocks"] as? [[String: Any]])?.first)
+        var fields = try XCTUnwrap(wrapper["Block Wrapper"] as? [String: Any])
+        fields["Generation"] = nil
+        let fallback = 171
+        old["Blocks"] = [["Block Wrapper": fields, "Block Wrapper_Generation": fallback]]
+        old["Truncated"] = nil
+        old["Dropped Chars"] = nil
+        old["Num Dropped Blocks"] = nil
+        let legacy = try XCTUnwrap(LineBuffer(dictionary: old, maintainBidiInfo: false))
+        XCTAssertEqual(legacy.testOnlyBlock(at: 0).generation, fallback)
+        XCTAssertEqual(texts(legacy), ["abc"])
+    }
+
+    func testPartialRowRequiresLiveContentAndIdentifiersMustBeUnambiguous() throws {
+        let empty = archive(history([]))
+        let wrapper = try XCTUnwrap((empty["Blocks"] as? [[String: Any]])?.first)
+        let block = try XCTUnwrap(wrapper["Block Wrapper"] as? [String: Any])
+        for (key, value) in [("Is Partial", true as Any), ("GUID", ""), ("GUID", "a\tb")] {
+            var broken = block
+            broken[key] = value
+            var state = empty
+            state["Blocks"] = [broken]
+            try checkFreshBuffer(state)
+        }
+    }
+
     func testAbsoluteBlockNumbersSurviveLongRunningSessions() throws {
         var state = archive(history(["first", "needle"]))
         let origin = Int64(Int32.max) + 9

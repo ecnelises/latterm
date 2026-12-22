@@ -56,6 +56,8 @@ Terminal-first fork changes:
 - Speed up searches of terminal history.
 - Keep all scrollback in full exports and
   retain cursor positions in shorter saves.
+- Keep the text direction setting when a
+  damaged scrollback archive is discarded.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

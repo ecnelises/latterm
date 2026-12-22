@@ -43,20 +43,6 @@
 #import "NSString+CommonAdditions.h"
 #import <stdatomic.h>
 
-static NSString *const kLineBufferVersionKey = @"Version";
-static NSString *const kLineBufferBlocksKey = @"Blocks";
-static NSString *const kLineBufferBlockSizeKey = @"Block Size";
-static NSString *const kLineBufferCursorXKey = @"Cursor X";
-static NSString *const kLineBufferCursorRawlineKey = @"Cursor Rawline";
-static NSString *const kLineBufferMaxLinesKey = @"Max Lines";
-static NSString *const kLineBufferNumDroppedBlocksKey = @"Num Dropped Blocks";
-static NSString *const kLineBufferDroppedCharsKey = @"Dropped Chars";
-static NSString *const kLineBufferTruncatedKey = @"Truncated";
-static NSString *const kLineBufferMayHaveDWCKey = @"May Have Double Width Character";
-static NSString *const kLineBufferBlockWrapperKey = @"Block Wrapper";
-
-static const int kLineBufferVersion = 1;
-
 // Each queue has its own LineBuffer, block array and LineBlock handles.
 // Snapshots independently share two allocations until their first write.
 // Cells and line ends move together. Metadata can detach on its own so
@@ -156,45 +142,41 @@ static const int kLineBufferVersion = 1;
 - (LineBuffer *)initWithDictionary:(NSDictionary *)dictionary
                   maintainBidiInfo:(BOOL)maintainBidiInfo {
     self = [super init];
-    if (self) {
-        [self commonInit];
-        _maintainBidiInfo = maintainBidiInfo;
-        if ([dictionary[kLineBufferVersionKey] intValue] != kLineBufferVersion) {
-            return [[LineBuffer alloc] init];
-        }
-        _mayHaveDoubleWidthCharacter = [dictionary[kLineBufferMayHaveDWCKey] boolValue];
-        block_size = [dictionary[kLineBufferBlockSizeKey] intValue];
-        cursor_x = [dictionary[kLineBufferCursorXKey] intValue];
-        cursor_rawline = [dictionary[kLineBufferCursorRawlineKey] intValue];
-        max_lines = [dictionary[kLineBufferMaxLinesKey] intValue];
-        num_dropped_blocks = [dictionary[kLineBufferNumDroppedBlocksKey] longLongValue];
-        droppedChars = [dictionary[kLineBufferDroppedCharsKey] longLongValue];
-        // Key for wrapper generation injected by iTermEncoderGraphRecord's implicitDictionaryValue
-        NSString *wrapperGenerationKey = [kLineBufferBlockWrapperKey stringByAppendingString:iTermEncoderGraphRecordGenerationKeySuffix];
-        for (NSDictionary *maybeWrapper in dictionary[kLineBufferBlocksKey]) {
-            NSDictionary *blockDictionary = maybeWrapper;
-            NSNumber *fallbackGeneration = nil;
-            if (maybeWrapper[kLineBufferBlockWrapperKey]) {
-                blockDictionary = maybeWrapper[kLineBufferBlockWrapperKey];
-                // For migration: if the block dictionary lacks a generation key, use the wrapper
-                // record's generation which was injected during graph record conversion.
-                fallbackGeneration = maybeWrapper[wrapperGenerationKey];
-            }
-            LineBlock *block = [LineBlock blockWithDictionary:blockDictionary
-                                          absoluteBlockNumber:num_dropped_blocks + _lineBlocks.count
-                                           fallbackGeneration:fallbackGeneration];
-            if (!block) {
-                return [[LineBuffer alloc] init];
-            }
-            if (_maintainBidiInfo && maybeWrapper == [dictionary[kLineBufferBlocksKey] lastObject]) {
-                // Reset status in the last (non-committed) block to force bidi info to be recomputed
-                // prior to display.
-                [block eraseRTLStatusInAllCharacters];
-            }
-            [_lineBlocks addBlock:block];
-            // We do not call commitLastBlock because the block can restore all of its state.
-        }
+    if (!self) { return nil; }
+    _maintainBidiInfo = maintainBidiInfo;
+    ScrollbackHistoryArchive *archive = nil;
+    if ([dictionary isKindOfClass:NSDictionary.class]) {
+        // Bridge each payload as one dictionary, without materializing
+        // all the per-row arrays as Swift values.
+        archive = [[ScrollbackHistoryArchive alloc] initWithDictionary:dictionary
+                                                     maintainBidiInfo:maintainBidiInfo
+                                                            loadBlock:^LineBlock *(NSDictionary *payload,
+                                                                                    long long number,
+                                                                                    NSNumber *generation) {
+            return [LineBlock blockWithDictionary:payload
+                              absoluteBlockNumber:number
+                               fallbackGeneration:generation];
+        }];
     }
+    if (!archive) {
+        DLog(@"Could not restore scrollback, starting with an empty buffer");
+        [self commonInit];
+        block_size = LineBufferDefaultBlockSize;
+        [self _addBlockOfSize:block_size];
+        return self;
+    }
+    _lineBlocks = archive.blocks;
+#if DEBUG
+    _lineBlocks.delegate = self;
+#endif
+    num_wrapped_lines_width = -1;
+    block_size = archive.blockSize;
+    cursor_x = archive.cursorX;
+    cursor_rawline = archive.cursorRow;
+    max_lines = archive.limit;
+    num_dropped_blocks = archive.firstBlock;
+    droppedChars = archive.dropped;
+    _mayHaveDoubleWidthCharacter = archive.wide;
     return self;
 }
 
@@ -391,7 +373,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 #if DEBUG
     [self assertUniqueBlockIDs];
 #endif
-    cursor_rawline -= totalRawLinesDropped;
+    cursor_rawline = (int)MAX(INT_MIN, (long long)cursor_rawline - totalRawLinesDropped);
     // cursor_x is an offset within the cursor's raw line. If that raw line ended up as the
     // first surviving raw line and lost characters off its front, slide cursor_x left by the
     // same amount so it remains a valid offset within the (now shorter) raw line.
@@ -1711,17 +1693,16 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                                                        minimumLines:maxLines
                                                               width:80
                                                    limitAt80Columns:NSIntegerMax];
-    [slice encodeBlocks:_lineBlocks using:encoder];
-    [encoder mergeDictionary:
-     @{ kLineBufferVersionKey: @(kLineBufferVersion),
-        kLineBufferTruncatedKey: @(truncated || slice.firstBlock > 0),
-        kLineBufferBlockSizeKey: @(block_size),
-        kLineBufferCursorXKey: @(cursor_x),
-        kLineBufferCursorRawlineKey: @([slice adjustedCursorRow:cursor_rawline]),
-        kLineBufferMaxLinesKey: @(max_lines),
-        kLineBufferNumDroppedBlocksKey: @(num_dropped_blocks + (long long)slice.firstBlock),
-        kLineBufferDroppedCharsKey: @(droppedChars + slice.omittedCells),
-        kLineBufferMayHaveDWCKey: @(_mayHaveDoubleWidthCharacter) }];
+    [slice encodeBlocks:_lineBlocks
+                  using:encoder
+              blockSize:block_size
+                cursorX:cursor_x
+              cursorRow:cursor_rawline
+                  limit:max_lines
+          droppedBlocks:num_dropped_blocks
+           droppedCells:droppedChars
+                   wide:_mayHaveDoubleWidthCharacter
+              truncated:truncated];
 }
 
 - (ScreenCharArray *)lastRawLine {

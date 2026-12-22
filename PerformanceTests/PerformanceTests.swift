@@ -384,6 +384,44 @@ class PerformanceTests: XCTestCase {
         return block
     }
 
+    private func makeArchiveBuffer() -> LineBuffer {
+        let buffer = LineBuffer()
+        var continuation = screen_char_t()
+        continuation.code = UInt16(EOL_HARD)
+        var cell = screen_char_t()
+        cell.code = 65
+        for i in 0..<16_384 {
+            if i > 0 && i.isMultiple(of: 1024) { buffer.forceSeal() }
+            buffer.appendLine(&cell, length: 1, partial: false, width: 80,
+                              metadata: iTermImmutableMetadataDefault(), continuation: continuation)
+        }
+        return buffer
+    }
+
+    func testPTYRestoreHistoryArchive() throws {
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        makeArchiveBuffer().encode(encoder, maxLines: .max)
+        let state = try XCTUnwrap(encoder.mutableDictionary as? [AnyHashable: Any])
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            self.startMeasuring()
+            let buffer = LineBuffer(dictionary: state, maintainBidiInfo: true)
+            self.stopMeasuring()
+            XCTAssertEqual(buffer?.numLines(withWidth: 80), 16_384)
+            XCTAssertEqual(buffer?.lastPosition().absolutePosition, 16_384)
+        }
+    }
+
+    func testPTYSaveHistoryArchive() {
+        let source = makeArchiveBuffer()
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+            self.startMeasuring()
+            source.encode(encoder, maxLines: .max)
+            self.stopMeasuring()
+            XCTAssertEqual((encoder.mutableDictionary["Blocks"] as? NSArray)?.count, 16)
+        }
+    }
+
     func testPTYRestoreScrollback() {
         let saved = makeHistory().dictionary()
         measure(metrics: pipelineMetrics, options: sampleOptions) {

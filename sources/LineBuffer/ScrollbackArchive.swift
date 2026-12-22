@@ -3,13 +3,13 @@ import Foundation
 // Each row has at least five boxed scalars. NSArray's Swift subscript
 // bridges each element to Any, then back to an object to inspect its
 // type. Borrow directly for this read-only pass over the property list.
-private extension NSArray {
+extension NSArray {
     func archiveField(_ index: Int) -> AnyObject? {
         guard let object = CFArrayGetValueAtIndex(self, index) else { return nil }
         return Unmanaged<AnyObject>.fromOpaque(object).takeUnretainedValue()
     }
 
-    func unsignedField(_ index: Int, upTo maximum: UInt32) -> UInt32? {
+    fileprivate func unsignedField(_ index: Int, upTo maximum: UInt32) -> UInt32? {
         guard let number = archiveField(index) as? NSNumber,
               let value = UInt32(exactly: number.doubleValue), value <= maximum else { return nil }
         return value
@@ -78,7 +78,7 @@ final class ScrollbackArchive: NSObject {
               let lengths = dictionary[Key.ends] as? NSArray, lengths.count < Int32.max,
               first <= lengths.count,
               let rows = dictionary[Key.rows] as? NSArray, rows.count == lengths.count,
-              let partial = dictionary[Key.partial] as? Bool,
+              let partial = dictionary[Key.partial] as? Bool, !partial || first < lengths.count,
               let wide = dictionary[Key.wide] as? Bool else { return nil }
 
         // Empty lines repeat the previous end. A wrapped drop can advance
@@ -103,7 +103,8 @@ final class ScrollbackArchive: NSObject {
             savedGeneration = nil
         }
         if let value = dictionary[Key.guid] {
-            guard let identifier = value as? String else { return nil }
+            guard let identifier = value as? String, !identifier.isEmpty,
+                  !identifier.utf8.contains(9) else { return nil }
             guid = identifier
         } else {
             guid = nil
