@@ -20,7 +20,7 @@ const size_t ITERM_MULTISERVER_BUFFER_SIZE = 65536;
 const int ITERM_MULTISERVER_MAGIC = 0xdeadbeef;
 
 typedef enum iTermClientServerProtocolError {
-    iTermClientServerProtocolErrorTagTruncated,
+    iTermClientServerProtocolErrorTagTruncated = 1,
     iTermClientServerProtocolErrorLengthTruncated,
     iTermClientServerProtocolErrorValueTruncated,
     iTermClientServerProtocolErrorUnexpectedTag,
@@ -121,6 +121,9 @@ static int iTermClientServerProtocolParseString(iTermClientServerProtocolMessage
         return iTermClientServerProtocolErrorValueTruncated;
     }
     *out = malloc(length + 1);
+    if (!*out) {
+        return iTermClientServerProtocolErrorOutOfSpace;
+    }
     iTermClientServerProtocolParserCopyAndAdvance(parser, *out, length);
     (*out)[length] = '\0';
     return 0;
@@ -144,10 +147,17 @@ static int iTermClientServerProtocolParseStringArray(iTermClientServerProtocolMe
         return iTermClientServerProtocolErrorStringArrayCountTruncated;
     }
     static const int MAX_STRING_ARRAY_COUNT = 1024 * 1024;
-    if (*countOut > MAX_STRING_ARRAY_COUNT) {
+    const size_t minimumElementSize = sizeof(int) + sizeof(size_t);
+    if (*countOut < 0 || *countOut > MAX_STRING_ARRAY_COUNT ||
+        (size_t)*countOut > iTermClientServerProtocolParserBytesLeft(parser) / minimumElementSize) {
+        *countOut = 0;
         return iTermClientServerProtocolErrorStringArrayTooBig;
     }
     *arrayOut = malloc(sizeof(char *) * (*countOut + 1));
+    if (!*arrayOut) {
+        *countOut = 0;
+        return iTermClientServerProtocolErrorOutOfSpace;
+    }
     int truncated = 0;
     for (int i = 0; i < *countOut; i++) {
         if (!truncated && iTermClientServerProtocolParseTaggedString(parser, &(*arrayOut)[i], tag)) {

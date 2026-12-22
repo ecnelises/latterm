@@ -10,12 +10,9 @@
 
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
-#import "iTermClientServerProtocolMessageBox.h"
 #import "iTermFileDescriptorMultiClientState.h"
 #import "iTermFileDescriptorServer.h"
 #import "iTermMalloc.h"
-#import "iTermMultiServerMessage.h"
-#import "iTermMultiServerMessageBuilder.h"
 #import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
 #import "iTermRateLimitedUpdate.h"
@@ -210,7 +207,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     __weak __typeof(self) weakSelf = self;
     [self readMessageWithState:state callback:[_thread newCallbackWithBlock:
                                                ^(iTermFileDescriptorMultiClientState *_Nonnull state,
-                                                 iTermResult<iTermClientServerProtocolMessageBox *> *_Nullable result) {
+                                                 iTermResult<MultiServerFrame *> *_Nullable result) {
         __strong __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
             [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusFatalError)];
@@ -218,9 +215,9 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         }
 
         __block BOOL ok = NO;
-        [result handleObject:^(iTermClientServerProtocolMessageBox * _Nonnull messageBox) {
-            if (messageBox.message.fileDescriptor) {
-                state.writeFD = messageBox.message.fileDescriptor.intValue;
+        [result handleObject:^(MultiServerFrame * _Nonnull messageBox) {
+            if (messageBox.decoded && messageBox.decoded->type == iTermMultiServerRPCTypeHello) {
+                state.writeFD = [messageBox takeFileDescriptor];
                 DLog(@"tryAttachWithState(%@): Success", strongSelf->_socketPath);
                 [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusSuccess)];
                 ok = YES;
@@ -344,8 +341,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     DLog(@"Read handshake response for %@", socketPath);
     [self readMessageWithState:state
                       callback:[_thread newCallbackWithBlock:^(id  _Nonnull state,
-                                                               iTermResult<iTermClientServerProtocolMessageBox *> *result) {
-        [result handleObject:^(iTermClientServerProtocolMessageBox * _Nonnull boxedMessage) {
+                                                               iTermResult<MultiServerFrame *> *result) {
+        [result handleObject:^(MultiServerFrame * _Nonnull boxedMessage) {
             DLog(@"Got a response for %@", socketPath);
             if (!boxedMessage.decoded) {
                 DLog(@"Failed to decode message for %@", socketPath);
@@ -391,8 +388,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     NSString *socketPath = _socketPath;
     [self readMessageWithState:state
                       callback:[_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *state,
-                                                               iTermResult<iTermClientServerProtocolMessageBox *> *result) {
-        [result handleObject:^(iTermClientServerProtocolMessageBox * _Nonnull box) {
+                                                               iTermResult<MultiServerFrame *> *result) {
+        [result handleObject:^(MultiServerFrame * _Nonnull box) {
             __strong __typeof(self) strongSelf = weakSelf;
             DLog(@"Read a child report for %@", socketPath);
             if (!strongSelf) {
@@ -410,8 +407,13 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                 return;
             }
             iTermMultiServerServerOriginatedMessage *message = box.decoded;
-            block(state, &message->payload.reportChild);
             const BOOL foundLast = message->payload.reportChild.isLast;
+            if (foundLast != (numberOfChildren == 1)) {
+                completion(state, NO);
+                return;
+            }
+            message->payload.reportChild.fd = [box takeFileDescriptor];
+            block(state, &message->payload.reportChild);
             if (!foundLast) {
                 assert(numberOfChildren > 0);
                 [strongSelf->_thread dispatchAsync:^(iTermFileDescriptorMultiClientState * _Nullable state) {
@@ -585,6 +587,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     DLog(@"handleLaunch: unique ID %@ for %@", @(launch.uniqueId), _socketPath);
     iTermFileDescriptorMultiClientPendingLaunch *pendingLaunch = state.pendingLaunches[@(launch.uniqueId)];
     if (!pendingLaunch) {
+        if (launch.fd >= 0) { close(launch.fd); }
         ITBetaAssert(NO, @"No pending launch for %@ in %@", @(launch.uniqueId), state.pendingLaunches);
         return;
     }
@@ -1054,9 +1057,9 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     [self readMessageWithState:state
                       callback:[_thread newCallbackWithBlock:
                                 ^(iTermFileDescriptorMultiClientState *state,
-                                  iTermResult<iTermClientServerProtocolMessageBox *> *result) {
+                                  iTermResult<MultiServerFrame *> *result) {
         __block BOOL ok = YES;
-        [result handleObject:^(iTermClientServerProtocolMessageBox * _Nonnull object) {
+        [result handleObject:^(MultiServerFrame * _Nonnull object) {
             ok = [self dispatch:object state:state];
             if (!ok) {
                 RLog(@"Close connection because dispatch failed %@", socketPath);
@@ -1074,7 +1077,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 }
 
 // Invoke the appropriate handler for a just-received message.
-- (BOOL)dispatch:(iTermClientServerProtocolMessageBox *)box
+- (BOOL)dispatch:(MultiServerFrame *)box
            state:(iTermFileDescriptorMultiClientState *)state {
     DLog(@"dispatch for %@", _socketPath);
     iTermMultiServerServerOriginatedMessage *decoded = box.decoded;
@@ -1087,6 +1090,9 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
             break;
 
         case iTermMultiServerRPCTypeLaunch:
+            if (decoded->payload.launch.status == 0) {
+                decoded->payload.launch.fd = [box takeFileDescriptor];
+            }
             [self handleLaunch:decoded->payload.launch state:state];
             break;
 
@@ -1098,8 +1104,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
         case iTermMultiServerRPCTypeHandshake:
         case iTermMultiServerRPCTypeReportChild:
             RLog(@"Close %@ because of unexpected message of type %@", _socketPath, @(decoded->type));
-            [self closeWithState:state];
-            break;
+            return NO;
     }
     return YES;
 }
@@ -1134,156 +1139,40 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
 #pragma mark - Reading
 
-// Read a full message, which may contain a file desciptor. First, read the
-// length of the message. Then read the payload. Then decode it and invoke the
-// callback. See the note on whenReadable: for why doing two async reads is
-// safe. It is critical that this be the only method that calls -readWithState
-// after than handshake is complete. Otherwise, reads could get intermingled.
+// Keep a single in-flight read on the serial client queue. The frame owns
+// both its partially received payload and any ancillary descriptor.
 - (void)readMessageWithState:(iTermFileDescriptorMultiClientState *)state
-                    callback:(iTermCallback<id, iTermResult<iTermClientServerProtocolMessageBox *> *> *)callback {
-    // First, read the length of the forthcoming message.
+                    callback:(iTermCallback<id, iTermResult<MultiServerFrame *> *> *)callback {
+    [self readFrame:[[MultiServerFrame alloc] init] state:state callback:callback];
+}
+
+- (void)readFrame:(MultiServerFrame *)frame
+            state:(iTermFileDescriptorMultiClientState *)state
+         callback:(iTermCallback<id, iTermResult<MultiServerFrame *> *> *)callback {
     __weak __typeof(self) weakSelf = self;
-    NSString *socketPath = [_socketPath copy];
-    DLog(@"Read length of next message from %@", socketPath);
-    [self readWithState:state
-                 length:sizeof(size_t)
-               callback:[_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *_Nonnull state,
-                                                        iTermResult<iTermMultiServerMessage *> *_Nullable result) {
-        [result handleObject:^(iTermMultiServerMessage * _Nonnull lengthMessage) {
-            __strong __typeof(self) strongSelf = weakSelf;
-            if (!strongSelf) {
-                DLog(@"Looks like I've been dealloced. %@", socketPath);
-                [callback invokeWithObject:[iTermResult withError:[NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
-                                                                                      code:iTermFileDescriptorMultiClientErrorCodeUnknown
-                                                                                  userInfo:nil]]];
-                return;
-            }
-            assert(lengthMessage.data.length == sizeof(size_t));
-            size_t length;
-            memmove(&length, lengthMessage.data.bytes, sizeof(size_t));
-            DLog(@"Next message length is %@. %@", @(length), socketPath);
-            static const NSInteger MAX_MESSAGE_SIZE = 1024 * 1024;
-            if (length > MAX_MESSAGE_SIZE) {
-                DLog(@"Max length exceeded, return io error %@", socketPath);
-                [callback invokeWithObject:[iTermResult withError:strongSelf.ioError]];
-                return;
-            }
-
-            DLog(@"Will read payload of length %@. %@", @(length), socketPath);
-            // Now read the payload including a possible file descriptor.
-            [weakSelf readWithState:state
-                             length:length
-                           callback:[strongSelf->_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *_Nonnull state,
-                                                                                iTermResult<iTermMultiServerMessage *> *_Nullable result) {
-                [result handleObject:^(iTermMultiServerMessage * _Nonnull payload) {
-                    // Try to decode the payload.
-                    __strong __typeof(self) strongSelf = weakSelf;
-                    if (!strongSelf) {
-                        DLog(@"I've been dealloced while reading %@", socketPath);
-                        [callback invokeWithObject:[iTermResult withError:[NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
-                                                                                              code:iTermFileDescriptorMultiClientErrorCodeUnknown
-                                                                                          userInfo:nil]]];
-                        return;
-                    }
-                    iTermClientServerProtocolMessageBox *encodedBox = [iTermClientServerProtocolMessageBox withMessage:payload];
-
-                    if (!encodedBox) {
-                        DLog(@"Decoding: recv failed for %@", strongSelf->_socketPath);
-                        [callback invokeWithObject:[iTermResult withError:strongSelf.protocolError]];
-                    } else {
-                        [callback invokeWithObject:[iTermResult withObject:encodedBox]];
-                    }
-                }
-                               error:^(NSError * _Nonnull error) {
-                    DLog(@"Failed to read payload from %@: %@", socketPath, error);
-                    [callback invokeWithObject:[iTermResult withError:error]];
-                }];
-            }]];
-        } error:^(NSError * _Nonnull error) {
-            DLog(@"Failed to read next message's length %@: %@", socketPath, error);
-            [callback invokeWithObject:[iTermResult withError:error]];
-        }];
-    }]];
-}
-
-// When the socket becomes readable, read exactly `length` bytes and then run
-// the callback with the result.
-- (void)readWithState:(iTermFileDescriptorMultiClientState *)state
-               length:(NSInteger)length
-             callback:(iTermCallback<id, iTermResult<iTermMultiServerMessage *> *> *)callback {
-    iTermMultiServerMessageBuilder *builder = [[iTermMultiServerMessageBuilder alloc] init];
     [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
-        [self partialReadWithState:state totalLength:length builder:builder callback:callback];
-    }];
-}
-
-// Read exactly `totalLength` bytes and then run the callback. Since it may
-// take many async read calls, the builder is used to accumulate the input.
-// This is run from within a whenReadable: callback, so any call to
-// whenReadable: made herein is moved to the head of the queue.
-- (void)partialReadWithState:(iTermFileDescriptorMultiClientState *)state
-                 totalLength:(NSInteger)totalLength
-                     builder:(iTermMultiServerMessageBuilder *)builder
-                    callback:(iTermCallback<id, iTermResult<iTermMultiServerMessage *> *> *)callback {
-    DLog(@"Want to read %@ from %@", @(totalLength), _socketPath);
-
-    if (state.readFD < 0) {
-        DLog(@"readFD<0 for %@", _socketPath);
-        [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
-        return;
-    }
-
-    iTermClientServerProtocolMessage message;
-    ssize_t bytesRead = iTermMultiServerReadMessage(state.readFD, &message, totalLength - builder.length);
-    if (bytesRead < 0) {
-        if (errno == EAGAIN) {
-            DLog(@"Nothing to read %@. Will wait for the socket to become readable and try again later.", _socketPath);
-            __weak __typeof(self) weakSelf = self;
-            [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
-                [weakSelf partialReadWithState:state
-                                   totalLength:totalLength
-                                       builder:builder
-                                      callback:callback];
-            }];
+        __strong __typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) {
             return;
         }
-        DLog(@"read failed with %s for %@", strerror(errno), _socketPath);
-        [callback invokeWithObject:[iTermResult withError:self.ioError]];
-        return;
-    }
-    if (message.controlBuffer.cm.cmsg_len == CMSG_LEN(sizeof(int)) &&
-        message.controlBuffer.cm.cmsg_level == SOL_SOCKET &&
-        message.controlBuffer.cm.cmsg_type == SCM_RIGHTS) {
-        DLog(@"Got a file descriptor in message from %@", _socketPath);
-        [builder setFileDescriptor:*((int *)CMSG_DATA(&message.controlBuffer.cm))];
-    }
-
-    if (bytesRead == 0) {
-        DLog(@"EOF %@", _socketPath);
-        [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
-        [self closeWithState:state];
-        return;
-    }
-
-    DLog(@"Append %@ bytes in read from %@", @(bytesRead), _socketPath);
-    if (bytesRead > 0) {
-        [builder appendBytes:message.message.msg_iov[0].iov_base
-                      length:bytesRead];
-    }
-
-    assert(builder.length <= totalLength);
-    if (builder.length == totalLength) {
-        DLog(@"Read complete from %@", _socketPath);
-        [callback invokeWithObject:[iTermResult withObject:builder.message]];
-        return;
-    }
-    __weak __typeof(self) weakSelf = self;
-    DLog(@"Have read %@/%@ from %@. Wait for socket to be readable again.", @(builder.length), @(totalLength), _socketPath);
-    [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
-        [weakSelf partialReadWithState:state
-                           totalLength:totalLength
-                               builder:builder
-                              callback:callback];
+        const MultiServerReadStatus status = state.readFD < 0 ? MultiServerReadStatusClosed : [frame receiveFrom:state.readFD];
+        switch (status) {
+            case MultiServerReadStatusPending:
+                [strongSelf readFrame:frame state:state callback:callback];
+                break;
+            case MultiServerReadStatusComplete:
+                [callback invokeWithObject:[iTermResult withObject:frame]];
+                break;
+            case MultiServerReadStatusClosed:
+                [callback invokeWithObject:[iTermResult withError:strongSelf.connectionLostError]];
+                break;
+            case MultiServerReadStatusInvalid:
+                [callback invokeWithObject:[iTermResult withError:strongSelf.protocolError]];
+                break;
+            case MultiServerReadStatusFailed:
+                [callback invokeWithObject:[iTermResult withError:strongSelf.ioError]];
+                break;
+        }
     }];
 }
 

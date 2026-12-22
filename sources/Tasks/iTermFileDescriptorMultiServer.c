@@ -667,7 +667,7 @@ done:
 }
 
 static int ReadAndHandleRequest(int readFd, int writeFd) {
-    iTermMultiServerClientOriginatedMessage request;
+    iTermMultiServerClientOriginatedMessage request = { 0 };
     if (ReadRequest(readFd, &request)) {
         return -1;
     }
@@ -778,6 +778,7 @@ static void SelectLoop(int acceptFd, int writeFd, int readFd) {
         }
     }
     FDLog(LOG_DEBUG, "Exited select loop.");
+    close(readFd);
     close(writeFd);
 }
 

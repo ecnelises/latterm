@@ -15,6 +15,8 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Release temporary memory and descriptors
+  when reconnecting to running jobs.
 - Choose Quit and Keep Sessions to reconnect
   eligible jobs next launch without changing
   your usual quit settings. Heavy output may

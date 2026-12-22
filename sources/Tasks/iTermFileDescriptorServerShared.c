@@ -69,7 +69,7 @@ static ssize_t iTermFileDescriptorWriteImpl(int fd,
                                             int *errorOut) {
     const ssize_t rc = iTermFileDescriptorServerWrite(fd, buffer, bufferSize);
     if (rc == -1) {
-        if (*errorOut) {
+        if (errorOut) {
             *errorOut = errno;
         }
         FDLog(LOG_DEBUG, "iTermFileDescriptorServerWrite failed with %s", strerror(errno));
@@ -257,7 +257,8 @@ ssize_t iTermFileDescriptorServerSendMessageAndFileDescriptor(int connectionFd,
         // I don't know if this is possible, but you don't want to send the file descriptor
         // more than once or it will create multiple file descriptors in the recipient.
         char *temp = buffer;
-        return iTermFileDescriptorServerWrite(connectionFd, temp + rc, bufferSize - rc);
+        const ssize_t rest = iTermFileDescriptorServerWrite(connectionFd, temp + rc, bufferSize - rc);
+        return rest > 0 ? rc + rest : -1;
     }
     return rc;
 }

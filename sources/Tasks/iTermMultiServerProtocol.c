@@ -11,6 +11,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -392,31 +393,13 @@ int iTermMultiServerProtocolParseMessageFromClient(iTermClientServerProtocolMess
     return iTermMultiServerProtocolErrorUnknownType;
 }
 
-int iTermMultiServerProtocolGetFileDescriptor(iTermClientServerProtocolMessage *message,
-                                              int *receivedFileDescriptorPtr) {
-    // Should be this:
-//    struct cmsghdr *messageHeader = CMSG_FIRSTHDR(&message->message);
-    // But because the structure is copied you can't trust the pointer.
-    struct cmsghdr *messageHeader = &message->controlBuffer.cm;
-    if (messageHeader->cmsg_len != CMSG_LEN(sizeof(int))) {
-        return iTermMultiServerProtocolErrorMissingFileDescriptor;
-    }
-    if (messageHeader->cmsg_level != SOL_SOCKET) {
-        return iTermMultiServerProtocolErrorBrokenHeader;
-    }
-    if (messageHeader->cmsg_type != SCM_RIGHTS) {
-        return iTermMultiServerProtocolErrorBrokenHeader;
-    }
-    *receivedFileDescriptorPtr = *((int *)CMSG_DATA(messageHeader));
-    return 0;
-}
-
-int iTermMultiServerProtocolParseMessageFromServer(iTermClientServerProtocolMessage *message,
-                                                   iTermMultiServerServerOriginatedMessage *out) {
+int iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t length, int descriptor,
+                                               iTermMultiServerServerOriginatedMessage *out) {
     memset(out, 0, sizeof(*out));
-    iTermClientServerProtocolMessage temp = *message;
-    // This pointer can dangle if the struct gets copied, so ensure it's a legit internal pointer.
-    temp.message.msg_iov = message->ioVectors;
+    iTermClientServerProtocolMessage temp = { 0 };
+    temp.ioVectors[0].iov_base = (void *)bytes;
+    temp.ioVectors[0].iov_len = length;
+    temp.message.msg_iov = temp.ioVectors;
     iTermClientServerProtocolMessageParser parser = {
         .offset = 0,
         .message = &temp
@@ -434,14 +417,19 @@ int iTermMultiServerProtocolParseMessageFromServer(iTermClientServerProtocolMess
             if (rc) {
                 return rc;
             }
-            return iTermMultiServerProtocolGetFileDescriptor(message, &out->payload.launch.fd);
+            out->payload.launch.fd = descriptor;
+            if (out->payload.launch.status != 0) {
+                return descriptor < 0 ? 0 : iTermMultiServerProtocolErrorUnexpectedType;
+            }
+            return descriptor >= 0 ? 0 : iTermMultiServerProtocolErrorMissingFileDescriptor;
         }
         case iTermMultiServerRPCTypeReportChild: {  // Server-originated, no response.
             int rc = ParseReportChild(&parser, &out->payload.reportChild);
             if (rc) {
                 return rc;
             }
-            return iTermMultiServerProtocolGetFileDescriptor(message, &out->payload.reportChild.fd);
+            out->payload.reportChild.fd = descriptor;
+            return descriptor >= 0 ? 0 : iTermMultiServerProtocolErrorMissingFileDescriptor;
         }
         case iTermMultiServerRPCTypeWait:
             return ParseWaitResponse(&parser, &out->payload.wait);
@@ -450,6 +438,9 @@ int iTermMultiServerProtocolParseMessageFromServer(iTermClientServerProtocolMess
             return ParseTermination(&parser, &out->payload.termination);
 
         case iTermMultiServerRPCTypeHello:  // Server-originated, no response.
+            if (descriptor < 0) {
+                return iTermMultiServerProtocolErrorMissingFileDescriptor;
+            }
             return ParseHello(&parser, &out->payload.hello);
     }
     return iTermMultiServerProtocolErrorUnknownType;
@@ -555,6 +546,7 @@ static void FreeReportChild(iTermMultiServerReportChild *obj) {
     }
     free((void *)obj->envp);
     free((void *)obj->tty);
+    free((void *)obj->pwd);
     memset(obj, 0xab, sizeof(*obj));
 }
 
@@ -619,15 +611,50 @@ void iTermMultiServerServerOriginatedMessageFree(iTermMultiServerServerOriginate
     memset(obj, 0xCD, sizeof(*obj));
 }
 
-static ssize_t RecvMsg(int fd,
-                       iTermClientServerProtocolMessage *message) {
-    assert(message->valid == ITERM_MULTISERVER_MAGIC);
+ssize_t iTermMultiServerReceive(int socket, void *bytes, size_t length, int *descriptor) {
+    *descriptor = -1;
+    iTermFileDescriptorControlMessage control = { 0 };
+    struct iovec vector = { .iov_base = bytes, .iov_len = length };
+    struct msghdr message = {
+        .msg_iov = &vector,
+        .msg_iovlen = 1,
+        .msg_control = control.control,
+        .msg_controllen = sizeof(control.control)
+    };
 
-    ssize_t n = -1;
+    ssize_t n;
     do {
-        n = recvmsg(fd, &message->message, 0);
+        n = recvmsg(socket, &message, MSG_DONTWAIT);
     } while (n < 0 && errno == EINTR);
-
+    if (n < 0) {
+        return -1;
+    }
+    int invalid = message.msg_flags & MSG_CTRUNC;
+    for (struct cmsghdr *header = CMSG_FIRSTHDR(&message); header; header = CMSG_NXTHDR(&message, header)) {
+        if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS ||
+            header->cmsg_len < CMSG_LEN(sizeof(int))) {
+            invalid = 1;
+            continue;
+        }
+        const size_t count = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        for (size_t i = 0; i < count; i++) {
+            const int received = ((int *)CMSG_DATA(header))[i];
+            if (*descriptor >= 0 || fcntl(received, F_SETFD, FD_CLOEXEC) < 0) {
+                close(received);
+                invalid = 1;
+            } else {
+                *descriptor = received;
+            }
+        }
+    }
+    if (invalid) {
+        if (*descriptor >= 0) {
+            close(*descriptor);
+            *descriptor = -1;
+        }
+        errno = EINVAL;
+        return -1;
+    }
     return n;
 }
 
@@ -652,19 +679,6 @@ static ssize_t Read(int fd,
     return offset;
 }
 
-// Returns number of bytes read. 0 is not EOF.
-ssize_t iTermMultiServerReadMessage(int fd, iTermClientServerProtocolMessage *message, ssize_t bufferSize) {
-    assert(bufferSize >= 0);
-    iTermClientServerProtocolMessageInitialize(message);
-    iTermClientServerProtocolMessageEnsureSpace(message, bufferSize);
-    const ssize_t recvStatus = RecvMsg(fd, message);
-    if (recvStatus < 0) {
-        iTermClientServerProtocolMessageFree(message);
-    }
-
-    return recvStatus;
-}
-
 int iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message) {
     iTermClientServerProtocolMessageInitialize(message);
 
@@ -672,7 +686,7 @@ int iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message) {
     int status = 1;
     FDLog(LOG_DEBUG, "Want to read header (%d bytes)", (int)sizeof(length));
     ssize_t actuallyRead = Read(fd, (char *)&length, sizeof(length));
-    if (actuallyRead < sizeof(length)) {
+    if (actuallyRead != (ssize_t)sizeof(length)) {
         FDLog(LOG_DEBUG, "While reading length: short read %d/%d", (int)actuallyRead, (int)length);
         goto done;
     }
@@ -686,7 +700,7 @@ int iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message) {
 
     FDLog(LOG_DEBUG, "Want to read payload (%d bytes)", (int)length);
     actuallyRead = Read(fd, message->ioVectors[0].iov_base, length);
-    if (actuallyRead < length) {
+    if (actuallyRead != (ssize_t)length) {
         FDLog(LOG_DEBUG, "While reading payload: actuallyRead=%d (%s)", (int)actuallyRead, strerror(errno));
         goto done;
     }

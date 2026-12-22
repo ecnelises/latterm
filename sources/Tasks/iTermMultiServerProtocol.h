@@ -225,7 +225,7 @@ typedef struct {
 typedef struct {
 } iTermMultiServerHello;
 
-typedef struct {
+typedef struct iTermMultiServerServerOriginatedMessage {
     iTermMultiServerRPCType type;
     union {
         iTermMultiServerResponseHandshake handshake;
@@ -246,7 +246,7 @@ iTermMultiServerProtocolEncodeMessageFromClient(iTermMultiServerClientOriginated
                                                 iTermClientServerProtocolMessage *message);
 
 int __attribute__((warn_unused_result))
-iTermMultiServerProtocolParseMessageFromServer(iTermClientServerProtocolMessage *message,
+iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t length, int descriptor,
                                                iTermMultiServerServerOriginatedMessage *out);
 
 int __attribute__((warn_unused_result))
@@ -256,26 +256,14 @@ iTermMultiServerProtocolEncodeMessageFromServer(iTermMultiServerServerOriginated
 void iTermMultiServerClientOriginatedMessageFree(iTermMultiServerClientOriginatedMessage *obj);
 void iTermMultiServerServerOriginatedMessageFree(iTermMultiServerServerOriginatedMessage *obj);
 
-// Reads a message from the UDS. Returns -1 on error or number of bytes read on success.
-// When successful, the message must be freed by the caller with
-// iTermClientServerProtocolMessageFree().
-// NOTE: a status of 0 is not EOF! You could have zero bytes and a file descriptor, and it would
-// return 0.
+// Receive at most length bytes into caller-owned storage. On success the
+// caller owns *descriptor if it is nonnegative. Zero means EOF.
 ssize_t __attribute__((warn_unused_result))
-iTermMultiServerReadMessage(int fd, iTermClientServerProtocolMessage *message, ssize_t bufferSize);
+iTermMultiServerReceive(int socket, void *bytes, size_t length, int *descriptor);
 
 // Reads text from a file descriptor.
 int __attribute__((warn_unused_result))
 iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message);
-
-// Get a file descriptor from a received message. Returns nonzero on error. On success,
-// sets *receivedFileDescriptorPtr to the file derscriptor you now own.
-int __attribute__((warn_unused_result))
-iTermMultiServerProtocolGetFileDescriptor(iTermClientServerProtocolMessage *message,
-                                          int *receivedFileDescriptorPtr);
-
-void
-iTermMultiServerProtocolLogMessageFromClient(iTermMultiServerClientOriginatedMessage *message);
 
 typedef void iTermMultiServerProtocolLogFunction(const char *file, int line, const char *func, const char *format, ...);
 
