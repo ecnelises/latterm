@@ -6,7 +6,11 @@ import Darwin
 final class JobServerProcess {
     static let shared = JobServerProcess()
     private let queue = DispatchQueue(label: "app.latterm.job-server.reaper")
-    private var watches: [pid_t: DispatchSourceProcess] = [:]
+    private struct Watch {
+        let path: String
+        let source: DispatchSourceProcess
+    }
+    private var watches = [pid_t: Watch]()
     @MainActor private static let alerts = iTermRateLimitedUpdate(name: "Job server", minimumInterval: 2)
 
     static func installedExecutable() -> String? {
@@ -27,10 +31,16 @@ final class JobServerProcess {
         }
     }
 
-    func watch(_ pid: pid_t) {
+    // A short fallback path and the normal directory can contain the same
+    // socket number. Reuse only the exact live helper this process spawned.
+    func owns(_ pid: pid_t, at path: String) -> Bool {
+        queue.sync { watches[pid]?.path == path }
+    }
+
+    func watch(_ pid: pid_t, at path: String) {
         queue.async { [self] in
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: self.queue)
-            self.watches[pid] = source
+            self.watches[pid] = Watch(path: path, source: source)
             source.setEventHandler { [weak self] in self?.reap(pid) }
             source.activate()
             // The child can exit before dispatch registers the watch.
@@ -39,7 +49,7 @@ final class JobServerProcess {
     }
 
     private func reap(_ pid: pid_t) {
-        guard let source = watches[pid] else { return }
+        guard let source = watches[pid]?.source else { return }
         var status: Int32 = 0
         var result: pid_t
         repeat {

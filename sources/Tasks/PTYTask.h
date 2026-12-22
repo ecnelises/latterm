@@ -128,11 +128,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 - (BOOL)closeFileDescriptor;
 
 @optional
-// Attach to the server before an iTermTask exists.
-- (void)asyncPartialAttachToServer:(iTermGeneralServerConnection)serverConnection
-                     withProcessID:(NSNumber *)thePid
-                        completion:(void (^)(id<iTermJobManagerPartialResult> result))completion;
-
 // After a partial attach, call this to register (if needed) and compute the attach results.
 - (iTermJobManagerAttachResults)finishAttaching:(id<iTermJobManagerPartialResult>)result
                                            task:(id<iTermTask>)task;
@@ -146,6 +141,9 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 @end
 
 @interface PTYTask : NSObject<iTermLogging, iTermWorkingDirectoryProvider>
+
++ (void)trackJobProcess:(pid_t)pid;
++ (void)untrackJobProcess:(pid_t)pid;
 
 @property(atomic, readonly) BOOL hasMuteCoprocess;
 @property(atomic, weak) id<PTYTaskDelegate> delegate;

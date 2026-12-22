@@ -1,17 +1,8 @@
 #import <XCTest/XCTest.h>
 #import "iTermMultiServerProtocol.h"
-#import "iTermThreadSafety.h"
-#import "iTermMultiServerJobManager.h"
-#import "iTermProcessCache.h"
 #import "PTYTask+Private.h"
 #import "iTerm2SharedARC-Swift.h"
 #import <sys/stat.h>
-
-@interface iTermMultiServerJobManager (HandoffTests)
-+ (void)signalChild:(MultiServerChild *)child forMode:(iTermJobManagerKillingMode)mode;
-- (void)replaceChild:(MultiServerChild *)child;
-- (void)didAttachToProcess:(pid_t)pid task:(id<iTermTask>)task state:(iTermMainThreadState *)state;
-@end
 
 // Always use the bundled test helper on a private socket.
 static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
@@ -282,7 +273,7 @@ static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
     @autoreleasepool {
         dispatch_queue_t queue = dispatch_queue_create("latterm.tests.handoff", DISPATCH_QUEUE_SERIAL);
         iTermMultiServerJobManager *manager = [[iTermMultiServerJobManager alloc] initWithQueue:queue];
-        [manager replaceChild:original];
+        XCTAssertNotNil([manager claimChild:original client:first socketNumber:1]);
         PTYTask *task = [[PTYTask alloc] init];
         task.jobManager = manager;
         XCTAssertEqual(task.pid, pid);
@@ -399,7 +390,8 @@ static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
     sink.registered = [self expectationWithDescription:@"Task registered while paused"];
     dispatch_queue_t queue = dispatch_queue_create("latterm.tests.replay", DISPATCH_QUEUE_SERIAL);
     iTermMultiServerJobManager *manager = [[iTermMultiServerJobManager alloc] initWithQueue:queue];
-    [manager replaceChild:child];
+    id<iTermJobManagerPartialResult> job = [manager claimChild:child client:client socketNumber:1];
+    XCTAssertTrue(job.shouldRegister);
     PTYTask *task = [[PTYTask alloc] init];
     task.delegate = sink;
     task.jobManager = manager;
@@ -408,7 +400,9 @@ static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
         self.terminated = [self expectationWithDescription:@"Child completed after reattachment"];
         XCTAssertEqual(write(child.fd, "resumed\n", 8), 8);
     }
-    [manager didAttachToProcess:child.pid task:task state:iTermMainThreadState.sharedInstance];
+    XCTAssertEqual([manager finishAttaching:job task:task],
+                   iTermJobManagerAttachResultsAttached | iTermJobManagerAttachResultsRegistered);
+    XCTAssertEqual([manager finishAttaching:job task:task], 0);
     [self waitForExpectations:@[ sink.registered ] timeout:10];
     XCTAssertEqual(child.replay.consumed, 0);
     task.paused = NO;
@@ -421,7 +415,6 @@ static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
     XCTAssertEqual(child.replay.consumed, child.replay.length);
     XCTAssertTrue(task.hasBrokenPipe);
     [self verifyWait:child client:client];
-    [[iTermProcessCache sharedInstance] unregisterTrackedPID:child.pid];
     [task stop];
     [self disconnect:client];
 }

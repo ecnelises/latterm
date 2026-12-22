@@ -10,8 +10,8 @@ import XCTest
 
 class MultiServerSocketNumbersTests: XCTestCase {
     private func firstUnused(from start: Int, inUse: [Int]) -> Int {
-        return MultiServerSocketNumbers.firstUnusedNumber(from: start,
-                                                          inUse: inUse.map { NSNumber(value: $0) })
+        let used = Set(inUse)
+        return Int(JobServerPool.firstAvailable(from: Int32(start)) { used.contains(Int($0)) })
     }
 
     func testNothingInUseReturnsStart() {
@@ -40,7 +40,6 @@ class MultiServerSocketNumbersTests: XCTestCase {
     }
 
     func testResumesFromAFailedAttempt() {
-        // tryCreatingConnectionStartingAtNumber: retries at number + 1.
         XCTAssertEqual(firstUnused(from: 4, inUse: [1, 2, 3]), 4)
         XCTAssertEqual(firstUnused(from: 4, inUse: [1, 4, 5]), 6)
     }

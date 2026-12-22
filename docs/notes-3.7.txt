@@ -70,6 +70,9 @@ Terminal-first fork changes:
   with a long application support path.
 - Skip unresponsive job servers on restore.
 - Keep tracking helper exits across reconnects.
+- Keep a restored job available if its pane
+  closes while reconnecting.
+- Share one helper across simultaneous launches.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

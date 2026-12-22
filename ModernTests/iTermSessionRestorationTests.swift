@@ -451,7 +451,7 @@ extension iTermSessionRestorationTests {
         }
     }
 
-    private final class ReconnectingManager: iTermMultiServerJobManager {
+    private final class ReconnectingManager: MultiServerJobManager {
         var socketNumber: Int32?
         var launchID: UInt64?
         var pid: NSNumber?
@@ -575,7 +575,7 @@ extension iTermSessionRestorationTests {
     }
 
     func testJobAttachmentPreservesServerIdentifierManagerQueueAndResult() throws {
-        let manager = ReconnectingManager()
+        let manager = ReconnectingManager(queue: .main, pool: .shared)
         let result = JobResult()
         let identifier = ["Type": "multiserver", "Version": 1, "Socket": 3, "Child PID": 314] as [AnyHashable: Any]
         var requestedQueue: DispatchQueue?
@@ -616,11 +616,11 @@ extension iTermSessionRestorationTests {
 
     func testLaunchIdentitySurvivesPropertyListAndAttachmentRoundTrip() throws {
         for nonce in [UInt64(1), 0x8000000000001234, UInt64.max] {
-            let fields = try XCTUnwrap(iTermMultiServerJobManager.restorationIdentifier(socket: 7, pid: 321,
+            let fields = try XCTUnwrap(MultiServerJobManager.restorationIdentifier(socket: 7, pid: 321,
                                                                                         launchID: nonce))
             let data = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
             let record = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-            let manager = ReconnectingManager()
+            let manager = ReconnectingManager(queue: .main, pool: .shared)
             PTYSession.openJobAttachment(for: record, makeManager: { _ in manager }) { _ in }
             XCTAssertEqual(manager.socketNumber, 7)
             XCTAssertEqual(manager.pid, 321)

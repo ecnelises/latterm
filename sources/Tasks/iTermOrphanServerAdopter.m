@@ -15,8 +15,6 @@
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermController.h"
 #import "iTermFileDescriptorSocketPath.h"
-#import "iTermMultiServerConnection.h"
-#import "iTermMultiServerJobManager.h"
 #import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTerm2SharedARC-Swift.h"
@@ -148,25 +146,14 @@ static void iTermOrphanServerAdopterFindMonoServers(void (^completion)(NSArray<N
 }
 
 - (void)enqueueAdoptionsOfMultiServerOrphansOnSocket:(int)number completion:(void (^)(void))completion {
-    [iTermMultiServerConnection getConnectionForSocketNumber:number
-                                            createIfPossible:NO
-                                                    callback:[iTermThread.main newCallbackWithBlock:^(iTermMainThreadState *state, iTermResult<iTermMultiServerConnection *> *result) {
-        [result handleObject:^(iTermMultiServerConnection * _Nonnull connection) {
-            [self didEstablishMultiserverConnection:connection
-                                       socketNumber:number
-                                              state:state
-                                         completion:completion];
-        } error:^(NSError * _Nonnull error) {
-            DLog(@"Orphan server adopter could not connect to socket %@", @(number));
-            completion();
-        }];
-    }]];
+    [JobServerPool unclaimedChildrenOnSocket:number completion:^(NSArray<MultiServerChild *> *children) {
+        [self adoptChildren:children onSocket:number completion:completion];
+    }];
 }
 
-- (void)didEstablishMultiserverConnection:(iTermMultiServerConnection *)connection
-                             socketNumber:(NSInteger)number
-                                    state:(iTermMainThreadState *)state
-                               completion:(void (^)(void))completion {
+- (void)adoptChildren:(NSArray<MultiServerChild *> *)children
+             onSocket:(int)number
+           completion:(void (^)(void))completion {
     dispatch_group_t group = dispatch_group_create();
 
     id<iTermOrphanServerAdopterDelegate> delegate = self.delegate;
@@ -174,7 +161,6 @@ static void iTermOrphanServerAdopterFindMonoServers(void (^completion)(NSArray<N
         completion();
         return;
     }
-    NSArray<MultiServerChild *> *children = [connection.unattachedChildren copy];
     for (MultiServerChild *child in children) {
         iTermGeneralServerConnection generalConnection = {
             .type = iTermGeneralServerConnectionTypeMulti,

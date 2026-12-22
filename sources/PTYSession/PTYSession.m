@@ -108,7 +108,6 @@
 #import "iTermMetalGlue.h"
 #import "iTermMigrationHelper.h"
 #import "iTermMouseCursor.h"
-#import "iTermMultiServerJobManager.h"
 #import "iTermNaggingController.h"
 #import "iTermNotificationCenter.h"
 #import "iTermNotificationController.h"

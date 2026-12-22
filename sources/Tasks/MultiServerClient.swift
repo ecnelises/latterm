@@ -49,6 +49,7 @@ import Synchronization
     @objc weak var delegate: MultiServerClientDelegate?
     @objc var serverPID: pid_t { pid.load(ordering: .acquiring) }
     @objc var protocolVersion: Int32 { version.load(ordering: .acquiring) }
+    var belongsToCurrentProcess: Bool { JobServerProcess.shared.owns(serverPID, at: path) }
     @objc var didLaunchDaemon: Bool { launched.load(ordering: .acquiring) }
 
     @objc(initWithPath:)
@@ -106,7 +107,7 @@ import Synchronization
                                                readFD: &readFD, writeFD: &writeFD)
         guard server > 0 else { return false }
         launched.store(true, ordering: .releasing)
-        JobServerProcess.shared.watch(server)
+        JobServerProcess.shared.watch(server, at: path)
         // Take both descriptors even if configuring the first one fails.
         let reading = transport.installReader(taking: readFD)
         let writing = transport.installWriter(taking: writeFD)

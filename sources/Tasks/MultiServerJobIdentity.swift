@@ -59,14 +59,13 @@ struct MultiServerJobIdentity: Hashable, Sendable {
     }
 }
 
-extension iTermMultiServerJobManager {
-    @objc(restorationIdentifierWithSocket:pid:launchID:)
+extension MultiServerJobManager {
     static func restorationIdentifier(socket: Int32, pid: pid_t, launchID: UInt64) -> [String: Any]? {
         MultiServerJobIdentity(socket: socket, pid: pid, launchID: launchID)?.restorationIdentifier
     }
 }
 
-/// Owned by one connection queue. A stale checkpoint must leave the real
+/// Owned by the client queue or the connection pool. A stale checkpoint must leave the real
 /// child available to the next pane or to orphan adoption.
 @objc final class MultiServerChildInventory: NSObject {
     @objc private(set) var children = [MultiServerChild]()

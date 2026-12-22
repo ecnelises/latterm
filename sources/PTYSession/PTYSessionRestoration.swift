@@ -54,7 +54,7 @@ import AppKit
               arrangement[SESSION_ARRANGEMENT_LIVE_SESSION] == nil,
               let fields = arrangement as? PTYTab.Arrangement,
               let identifier = PTYSession.restorationServer(in: fields),
-              iTermAdvancedSettingsModel.runJobsInServers(), iTermMultiServerJobManager.available() else {
+              iTermAdvancedSettingsModel.runJobsInServers(), MultiServerJobManager.available() else {
             selectSource(session, arrangement: arrangement, options: options, attachments: attachments)
             completion(session)
             return
@@ -69,7 +69,7 @@ import AppKit
             selectSource(current, arrangement: arrangement, options: options, attachments: results as NSDictionary)
             completion(current)
         }) else { return }
-        PTYSession.openJobAttachment(for: identifier, makeManager: iTermMultiServerJobManager.init(queue:)) { results in
+        PTYSession.openJobAttachment(for: identifier, makeManager: MultiServerJobManager.init(queue:)) { results in
             DispatchQueue.main.async { batch.receive(results) }
         }
         batch.scheduleDeadline()

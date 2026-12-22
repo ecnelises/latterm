@@ -46,7 +46,7 @@ extension PTYSession {
     }
 
     static func openJobAttachment(for identifier: [AnyHashable: Any],
-                                  makeManager: (DispatchQueue) -> iTermMultiServerJobManager?,
+                                  makeManager: (DispatchQueue) -> MultiServerJobManager?,
                                   completion: @escaping (RestorationAttachments) -> Void) {
         guard let identity = MultiServerJobIdentity(restorationIdentifier: identifier) else {
             completion([:])
@@ -142,13 +142,13 @@ extension PseudoTerminal {
                                 completion: @escaping (RestorationAttachments) -> Void) {
         // Snapshot windows must not claim a daemon child, even temporarily.
         guard arrangement[TERMINAL_ARRANGEMENT_ARCHIVE] == nil,
-              iTermAdvancedSettingsModel.runJobsInServers(), iTermMultiServerJobManager.available(),
+              iTermAdvancedSettingsModel.runJobsInServers(), MultiServerJobManager.available(),
               let tabs = arrangement[TERMINAL_ARRANGEMENT_TABS] as? [PTYTab.Arrangement] else {
             DispatchQueue.main.async { completion([:]) }
             return
         }
         RestorationAttachmentBatch.collect(tabs: tabs, open: { identifier, reply in
-            PTYSession.openJobAttachment(for: identifier, makeManager: iTermMultiServerJobManager.init(queue:),
+            PTYSession.openJobAttachment(for: identifier, makeManager: MultiServerJobManager.init(queue:),
                                          completion: reply)
         }, completion: completion, late: timeout)
     }

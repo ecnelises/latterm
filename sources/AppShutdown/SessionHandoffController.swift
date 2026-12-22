@@ -61,7 +61,7 @@ import AppKit
 
     private static var enabled: Bool {
         iTermController.sharedInstance()?.canPreserveSessionsOnQuit == true &&
-            iTermMultiServerJobManager.available()
+            MultiServerJobManager.available()
     }
 
     private static func capture() -> SessionHandoff? {

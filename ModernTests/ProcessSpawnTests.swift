@@ -216,3 +216,111 @@ final class ProcessSpawnTests: XCTestCase {
         XCTAssertEqual(Darwin.read(reader, &first, 1), 0)
     }
 }
+
+extension ProcessSpawnTests {
+    /// The test owns the real master descriptor. Keep notifier reads paused.
+    private final class PausedTask: NSObject, iTermTask {
+        let fd: Int32 = -1
+        let pid: pid_t = -1
+        let pidToWaitOn: pid_t = -1
+        let hasCoprocess = false
+        var coprocess: Coprocess!
+        var pendingOutput: MultiServerReplay!
+        let hasPendingOutput = false
+        let wantsRead = false
+        let wantsWrite = false
+        let writeBufferHasRoom = true
+        let hasBrokenPipe = false
+        let sshIntegrationActive = false
+        var didRegisterTask: (() -> Void)?
+        func processRead() { XCTFail("Unexpected read") }
+        func processWrite() { XCTFail("Unexpected write") }
+        func brokenPipe() { XCTFail("Unexpected hangup") }
+        func write(_ data: Data!, coprocess: Bool) { XCTFail("Unexpected coprocess") }
+        func didRegister() { didRegisterTask?() }
+    }
+
+    private func launch(_ manager: MultiServerJobManager, task: PausedTask,
+                        completion: @escaping (iTermJobManagerForkAndExecStatus) -> Void) {
+        var tty = iTermTTYState()
+        iTermTTYStateInit(&tty, iTermTTYCellSizeMake(80, 24), iTermTTYPixelSizeMake(640, 480), 1)
+        let command = #"stty -echo; printf 'ready\n'; read line && printf 'received-%s\n' "$line"; read line"#
+        manager.forkAndExec(with: tty, argpath: "/bin/bash", argv: ["/bin/bash", "-c", command],
+                            initialPwd: "/", newEnviron: ["PATH=/bin:/usr/bin"], task: task) { status, _ in
+            completion(status)
+        }
+    }
+
+    func testTwoManagedShellsShareAHelperAndClosingOneLeavesTheOtherInteractive() throws {
+        let executable = try XCTUnwrap(Bundle(for: MultiServerClient.self).path(forAuxiliaryExecutable: "iTermServer"))
+        let path = try socketPath()
+        let pool = JobServerPool(canLaunch: { true }, makeClient: { number, _ in
+            guard number == 1 else { return nil }
+            return MultiServerClient(path: path, executable: executable, maximumVersion: 4, spawn: false)
+        })
+        let pairs = (1...2).map { index in
+            (MultiServerJobManager(queue: DispatchQueue(label: "test.job.\(index)"), pool: pool), PausedTask())
+        }
+        defer {
+            for (manager, task) in pairs {
+                manager.kill(with: .force)
+                _ = manager.closeFileDescriptor()
+                TaskNotifier.sharedInstance.deregister(task)
+            }
+        }
+        let ready = expectation(description: "Two launched and registered jobs")
+        ready.expectedFulfillmentCount = 4
+        for (manager, task) in pairs {
+            task.didRegisterTask = { ready.fulfill() }
+            launch(manager, task: task) { status in
+                XCTAssertTrue(Thread.isMainThread)
+                XCTAssertEqual(status, .success)
+                ready.fulfill()
+            }
+        }
+        wait(for: [ready], timeout: 15)
+        var ids = Set<UInt64>()
+        for (manager, _) in pairs {
+            let fields = try XCTUnwrap(manager.sessionRestorationIdentifier as? [String: Any])
+            let identity = try XCTUnwrap(MultiServerJobIdentity(restorationIdentifier: fields))
+            XCTAssertEqual(identity.socket, 1)
+            XCTAssertEqual(identity.pid, manager.externallyVisiblePid)
+            XCTAssertGreaterThan(identity.launchID, 0)
+            XCTAssertTrue(ids.insert(identity.launchID).inserted)
+            XCTAssertTrue(manager.isSessionRestorationPossible)
+            XCTAssertTrue(manager.ioAllowed)
+            XCTAssertNotNil(manager.tty)
+            _ = try readUntil("ready", from: manager.fd)
+        }
+        let first = pairs[0].0
+        first.kill(with: .forceUnrestorable)
+        first.kill(with: .brokenPipe)
+        XCTAssertTrue(first.closeFileDescriptor())
+        XCTAssertFalse(first.closeFileDescriptor())
+        XCTAssertNil(first.sessionRestorationIdentifier)
+        XCTAssertFalse(first.hasJob)
+        let other = pairs[1].0
+        let bytes = Data("peer\n".utf8)
+        XCTAssertEqual(bytes.withUnsafeBytes { Darwin.write(other.fd, $0.baseAddress, $0.count) }, bytes.count)
+        _ = try readUntil("received-peer", from: other.fd)
+    }
+
+    func testClosingDuringHandshakeDoesNotStartOrRegisterAJob() {
+        let task = PausedTask()
+        task.didRegisterTask = { XCTFail("Closed task was registered") }
+        let pool = JobServerPool(canLaunch: { true }, makeClient: { _, _ in
+            MultiServerClient(path: "/unused", executable: "/unused", maximumVersion: 4, spawn: false)
+        }, open: { _, _, reply in DispatchQueue.main.async { reply(.local) } })
+        let manager = MultiServerJobManager(queue: DispatchQueue(label: "test.job.cancel"), pool: pool)
+        let done = expectation(description: "Closed request finished")
+        launch(manager, task: task) { status in
+            XCTAssertEqual(status, .serverLaunchFailed)
+            done.fulfill()
+        }
+        XCTAssertFalse(manager.closeFileDescriptor())
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(manager.fd, -1)
+        XCTAssertFalse(manager.hasJob)
+        XCTAssertNil(manager.sessionRestorationIdentifier)
+    }
+}

@@ -11,7 +11,6 @@
 #import "iTermLSOF.h"
 #import "iTermLegacyJobManager.h"
 #import "iTermMonoServerJobManager.h"
-#import "iTermMultiServerJobManager.h"
 #import "iTermOpenDirectory+MainApp.h"
 #import "iTermThreadSafety.h"
 #import "iTermTmuxJobManager.h"
@@ -46,6 +45,15 @@
 }
 
 @synthesize pendingOutput = _pendingOutput;
+
++ (void)trackJobProcess:(pid_t)pid {
+    [[iTermProcessCache sharedInstance] registerTrackedPID:pid];
+    [[iTermProcessCache sharedInstance] setNeedsUpdate:YES];
+}
+
++ (void)untrackJobProcess:(pid_t)pid {
+    [[iTermProcessCache sharedInstance] unregisterTrackedPID:pid];
+}
 
 - (instancetype)init {
     self = [super init];
