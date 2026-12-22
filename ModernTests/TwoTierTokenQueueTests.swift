@@ -100,7 +100,7 @@ final class TwoTierTokenQueueTests: XCTestCase {
             CVectorAppendVT100Token(&vector, token)
         }
         return TokenArray(vector, lengthTotal: tokens.count * 2,
-                          lengthExcludingInBandSignaling: tokens.count, semaphore: nil)
+                          lengthExcludingInBandSignaling: tokens.count, permit: nil)
     }
 
     private func makeTokenArray() -> TokenArray {
@@ -109,31 +109,26 @@ final class TwoTierTokenQueueTests: XCTestCase {
         let token = VT100Token()
         token.type = VT100CSI_SET_MODIFIERS
         CVectorAppendVT100Token(&vector, token)
-        return TokenArray(vector, lengthTotal: 1, lengthExcludingInBandSignaling: 1, semaphore: nil)
+        return TokenArray(vector, lengthTotal: 1, lengthExcludingInBandSignaling: 1, permit: nil)
     }
 
     func testTokensAddedDuringFirstAccessAreNotLost() {
         // Each iteration races the first read against the first append on a fresh
         // queue. A correct queue never loses the token, however the race goes.
-        let reader = DispatchQueue(label: "TwoTierTokenQueueTests.reader", qos: .userInitiated)
-        let adder = DispatchQueue(label: "TwoTierTokenQueueTests.adder", qos: .userInitiated)
         var lost = 0
         for _ in 0..<5000 {
             let queue = TwoTierTokenQueue()
             let tokenArray = makeTokenArray()
-            let start = DispatchSemaphore(value: 0)
-            let group = DispatchGroup()
-            reader.async(group: group) {
-                start.wait()
-                _ = queue.isEmpty
+            // Run both operations on the same concurrent executor. A pair
+            // of parked worker threads waiting for a start signal can
+            // introduce a priority inversion in the test itself.
+            DispatchQueue.concurrentPerform(iterations: 2) { index in
+                if index == 0 {
+                    _ = queue.isEmpty
+                } else {
+                    queue.addTokens(tokenArray, highPriority: false)
+                }
             }
-            adder.async(group: group) {
-                start.wait()
-                queue.addTokens(tokenArray, highPriority: false)
-            }
-            start.signal()
-            start.signal()
-            group.wait()
             if queue.isEmpty {
                 lost += 1
             }

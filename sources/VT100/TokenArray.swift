@@ -25,7 +25,7 @@ class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
     static var destroyQueue: DispatchQueue = {
         return DispatchQueue(label: "com.iterm2.token-destroyer")
     }()
-    private var semaphore: DispatchSemaphore?
+    private var permit: PTYInputPermit?
 
     var hasNext: Bool {
         return nextIndex < count
@@ -53,16 +53,16 @@ class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
                                       nextToken?.asciiData.pointee.buffer?[0] == 13)
     }
 
-    // length is byte length ofinputs
+    // Both lengths count bytes in the input stream.
     init(_ cvector: CVector,
          lengthTotal: Int,
          lengthExcludingInBandSignaling: Int,
-         semaphore: DispatchSemaphore?) {
-        precondition(lengthTotal > 0 && lengthExcludingInBandSignaling >= 0)
+         permit: PTYInputPermit?) {
+        it_assert(lengthTotal > 0 && lengthExcludingInBandSignaling >= 0)
         self.cvector = cvector
         self.lengthTotal = lengthTotal
         self.lengthExcludingInBandSignaling = lengthExcludingInBandSignaling
-        self.semaphore = semaphore
+        self.permit = permit
         count = CVectorCount(&self.cvector)
     }
 
@@ -70,13 +70,7 @@ class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
         guard hasNext else {
             return nil
         }
-        defer {
-            nextIndex += 1
-            if nextIndex == count, let semaphore = semaphore {
-                semaphore.signal()
-                self.semaphore = nil
-            }
-        }
+        defer { _ = consume() }
         return (CVectorGetObject(&cvector, nextIndex) as! VT100Token)
     }
 
@@ -97,38 +91,23 @@ class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
     // Returns whether there is another token.
     func consume() -> Bool {
         nextIndex += 1
-        if nextIndex == count, let semaphore = semaphore {
-            semaphore.signal()
-            self.semaphore = nil
-        }
+        if nextIndex == count { permit = nil }
         return hasNext
     }
 
     func skipToEnd() {
-        DLog("skipToEnd")
-        if nextIndex >= count {
-            return
-        }
         nextIndex = count
-        if let semaphore = semaphore {
-            semaphore.signal()
-            self.semaphore = nil
-        }
+        permit = nil
     }
 
     private var dirty = true
-
-    func didFinish() {
-        semaphore?.signal()
-        semaphore = nil
-    }
 
     func cleanup(asyncFree: Bool) {
         guard dirty else {
             return
         }
         dirty = false
-        semaphore?.signal()
+        permit = nil
         if asyncFree {
             TokenArray.destroyQueue.async { [cvector] in
                 CVectorReleaseObjectsAndDestroy(cvector)

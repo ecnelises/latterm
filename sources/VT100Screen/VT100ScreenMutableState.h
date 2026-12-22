@@ -505,14 +505,7 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 // nothing's stale.
 - (void)pruneAidRegistry;
 
-- (void)threadedReadTask:(char *)buffer length:(int)length;
-- (void)addTokens:(CVector)vector
-      lengthTotal:(int)lengthTotal
-lengthExcludingInBandSignaling:(int)lengthExcludingInBandSignaling
-     highPriority:(BOOL)highPriority;
-
 - (void)scheduleTokenExecution;
-- (void)injectData:(NSData *)data;
 
 // This will be true while there's a request for a report that hasn't been responded to yet.
 @property (atomic, readonly) BOOL sendingIsBlocked;

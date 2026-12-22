@@ -377,25 +377,24 @@
     [self.delegate taskDidRegister:self];
 }
 
-// I did extensive benchmarking in May of 2025 when using the VT100_GANG optimization fully.
-// I saw that this function almost never produces more than 1024 bytes. I think what's
-// happening is that the TTY driver has an internal buffer of 1024 bytes. Because token
-// execution is slower than reading and parsing, we enter a backpressure situation. At that
-// point, we are in a situation where each read gives 1024 bytes and allows the PTY to fill
-// with the next 1024 bytes. That becomes the stead state. Consequently, the semaphore that
-// defines the depth of our queue also determines (in the steady state) how much data can be
-// buffered and it's 1024 bytes * initial semaphore count.
+// Check again after poll. Capacity may have changed, and consuming a
+// byte before acquiring the permit would require buffering or dropping it.
 - (void)processRead {
+    if (self.paused) { return; }
+    id<PTYTaskDelegate> delegate = self.delegate;
+    PTYInputGate *gate = delegate.taskInputGate;
+    PTYInputPermit *permit = [gate tryReserve];
+    if (gate && !permit) { return; }
+
     enum { iterations = 4 };
     char buffer[MAXRW * iterations];
     if (_pendingOutput) {
         // Feed the normal parser, log and coprocess in bounded turns. A
         // readable live PTY or EOF must never overtake this prefix.
-        if (self.paused) { return; }
         char *bytes = buffer;
         const BOOL done = [_pendingOutput deliverInto:bytes capacity:sizeof(buffer) handler:^(int count) {
             self->hasOutput = YES;
-            [self readTask:bytes length:count];
+            [self readTask:bytes length:count delegate:delegate permit:permit];
         }];
         if (done) { _pendingOutput = nil; }
         return;
@@ -415,7 +414,7 @@
     // EOF may arrive in the same turn as the last full block.
     if (bytesRead > 0) {
         hasOutput = YES;
-        [self readTask:buffer length:bytesRead];
+        [self readTask:buffer length:bytesRead delegate:delegate permit:permit];
     }
     if (ended) { [self brokenPipe]; }
 }
@@ -711,10 +710,9 @@
 }
 
 - (BOOL)wantsRead {
-    if (self.paused) {
-        return NO;
-    }
-    return self.jobManager.ioAllowed;
+    if (self.paused || !self.jobManager.ioAllowed) { return NO; }
+    PTYInputGate *gate = self.delegate.taskInputGate;
+    return !gate || gate.canRead;
 }
 
 - (BOOL)wantsWrite {
@@ -734,15 +732,16 @@
 }
 
 // The bytes in data were just read from the fd.
-- (void)readTask:(char *)buffer length:(int)length {
+- (void)readTask:(char *)buffer
+          length:(int)length
+        delegate:(id<PTYTaskDelegate>)delegate
+          permit:(PTYInputPermit *)permit {
     if (self.loggingHelper) {
         [self.loggingHelper logData:[NSData dataWithBytes:buffer
                                                    length:length]];
     }
 
-    // The delegate is responsible for parsing VT100 tokens here and sending them off to the
-    // main thread for execution. If its queues get too large, it can block.
-    [self.delegate threadedReadTask:buffer length:length];
+    [delegate threadedReadTask:buffer length:length permit:permit];
 
     @synchronized (self) {
         if (coprocess_ && !self.sshIntegrationActive) {

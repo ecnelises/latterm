@@ -1695,10 +1695,6 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
     }];
 }
 
-- (void)threadedReadTask:(char *)buffer length:(int)length {
-    [_mutableState threadedReadTask:buffer length:length];
-}
-
 - (long long)lastPromptLine {
     return _state.lastPromptLine;
 }

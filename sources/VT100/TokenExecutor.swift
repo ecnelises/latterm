@@ -101,7 +101,7 @@ class TokenExecutor: NSObject {
             impl.delegate = delegate
         }
     }
-    private let semaphore = DispatchSemaphore(value: Int(iTermAdvancedSettingsModel.bufferDepth()))
+    let inputGate = PTYInputGate(depth: Int(iTermAdvancedSettingsModel.bufferDepth()))
     private let impl: TokenExecutorImpl
     private let queue: DispatchQueue
     private static let isTokenExecutorSpecificKey = DispatchSpecificKey<Bool>()
@@ -134,75 +134,23 @@ class TokenExecutor: NSObject {
         queue.setSpecific(key: Self.isTokenExecutorSpecificKey, value: true)
         impl = TokenExecutorImpl(terminal,
                                  slownessDetector: slownessDetector,
-                                 semaphore: semaphore,
                                  queue: queue)
     }
 
-    // This takes ownership of vector.
-    // You can call this on any queue.
-    @objc
-    func addTokens(_ vector: CVector,
-                   lengthTotal: Int,
-                   lengthExcludingInBandSignaling: Int) {
-        addTokens(vector,
-                  lengthTotal: lengthTotal,
-                  lengthExcludingInBandSignaling: lengthExcludingInBandSignaling,
-                  highPriority: false)
-    }
-
-    private static let parserTimingStats: TimingStats = {
-        TimingStats(name: "Parser thread")
-    }()
-    // Flip this to true to measure how much time the TaskNotifier thread spends busy (reading,
-    // parsing, and in select()) vs idle (blocked on TokenExecutor's semaphore), and how much
-    // time the mutation thread spends busy (executing tokens) vs idle (waiting for tokens).
     static let enableTimingStats = false
 
-    // This takes ownership of vector.
-    // You can call this on any queue when not high priority.
-    // If high priority, then you must be on the main queue or have joined the main & mutation queue.
-    // This blocks when the queue of tokens gets too large.
-    @objc
-    func addTokens(_ vector: CVector,
-                   lengthTotal: Int,
-                   lengthExcludingInBandSignaling: Int,
-                   highPriority: Bool) {
-        if gDebugLogging.boolValue { DLog("Add tokens with length \(lengthTotal) (excluding OOB: \(lengthExcludingInBandSignaling)), highpri=\(highPriority)") }
-        if lengthTotal == 0 {
-            return
-        }
-        if highPriority {
+    /// Stream batches have already reserved capacity before the first PTY
+    /// byte was read. Trigger injection is reentrant and must run before
+    /// the next normal token, even while a pane is at capacity.
+    func enqueue(_ tokens: TokenArray, injected: Bool) {
+        if injected {
 #if DEBUG
             iTermGCD.assertMutationQueueSafe()
 #endif
-            // Re-entrant code path so that the Inject trigger can do its job synchronously
-            // (before other triggers run).
-            reallyAddTokens(vector,
-                            lengthTotal: lengthTotal,
-                            lengthExcludingInBandSignaling: lengthExcludingInBandSignaling,
-                            highPriority: highPriority,
-                            semaphore: nil as DispatchSemaphore?)
-            return
         }
-        // Normal code path for tokens from PTY. Use the semaphore to give backpressure to reading.
-        let semaphore = self.semaphore
-        if TokenExecutor.enableTimingStats {
-            TokenExecutor.parserTimingStats.recordEnd()
-        }
-        _ = semaphore.wait(timeout: .distantFuture)
-        if TokenExecutor.enableTimingStats {
-            TokenExecutor.parserTimingStats.recordStart()
-        }
-        reallyAddTokens(vector,
-                        lengthTotal: lengthTotal,
-                        lengthExcludingInBandSignaling: lengthExcludingInBandSignaling,
-                        highPriority: highPriority,
-                        semaphore: semaphore)
-        queue.async { [weak self] in
-            self?.impl.didAddTokens()
-        }
+        impl.addTokens(tokens, highPriority: injected)
+        impl.schedule()
     }
-
 
     /// Called only after the PTY reader has stopped. A normal async
     /// dispatch alone could overtake a deferred or paused token batch.
@@ -287,20 +235,6 @@ class TokenExecutor: NSObject {
         if gDebugLogging.boolValue { DLog("[side effects] Side effect execution complete") }
     }
 
-    // This takes ownership of vector.
-    // You can call this on any queue
-    private func reallyAddTokens(_ vector: CVector,
-                                 lengthTotal: Int,
-                                 lengthExcludingInBandSignaling: Int,
-                                 highPriority: Bool,
-                                 semaphore: DispatchSemaphore?) {
-        let tokenArray = TokenArray(vector,
-                                    lengthTotal: lengthTotal,
-                                    lengthExcludingInBandSignaling: lengthExcludingInBandSignaling,
-                                    semaphore: semaphore)
-        self.impl.addTokens(tokenArray, highPriority: highPriority)
-    }
-
     // Call this on the token evaluation queue.
     @objc
     func pause() -> Unpauser {
@@ -359,7 +293,6 @@ private class TokenExecutorImpl {
     private let terminal: VT100Terminal
     private let queue: DispatchQueue
     private let slownessDetector: SlownessDetector
-    private let semaphore: DispatchSemaphore
     private var taskQueue = iTermTaskQueue()
     private var sideEffects = iTermTaskQueue()
     private let tokenQueue = TwoTierTokenQueue()
@@ -431,12 +364,10 @@ private class TokenExecutorImpl {
 
     init(_ terminal: VT100Terminal,
          slownessDetector: SlownessDetector,
-         semaphore: DispatchSemaphore,
          queue: DispatchQueue) {
         self.terminal = terminal
         self.queue = queue
         self.slownessDetector = slownessDetector
-        self.semaphore = semaphore
         sideEffectScheduler = PeriodicScheduler(DispatchQueue.main, period: Self.foregroundSideEffectPeriod, action: { [weak self] in
             guard let self = self else {
                 return
@@ -501,10 +432,6 @@ private class TokenExecutorImpl {
                 set.insert(ObjectIdentifier(self))
             }
         }
-    }
-
-    func didAddTokens() {
-        execute()
     }
 
     // You can call this on any queue.
@@ -704,8 +631,7 @@ private class TokenExecutorImpl {
         }
         executeHighPriorityTasks()
         guard let delegate = delegate else {
-            // This is necessary to avoid deadlock. If the terminal is disabled then the token queue
-            // will hold semaphores that need to be signaled.
+            // Disabling a terminal releases the slots held by queued reads.
             if gDebugLogging.boolValue {
                 DLog("empty queue")
             }

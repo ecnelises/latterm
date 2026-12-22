@@ -40,10 +40,12 @@ import AppKit
         startup == .idle && activeSession?.exited == false
     }
 
+    var taskInputGate: PTYInputGate? { screen.taskInputGate }
+
     // The reader thread hands the borrowed buffer to the parser synchronously.
     // Only the end-of-stream event joins the main queue, after the tokens.
-    func threadedReadTask(_ buffer: UnsafeMutablePointer<CChar>!, length: Int32) {
-        screen.threadedReadTask(buffer, length: length)
+    func threadedReadTask(_ buffer: UnsafeMutablePointer<CChar>!, length: Int32, permit: PTYInputPermit?) {
+        screen.threadedReadTask(buffer, length: length, permit: permit)
     }
 
     func threadedTaskBrokenPipe() { deferExit() }

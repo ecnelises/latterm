@@ -106,7 +106,6 @@ class TwoTierTokenQueue {
                     }
                     executed.total += tokenArray.lengthTotal
                     executed.excludingInBandSignaling += tokenArray.lengthExcludingInBandSignaling
-                    tokenArray.didFinish()
                     garbage.append(tokenArray)
                     queue.removeFirst()
                 }

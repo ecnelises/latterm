@@ -6,6 +6,9 @@ import Synchronization
 /// register a replacement before the current poll results have been consumed.
 private final class TaskRegistration {
     let task: any iTermTask
+    // On a hung up PTY, POLLOUT cannot make progress. Keep the last
+    // bytes readable once capacity returns without spinning on POLLHUP.
+    var hangup = false
     private let valid = Synchronization.Atomic(true)
 
     init(_ task: any iTermTask) { self.task = task }
@@ -66,7 +69,7 @@ private struct TaskPollSet {
         } else {
             var events: Int16 = 0
             if task.wantsRead { events |= Self.read }
-            if task.wantsWrite { events |= Self.write }
+            if !entry.hangup, task.wantsWrite { events |= Self.write }
             turn.terminal = monitor(fd, events)
         }
 
@@ -118,10 +121,9 @@ private struct TaskPollSet {
                 let result = descriptors[index].revents
                 // HUP can be reported with unread data. Reading until EOF on
                 // successive turns preserves the last full block of output.
+                if result & Self.end != 0 { entry.hangup = true }
                 if result & (Self.read | Self.end) != 0, task.wantsRead {
                     task.processRead()
-                } else if result & Self.end != 0, task.wantsWrite {
-                    task.brokenPipe()
                 }
                 if result & Self.write != 0, result & Self.end == 0,
                    entry.stillOwns(turn.fd), task.wantsWrite {

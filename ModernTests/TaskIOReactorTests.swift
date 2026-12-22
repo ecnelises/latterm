@@ -324,6 +324,26 @@ final class TaskIOReactorTests: XCTestCase {
         XCTAssertFalse(request.active)
     }
 
+    func testHangupWithQueuedWriteWaitsForReadCapacityAndKeepsTheTail() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (fd, peer) = try pair()
+        let job = Job(fd)
+        job.wantsRead = false
+        job.wantsWrite = true
+        loop.register(job)
+        send(Data([42]), to: peer)
+        XCTAssertEqual(shutdown(peer, SHUT_RDWR), 0)
+        loop.runOnce(timeout: 0)
+        XCTAssertFalse(job.hasBrokenPipe)
+        XCTAssertEqual(job.readCount, 0)
+        job.wantsRead = true
+        var tail: UInt8 = 0
+        job.onRead = { XCTAssertEqual(Darwin.read(fd, &tail, 1), 1) }
+        loop.runOnce(timeout: 0)
+        XCTAssertEqual(tail, 42)
+        XCTAssertEqual(job.readCount, 1)
+    }
+
     func testDescriptorAboveSelectLimit() throws {
         let (fd, peer) = try pair()
         let high = fcntl(fd, F_DUPFD_CLOEXEC, 1100)

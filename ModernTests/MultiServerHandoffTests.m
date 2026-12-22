@@ -36,13 +36,16 @@
 // follow the last byte of a job that exited without a client.
 @interface HandoffReadSink : NSObject<PTYTaskDelegate>
 @property (nonatomic, strong) NSMutableData *bytes;
+@property (nonatomic, strong) PTYInputGate *taskInputGate;
+@property (nonatomic, copy) void (^onRead)(PTYInputPermit *);
 @property (nonatomic, strong) XCTestExpectation *ended;
 @property (nonatomic, strong) XCTestExpectation *registered;
 @end
 
 @implementation HandoffReadSink
-- (void)threadedReadTask:(char *)buffer length:(int)length {
+- (void)threadedReadTask:(char *)buffer length:(int)length permit:(PTYInputPermit *)permit {
     @synchronized (self) { [self.bytes appendBytes:buffer length:length]; }
+    if (self.onRead) { self.onRead(permit); }
 }
 - (void)threadedTaskBrokenPipe { [self.ended fulfill]; }
 - (void)taskDidRegister:(PTYTask *)task { [self.registered fulfill]; }
@@ -211,6 +214,56 @@
     self.socketPath = [directory stringByAppendingPathComponent:@"job.socket"];
 }
 
+- (void)testFullPaneDoesNotBlockAPeerOrLoseItsOwnTail {
+    int a[2], b[2];
+    if (pipe(a) != 0) { XCTFail(@"First pipe failed"); return; }
+    if (pipe(b) != 0) { close(a[0]); close(a[1]); XCTFail(@"Second pipe failed"); return; }
+    XCTAssertEqual(fcntl(a[0], F_SETFL, O_NONBLOCK), 0);
+    XCTAssertEqual(fcntl(b[0], F_SETFL, O_NONBLOCK), 0);
+    HandoffReadSink *slow = [[HandoffReadSink alloc] init];
+    HandoffReadSink *fast = [[HandoffReadSink alloc] init];
+    for (HandoffReadSink *sink in @[ slow, fast ]) {
+        sink.taskInputGate = [[PTYInputGate alloc] initWithDepth:1];
+        sink.bytes = [NSMutableData data];
+        sink.ended = [self expectationWithDescription:@"Drained pipe"];
+    }
+    XCTestExpectation *filled = [self expectationWithDescription:@"First pane at capacity"];
+    __block PTYInputPermit *held = nil;
+    __block BOOL first = YES;
+    slow.onRead = ^(PTYInputPermit *permit) {
+        XCTAssertNotNil(permit);
+        if (first) {
+            first = NO;
+            held = permit;
+            [filled fulfill];
+        }
+    };
+    PTYTask *paused = [[PTYTask alloc] init];
+    PTYTask *peer = [[PTYTask alloc] init];
+    paused.delegate = slow;
+    peer.delegate = fast;
+    paused.readOnlyFileDescriptor = a[0];
+    peer.readOnlyFileDescriptor = b[0];
+    [self addTeardownBlock:^{ [paused stop]; [peer stop]; }];
+    XCTAssertEqual(write(a[1], "abc", 3), 3);
+    [self waitForExpectations:@[ filled ] timeout:5];
+    XCTAssertFalse(paused.wantsRead);
+    XCTAssertEqual(write(a[1], "def", 3), 3);
+    close(a[1]);
+    XCTAssertEqual(write(b[1], "live", 4), 4);
+    close(b[1]);
+    [self waitForExpectations:@[ fast.ended ] timeout:5];
+    XCTAssertEqualObjects(fast.bytes, [@"live" dataUsingEncoding:NSUTF8StringEncoding]);
+    XCTAssertFalse(paused.hasBrokenPipe);
+    @synchronized (slow) {
+        XCTAssertEqualObjects(slow.bytes, [@"abc" dataUsingEncoding:NSUTF8StringEncoding]);
+    }
+    XCTAssertNotNil(held);
+    held = nil;
+    [self waitForExpectations:@[ slow.ended ] timeout:5];
+    XCTAssertEqualObjects(slow.bytes, [@"abcdef" dataUsingEncoding:NSUTF8StringEncoding]);
+}
+
 - (void)testServerKeepsAJobAndUnreadTerminalBytesBetweenClients {
     NSString *directory = self.directory;
     NSString *socket = self.socketPath;
@@ -345,6 +398,7 @@
     XCTAssertGreaterThan(child.replay.length, 0);
     HandoffReadSink *sink = [[HandoffReadSink alloc] init];
     sink.bytes = [NSMutableData data];
+    sink.taskInputGate = [[PTYInputGate alloc] initWithDepth:1];
     sink.ended = [self expectationWithDescription:@"Task notifier reached EOF"];
     sink.registered = [self expectationWithDescription:@"Task registered while paused"];
     dispatch_queue_t queue = dispatch_queue_create("latterm.tests.replay", DISPATCH_QUEUE_SERIAL);

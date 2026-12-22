@@ -17,13 +17,15 @@
 @class iTermWinSizeController;
 @class PTYTab;
 @class PTYTask;
+@class PTYInputGate;
+@class PTYInputPermit;
 
 @protocol PTYTaskDelegate <NSObject>
-// Runs in a background thread. Should do as much work as possible in this
-// thread before kicking off a possibly async task in the main thread.
-- (void)threadedReadTask:(char *)buffer length:(int)length;
+// The shared PTY reader reserves one slot before reading a batch.
+// Sinks without a token queue may return nil.
+@property (nonatomic, readonly) PTYInputGate *taskInputGate;
+- (void)threadedReadTask:(char *)buffer length:(int)length permit:(PTYInputPermit *)permit;
 
-// Runs in the same background task as -threadedReadTask:length:.
 - (void)threadedTaskBrokenPipe;
 - (void)brokenPipe;  // Called in main thread
 - (void)tmuxClientWrite:(NSData *)data;

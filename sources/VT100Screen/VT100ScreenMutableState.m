@@ -5944,60 +5944,8 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 
 #pragma mark - Token Execution
 
-// WARNING: This is called on PTYTask's thread.
-- (void)threadedReadTask:(char *)buffer length:(int)length {
-    // Pass the input stream to the parser.
-    [self.terminal.parser putStreamData:buffer length:length];
-
-    // Parse the input stream into an array of tokens.
-    CVector vector;
-    CVectorCreate(&vector, 100);
-    int nonSignalingLength = [self.terminal.parser addParsedTokensToVector:&vector];
-
-    if (CVectorCount(&vector) == 0) {
-        CVectorDestroy(&vector);
-        return;
-    }
-
-    [self addTokens:vector
-        lengthTotal:length
-lengthExcludingInBandSignaling:nonSignalingLength
-       highPriority:NO];
-}
-
-// WARNING: This is called on PTYTask's thread.
-// This blocks when the queue of tokens gets too large.
-- (void)addTokens:(CVector)vector
-      lengthTotal:(int)lengthTotal
-lengthExcludingInBandSignaling:(int)lengthExcludingInBandSignaling
-     highPriority:(BOOL)highPriority {
-    [_echoProbe updateEchoProbeStateWithTokenCVector:&vector];
-    [_tokenExecutor addTokens:vector
-                  lengthTotal:lengthTotal
-lengthExcludingInBandSignaling:lengthExcludingInBandSignaling
-                 highPriority:highPriority];
-}
-
 - (void)scheduleTokenExecution {
     [_tokenExecutor schedule];
-}
-
-- (void)injectData:(NSData *)data {
-    VT100Parser *parser = [[VT100Parser alloc] init];
-    parser.encoding = self.terminal.encoding;
-    [parser putStreamData:data.bytes length:data.length];
-    CVector vector;
-    CVectorCreate(&vector, 100);
-    [parser addParsedTokensToVector:&vector];
-    if (CVectorCount(&vector) == 0) {
-        CVectorDestroy(&vector);
-        return;
-    }
-    [self addTokens:vector
-        lengthTotal:data.length
-lengthExcludingInBandSignaling:data.length
-       highPriority:YES];
-    [self scheduleTokenExecution];
 }
 
 #pragma mark - Triggers

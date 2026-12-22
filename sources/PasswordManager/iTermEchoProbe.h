@@ -35,7 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)beginProbeWithBackspace:(NSData *)backspaceData
                        password:(NSString *)password;
-- (void)updateEchoProbeStateWithTokenCVector:(CVector *)vector;
+- (void)updateEchoProbeStateWithTokenCVector:(CVector *)vector NS_SWIFT_NAME(observe(_:));
 - (void)enterPassword;
 - (void)reset;
 
