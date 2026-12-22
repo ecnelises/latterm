@@ -72,7 +72,8 @@ static int use_spawn;
 static int disclaim;
 
 typedef struct {
-    iTermMultiServerClientOriginatedMessage messageWithLaunchRequest;
+    unsigned long long launchID;
+    int isUTF8;
     pid_t pid;
     int terminated;  // Nonzero if process is terminated and wait()ed on.
     int willTerminate;  // Preemptively terminated. Stop reporting its existence.
@@ -127,26 +128,10 @@ static void AddChild(const iTermMultiServerRequestLaunch *launch,
     const int i = numberOfChildren;
     numberOfChildren += 1;
     children[i] = (iTermMultiServerChild){ 0 };
-    iTermMultiServerClientOriginatedMessage tempClientMessage = {
-        .type = iTermMultiServerRPCTypeLaunch,
-        .payload = {
-            .launch = *launch
-        }
-    };
-
-    // Copy the launch request into children[i].messageWithLaunchRequest. This is done because we
-    // need to own our own pointers to arrays of strings.
-    iTermClientServerProtocolMessage tempMessage;
-    iTermClientServerProtocolMessageInitialize(&tempMessage);
-    int status;
-    status = iTermMultiServerProtocolEncodeMessageFromClient(&tempClientMessage, &tempMessage);
-    assert(status == 0);
-    status = iTermMultiServerProtocolParseMessageFromClient(&tempMessage,
-                                                            &children[i].messageWithLaunchRequest);
-    assert(status == 0);
-    iTermClientServerProtocolMessageFree(&tempMessage);
-
-    // Update for the remaining fields in children[i].
+    // The child owns its copy after forkpty. Do not retain another copy of
+    // argv, environment or the working directory for the life of the job.
+    children[i].launchID = launch->uniqueId;
+    children[i].isUTF8 = launch->isUTF8;
     children[i].masterFd = masterFd;
     children[i].pid = pid;
     children[i].willTerminate = 0;
@@ -169,7 +154,6 @@ static void FreeChild(int i) {
         close(child->masterFd);
         child->masterFd = -1;
     }
-    iTermMultiServerClientOriginatedMessageFree(&child->messageWithLaunchRequest);
     child->tty = NULL;
 }
 
@@ -329,15 +313,9 @@ static void PopulateReportChild(const iTermMultiServerChild *child, int version,
     iTermMultiServerReportChild temp = {
         .isLast = isLast,
         .pid = child->pid,
-        .path = child->messageWithLaunchRequest.payload.launch.path,
-        .argv = child->messageWithLaunchRequest.payload.launch.argv,
-        .argc = child->messageWithLaunchRequest.payload.launch.argc,
-        .envp = child->messageWithLaunchRequest.payload.launch.envp,
-        .envc = child->messageWithLaunchRequest.payload.launch.envc,
-        .isUTF8 = child->messageWithLaunchRequest.payload.launch.isUTF8,
-        .pwd = child->messageWithLaunchRequest.payload.launch.pwd,
+        .isUTF8 = child->isUTF8,
         .terminated = !!child->terminated,
-        .uniqueId = version >= iTermMultiServerProtocolVersion3 ? child->messageWithLaunchRequest.payload.launch.uniqueId : 0,
+        .uniqueId = version >= iTermMultiServerProtocolVersion3 ? child->launchID : 0,
         .outputLength = (int)child->output.length,
         .tty = child->tty
     };
@@ -590,7 +568,7 @@ static int HandleWait(int fd, iTermMultiServerRequestWait *wait) {
 static void HandleHandoff(const iTermMultiServerRequestHandoff *request) {
     const int i = GetChildIndexByPID(request->pid);
     if (i < 0 || children[i].willTerminate || children[i].handedOff ||
-        children[i].messageWithLaunchRequest.payload.launch.uniqueId != request->uniqueId) {
+        children[i].launchID != request->uniqueId) {
         return;
     }
     iTermMultiServerChild *child = &children[i];
@@ -600,26 +578,6 @@ static void HandleHandoff(const iTermMultiServerRequestHandoff *request) {
 }
 
 #pragma mark - Requests
-
-static void HexDump(iTermClientServerProtocolMessage *message) {
-    char buffer[80];
-    const unsigned char *bytes = (const unsigned char *)message->message.msg_iov[0].iov_base;
-    int addr = 0;
-    int offset = 0;
-    FDLog(LOG_DEBUG, "- Begin hex dump of message -");
-    for (int i = 0; i < message->message.msg_iov[0].iov_len; i++) {
-        if (i % 16 == 0 && i > 0) {
-            FDLog(LOG_DEBUG, "%4d  %s", addr, buffer);
-            addr = i;
-            offset = 0;
-        }
-        offset += snprintf(buffer + offset, sizeof(buffer) - offset, "%02x ", bytes[i]);
-    }
-    if (offset > 0) {
-        FDLog(LOG_DEBUG, "%04d  %s", addr, buffer);
-    }
-    FDLog(LOG_DEBUG, "- End hex dump of message -");
-}
 
 static int ReadRequest(int fd, iTermMultiServerClientOriginatedMessage *out) {
     iTermClientServerProtocolMessage message;
@@ -635,10 +593,6 @@ static int ReadRequest(int fd, iTermMultiServerClientOriginatedMessage *out) {
     status = iTermMultiServerProtocolParseMessageFromClient(&message, out);
     if (status) {
         FDLog(LOG_ERR, "Parse failed with status %d", status);
-        HexDump(&message);
-    } else {
-        FDLog(LOG_DEBUG, "Parsed message from client:");
-        iTermMultiServerProtocolLogMessageFromClient(out);
     }
     iTermClientServerProtocolMessageFree(&message);
 
@@ -655,7 +609,6 @@ static int ReadAndHandleRequest(int readFd, int writeFd, int *version) {
         return -1;
     }
     FDLog(LOG_DEBUG, "Handle request of type %d", (int)request.type);
-    iTermMultiServerProtocolLogMessageFromClient(&request);
     if (!*version && request.type != iTermMultiServerRPCTypeHandshake) {
         iTermMultiServerClientOriginatedMessageFree(&request);
         return -1;

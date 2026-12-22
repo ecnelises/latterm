@@ -120,6 +120,10 @@ static int iTermClientServerProtocolParseString(iTermClientServerProtocolMessage
     if (iTermClientServerProtocolParserBytesLeft(parser) < length) {
         return iTermClientServerProtocolErrorValueTruncated;
     }
+    if (!out) {
+        parser->offset += length;
+        return 0;
+    }
     *out = malloc(length + 1);
     if (!*out) {
         return iTermClientServerProtocolErrorOutOfSpace;
@@ -136,6 +140,9 @@ int iTermClientServerProtocolParseTaggedString(iTermClientServerProtocolMessageP
     if (iTermClientServerProtocolParseInt(parser, &actualTag, sizeof(actualTag))) {
         return iTermClientServerProtocolErrorTagTruncated;
     }
+    if (actualTag != tag) {
+        return iTermClientServerProtocolErrorUnexpectedTag;
+    }
     return iTermClientServerProtocolParseString(parser, out);
 }
 
@@ -143,6 +150,8 @@ static int iTermClientServerProtocolParseStringArray(iTermClientServerProtocolMe
                                                      int tag,
                                                      char ***arrayOut,
                                                      int *countOut) {
+    int ignoredCount = 0;
+    if (!countOut) { countOut = &ignoredCount; }
     if (iTermClientServerProtocolParseInt(parser, countOut, sizeof(*countOut))) {
         return iTermClientServerProtocolErrorStringArrayCountTruncated;
     }
@@ -152,6 +161,14 @@ static int iTermClientServerProtocolParseStringArray(iTermClientServerProtocolMe
         (size_t)*countOut > iTermClientServerProtocolParserBytesLeft(parser) / minimumElementSize) {
         *countOut = 0;
         return iTermClientServerProtocolErrorStringArrayTooBig;
+    }
+    if (!arrayOut) {
+        for (int i = 0; i < *countOut; i++) {
+            if (iTermClientServerProtocolParseTaggedString(parser, NULL, tag)) {
+                return iTermClientServerProtocolErrorStringArrayTruncated;
+            }
+        }
+        return 0;
     }
     *arrayOut = malloc(sizeof(char *) * (*countOut + 1));
     if (!*arrayOut) {

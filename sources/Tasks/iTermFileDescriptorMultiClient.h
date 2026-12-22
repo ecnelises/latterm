@@ -7,7 +7,6 @@
 
 #import <Foundation/Foundation.h>
 #import "iTermFileDescriptorMultiClientChild.h"
-#import "iTermFileDescriptorMultiClientPendingLaunch.h"
 #import "iTermMultiServerProtocol.h"
 #import "iTermThreadSafety.h"
 #import "iTermTTYState.h"
@@ -16,6 +15,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @class iTermFileDescriptorMultiClient;
+@class MultiServerLaunch;
+
+typedef iTermCallback<id, iTermResult<iTermFileDescriptorMultiClientChild *> *> iTermMultiClientLaunchCallback;
 
 extern NSString *const iTermFileDescriptorMultiClientErrorDomain;
 typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
@@ -73,12 +75,7 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 // reading on behalf of this job while no client owns the PTY.
 - (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading;
 
-- (void)launchChildWithExecutablePath:(const char *)path
-                                 argv:(char *_Nonnull *_Nonnull)argv
-                          environment:(char *_Nonnull *_Nonnull)environment
-                                  pwd:(const char *)pwd
-                             ttyState:(iTermTTYState)ttyStatePtr
-                             callback:(iTermMultiClientLaunchCallback *)callback;
+- (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback;
 
 - (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
   removePreemptively:(BOOL)removePreemptively

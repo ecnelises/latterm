@@ -44,12 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
                  launchID:(uint64_t)launchID
                  callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)callback;
 
-- (void)launchWithTTYState:(iTermTTYState)ttyState
-                   argpath:(const char *)argpath
-                      argv:(char **)argv
-                initialPwd:(const char *)initialPwd
-                newEnviron:(char **)newEnviron
-                  callback:(iTermCallback<id, iTermResult<iTermFileDescriptorMultiClientChild *> *> *)callback;
+- (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback;
 
 - (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
   removePreemptively:(BOOL)removePreemptively

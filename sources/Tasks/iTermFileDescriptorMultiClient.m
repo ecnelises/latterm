@@ -12,7 +12,6 @@
 #import "iTermFileDescriptorMultiClientState.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermFileDescriptorServer.h"
-#import "iTermMalloc.h"
 #import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
 #import "iTermRateLimitedUpdate.h"
@@ -20,7 +19,6 @@
 #import "iTermThreadSafety.h"
 #import "iTermWarning.h"
 #import "NSArray+iTerm.h"
-#import "NSData+iTerm.h"
 #import "NSFileManager+iTerm.h"
 #import "NSObject+iTerm.h"
 
@@ -99,23 +97,21 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }];
 }
 
-// These C pointers live until the callback is run.
-- (void)launchChildWithExecutablePath:(const char *)path
-                                 argv:(char **)argv
-                          environment:(char **)environment
-                                  pwd:(const char *)pwd
-                             ttyState:(iTermTTYState)ttyState
-                             callback:(iTermMultiClientLaunchCallback *)callback {
-    DLog(@"begin");
-    [_thread dispatchSync:^(iTermFileDescriptorMultiClientState * _Nullable state) {
-        DLog(@"dispatched");
-        [self launchChildWithExecutablePath:path
-                                       argv:argv
-                                environment:environment
-                                        pwd:pwd
-                                   ttyState:ttyState
-                                      state:state
-                                   callback:callback];
+- (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback {
+    [_thread dispatchAsync:^(iTermFileDescriptorMultiClientState *state) {
+        if (state.transport.writeFD < 0) {
+            [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
+            return;
+        }
+        NSNumber *key = @(launch.launchID);
+        if (!launch || state.pendingLaunches[key]) {
+            [callback invokeWithObject:[iTermResult withError:self.protocolError]];
+            return;
+        }
+        state.pendingLaunches[key] = callback;
+        // A transport error closes the connection and fails all pending
+        // callbacks. Success is reported only after the helper replies.
+        [self enqueueRequest:launch.data state:state handoff:NO callback:nil];
     }];
 }
 
@@ -273,15 +269,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 - (void)sendHandshakeRequestWithState:(iTermFileDescriptorMultiClientState *)state
                              callback:(iTermCallback<id, NSNumber *> *)callback {
-    iTermMultiServerClientOriginatedMessage message = {
-        .type = iTermMultiServerRPCTypeHandshake,
-        .payload = {
-            .handshake = {
-                .maximumProtocolVersion = self.maximumProtocolVersion
-            }
-        }
-    };
-    [self send:&message state:state callback:callback];
+    NSData *data = [MultiServerRequest handshakeWithMaximumVersion:self.maximumProtocolVersion];
+    [self enqueueRequest:data state:state handoff:NO callback:callback];
 }
 
 // Publish children only once the entire handshake has succeeded.
@@ -395,7 +384,18 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             }
             report->fd = [box takeFileDescriptor];
             iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
-                initWithReport:report thread:self->_thread client:self replay:box.replay];
+                initWithProcessID:report->pid
+                        launchID:report->uniqueId
+                             tty:report->tty
+                takingDescriptor:report->fd
+                      terminated:report->terminated
+                          thread:self->_thread
+                          client:self
+                          replay:box.replay];
+            if (!child) {
+                completion(state, NO);
+                return;
+            }
             [children addObject:child];
             [self readInitialChildReports:remaining - 1
                                     state:state
@@ -410,187 +410,38 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 #pragma mark - Launch Child
 
-static int LengthOfNullTerminatedPointerArray(const void **array) {
-    int i = 0;
-    while (array[i]) {
-        i++;
-    }
-    return i;
-}
-
-static unsigned long long MakeUniqueID(void) {
-    unsigned long long result = arc4random_uniform(0xffffffff);
-    result <<= 32;
-    result |= arc4random_uniform(0xffffffff);
-    return result ?: 1;
-}
-
-// Send a launch request and then run the callback. Eventually, you may receive
-// a child report. The request and the child report are coupled by the unique
-// ID, but we may read other messages before getting the child report.
-// These C pointers live until the callback is run.
-- (void)launchChildWithExecutablePath:(const char *)path
-                                 argv:(char **)argv
-                          environment:(char **)environment
-                                  pwd:(const char *)pwd
-                             ttyState:(iTermTTYState)ttyState
-                                state:(iTermFileDescriptorMultiClientState *)state
-                             callback:(iTermMultiClientLaunchCallback *)callback {
-    DLog(@"begin");
-    const unsigned long long uniqueID = MakeUniqueID();
-    iTermMultiServerClientOriginatedMessage message = {
-        .type = iTermMultiServerRPCTypeLaunch,
-        .payload = {
-            .launch = {
-                .path = path,
-                .argv = argv,
-                .argc = LengthOfNullTerminatedPointerArray((const void **)argv),
-                .envp = environment,
-                .envc = LengthOfNullTerminatedPointerArray((const void **)environment),
-                .columns = ttyState.win.ws_col,
-                .rows = ttyState.win.ws_row,
-                .pixel_width = ttyState.win.ws_xpixel,
-                .pixel_height = ttyState.win.ws_ypixel,
-                .isUTF8 = !!(ttyState.term.c_iflag & IUTF8),
-                .pwd = pwd,
-                .uniqueId = uniqueID
-            }
-        }
-    };
-    iTermMultiServerClientOriginatedMessage messageCopy = [self copyLaunchRequest:message];
-
-    RLog(@"Add pending launch %@ for %@", @(message.payload.launch.uniqueId), _socketPath);
-    state.pendingLaunches[@(message.payload.launch.uniqueId)] =
-        [[iTermFileDescriptorMultiClientPendingLaunch alloc] initWithRequest:messageCopy.payload.launch
-                                                                    callback:callback
-                                                                      thread:_thread];
-
-    [self send:&message state:state callback:[_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *state,
-                                                                             NSNumber *result) {
-        DLog(@"called back");
-        const BOOL ok = result.boolValue;
-        if (ok) {
-            DLog(@"Wrote launch request successfully.");
-            return;
-        }
-
-        DLog(@"Failed to write launch request.");
-        if (state.pendingLaunches[@(uniqueID)]) {
-            DLog(@"Invoke callback with connection-lost error.");
-            [state.pendingLaunches removeObjectForKey:@(uniqueID)];
-            [callback invokeWithObject:[iTermResult withError:[self connectionLostError]]];
-        }
-    }]];
-}
-
-static NSMutableArray *gCurrentMultiServerLogLineStorage;
-static void iTermMultiServerStringForMessageFromClientLogger(const char *file,
-                                                             int line,
-                                                             const char *func,
-                                                             const char *format, ...) {
-    va_list args;
-    va_start(args, format);
-    NSString *string = [[NSString alloc] initWithFormat:[NSString stringWithUTF8String:format]
-                                            arguments:args];
-    [gCurrentMultiServerLogLineStorage addObject:string];
-    va_end(args);
-};
-
-static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClientOriginatedMessage *message) {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        gCurrentMultiServerLogLineStorage = [NSMutableArray array];
-    });
-    @synchronized(gCurrentMultiServerLogLineStorage) {
-        iTermMultiServerProtocolLogMessageFromClient2(message, iTermMultiServerStringForMessageFromClientLogger);
-        NSString *result = [gCurrentMultiServerLogLineStorage componentsJoinedByString:@"\n"];
-        [gCurrentMultiServerLogLineStorage removeAllObjects];
-        return result;
-    }
-}
-
-// Called on job manager's queue via [self launchChildWithExecutablePath:…]
-- (iTermMultiServerClientOriginatedMessage)copyLaunchRequest:(iTermMultiServerClientOriginatedMessage)original {
-    ITAssertWithMessage(original.type == iTermMultiServerRPCTypeLaunch, @"Type is %@", @(original.type));
-
-    // Encode and decode the message so we can have our own copy of it.
-    // Parse mallocs its own strings. The temporary buffer is the same one
-    // iTermFileDescriptorMultiServer.c frees after parsing; without this free,
-    // every launch leaks it (malloc in iTermClientServerProtocolMessageInitialize).
-    iTermClientServerProtocolMessage temp;
-    iTermClientServerProtocolMessageInitialize(&temp);
-
-    const int encodeStatus = iTermMultiServerProtocolEncodeMessageFromClient(&original, &temp);
-    if (encodeStatus != 0) {
-        iTermClientServerProtocolMessageFree(&temp);
-        ITAssertWithMessage(encodeStatus == 0, @"On encode: status is %@", @(encodeStatus));
-    }
-
-    iTermMultiServerClientOriginatedMessage messageCopy;
-    const int status = iTermMultiServerProtocolParseMessageFromClient(&temp, &messageCopy);
-    if (status) {
-        NSData *data = [NSData dataWithBytes:temp.ioVectors[0].iov_base
-                                      length:temp.ioVectors[0].iov_len];
-        NSString *description = iTermMultiServerStringForMessageFromClient(&messageCopy);
-        iTermClientServerProtocolMessageFree(&temp);
-        ITAssertWithMessage(status == 0, @"On decode: status is %@ for %@ based on %@",
-                            @(status),
-                            [data debugDescription],
-                            description);
-    }
-    iTermClientServerProtocolMessageFree(&temp);
-    return messageCopy;
-}
-
-// Handle a launch response, telling us about a child that was hopefully forked and execed.
-// Add a new child and run the callback for the pending launch.
-// `launch` must be consumed synchronously.
 - (void)handleLaunch:(iTermMultiServerResponseLaunch)launch
                state:(iTermFileDescriptorMultiClientState *)state {
-    DLog(@"handleLaunch: unique ID %@ for %@", @(launch.uniqueId), _socketPath);
-    iTermFileDescriptorMultiClientPendingLaunch *pendingLaunch = state.pendingLaunches[@(launch.uniqueId)];
-    if (!pendingLaunch) {
+    NSNumber *key = @(launch.uniqueId);
+    iTermMultiClientLaunchCallback *callback = state.pendingLaunches[key];
+    if (!callback) {
         if (launch.fd >= 0) { close(launch.fd); }
-        ITBetaAssert(NO, @"No pending launch for %@ in %@", @(launch.uniqueId), state.pendingLaunches);
+        RLog(@"Ignoring job server reply for unknown launch %@", key);
         return;
     }
-    [state.pendingLaunches removeObjectForKey:@(launch.uniqueId)];
-
+    [state.pendingLaunches removeObjectForKey:key];
     if (launch.status != 0) {
-        RLog(@"handleLaunch: error status %@ for %@", @(launch.status), _socketPath);
-        [pendingLaunch.launchCallback invokeWithObject:[iTermResult withError:[self forkErrorWithCode:launch.status]]];
-        [pendingLaunch invalidate];
+        [callback invokeWithObject:[iTermResult withError:[self forkErrorWithCode:launch.status]]];
         return;
     }
 
-    // Happy path
-    iTermMultiServerReportChild fakeReport = {
-        .isLast = 0,
-        .pid = launch.pid,
-        .path = pendingLaunch.launchRequest.path,
-        .argv = pendingLaunch.launchRequest.argv,
-        .argc = pendingLaunch.launchRequest.argc,
-        .envp = pendingLaunch.launchRequest.envp,
-        .envc = pendingLaunch.launchRequest.envc,
-        .isUTF8 = pendingLaunch.launchRequest.isUTF8,
-        .pwd = pendingLaunch.launchRequest.pwd,
-        .terminated = 0,
-        .tty = launch.tty,
-        .uniqueId = self.protocolVersion >= iTermMultiServerProtocolVersion3 ? launch.uniqueId : 0,
-        .fd = launch.fd
-    };
-
+    const uint64_t identity = self.protocolVersion >= iTermMultiServerProtocolVersion3 ? launch.uniqueId : 0;
     iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
-        initWithReport:&fakeReport thread:_thread client:self replay:nil];
+        initWithProcessID:launch.pid
+                launchID:identity
+                     tty:launch.tty
+        takingDescriptor:launch.fd
+              terminated:NO
+                  thread:_thread
+                  client:self
+                  replay:nil];
+    if (!child) {
+        [callback invokeWithObject:[iTermResult withError:self.ioError]];
+        return;
+    }
     [self addChild:child state:state attached:YES];
-    RLog(@"handleLaunch: Success for pid %@ from %@", @(launch.pid), _socketPath);
-    [pendingLaunch.launchCallback invokeWithObject:[iTermResult withObject:child]];
-
-    iTermMultiServerClientOriginatedMessage temp;
-    temp.type = iTermMultiServerRPCTypeLaunch;
-    temp.payload.launch = pendingLaunch.launchRequest;
-    iTermMultiServerClientOriginatedMessageFree(&temp);
-    [pendingLaunch invalidate];
+    RLog(@"Launched pid %@ on server %@", @(launch.pid), _socketPath);
+    [callback invokeWithObject:[iTermResult withObject:child]];
 }
 
 #pragma mark - Wait for Child
@@ -616,15 +467,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     }
 
     assert(!child.haveWaited);
-    iTermMultiServerClientOriginatedMessage message = {
-        .type = iTermMultiServerRPCTypeWait,
-        .payload = {
-            .wait = {
-                .pid = child.pid,
-                .removePreemptively = removePreemptively
-            }
-        }
-    };
+    NSData *request = [MultiServerRequest waitForProcess:child.pid removePreemptively:removePreemptively];
 
     __weak __typeof(child) weakChild = child;
     iTermCallback<id, iTermResult<NSNumber *> *> *waitCallback =
@@ -652,7 +495,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
                                           child:child
                                           state:state];
     }];
-    [self send:&message state:state callback:sendCallback];
+    [self enqueueRequest:request state:state handoff:NO callback:sendCallback];
 }
 
 - (void)didWriteWaitRequestWithStatus:(BOOL)sendOK
@@ -971,14 +814,11 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
     [state.transport close];
 
-    NSDictionary<NSNumber *, iTermFileDescriptorMultiClientPendingLaunch *> *pendingLaunches = [state.pendingLaunches copy];
+    NSArray<iTermMultiClientLaunchCallback *> *pending = state.pendingLaunches.allValues;
     [state.pendingLaunches removeAllObjects];
-    [pendingLaunches enumerateKeysAndObjectsUsingBlock:
-     ^(NSNumber * _Nonnull uniqueID,
-       iTermFileDescriptorMultiClientPendingLaunch * _Nonnull pendingLaunch,
-       BOOL * _Nonnull stop) {
-        [pendingLaunch cancelWithError:[self connectionLostError]];
-    }];
+    for (iTermMultiClientLaunchCallback *callback in pending) {
+        [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
+    }
 
     [state.children enumerateObjectsUsingBlock:
      ^(iTermFileDescriptorMultiClientChild * _Nonnull child,
@@ -1122,96 +962,27 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
 #pragma mark - Writing
 
-#if BETA
-static void HexDump(NSData *data) {
-    NSMutableString *dest = [NSMutableString string];
-    const unsigned char *bytes = (const unsigned char *)data.bytes;
-    int addr = 0;
-    DLog(@"- Begin hex dump of outbound message -");
-    for (int i = 0; i < data.length; i++) {
-        if (i % 16 == 0 && i > 0) {
-            DLog(@"%4d  %@", addr, dest);
-            addr = i;
-            dest = [NSMutableString string];
-        }
-        [dest appendFormat:@"%02x ", bytes[i]];
-    }
-    if (dest.length) {
-        DLog(@"%04d  %@", addr, dest);
-    }
-    DLog(@"- End hex dump of outbound message -");
-}
-#endif
-
-- (NSData *)encodedRequest:(iTermMultiServerClientOriginatedMessage *)message {
-    iTermClientServerProtocolMessage clientServerProtocolMessage;
-    iTermClientServerProtocolMessageInitialize(&clientServerProtocolMessage);
-    if (iTermMultiServerProtocolEncodeMessageFromClient(message, &clientServerProtocolMessage)) {
-        DLog(@"Failed to encode message from client");
-        iTermMultiServerProtocolLogMessageFromClient(message);
-        iTermClientServerProtocolMessageFree(&clientServerProtocolMessage);
-        return nil;
-    }
-
-    DLog(@"Encoded message from from client");
-    iTermMultiServerProtocolLogMessageFromClient(message);
-
-    // 0 length messages are indistinguishable from EOF.
-    assert(clientServerProtocolMessage.ioVectors[0].iov_len != 0);
-
-    NSMutableData *data = [NSMutableData data];
-    size_t length = clientServerProtocolMessage.ioVectors[0].iov_len;
-    char temp[sizeof(length)];
-    memmove(temp, &length, sizeof(length));
-    [data appendBytes:temp length:sizeof(temp)];
-    [data appendBytes:clientServerProtocolMessage.ioVectors[0].iov_base
-               length:length];
-    iTermClientServerProtocolMessageFree(&clientServerProtocolMessage);
-
-    DLog(@"Will send %@ byte header plus %@ byte payload, totaling %@ bytes",
-         @(sizeof(temp)), @(length), @(data.length));
-#if BETA
-    HexDump([data subdataFromOffset:sizeof(temp)]);
-#endif
-
-    return data;
-}
-
 - (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading {
     if (!child.launchID) { return; }
     [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
         if (state.transport.writeFD < 0 || ![state.children containsObject:child]) { return; }
-        iTermMultiServerClientOriginatedMessage message = {
-            .type = iTermMultiServerRPCTypeHandoff,
-            .payload.handoff = {
-                .pid = child.pid,
-                .uniqueId = child.launchID,
-                .consumed = (int)child.replay.consumed,
-                .keepReading = keepReading
-            }
-        };
-        NSData *data = [self encodedRequest:&message];
+        NSData *data = [MultiServerRequest handoffProcess:child.pid
+                                                 launchID:child.launchID
+                                                 consumed:child.replay.consumed
+                                              keepReading:keepReading];
         if (!data) { return; }
         [self enqueueRequest:data state:state handoff:keepReading callback:nil];
     }];
-}
-
-// Send a message. Then run the callback.
-- (void)send:(iTermMultiServerClientOriginatedMessage *)message
-       state:(iTermFileDescriptorMultiClientState *)state
-    callback:(iTermCallback<id, NSNumber *> *)callback {
-    NSData *data = [self encodedRequest:message];
-    if (state.transport.writeFD < 0 || !data) {
-        [callback invokeWithObject:@NO];
-        return;
-    }
-    [self enqueueRequest:data state:state handoff:NO callback:callback];
 }
 
 - (void)enqueueRequest:(NSData *)data
                  state:(iTermFileDescriptorMultiClientState *)state
                handoff:(BOOL)handoff
               callback:(iTermCallback<id, NSNumber *> *)callback {
+    if (!data || state.transport.writeFD < 0) {
+        [callback invokeWithObject:@NO];
+        return;
+    }
     __weak __typeof(self) weakSelf = self;
     __weak __typeof(state) weakState = state;
     [state.transport send:data handoff:handoff completion:^(BOOL success) {

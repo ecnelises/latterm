@@ -18,8 +18,6 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
-#define LogToLogFunc(args...) logFunction(__FILE__, __LINE__, __FUNCTION__, args)
-
 typedef enum iTermMultiServerProtocolError {
     iTermMultiServerProtocolErrorEncodingFailed = -1,
 
@@ -80,14 +78,6 @@ static int ParseHandshakeRequest(iTermClientServerProtocolMessageParser *parser,
     return 0;
 }
 
-static int EncodeHandshakeRequest(iTermClientServerProtocolMessageEncoder *encoder,
-                                  iTermMultiServerRequestHandshake *handshake) {
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &handshake->maximumProtocolVersion, sizeof(handshake->maximumProtocolVersion), iTermMultiServerTagHandshakeRequestClientMaximumProtocolVersion)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    return 0;
-}
-
 static int ParseHandshakeResponse(iTermClientServerProtocolMessageParser *parser,
                                   iTermMultiServerResponseHandshake *out) {
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->protocolVersion, sizeof(out->protocolVersion), iTermMultiServerTagHandshakeResponseProtocolVersion)) {
@@ -119,7 +109,7 @@ static int EncodeHandshakeResponse(iTermClientServerProtocolMessageEncoder *enco
     return 0;
 }
 
-static int ParseLaunchReqest(iTermClientServerProtocolMessageParser *parser,
+static int ParseLaunchRequest(iTermClientServerProtocolMessageParser *parser,
                              iTermMultiServerRequestLaunch *out) {
     if (iTermClientServerProtocolParseTaggedString(parser, (char **)&out->path, iTermMultiServerTagLaunchRequestPath)) {
         return iTermMultiServerProtocolErrorLaunchRequestMissingPath;
@@ -150,41 +140,6 @@ static int ParseLaunchReqest(iTermClientServerProtocolMessageParser *parser,
     }
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->uniqueId, sizeof(out->uniqueId), iTermMultiServerTagLaunchRequestUniqueId)) {
         return iTermMultiServerProtocolErrorLaunchRequestMissingUniqueID;
-    }
-    return 0;
-}
-
-static int EncodeLaunchRequest(iTermClientServerProtocolMessageEncoder *encoder,
-                               iTermMultiServerRequestLaunch *launch) {
-    if (iTermClientServerProtocolEncodeTaggedString(encoder, launch->path, iTermMultiServerTagLaunchRequestPath)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, (char **)launch->argv, launch->argc, iTermMultiServerTagLaunchRequestArgv)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, (char **)launch->envp, launch->envc, iTermMultiServerTagLaunchRequestEnvironment)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->columns, sizeof(launch->columns), iTermMultiServerTagLaunchRequestColumns)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->rows, sizeof(launch->rows), iTermMultiServerTagLaunchRequestRows)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->pixel_width, sizeof(launch->pixel_width), iTermMultiServerTagLaunchRequestPixelWidth)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->pixel_height, sizeof(launch->pixel_height), iTermMultiServerTagLaunchRequestPixelHeight)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->isUTF8, sizeof(launch->isUTF8), iTermMultiServerTagLaunchRequestIsUTF8)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedString(encoder, launch->pwd, iTermMultiServerTagLaunchRequestPwd)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &launch->uniqueId, sizeof(launch->uniqueId), iTermMultiServerTagLaunchRequestUniqueId)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
     }
     return 0;
 }
@@ -234,17 +189,6 @@ static int ParseWaitRequest(iTermClientServerProtocolMessageParser *parser,
     return 0;
 }
 
-static int EncodeWaitRequest(iTermClientServerProtocolMessageEncoder *encoder,
-                             iTermMultiServerRequestWait *wait) {
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &wait->pid, sizeof(wait->pid), iTermMultiServerTagWaitRequestPid)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &wait->removePreemptively, sizeof(wait->removePreemptively), iTermMultiServerTagWaitRequestRemovePreemptively)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
-    }
-    return 0;
-}
-
 static int ParseWaitResponse(iTermClientServerProtocolMessageParser *parser,
                              iTermMultiServerResponseWait *out) {
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagWaitResponsePid)) {
@@ -281,19 +225,19 @@ static int ParseReportChild(iTermClientServerProtocolMessageParser *parser,
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagReportChildPid)) {
         return iTermMultiServerProtocolErrorReportChildMissingPID;
     }
-    if (iTermClientServerProtocolParseTaggedString(parser, (char **)&out->path, iTermMultiServerTagReportChildPath)) {
+    if (iTermClientServerProtocolParseTaggedString(parser, NULL, iTermMultiServerTagReportChildPath)) {
         return iTermMultiServerProtocolErrorReportChildMissingPath;
     }
-    if (iTermClientServerProtocolParseTaggedStringArray(parser, (char ***)&out->argv, &out->argc, iTermMultiServerTagReportChildArgs)) {
+    if (iTermClientServerProtocolParseTaggedStringArray(parser, NULL, NULL, iTermMultiServerTagReportChildArgs)) {
         return iTermMultiServerProtocolErrorReportChildMissingArgs;
     }
-    if (iTermClientServerProtocolParseTaggedStringArray(parser, (char ***)&out->envp, &out->envc, iTermMultiServerTagReportChildEnv)) {
+    if (iTermClientServerProtocolParseTaggedStringArray(parser, NULL, NULL, iTermMultiServerTagReportChildEnv)) {
         return iTermMultiServerProtocolErrorReportChildMissingEnviron;
     }
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->isUTF8, sizeof(out->isUTF8), iTermMultiServerTagReportChildIsUTF8)) {
         return iTermMultiServerProtocolErrorReportChildMissingIsUTF8;
     }
-    if (iTermClientServerProtocolParseTaggedString(parser, (char **)&out->pwd, iTermMultiServerTagReportChildPwd)) {
+    if (iTermClientServerProtocolParseTaggedString(parser, NULL, iTermMultiServerTagReportChildPwd)) {
         return iTermMultiServerProtocolErrorReportChildMissingPWD;
     }
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->terminated, sizeof(out->terminated), iTermMultiServerTagReportChildTerminated)) {
@@ -323,19 +267,19 @@ static int EncodeReportChild(iTermClientServerProtocolMessageEncoder *encoder,
     if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->pid, sizeof(obj->pid), iTermMultiServerTagReportChildPid)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    if (iTermClientServerProtocolEncodeTaggedString(encoder, obj->path, iTermMultiServerTagReportChildPath)) {
+    if (iTermClientServerProtocolEncodeTaggedString(encoder, "", iTermMultiServerTagReportChildPath)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, (char **)obj->argv, obj->argc, iTermMultiServerTagReportChildArgs)) {
+    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, NULL, 0, iTermMultiServerTagReportChildArgs)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, (char **)obj->envp, obj->envc, iTermMultiServerTagReportChildEnv)) {
+    if (iTermClientServerProtocolEncodeTaggedStringArray(encoder, NULL, 0, iTermMultiServerTagReportChildEnv)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
     if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->isUTF8, sizeof(obj->isUTF8), iTermMultiServerTagReportChildIsUTF8)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    if (iTermClientServerProtocolEncodeTaggedString(encoder, obj->pwd, iTermMultiServerTagReportChildPwd)) {
+    if (iTermClientServerProtocolEncodeTaggedString(encoder, "", iTermMultiServerTagReportChildPwd)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
     if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->terminated, sizeof(obj->terminated), iTermMultiServerTagReportChildTerminated)) {
@@ -360,16 +304,6 @@ static int ParseHandoff(iTermClientServerProtocolMessageParser *parser, iTermMul
         out->pid <= 0 || !out->uniqueId || out->consumed < 0 || out->consumed > iTermMultiServerMaximumOutputPerJob ||
         (out->keepReading != 0 && out->keepReading != 1)) {
         return iTermMultiServerProtocolErrorInvalidHandoff;
-    }
-    return 0;
-}
-
-static int EncodeHandoff(iTermClientServerProtocolMessageEncoder *encoder, iTermMultiServerRequestHandoff *obj) {
-    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->pid, sizeof(obj->pid), iTermMultiServerTagHandoffPID) ||
-        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->uniqueId, sizeof(obj->uniqueId), iTermMultiServerTagJobID) ||
-        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->consumed, sizeof(obj->consumed), iTermMultiServerTagHandoffConsumed) ||
-        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->keepReading, sizeof(obj->keepReading), iTermMultiServerTagHandoffKeepReading)) {
-        return iTermMultiServerProtocolErrorEncodingFailed;
     }
     return 0;
 }
@@ -417,7 +351,7 @@ int iTermMultiServerProtocolParseMessageFromClient(iTermClientServerProtocolMess
         case iTermMultiServerRPCTypeHandshake:
             return ParseHandshakeRequest(&parser, &out->payload.handshake);
         case iTermMultiServerRPCTypeLaunch:
-            return ParseLaunchReqest(&parser, &out->payload.launch);
+            return ParseLaunchRequest(&parser, &out->payload.launch);
         case iTermMultiServerRPCTypeWait:
             return ParseWaitRequest(&parser, &out->payload.wait);
         case iTermMultiServerRPCTypeHandoff:
@@ -487,44 +421,6 @@ int iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t len
     return iTermMultiServerProtocolErrorUnknownType;
 }
 
-int iTermMultiServerProtocolEncodeMessageFromClient(iTermMultiServerClientOriginatedMessage *obj,
-                                                    iTermClientServerProtocolMessage *message) {
-    iTermClientServerProtocolMessageEncoder encoder = {
-        .offset = 0,
-        .message = message
-    };
-
-    int status = iTermClientServerProtocolEncodeTaggedInt(&encoder, &obj->type, sizeof(obj->type), iTermMultiServerTagType);
-    if (status) {
-        return status;
-    }
-    switch (obj->type) {
-        case iTermMultiServerRPCTypeHandshake:
-            status = EncodeHandshakeRequest(&encoder, &obj->payload.handshake);
-            break;
-
-        case iTermMultiServerRPCTypeLaunch:
-            status = EncodeLaunchRequest(&encoder, &obj->payload.launch);
-            break;
-
-        case iTermMultiServerRPCTypeWait:
-            status = EncodeWaitRequest(&encoder, &obj->payload.wait);
-            break;
-        case iTermMultiServerRPCTypeHandoff:
-            status = EncodeHandoff(&encoder, &obj->payload.handoff);
-            break;
-
-        case iTermMultiServerRPCTypeReportChild:
-        case iTermMultiServerRPCTypeTermination:
-        case iTermMultiServerRPCTypeHello:
-            break;
-    }
-    if (!status) {
-        iTermEncoderCommit(&encoder);
-    }
-    return status;
-}
-
 int iTermMultiServerProtocolEncodeMessageFromServer(iTermMultiServerServerOriginatedMessage *obj,
                                                     iTermClientServerProtocolMessage *message) {
     iTermClientServerProtocolMessageEncoder encoder = {
@@ -558,12 +454,11 @@ int iTermMultiServerProtocolEncodeMessageFromServer(iTermMultiServerServerOrigin
             return iTermMultiServerProtocolErrorUnexpectedType;
     }
     if (status) {
-        FDLog(LOG_ERR, "Failed to encode message from server:");
+        FDLog(LOG_ERR, "Failed to encode job server message type %d", (int)obj->type);
     } else {
         iTermEncoderCommit(&encoder);
-        FDLog(LOG_DEBUG, "Encoded:");
+        FDLog(LOG_DEBUG, "Encoded job server message type %d in %zu bytes", (int)obj->type, message->ioVectors[0].iov_len);
     }
-    iTermMultiServerProtocolLogMessageFromServer(obj);
     return status;
 }
 
@@ -582,18 +477,7 @@ static void FreeLaunchRequest(iTermMultiServerRequestLaunch *obj) {
 }
 
 static void FreeReportChild(iTermMultiServerReportChild *obj) {
-    free((void *)obj->path);
-    for (int i = 0; i < obj->argc; i++) {
-        free((void *)obj->argv[i]);
-    }
-    free((void *)obj->argv);
-    for (int i = 0; i < obj->envc; i++) {
-        free((void *)obj->envp[i]);
-    }
-    free((void *)obj->envp);
     free((void *)obj->tty);
-    free((void *)obj->pwd);
-    memset(obj, 0xab, sizeof(*obj));
 }
 
 static void FreeHello(iTermMultiServerHello *obj) {
@@ -740,8 +624,7 @@ int iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message) {
         goto done;
     }
 
-    static const size_t MAX_MESSAGE_SIZE = 1024 * 1024;
-    if (length <= 0 || length > MAX_MESSAGE_SIZE) {
+    if (length == 0 || length > iTermMultiServerMaximumMessageSize) {
         FDLog(LOG_DEBUG, "While reading length: Negative or oversize read of %d (%s)", (int)length, strerror(errno));
         goto done;
     }
@@ -764,190 +647,3 @@ done:
 
     return status;
 }
-
-static void LogHandshakeRequest(iTermMultiServerRequestHandshake *message,
-                                iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Handshake request [maximumProtocolVersion=%d]",
-          message->maximumProtocolVersion);
-}
-
-static void LogLaunchRequest(iTermMultiServerRequestLaunch *message,
-                             iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Launch request [path=%s columns=%d rows=%d pixel_width=%d pixel_height=%d isUTF8=%d pwd=%s uniqueId=%lld argc=%d envc=%d]",
-          message->path,
-          message->columns,
-          message->rows,
-          message->pixel_width,
-          message->pixel_height,
-          message->isUTF8,
-          message->pwd,
-          message->uniqueId,
-          message->argc,
-          message->envc);
-    for (int i = 0; i < message->argc; i++) {
-        LogToLogFunc("  Arg %d for launch request %lld: %s",
-              i, message->uniqueId, message->argv[i]);
-    }
-    for (int i = 0; i < message->envc; i++) {
-        LogToLogFunc("  Env %d for launch request %lld: %s",
-              i, message->uniqueId, message->envp[i]);
-    }
-}
-
-static void LogWaitRequest(iTermMultiServerRequestWait *message,
-                           iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Wait Request [pid=%d removePreemptively=%d]",
-          message->pid, message->removePreemptively);
-}
-
-void
-iTermMultiServerProtocolLogMessageFromClient2(iTermMultiServerClientOriginatedMessage *message,
-                                              iTermMultiServerProtocolLogFunction logFunction) {
-    switch (message->type) {
-        case iTermMultiServerRPCTypeHandshake:
-            LogHandshakeRequest(&message->payload.handshake, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeLaunch:
-            LogLaunchRequest(&message->payload.launch, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeReportChild:
-            // Server-originated, no response.
-            break;
-
-        case iTermMultiServerRPCTypeWait:
-            LogWaitRequest(&message->payload.wait, logFunction);
-            break;
-        case iTermMultiServerRPCTypeHandoff:
-            LogToLogFunc("Handoff [pid=%d consumed=%d keepReading=%d]", message->payload.handoff.pid,
-                         message->payload.handoff.consumed, message->payload.handoff.keepReading);
-            break;
-
-        case iTermMultiServerRPCTypeTermination:
-        case iTermMultiServerRPCTypeHello:
-            // Server-originated, no response.
-            break;
-    }
-}
-
-static void FDLogWrapper(const char *file, int line, const char *func, const char *format, ...) {
-    va_list args;
-    va_start(args, format);
-    char *temp = NULL;
-#if ITERM_SERVER
-    extern const char *gMultiServerSocketPath;
-    asprintf(&temp, "iTermServer(pid=%d, path=%s) %s:%d %s: %s", getpid(), gMultiServerSocketPath, file, line, func, format);
-    vsyslog(LOG_DEBUG, temp, args);
-#else
-    // Because xcode is hot garbage, syslog(LOG_DEBUG) goes to its console so we turn that off for debug builds.
-#if !DEBUG
-    extern void DLogC(const char *format, va_list args);
-    asprintf(&temp, "iTermClient(pid=%d) %s:%d %s: %s", getpid(), file, line, func, format);
-    DLogC(temp, args);
-#endif  // DEBUG
-#endif  // ITERM_SERVER
-    va_end(args);
-    free(temp);
-}
-
-void
-iTermMultiServerProtocolLogMessageFromClient(iTermMultiServerClientOriginatedMessage *message) {
-    iTermMultiServerProtocolLogMessageFromClient2(message, FDLogWrapper);
-}
-
-static void LogHandshakeResponse(iTermMultiServerResponseHandshake *message,
-                                 iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Handshake response [protocolVersion=%d numChildren=%d pid=%d]",
-          message->protocolVersion,
-          message->numChildren,
-          message->pid);
-}
-
-static void LogLaunchResponse(iTermMultiServerResponseLaunch *message,
-                              iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Launch response [status=%d pid=%d fd=%d uniqueId=%lld tty=%s]",
-          message->status,
-          message->pid,
-          message->fd,
-          message->uniqueId,
-          message->tty);
-}
-
-static void LogReportChild(iTermMultiServerReportChild *message,
-                           iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Report child [isLast=%d pid=%d path=%s isUTF8=%d pwd=%s terminated=%d tty=%s fd=%d argc=%d envc=%d]",
-          message->isLast,
-          message->pid,
-          message->path,
-          message->isUTF8,
-          message->pwd,
-          message->terminated,
-          message->tty,
-          message->fd,
-          message->argc,
-          message->envc);
-    for (int i = 0; i < message->argc; i++) {
-        LogToLogFunc("  Arg %d of child with pid %d: %s",
-              i, message->pid, message->argv[i]);
-    }
-    for (int i = 0; i < message->envc; i++) {
-        LogToLogFunc("  Env %d of child with pid %d: %s",
-              i, message->pid, message->envp[i]);
-    }
-}
-
-static void LogWaitResponse(iTermMultiServerResponseWait *message,
-                            iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Wait response [pid=%d status=%d resultType=%d]",
-          message->pid, message->status, message->resultType);
-}
-
-static void LogTermination(iTermMultiServerReportTermination *message,
-                           iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Report termination [pid=%d]",
-          message->pid);
-}
-
-static void LogHello(iTermMultiServerHello *message,
-                     iTermMultiServerProtocolLogFunction logFunction) {
-    LogToLogFunc("Hello");
-}
-
-void
-iTermMultiServerProtocolLogMessageFromServer2(iTermMultiServerServerOriginatedMessage *message,
-                                              iTermMultiServerProtocolLogFunction logFunction) {
-    switch (message->type) {
-        case iTermMultiServerRPCTypeHandshake:
-            LogHandshakeResponse(&message->payload.handshake, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeLaunch:
-            LogLaunchResponse(&message->payload.launch, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeReportChild:
-            LogReportChild(&message->payload.reportChild, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeWait:
-            LogWaitResponse(&message->payload.wait, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeTermination:
-            LogTermination(&message->payload.termination, logFunction);
-            break;
-
-        case iTermMultiServerRPCTypeHello:
-            LogHello(&message->payload.hello, logFunction);
-            break;
-        case iTermMultiServerRPCTypeHandoff:
-            break;
-    }
-}
-
-void
-iTermMultiServerProtocolLogMessageFromServer(iTermMultiServerServerOriginatedMessage *message) {
-    iTermMultiServerProtocolLogMessageFromServer2(message, FDLogWrapper);
-}
-

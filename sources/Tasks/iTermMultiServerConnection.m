@@ -434,13 +434,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     }];
 }
 
-// These C pointers live until the callback is run.
-- (void)launchWithTTYState:(iTermTTYState)ttyState
-                   argpath:(const char *)argpath
-                      argv:(char **)argv
-                initialPwd:(const char *)initialPwd
-                newEnviron:(char **)newEnviron
-                  callback:(iTermCallback<id, iTermResult<iTermFileDescriptorMultiClientChild *> *> *)callback {
+- (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback {
     DLog(@"begin");
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         DLog(@"dispatched");
@@ -453,12 +447,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
             return;
         }
 
-        [state.client launchChildWithExecutablePath:argpath
-                                               argv:argv
-                                        environment:newEnviron
-                                                pwd:initialPwd
-                                           ttyState:ttyState
-                                           callback:callback];
+        [state.client launchChild:launch callback:callback];
     }];
 }
 

@@ -1915,8 +1915,6 @@
 		A6AF79D82E072196008D77BA /* OptionalEnclosure.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AF79D72E072187008D77BA /* OptionalEnclosure.swift */; };
 		A6AF79DA2E072C17008D77BA /* iTermPreferencesBaseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AF79D92E072C15008D77BA /* iTermPreferencesBaseViewController.swift */; };
 		A6AFCDD52D91F46E002F36AE /* TwoTextFieldCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AFCDD42D91F468002F36AE /* TwoTextFieldCell.swift */; };
-		A6AFD69024496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.h in Headers */ = {isa = PBXBuildFile; fileRef = A6AFD68E24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.h */; };
-		A6AFD69124496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.m in Sources */ = {isa = PBXBuildFile; fileRef = A6AFD68F24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.m */; };
 		A6AFD69424497410007D0660 /* iTermFileDescriptorMultiClientState.h in Headers */ = {isa = PBXBuildFile; fileRef = A6AFD69224497410007D0660 /* iTermFileDescriptorMultiClientState.h */; };
 		A6AFD69524497410007D0660 /* iTermFileDescriptorMultiClientState.m in Sources */ = {isa = PBXBuildFile; fileRef = A6AFD69324497410007D0660 /* iTermFileDescriptorMultiClientState.m */; };
 		A6AFE93023FCFF8C00D489C7 /* iTermRestorableStateController.h in Headers */ = {isa = PBXBuildFile; fileRef = A6AFE92E23FCFF8C00D489C7 /* iTermRestorableStateController.h */; };
@@ -2580,6 +2578,7 @@
 		BD486EA7C28D1AB5B5CEFF32 /* iTermShellArguments.h in Sources */ = {isa = PBXBuildFile; fileRef = B70AB8AF04C00C81482E8932 /* iTermShellArguments.h */; };
 		BDBF17E1A67B3E1EF7A7375B /* iTermTLVCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE3696BCCF9628E783F29691 /* iTermTLVCodec.swift */; };
 		BFB10C44BAFFF7241285A0CE /* CodeReviewPromptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167F170AF620D7443F74609C /* CodeReviewPromptView.swift */; };
+		C0621978BDE09B9D65FCBE96 /* MultiServerRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABE2CD3C895AEC7891A06A01 /* MultiServerRequest.swift */; };
 		C093005474ED410C02BB3CCE /* iTermDetachedOutput.c in Sources */ = {isa = PBXBuildFile; fileRef = D9B9E3A7BFE98D4C186190DF /* iTermDetachedOutput.c */; };
 		C0D000000000000000000001 /* iTermStableSessionID.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D000000000000000000011 /* iTermStableSessionID.swift */; };
 		C0D000000000000000000002 /* SessionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D000000000000000000012 /* SessionState.swift */; };
@@ -4885,8 +4884,6 @@
 		A6AF79D72E072187008D77BA /* OptionalEnclosure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OptionalEnclosure.swift; sourceTree = "<group>"; };
 		A6AF79D92E072C15008D77BA /* iTermPreferencesBaseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermPreferencesBaseViewController.swift; sourceTree = "<group>"; };
 		A6AFCDD42D91F468002F36AE /* TwoTextFieldCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoTextFieldCell.swift; sourceTree = "<group>"; };
-		A6AFD68E24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermFileDescriptorMultiClientPendingLaunch.h; sourceTree = "<group>"; };
-		A6AFD68F24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermFileDescriptorMultiClientPendingLaunch.m; sourceTree = "<group>"; };
 		A6AFD69224497410007D0660 /* iTermFileDescriptorMultiClientState.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermFileDescriptorMultiClientState.h; sourceTree = "<group>"; };
 		A6AFD69324497410007D0660 /* iTermFileDescriptorMultiClientState.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermFileDescriptorMultiClientState.m; sourceTree = "<group>"; };
 		A6AFE92E23FCFF8C00D489C7 /* iTermRestorableStateController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermRestorableStateController.h; sourceTree = "<group>"; };
@@ -5438,6 +5435,7 @@
 		A7D100032EC0000100000001 /* LattermAppIconController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermAppIconController.swift; sourceTree = "<group>"; };
 		A7D100052EC0000100000001 /* AppIconPreferencesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppIconPreferencesView.swift; sourceTree = "<group>"; };
 		A862F9DFEEE401D431AC3B8D /* TerminalTabBarPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalTabBarPolicy.swift; sourceTree = "<group>"; };
+		ABE2CD3C895AEC7891A06A01 /* MultiServerRequest.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultiServerRequest.swift; sourceTree = "<group>"; };
 		AD3E5669EE25DFAFF265C895 /* WindowArrangementGeometry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowArrangementGeometry.swift; sourceTree = "<group>"; };
 		AE5AF336DB6BAABC916600BF /* LattermQueryCommand.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermQueryCommand.swift; sourceTree = "<group>"; };
 		AE6718DDCFD2CA382391CDFD /* iTermScreenshotPreviewOverlay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermScreenshotPreviewOverlay.swift; sourceTree = "<group>"; };
@@ -9109,8 +9107,6 @@
 				A663196922FE5D3D00C502BD /* iTermFileDescriptorMultiClient.m */,
 				A690555E241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h */,
 				A690555F241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m */,
-				A6AFD68E24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.h */,
-				A6AFD68F24496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.m */,
 				A6AFD69224497410007D0660 /* iTermFileDescriptorMultiClientState.h */,
 				A6AFD69324497410007D0660 /* iTermFileDescriptorMultiClientState.m */,
 				538970BA22E6914E008B4770 /* iTermFileDescriptorMultiServer.h */,
@@ -9163,6 +9159,7 @@
 				8AFBC375336C27A7638E7852 /* PTYWriteBuffer.swift */,
 				9A76E450910BA020EC6283A5 /* Coprocess.swift */,
 				D657C63D6D679E9CDC37CF20 /* MultiServerTransport.swift */,
+				ABE2CD3C895AEC7891A06A01 /* MultiServerRequest.swift */,
 			);
 			path = Tasks;
 			sourceTree = "<group>";
@@ -10478,7 +10475,6 @@
 				A6BF035421E179380097DA86 /* iTermVariableHistory.h in Headers */,
 				A6D8973A22154A8800325F6A /* AnnotateTrigger.h in Headers */,
 				A653F6A024D00CE30062377E /* iTermGraphDeltaEncoder.h in Headers */,
-				A6AFD69024496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.h in Headers */,
 				A6905554241D48080020EA6A /* iTermSearchResultsMinimapView.h in Headers */,
 				A67D19792238D50800BD0D4D /* iTermSetFindStringNotification.h in Headers */,
 				5370678821C9D2780088D0F3 /* SIGPolicy.h in Headers */,
@@ -11673,7 +11669,6 @@
 				A6ED047C27A5B5FA00E41D13 /* VT100ScreenStateSanitizingAdapter.m in Sources */,
 				A697CD712D973E3B0031583F /* iTermApplicationDelegate.swift in Sources */,
 				A6EC936C24E7868D00EEADEF /* iTermToolSnippets.m in Sources */,
-				A6AFD69124496F88007D0660 /* iTermFileDescriptorMultiClientPendingLaunch.m in Sources */,
 				A630116E20E60C8E008114B7 /* iTermStatusBarContainerView.m in Sources */,
 				A61ED2AA20E9E92E0035BECD /* iTermStatusBarVariableBaseComponent.m in Sources */,
 				A6631A1F2D6E4E41006C603B /* Result+iTerm.swift in Sources */,
@@ -12911,6 +12906,7 @@
 				33AB98CDE1F9DF6F255C91AA /* PTYWriteBuffer.swift in Sources */,
 				93A948FE092F5F2C423E78F7 /* Coprocess.swift in Sources */,
 				2D40EBD6417741426C8C35CF /* MultiServerTransport.swift in Sources */,
+				C0621978BDE09B9D65FCBE96 /* MultiServerRequest.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

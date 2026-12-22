@@ -7,8 +7,7 @@
 
 #import <Foundation/Foundation.h>
 
-#import "iTermFileDescriptorMultiClientChild.h"
-#import "iTermFileDescriptorMultiClientPendingLaunch.h"
+#import "iTermFileDescriptorMultiClient.h"
 #import "iTermThreadSafety.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -20,7 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MultiServerTransport *transport;
 @property (nonatomic) pid_t serverPID;
 @property (nonatomic, readonly) NSMutableArray<iTermFileDescriptorMultiClientChild *> *children;
-@property (nonatomic, readonly) NSMutableDictionary<NSNumber *, iTermFileDescriptorMultiClientPendingLaunch *> *pendingLaunches;
+@property (nonatomic, readonly) NSMutableDictionary<NSNumber *, iTermMultiClientLaunchCallback *> *pendingLaunches;
 @property (nonatomic, strong) dispatch_source_t daemonProcessSource;
 
 @end

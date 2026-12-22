@@ -12,6 +12,7 @@ enum {
     iTermMultiServerProtocolVersion1 = 1,
     iTermMultiServerProtocolVersion2 = 2,
     iTermMultiServerProtocolVersion3 = 3,
+    iTermMultiServerMaximumMessageSize = 1024 * 1024,
     iTermMultiServerMaximumOutputPerJob = 8 * 1024 * 1024,
     iTermMultiServerMaximumOutputPerServer = 64 * 1024 * 1024
 };
@@ -181,22 +182,11 @@ typedef struct iTermMultiServerReportChild {
     // iTermMultiServerTagReportChildPid
     pid_t pid;
 
-    // iTermMultiServerTagReportChildPath
-    const char *path;
-
-    // iTermMultiServerTagReportChildArgs
-    char **argv;
-    int argc;
-
-    // iTermMultiServerTagReportChildEnv
-    char **envp;
-    int envc;
+    // Old reports include the executable, arguments and environment here.
+    // Clients skip those fields. Helpers preserve the tags with empty values.
 
     // iTermMultiServerTagReportChildIsUTF8
     int isUTF8;
-
-    // iTermMultiServerTagReportChildPwd
-    const char *pwd;
 
     // iTermMultiServerTagReportChildTerminated
     int terminated;  // you should send iTermMultiServerResponseWait
@@ -268,10 +258,6 @@ iTermMultiServerProtocolParseMessageFromClient(iTermClientServerProtocolMessage 
                                                iTermMultiServerClientOriginatedMessage *out);
 
 int __attribute__((warn_unused_result))
-iTermMultiServerProtocolEncodeMessageFromClient(iTermMultiServerClientOriginatedMessage *obj,
-                                                iTermClientServerProtocolMessage *message);
-
-int __attribute__((warn_unused_result))
 iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t length, int descriptor,
                                                iTermMultiServerServerOriginatedMessage *out);
 
@@ -287,22 +273,6 @@ void iTermMultiServerServerOriginatedMessageFree(iTermMultiServerServerOriginate
 ssize_t __attribute__((warn_unused_result))
 iTermMultiServerReceive(int socket, void *bytes, size_t length, int *descriptor);
 
-// Reads text from a file descriptor.
+// Read one length-prefixed request from a control pipe.
 int __attribute__((warn_unused_result))
 iTermMultiServerRead(int fd, iTermClientServerProtocolMessage *message);
-
-typedef void iTermMultiServerProtocolLogFunction(const char *file, int line, const char *func, const char *format, ...);
-
-void
-iTermMultiServerProtocolLogMessageFromClient(iTermMultiServerClientOriginatedMessage *message);
-
-void
-iTermMultiServerProtocolLogMessageFromServer(iTermMultiServerServerOriginatedMessage *message);
-
-void
-iTermMultiServerProtocolLogMessageFromClient2(iTermMultiServerClientOriginatedMessage *message,
-                                              iTermMultiServerProtocolLogFunction logFunction);
-
-void
-iTermMultiServerProtocolLogMessageFromServer2(iTermMultiServerServerOriginatedMessage *message,
-                                              iTermMultiServerProtocolLogFunction logFunction);

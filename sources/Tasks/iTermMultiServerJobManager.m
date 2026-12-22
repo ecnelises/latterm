@@ -100,14 +100,6 @@
     return result;
 }
 
-typedef struct {
-    iTermTTYState ttyState;
-    NSData *argpath;
-    char **argv;
-    NSData *initialPwd;
-    char **environ;
-} iTermMultiServerJobManagerForkRequest;
-
 - (void)forkAndExecWithTtyState:(iTermTTYState)ttyState
                         argpath:(NSString *)argpath
                            argv:(NSArray<NSString *> *)argv
@@ -117,13 +109,15 @@ typedef struct {
                      completion:(void (^)(iTermJobManagerForkAndExecStatus,
                                           NSNumber *optionalErrorCode))completion  {
     DLog(@"begin");
-    iTermMultiServerJobManagerForkRequest forkRequest = {
-        .ttyState = ttyState,
-        .argpath = [NSData dataWithBytes:argpath.UTF8String length:strlen(argpath.UTF8String) + 1],
-        .argv = [argv nullTerminatedCStringArray],
-        .initialPwd = [NSData dataWithBytes:initialPwd.UTF8String length:strlen(initialPwd.UTF8String) + 1],
-        .environ = [newEnviron nullTerminatedCStringArray]
-    };
+    MultiServerLaunch *launch = [[MultiServerLaunch alloc] initWithExecutable:argpath
+                                                                  arguments:argv
+                                                                environment:newEnviron
+                                                                  directory:initialPwd
+                                                                   ttyState:ttyState];
+    if (!launch) {
+        completion(iTermJobManagerForkAndExecStatusServerError, nil);
+        return;
+    }
     iTermCallback *callback = [self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
                                                                   iTermMultiServerConnection *conn) {
         DLog(@"Callback for %@ run with connection %@", self, conn);
@@ -133,28 +127,16 @@ typedef struct {
         }
         DLog(@"Set conn of %@ to %@", self, conn);
         state.conn = conn;
-        [self queueForkAndExecWithForkRequest:forkRequest
-                                   connection:conn
-                                         task:task
-                                        state:state
-                                   completion:^(iTermJobManagerForkAndExecStatus status,
-                                                NSNumber *optionalErrorCode) {
-            iTermFreeeNullTerminatedCStringArray(forkRequest.argv);
-            iTermFreeeNullTerminatedCStringArray(forkRequest.environ);
-            if (completion) {
-                completion(status, optionalErrorCode);
-            }
-        }];
+        [self queueLaunch:launch connection:conn task:task state:state completion:completion];
     }];
     [iTermMultiServerConnection getOrCreateConnectionForNewSessionWithCallback:callback];
 }
 
-- (void)queueForkAndExecWithForkRequest:(iTermMultiServerJobManagerForkRequest)forkRequest
-                             connection:(iTermMultiServerConnection *)conn
-                                   task:(id<iTermTask>)task
-                                  state:(iTermMultiServerJobManagerState *)state
-                             completion:(void (^)(iTermJobManagerForkAndExecStatus,
-                                                  NSNumber *code))completion {
+- (void)queueLaunch:(MultiServerLaunch *)launch
+         connection:(iTermMultiServerConnection *)conn
+               task:(id<iTermTask>)task
+              state:(iTermMultiServerJobManagerState *)state
+         completion:(void (^)(iTermJobManagerForkAndExecStatus, NSNumber *code))completion {
     DLog(@"begin");
     [state check];
 
@@ -200,12 +182,7 @@ typedef struct {
             assert(NO);
         }];
     }];
-    [conn launchWithTTYState:forkRequest.ttyState
-                     argpath:forkRequest.argpath.bytes
-                        argv:forkRequest.argv
-                  initialPwd:forkRequest.initialPwd.bytes
-                  newEnviron:forkRequest.environ
-                    callback:callback];
+    [conn launchChild:launch callback:callback];
 }
 
 // Change signal ownership and the notifier's lock-free descriptor together.

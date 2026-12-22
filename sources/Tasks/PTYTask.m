@@ -236,11 +236,8 @@
       maybeScaleFactor:(CGFloat)maybeScaleFactor
                 isUTF8:(BOOL)isUTF8
             completion:(void (^)(BOOL launched))completion {
-    // Keep argv and env out of the always-on ring (argv can carry passwords, env
-    // can carry exported secrets); the opt-in debug log still gets the full values.
-    RLog(@"launchWithPath:%@ args:%@ env:%@ grisSize:%@ isUTF8:%@",
-         progpath, RLogRedact(args, @(args.count)), RLogRedact(env, @(env.count)),
-         VT100GridSizeDescription(gridSize), @(isUTF8));
+    RLog(@"Launch job with %@ arguments and %@ environment overrides, grid %@, UTF8=%@",
+         @(args.count), @(env.count), VT100GridSizeDescription(gridSize), @(isUTF8));
 
     if ([self.jobManager isKindOfClass:iTermMonoServerJobManager.class] &&
         ![iTermAdvancedSettingsModel bootstrapDaemon]) {
@@ -619,9 +616,6 @@
         viewSize.width *= maybeScaleFactor;
         viewSize.height *= maybeScaleFactor;
     }
-    DLog(@"reallyLaunchWithPath:%@ args:%@ env:%@ gridSize:%@ viewSize:%@ isUTF8:%@",
-         progpath, args, env,VT100GridSizeDescription(gridSize), NSStringFromSize(viewSize), @(isUTF8));
-
     __block iTermTTYState ttyState;
     PTYTaskSize newSize = {
         .cellSize = iTermTTYCellSizeMake(gridSize.width, gridSize.height),
@@ -648,21 +642,17 @@
         env = [self environmentBySettingShell:env];
     }
 
-    DLog(@"After setting shell environment is %@", env);
     path = [progpath copy];
     NSString *commandToExec = [progpath stringByStandardizingPath];
 
     NSMutableArray<NSString *> *argv = [NSMutableArray array];
-    [argv addObject:[progpath stringByStandardizingPath]];
+    [argv addObject:commandToExec];
     [argv addObjectsFromArray:args];
 
-    DLog(@"Preparing to launch a job. Command is %@ and args are %@", commandToExec, args);
-    DLog(@"Environment is\n%@", env);
     NSArray<NSString *> *newEnviron = [self environWithOverrides:env];
 
     // Note: stringByStandardizingPath will automatically call stringByExpandingTildeInPath.
     NSString *initialPwd = [[env objectForKey:@"PWD"] stringByStandardizingPath];
-    DLog(@"initialPwd=%@, jobManager=%@", initialPwd, self.jobManager);
     [self.jobManager forkAndExecWithTtyState:ttyState
                                      argpath:commandToExec
                                         argv:argv

@@ -41,6 +41,7 @@ int iTermClientServerProtocolParseTaggedInt(iTermClientServerProtocolMessagePars
                                             size_t size,
                                             int tag);
 
+// Pass NULL for unused outputs to validate and skip legacy strings without allocating them.
 int iTermClientServerProtocolParseTaggedString(iTermClientServerProtocolMessageParser *parser,
                                                char **out,
                                                int tag);

@@ -19,11 +19,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface iTermFileDescriptorMultiClientChild : NSObject
 // Immutable properties. Can be accessed on any thread.
 @property (atomic, readonly) pid_t pid;
-@property (atomic, readonly) NSString *executablePath;
-@property (atomic, readonly) NSArray<NSString *> *args;
-@property (atomic, readonly) NSDictionary<NSString *, NSString *> *environment;
-@property (atomic, readonly) BOOL utf8;
-@property (atomic, readonly) NSString *initialDirectory;
 @property (atomic, readonly) int fd;
 @property (atomic, readonly) NSString *tty;
 @property (nonatomic, readonly) uint64_t launchID;  // Zero on a version 2 daemon.
@@ -35,10 +30,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL haveSentPreemptiveWait;
 @property (nonatomic) int terminationStatus;  // only defined if haveWaited is YES
 
-- (instancetype)initWithReport:(iTermMultiServerReportChild *)report
-                        thread:(iTermThread *)thread
-                        client:(iTermFileDescriptorMultiClient *)client
-                        replay:(nullable MultiServerReplay *)replay NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithProcessID:(pid_t)pid
+                                 launchID:(uint64_t)launchID
+                                      tty:(const char *)tty
+                          takingDescriptor:(int)fd
+                               terminated:(BOOL)terminated
+                                   thread:(iTermThread *)thread
+                                   client:(iTermFileDescriptorMultiClient *)client
+                                   replay:(nullable MultiServerReplay *)replay NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 - (void)addWaitCallback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback;

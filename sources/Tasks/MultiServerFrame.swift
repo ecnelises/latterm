@@ -8,7 +8,7 @@ import Foundation
 /// A descriptor belongs to the frame until the consumer accepts the entire
 /// response. Dropping a partial, unexpected or invalid frame closes it.
 @objc final class MultiServerFrame: NSObject {
-    private static let maximumMessageSize = 1024 * 1024
+    private static let maximumMessageSize = Int(iTermMultiServerMaximumMessageSize)
     private var buffer = Data(count: MemoryLayout<Int>.size)
     private var offset = 0
     private enum Phase { case size, message, output }

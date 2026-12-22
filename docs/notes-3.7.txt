@@ -21,6 +21,8 @@ Terminal-first fork changes:
   server while other threads are busy.
 - Finish processing pending terminal output
   before saving with Quit and Keep Sessions.
+- Keep command arguments and environment
+  values out of job server logs and reports.
 - Allow pending session handoffs to finish
   when quitting during a burst of launches.
 - Bound memory used for coprocess errors,

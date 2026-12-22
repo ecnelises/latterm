@@ -127,14 +127,19 @@
 - (iTermFileDescriptorMultiClientChild *)launchShell:(HandoffTestClient *)client
                                           directory:(NSString *)directory
                                             command:(char *)command {
-    char *args[] = { "/bin/bash", "--noprofile", "--norc", "-c", command, NULL };
-    char *env[] = { "PATH=/usr/bin:/bin", "BASH_ENV=/dev/null", "TERM=xterm", NULL };
+    NSArray *args = @[ @"/bin/bash", @"--noprofile", @"--norc", @"-c", @(command) ];
+    NSArray *env = @[ @"PATH=/usr/bin:/bin", @"BASH_ENV=/dev/null", @"TERM=xterm" ];
     iTermTTYState tty = { 0 };
     iTermTTYStateInit(&tty, iTermTTYCellSizeMake(80, 24), iTermTTYPixelSizeMake(640, 480), YES);
     XCTestExpectation *launched = [self expectationWithDescription:@"Child launched"];
     __block iTermFileDescriptorMultiClientChild *child;
-    [client launchChildWithExecutablePath:args[0] argv:args environment:env pwd:directory.fileSystemRepresentation
-                                ttyState:tty callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
+    MultiServerLaunch *launch = [[MultiServerLaunch alloc] initWithExecutable:args[0]
+                                                                  arguments:args
+                                                                environment:env
+                                                                  directory:directory
+                                                                   ttyState:tty];
+    XCTAssertNotNil(launch);
+    [client launchChild:launch callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
         [result handleObject:^(id value) { child = value; } error:^(NSError *error) { XCTFail(@"%@", error); }];
         [launched fulfill];
     }]];

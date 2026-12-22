@@ -19,16 +19,25 @@
 @synthesize haveSentPreemptiveWait = _haveSentPreemptiveWait;
 @synthesize terminationStatus = _terminationStatus;
 
-- (instancetype)initWithReport:(iTermMultiServerReportChild *)report
-                        thread:(iTermThread *)thread
-                        client:(iTermFileDescriptorMultiClient *)client
-                        replay:(MultiServerReplay *)replay {
+- (instancetype)initWithProcessID:(pid_t)pid
+                        launchID:(uint64_t)launchID
+                             tty:(const char *)tty
+                takingDescriptor:(int)fd
+                      terminated:(BOOL)terminated
+                          thread:(iTermThread *)thread
+                          client:(iTermFileDescriptorMultiClient *)client
+                          replay:(MultiServerReplay *)replay {
     self = [super init];
     if (self) {
+        _fd = fd;
+        const int flags = fcntl(fd, F_GETFL);
+        if (pid <= 0 || flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            return nil;
+        }
         _thread = thread;
-        _pid = report->pid;
+        _pid = pid;
         _client = client;
-        _launchID = report->uniqueId;
+        _launchID = launchID;
         _replay = replay;
         if (replay) {
             __weak __typeof(self) weakSelf = self;
@@ -39,37 +48,8 @@
                 }
             };
         }
-        _executablePath = [[NSString alloc] initWithUTF8String:report->path];
-        NSMutableArray<NSString *> *args = [NSMutableArray array];
-        for (int i = 0; i < report->argc; i++) {
-            NSString *arg = [[NSString alloc] initWithUTF8String:report->argv[i]];
-            [args addObject:arg];
-        }
-        _args = args;
-
-        NSMutableDictionary<NSString *, NSString *> *environment = [NSMutableDictionary dictionary];
-        for (int i = 0; i < report->envc; i++) {
-            NSString *kvp = [[NSString alloc] initWithUTF8String:report->envp[i]];
-            NSInteger equals = [kvp rangeOfString:@"=" options:NSLiteralSearch].location;
-            if (equals == NSNotFound) {
-                assert(false);
-                continue;
-            }
-            NSString *key = [kvp substringToIndex:equals];
-            NSString *value = [kvp substringFromIndex:equals + 1];
-            if (environment[key]) {
-                continue;
-            }
-            environment[key] = value;
-        }
-        _environment = environment;
-        _utf8 = report->isUTF8;
-        _initialDirectory = [[NSString alloc] initWithUTF8String:report->pwd];
-        _hasTerminated = report->terminated;
-        _fd = report->fd;
-        assert(_fd >= 0);
-        fcntl(_fd, F_SETFL, O_NONBLOCK);
-        _tty = [NSString stringWithUTF8String:report->tty] ?: @"";
+        _hasTerminated = terminated;
+        _tty = [NSString stringWithUTF8String:tty] ?: @"";
         _haveWaited = NO;
         _callbacks = [NSMutableArray array];
     }
