@@ -143,31 +143,6 @@ ssize_t iTermFileDescriptorServerWrite(int fd, void *buffer, size_t bufferSize) 
     return rc <= 0 ? rc : offset;
 }
 
-ssize_t iTermFileDescriptorClientWrite(int fd, const void *buffer, size_t bufferSize) {
-    ssize_t rc = -1;
-    size_t totalWritten = 0;
-    while (totalWritten < bufferSize) {
-        int savedErrno = 0;
-        do {
-            errno = 0;
-            const size_t bytesToWrite = bufferSize - totalWritten;
-            rc = write(fd, (unsigned char *)buffer + totalWritten, bytesToWrite);
-            savedErrno = errno;
-            FDLog(LOG_DEBUG, "write of %d bytes returned %d, errno=%d", (int)bufferSize, (int)rc, (int)savedErrno);
-        } while (rc == -1 && savedErrno == EINTR);
-        if (rc <= 0) {
-            if (savedErrno == EAGAIN && totalWritten > 0) {
-                FDLog(LOG_DEBUG, "write: EAGAIN with totalWritten=%d", (int)totalWritten);
-                return totalWritten;
-            }
-            errno = savedErrno;
-            return rc;
-        }
-        totalWritten += rc;
-    }
-    return totalWritten;
-}
-
 ssize_t iTermFileDescriptorServerSendMessageAndFileDescriptor(int connectionFd,
                                                               void *buffer,
                                                               size_t bufferSize,

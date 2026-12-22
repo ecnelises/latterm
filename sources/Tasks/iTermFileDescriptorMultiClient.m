@@ -168,12 +168,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
         case MultiServerAttachStatusFatalError:
             RLog(@"Fatal error attaching to %@.", _socketPath);
-            assert(state.readFD < 0);
-            if (state.writeFD >= 0) {
-                int fd = state.writeFD;
-                state.writeFD = -1;
-                close(fd);
-            }
+            assert(state.transport.readFD < 0);
+            [state.transport close];
             [callback invokeWithObject:@NO];
             return;
     }
@@ -186,16 +182,20 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                   callback:(iTermCallback<id, NSNumber *> *)callback {
     DLog(@"tryAttachWithState(%@): Try attach", _socketPath);
     [state check];
-    assert(state.readFD < 0);
+    assert(state.transport.readFD < 0);
 
     // Connect to the socket. This gets us the reading file descriptor.
     int temp = -1;
     const MultiServerAttachStatus status = [MultiServerEndpoint connectPath:_socketPath readFD:&temp];
-    state.readFD = temp;
     if (status != MultiServerAttachStatusSuccess) {
         // Server dead or already connected.
         DLog(@"tryAttachWithState(%@): Server dead or already connected", _socketPath);
         [callback invokeWithObject:@(status)];
+        return;
+    }
+
+    if (![state.transport installReadFD:temp]) {
+        [callback invokeWithObject:@(MultiServerAttachStatusFatalError)];
         return;
     }
 
@@ -213,8 +213,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
         __block BOOL ok = NO;
         [result handleObject:^(MultiServerFrame * _Nonnull messageBox) {
-            if (messageBox.decoded && messageBox.decoded->type == iTermMultiServerRPCTypeHello) {
-                state.writeFD = [messageBox takeFileDescriptor];
+            if (messageBox.decoded && messageBox.decoded->type == iTermMultiServerRPCTypeHello &&
+                [state.transport installWriteFD:[messageBox takeFileDescriptor]]) {
                 DLog(@"tryAttachWithState(%@): Success", strongSelf->_socketPath);
                 [callback invokeWithObject:@(MultiServerAttachStatusSuccess)];
                 ok = YES;
@@ -226,9 +226,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             ok = NO;
         }];
         if (!ok) {
-            int fd = state.readFD;
-            state.readFD = -1;
-            close(fd);
+            [state.transport close];
             // You can get here if the server crashes right after accepting the connection. It can
             // also happen if the server already has a connected client and rejects.
             DLog(@"tryAttachWithState(%@): Fatal error (see above)", strongSelf->_socketPath);
@@ -244,8 +242,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)handshakeWithState:(iTermFileDescriptorMultiClientState *)state
                   callback:(iTermCallback<id, NSNumber *> *)callback {
     // Just launched the server. Now handshake with it.
-    assert(state.readFD >= 0);
-    assert(state.writeFD >= 0);
+    assert(state.transport.readFD >= 0);
+    assert(state.transport.writeFD >= 0);
     RLog(@"Handshake with %@", _socketPath);
 
     iTermCallback<id, NSNumber *> *innerCallback =
@@ -710,12 +708,12 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 // Launch a new daemon, handshake with it, start the read-dispatch loop, and run the callback.
 - (void)launchNewDaemonAndHandshakeWithState:(iTermFileDescriptorMultiClientState *)state
                                     callback:(iTermCallback<id, NSNumber *> *)callback {
-    assert(state.readFD < 0);
-    assert(state.writeFD < 0);
+    assert(state.transport.readFD < 0);
+    assert(state.transport.writeFD < 0);
 
     if (![self launchNewDaemonWithState:state]) {
-        assert(state.readFD < 0);
-        assert(state.writeFD < 0);
+        assert(state.transport.readFD < 0);
+        assert(state.transport.writeFD < 0);
         [callback invokeWithObject:@NO];
         return;
     }
@@ -891,7 +889,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
 // Launch a daemon synchronously.
 - (BOOL)launchNewDaemonWithState:(iTermFileDescriptorMultiClientState *)state {
-    assert(state.readFD < 0);
+    assert(state.transport.readFD < 0);
 
     NSString *executable = [self serverPathCopyingIfNeeded];
     if (!executable) {
@@ -944,8 +942,12 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
     assert(readFD >= 0);
     assert(writeFD >= 0);
-    state.readFD = readFD;
-    state.writeFD = writeFD;
+    const BOOL reading = [state.transport installReadFD:readFD];
+    const BOOL writing = [state.transport installWriteFD:writeFD];
+    if (!reading || !writing) {
+        [state.transport close];
+        return NO;
+    }
 
     return YES;
 }
@@ -961,26 +963,13 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
 // Close the file descriptors. Notify the delegate.
 - (void)closeWithState:(iTermFileDescriptorMultiClientState *)state {
-    if (state.readFD < 0 && state.writeFD < 0) {
+    if (state.transport.readFD < 0 && state.transport.writeFD < 0) {
         DLog(@"Already closed %@, doing nothing", _socketPath);
         return;
     }
     RLog(@"CLOSE %@", _socketPath);
 
-    // Use the property setters to ensure dispatch sources are properly canceled
-    // Set to -1 first to trigger cleanup, then close the actual FDs
-    int readFD = state.readFD;
-    int writeFD = state.writeFD;
-    
-    state.readFD = -1;
-    state.writeFD = -1;
-    
-    if (readFD >= 0) {
-        close(readFD);
-    }
-    if (writeFD >= 0) {
-        close(writeFD);
-    }
+    [state.transport close];
 
     NSDictionary<NSNumber *, iTermFileDescriptorMultiClientPendingLaunch *> *pendingLaunches = [state.pendingLaunches copy];
     [state.pendingLaunches removeAllObjects];
@@ -1004,44 +993,27 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
 #pragma mark - Read-Dispatch Loop
 
-// This is the read-dispatch loop. readAndDispatchNextMessageWithState will call this method after
-// it's done reading a message.
+// Keep the idle receiver independent of the lifetime of its owner.
 - (void)readAndDispatchNextMessageWhenReadyWithState:(iTermFileDescriptorMultiClientState *)state {
-    if (state.readFD < 0 || state.writeFD < 0) {
-        DLog(@"readAndDispatchNextMessageWhenReadyWithState: aborting because files are closed");
+    if (state.transport.readFD < 0 || state.transport.writeFD < 0) {
         return;
     }
-    DLog(@"readAndDispatchNextMessageWhenReadyWithState: registring read callback");
     __weak __typeof(self) weakSelf = self;
-    [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
-        [weakSelf readAndDispatchNextMessageWithState:state];
-    }];
-}
-
-// Read a message and dispatch it to the appropriate handler.
-- (void)readAndDispatchNextMessageWithState:(iTermFileDescriptorMultiClientState *)state {
-    DLog(@"readAndDispatchNextMessageWithState(%@)", _socketPath);
-    NSString *socketPath = [_socketPath copy];
-    [self readMessageWithState:state
-                      callback:[_thread newCallbackWithBlock:
-                                ^(iTermFileDescriptorMultiClientState *state,
-                                  iTermResult<MultiServerFrame *> *result) {
-        __block BOOL ok = YES;
-        [result handleObject:^(MultiServerFrame * _Nonnull object) {
-            ok = [self dispatch:object state:state];
-            if (!ok) {
-                RLog(@"Close connection because dispatch failed %@", socketPath);
-            }
-        } error:^(NSError * _Nonnull error) {
-            RLog(@"FAILED to read message to be dispatched %@: %@", socketPath, error);
-            ok = NO;
-        }];
-        if (!ok) {
-            [self closeWithState:state];
+    __weak __typeof(state) weakState = state;
+    MultiServerFrame *frame = [[MultiServerFrame alloc] init];
+    [state.transport receiveFrame:frame completion:^(MultiServerReadStatus status) {
+        __strong __typeof(self) strongSelf = weakSelf;
+        iTermFileDescriptorMultiClientState *owner = weakState;
+        if (!strongSelf || !owner || owner.transport.readFD < 0) {
             return;
         }
-        [self readAndDispatchNextMessageWhenReadyWithState:state];
-    }]];
+        if (status != MultiServerReadStatusComplete || ![strongSelf dispatch:frame state:owner]) {
+            RLog(@"Job server read ended with status %ld", (long)status);
+            [strongSelf closeWithState:owner];
+            return;
+        }
+        [strongSelf readAndDispatchNextMessageWhenReadyWithState:owner];
+    }];
 }
 
 // Invoke the appropriate handler for a just-received message.
@@ -1119,7 +1091,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
             state:(iTermFileDescriptorMultiClientState *)state
          callback:(iTermCallback<id, iTermResult<MultiServerFrame *> *> *)callback {
     __weak __typeof(self) weakSelf = self;
-    [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
+    [state.transport receiveFrame:frame completion:^(MultiServerReadStatus status) {
         __strong __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
             NSError *error = [NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
@@ -1128,10 +1100,9 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
             [callback invokeWithObject:[iTermResult withError:error]];
             return;
         }
-        const MultiServerReadStatus status = state.readFD < 0 ? MultiServerReadStatusClosed : [frame receiveFrom:state.readFD];
         switch (status) {
             case MultiServerReadStatusPending:
-                [strongSelf readFrame:frame state:state callback:callback];
+                [callback invokeWithObject:[iTermResult withError:strongSelf.protocolError]];
                 break;
             case MultiServerReadStatusComplete:
                 [callback invokeWithObject:[iTermResult withObject:frame]];
@@ -1209,7 +1180,7 @@ static void HexDump(NSData *data) {
 - (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading {
     if (!child.launchID) { return; }
     [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
-        if (state.writeFD < 0 || ![state.children containsObject:child]) { return; }
+        if (state.transport.writeFD < 0 || ![state.children containsObject:child]) { return; }
         iTermMultiServerClientOriginatedMessage message = {
             .type = iTermMultiServerRPCTypeHandoff,
             .payload.handoff = {
@@ -1219,16 +1190,9 @@ static void HexDump(NSData *data) {
                 .keepReading = keepReading
             }
         };
-        // App termination may follow immediately. On an idle control pipe,
-        // issue one atomic, nonblocking write before relinquishing the PTY.
-        // Never interleave this request with a pending launch or wait.
         NSData *data = [self encodedRequest:&message];
         if (!data) { return; }
-        if (!state.hasPendingWrites && data.length <= PIPE_BUF &&
-            iTermFileDescriptorClientWrite(state.writeFD, data.bytes, data.length) == (ssize_t)data.length) {
-            return;
-        }
-        [self enqueueRequest:data state:state callback:nil];
+        [self enqueueRequest:data state:state handoff:keepReading callback:nil];
     }];
 }
 
@@ -1237,71 +1201,25 @@ static void HexDump(NSData *data) {
        state:(iTermFileDescriptorMultiClientState *)state
     callback:(iTermCallback<id, NSNumber *> *)callback {
     NSData *data = [self encodedRequest:message];
-    if (state.writeFD < 0 || !data) {
+    if (state.transport.writeFD < 0 || !data) {
         [callback invokeWithObject:@NO];
         return;
     }
-    [self enqueueRequest:data state:state callback:callback];
+    [self enqueueRequest:data state:state handoff:NO callback:callback];
 }
 
 - (void)enqueueRequest:(NSData *)data
                  state:(iTermFileDescriptorMultiClientState *)state
+               handoff:(BOOL)handoff
               callback:(iTermCallback<id, NSNumber *> *)callback {
     __weak __typeof(self) weakSelf = self;
-    [state whenWritable:^(iTermFileDescriptorMultiClientState * _Nullable state) {
-        DLog(@"called back");
-        [weakSelf tryWrite:data
-                     state:state
-                  callback:callback];
-    }];
-
-}
-
-// Write the entirety of data, then run the callback.
-// This may take many async writes. It is always called from a whenWritable:
-// block which ensures writes will be consecutive.
-- (void)tryWrite:(NSData *)data
-           state:(iTermFileDescriptorMultiClientState *)state
-        callback:(iTermCallback<id, NSNumber *> *)callback {
-    assert(data.length > 0);
-    if (state.writeFD < 0) {
-        [callback invokeWithObject:@NO];
-        return;
-    }
-    errno = 0;
-    DLog(@"Try to write %@ bytes", @(data.length));
-    const ssize_t bytesWritten = iTermFileDescriptorClientWrite(state.writeFD,
-                                                                data.bytes,
-                                                                data.length);
-    const NSInteger dataLength = data.length;
-    const int savedErrno = errno;
-    ITAssertWithMessage(bytesWritten <= dataLength, @"Data length is %@ but wrote %@. errno is %d",  @(dataLength), @(bytesWritten), savedErrno);
-    DLog(@"Wrote %@/%@ error=%s", @(bytesWritten), @(dataLength), strerror(savedErrno));
-    if (bytesWritten < 0 && errno != EAGAIN) {
-        RLog(@"Write failed to %@: %s", _socketPath, strerror(errno));
-        [callback invokeWithObject:@NO];
-        return;
-    }
-    if (bytesWritten == 0) {
-        RLog(@"EOF on write fd");
-        [callback invokeWithObject:@NO];
-        [self closeWithState:state];
-        return;
-    }
-
-    if (bytesWritten == dataLength) {
-        [callback invokeWithObject:@YES];
-        return;
-    }
-
-    DLog(@"Queue attempt to write in the future.");
-    __weak __typeof(self) weakSelf = self;
-    [state whenWritable:^(iTermFileDescriptorMultiClientState * _Nullable state) {
-        ITAssertWithMessage(bytesWritten <= dataLength, @"Data length is %@ but wrote %@.",
-                            @(dataLength), @(bytesWritten));
-        [weakSelf tryWrite:[data subdataFromOffset:MAX(0, bytesWritten)]  // NOTE: bytesWritten can be negative if we get EAGAIN
-                     state:state
-                  callback:callback];
+    __weak __typeof(state) weakState = state;
+    [state.transport send:data handoff:handoff completion:^(BOOL success) {
+        [callback invokeWithObject:@(success)];
+        iTermFileDescriptorMultiClientState *owner = weakState;
+        if (!success && owner && owner.transport.readFD >= 0) {
+            [weakSelf closeWithState:owner];
+        }
     }];
 }
 

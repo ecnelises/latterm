@@ -40,9 +40,6 @@ ssize_t iTermFileDescriptorServerWriteLengthAndBufferAndFileDescriptor(int conne
 
 ssize_t iTermFileDescriptorServerWrite(int fd, void *buffer, size_t bufferSize);
 
-// For use on a pipe or other non-socket
-ssize_t iTermFileDescriptorClientWrite(int fd, const void *buffer, size_t bufferSize);
-
 // Create a socket and listen on it. Returns the socket's file descriptor.
 int iTermFileDescriptorServerSocketBindListen(const char *path);
 
