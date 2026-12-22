@@ -10,6 +10,14 @@
 #import "iTermProcessCache.h"
 #import "iTerm2SharedARC-Swift.h"
 
+@interface iTermJobTreeViewController (TestActions)
+- (IBAction)copyJobName:(id)sender;
+- (IBAction)copyProcessID:(id)sender;
+- (IBAction)toggleNotifyOnTermination:(id)sender;
+- (IBAction)forceQuit:(id)sender;
+- (IBAction)inspect:(id)sender;
+@end
+
 @interface FakeJobTreeDataSource : NSObject<iTermProcessDataSource>
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSString *> *names;
 @end

@@ -19,6 +19,8 @@
 @protocol iTermExternalAttributeIndexReading;
 @class iTermFontTable;
 
+NS_ASSUME_NONNULL_BEGIN
+
 @protocol iTermAttributedStringBuilderDelegate<NSObject>
 @property (nonatomic, readonly) BOOL useSelectedTextColor;
 
@@ -99,10 +101,10 @@ extern NSString *const iTermKittyImagePlacementIDAttribute;
 @property (nonatomic, readonly) BOOL italicAllowed;
 @property (nonatomic, readonly) BOOL nonAsciiLigatures;
 @property (nonatomic, readonly) BOOL useNativePowerlineGlyphs;
-@property (nonatomic, strong) iTermFontTable *fontTable;
+@property (nonatomic, strong, nullable) iTermFontTable *fontTable;
 @property (nonatomic, readonly) NSString *statisticsString;
 
-@property (nonatomic, weak) id<iTermAttributedStringBuilderDelegate> delegate;
+@property (nonatomic, weak, nullable) id<iTermAttributedStringBuilderDelegate> delegate;
 
 - (void)setColorMap:(iTermColorMap *)colorMap
        reverseVideo:(BOOL)reverseVideo
@@ -125,18 +127,18 @@ forceAntialiasingOnRetina:(BOOL)forceAntialiasingOnRetina
   nonAsciiLigatures:(BOOL)nonAsciiLigatures
 useNativePowerlineGlyphs:(BOOL)useNativePowerlineGlyphs
        fontProvider:(id<FontProviderProtocol>)fontProvider
-          fontTable:(iTermFontTable *)fontTable
+          fontTable:(nullable iTermFontTable *)fontTable
            delegate:(id<iTermAttributedStringBuilderDelegate>)delegate;
 
 - (NSArray<id<iTermAttributedString>> *)attributedStringsForLine:(const screen_char_t *)line
-                                                        bidiInfo:(iTermBidiDisplayInfo *)bidiInfo
-                                              externalAttributes:(id<iTermExternalAttributeIndexReading>)eaIndex
+                                                        bidiInfo:(nullable iTermBidiDisplayInfo *)bidiInfo
+                                              externalAttributes:(nullable id<iTermExternalAttributeIndexReading>)eaIndex
                                                            range:(NSRange)indexRange
                                                  hasSelectedText:(BOOL)hasSelectedText
                                                  backgroundColor:(NSColor *)backgroundColor
-                                                  forceTextColor:(NSColor *)forceTextColor
-                                                        colorRun:(const iTermBackgroundColorRun *)colorRun
-                                                     findMatches:(NSData *)findMatches
+                                                  forceTextColor:(nullable NSColor *)forceTextColor
+                                                        colorRun:(const iTermBackgroundColorRun * _Nullable)colorRun
+                                                     findMatches:(nullable NSData *)findMatches
                                                  underlinedRange:(NSRange)underlinedRange
                                                        positions:(CTVector(CGFloat) *)positions;
 
@@ -148,3 +150,5 @@ useNativePowerlineGlyphs:(BOOL)useNativePowerlineGlyphs
 - (instancetype)init NS_UNAVAILABLE;
 
 @end
+
+NS_ASSUME_NONNULL_END

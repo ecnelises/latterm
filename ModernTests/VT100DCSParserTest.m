@@ -43,7 +43,11 @@
 
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     VT100Token *token = [[VT100Token alloc] init];
-    _context = iTermParserContextMake((unsigned char *)data.bytes, data.length);
+    if (data.length > INT_MAX) {
+        XCTFail(@"DCS test data exceeds the parser’s input limit");
+        return token;
+    }
+    _context = iTermParserContextMake((unsigned char *)data.bytes, (int)data.length);
     [_parser decodeFromContext:&_context
                          token:token
                       encoding:NSUTF8StringEncoding
@@ -353,14 +357,16 @@
 - (void)testParserWithDSCTmuxWrap {
     VT100Parser *parser = [[VT100Parser alloc] init];
     parser.encoding = NSUTF8StringEncoding;
-    char *s = "\ePtmux;\e\e[1m\e\\";
-    [parser putStreamData:s length:strlen(s)];
+    static const char s[] = "\ePtmux;\e\e[1m\e\\";
+    [parser putStreamData:s length:sizeof(s) - 1];
     CVector v;
     CVectorCreate(&v, 10);
     [parser addParsedTokensToVector:&v];
     XCTAssert(CVectorCount(&v) == 1);
     VT100Token *token = CVectorGetObject(&v, 0);
     XCTAssert(token->type == VT100CSI_SGR);
+    CVectorReleaseObjects(&v);
+    CVectorDestroy(&v);
 }
 
 - (void)testDECRQSS {
@@ -383,7 +389,7 @@
     CVector v;
     CVectorCreate(&v, 10);
     while (data.length > 0) {
-        NSInteger count = MIN(1024, data.length);
+        const int count = (int)MIN(1024u, data.length);
         [parser putStreamData:data.bytes length:count];
         [parser addParsedTokensToVector:&v];
         [data replaceBytesInRange:NSMakeRange(0, count) withBytes:"" length:0];
@@ -395,6 +401,8 @@
 
     token = CVectorGetObject(&v, 1);
     XCTAssert(token->type == DCS_SIXEL);
+    CVectorReleaseObjects(&v);
+    CVectorDestroy(&v);
 }
 
 @end

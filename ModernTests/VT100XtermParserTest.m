@@ -27,6 +27,7 @@
 }
 
 - (void)tearDown {
+    CVectorReleaseObjects(&_incidentals);
     CVectorDestroy(&_incidentals);
 }
 
@@ -38,7 +39,11 @@
 
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     VT100Token *token = [[VT100Token alloc] init];
-    _context = iTermParserContextMake((unsigned char *)data.bytes, data.length);
+    if (data.length > INT_MAX) {
+        XCTFail(@"OSC test data exceeds the parser’s input limit");
+        return token;
+    }
+    _context = iTermParserContextMake((unsigned char *)data.bytes, (int)data.length);
     [VT100XtermParser decodeFromContext:&_context
                             incidentals:&_incidentals
                                   token:token

@@ -27,14 +27,7 @@ static const NSInteger kUnicodeVersion = 9;
 @end
 
 @implementation iTermTextExtractorTest {
-    screen_char_t *_buffer;
     NSArray *_lines;  // Contains either NSString* or NSData*.
-}
-
-- (void)tearDown {
-    if (_buffer) {
-        free(_buffer);
-    }
 }
 
 - (void)testASCIIWordSelection {
@@ -167,28 +160,29 @@ static const NSInteger kUnicodeVersion = 9;
     XCTAssertEqual(match.absEndY, 0);
 }
 
-// TODO(georgen): Support windowed ranges.
 - (NSString *)stringForRange:(VT100GridWindowedRange)range {
     NSMutableString *string = [NSMutableString string];
-    int width = self.width;
-    int x = range.coordRange.start.x;
-    for (int y = range.coordRange.start.y; y <= range.coordRange.end.y; y++) {
-        screen_char_t temp[100];
-        [self lengthOfLineAtIndex:y withBuffer:temp];
-        int xLimit;
-        if (y == range.coordRange.end.y) {
-            xLimit = range.coordRange.end.x;
-        } else {
-            xLimit = width;
-        }
-        while (x < xLimit) {
-            if (temp[x].code != DWC_RIGHT && temp[x].code != DWC_SKIP) {
-                [string appendString:ScreenCharToStr(temp + x)];
+    const VT100GridCoord start = range.coordRange.start;
+    const VT100GridCoord end = range.coordRange.end;
+    for (int y = start.y; y <= end.y && y < self.numberOfLines; y++) {
+        ScreenCharArray *row = [self screenCharArrayForLine:y];
+        const int limit = y == end.y ? MIN(row.length, end.x) : row.length;
+        for (int x = y == start.y ? start.x : 0; x < limit; x++) {
+            const screen_char_t c = row.line[x];
+            if (c.code != DWC_RIGHT && c.code != DWC_SKIP) {
+                [string appendString:ScreenCharToStr(&c)];
             }
-            x++;
         }
     }
     return string;
+}
+
+- (void)testMultilineFixtureKeepsEachRowAlive {
+    _lines = @[ @"abc", @"def", @"ghi" ];
+    ScreenCharArray *first = [self screenCharArrayForLine:0];
+    const VT100GridCoordRange coords = VT100GridCoordRangeMake(1, 0, 2, 2);
+    XCTAssertEqualObjects([self stringForRange:VT100GridWindowedRangeMake(coords, 0, 0)], @"bcdefgh");
+    XCTAssertEqualObjects(first.stringValue, @"abc");
 }
 
 - (void)testRangeByTrimmingWhitespace_TrimBothEnds {
@@ -265,7 +259,7 @@ static const NSInteger kUnicodeVersion = 9;
 
     // Extract the whole range but truncate it 3 bytes at the head.
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, self.numberOfLines), 0, 0);
     iTermGridCoordArray *coords = [[iTermGridCoordArray alloc] init];
     NSString *actual = [extractor contentInRange:range
                                attributeProvider:nil
@@ -301,7 +295,7 @@ static const NSInteger kUnicodeVersion = 9;
 
     // Extract the whole range but truncate it 3 bytes at the head.
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, self.numberOfLines), 0, 0);
     iTermGridCoordArray *coords = [[iTermGridCoordArray alloc] init];
     NSString *actual = [extractor contentInRange:range
                                attributeProvider:nil
@@ -337,7 +331,7 @@ static const NSInteger kUnicodeVersion = 9;
 
     // Extract the whole range but truncate it 3 bytes at the head.
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 3, self.numberOfLines), 0, 0);
     NSString *actual = [extractor contentInRange:range
                                attributeProvider:nil
                                       nullPolicy:kiTermTextExtractorNullPolicyMidlineAsSpaceIgnoreTerminal
@@ -601,7 +595,7 @@ static const NSInteger kUnicodeVersion = 9;
     // u+2003 is em space
     [self appendWrappedLine:@"  \t \u2003 " width:30 eol:EOL_HARD];
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, self.numberOfLines), 0, 0);
     BOOL actual = [extractor haveNonWhitespaceInFirstLineOfRange:range];
     XCTAssertFalse(actual);
 }
@@ -611,7 +605,7 @@ static const NSInteger kUnicodeVersion = 9;
     [self appendWrappedLine:@"  \t \u2003 " width:30 eol:EOL_HARD];
     [self appendWrappedLine:@"x" width:30 eol:EOL_HARD];
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, self.numberOfLines), 0, 0);
     BOOL actual = [extractor haveNonWhitespaceInFirstLineOfRange:range];
     XCTAssertFalse(actual);
 }
@@ -621,7 +615,7 @@ static const NSInteger kUnicodeVersion = 9;
     [self appendWrappedLine:@"  \tx \u2003 " width:30 eol:EOL_HARD];
     [self appendWrappedLine:@"x" width:30 eol:EOL_HARD];
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, self.numberOfLines), 0, 0);
     BOOL actual = [extractor haveNonWhitespaceInFirstLineOfRange:range];
     XCTAssertTrue(actual);
 }
@@ -631,7 +625,7 @@ static const NSInteger kUnicodeVersion = 9;
     [self appendWrappedLine:@"  \t😀 \u2003 " width:30 eol:EOL_HARD];
     [self appendWrappedLine:@"x" width:30 eol:EOL_HARD];
     iTermTextExtractor *extractor = [iTermTextExtractor textExtractorWithDataSource:self];
-    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, _lines.count), 0, 0);
+    VT100GridWindowedRange range = VT100GridWindowedRangeMake(VT100GridCoordRangeMake(0, 0, 0, self.numberOfLines), 0, 0);
     BOOL actual = [extractor haveNonWhitespaceInFirstLineOfRange:range];
     XCTAssertTrue(actual);
 }
@@ -642,88 +636,69 @@ static const NSInteger kUnicodeVersion = 9;
     return [NSDate date];
 }
 
-- (int)lengthOfLineAtIndex:(int)theIndex withBuffer:(screen_char_t *)buffer {
-    if ([_lines[0] isKindOfClass:[NSData class]]) {
-        NSData *data = _lines[0];
-        int length = (data.length / sizeof(screen_char_t)) - 1;
-        memmove(buffer, data.bytes, length * sizeof(screen_char_t));
-        return length;
-    } else {
-        screen_char_t color = { 0 };
-        int len = 0;
-        StringToScreenChars(_lines[0],
-                            buffer,
-                            color,
-                            color,
-                            &len,
-                            NO,
-                            NULL,
-                            NULL,
-                            NO,
-                            kUnicodeVersion,
-                            NO,
-                            NULL);
-        return len;
-    }
-}
-
 - (int)width {
-    if ([_lines[0] isKindOfClass:[NSData class]]) {
-        NSData *data = _lines[0];
-        return (data.length / sizeof(screen_char_t)) - 1;
-    } else {
-        assert([_lines[0] length] < 50);
-        screen_char_t temp[100];
-        return [self lengthOfLineAtIndex:0 withBuffer:temp];
-    }
+    return _lines.count ? [self screenCharArrayForLine:0].length : 0;
 }
 
 - (int)numberOfLines {
-    return _lines.count;
+    if (_lines.count > INT_MAX) {
+        XCTFail(@"Too many rows in test data");
+        return 0;
+    }
+    return (int)_lines.count;
 }
 
 - (ScreenCharArray *)screenCharArrayForLine:(int)line {
-    const screen_char_t *sct = [self getLineAtIndex:line];
-    const int width = self.width;
-    return [[ScreenCharArray alloc] initWithLine:sct
-                                          length:width
-                                    continuation:sct[width]];
+    id value = _lines[line];
+    NSData *data;
+    if ([value isKindOfClass:[NSData class]]) {
+        data = value;
+    } else {
+        NSString *string = value;
+        if (string.length >= INT_MAX / 2) {
+            XCTFail(@"Test line exceeds the terminal’s width limit");
+            return [ScreenCharArray emptyLineOfLength:0];
+        }
+        NSMutableData *storage = [NSMutableData dataWithLength:(string.length * 2 + 1) * sizeof(screen_char_t)];
+        screen_char_t *cells = storage.mutableBytes;
+        screen_char_t color = { 0 };
+        int length = 0;
+        StringToScreenChars(string, cells, color, color, &length, NO, NULL, NULL, NO, kUnicodeVersion, NO, NULL);
+        cells[length].code = EOL_SOFT;
+        storage.length = (length + 1) * sizeof(screen_char_t);
+        data = storage;
+    }
+    const NSUInteger count = data.length / sizeof(screen_char_t);
+    if (!count || count > INT_MAX || data.length % sizeof(screen_char_t) != 0) {
+        XCTFail(@"Invalid row in test data");
+        return [ScreenCharArray emptyLineOfLength:0];
+    }
+    const screen_char_t *cells = data.bytes;
+    return [[ScreenCharArray alloc] initWithData:data
+                          includingContinuation:YES
+                                       metadata:iTermImmutableMetadataDefault()
+                                   continuation:cells[count - 1]];
 }
 
-- (const screen_char_t *)getLineAtIndex:(int)theIndex {
-    if (_buffer) {
-        free(_buffer);
-    }
-    _buffer = iTermMalloc(sizeof(screen_char_t) * (self.width + 1));
-    if ([_lines[0] isKindOfClass:[NSData class]]) {
-        NSData *data = _lines[theIndex];
-        memmove(_buffer, data.bytes, sizeof(screen_char_t) * (self.width + 1));
-    } else {
-        screen_char_t color = { 0 };
-        int len = 0;
-        StringToScreenChars(_lines[theIndex],
-                            _buffer,
-                            color,
-                            color,
-                            &len,
-                            NO,
-                            NULL,
-                            NULL,
-                            NO,
-                            kUnicodeVersion,
-                            NO,
-                            NULL);
-        _buffer[len].code = EOL_SOFT;
-    }
+- (iTermImmutableMetadata)metadataOnLine:(int)lineNumber {
+    return iTermImmutableMetadataDefault();
+}
 
-    return _buffer;
+- (BOOL)isFirstLineOfBlock:(int)lineNumber {
+    return NO;
+}
+
+- (id<VT100ScreenMarkReading>)commandMarkAt:(VT100GridCoord)coord
+                            mustHaveCommand:(BOOL)mustHaveCommand
+                                      range:(out VT100GridWindowedRange *)range {
+    return nil;
 }
 
 - (long long)totalScrollbackOverflow {
     return 0;
 }
 
-- (iTermExternalAttributeIndex *)externalAttributeIndexForLine:(int)y {
+- (id<iTermExternalAttributeIndexReading>)externalAttributeIndexForLine:(int)y {
     return nil;
 }
 

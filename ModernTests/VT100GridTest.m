@@ -279,11 +279,19 @@ do { \
 - (void)gridDidResize { 
 }
 
+- (int)gridCount:(NSUInteger)value {
+    if (value > INT_MAX) {
+        XCTFail(@"Test input exceeds the terminal’s coordinate range");
+        return 0;
+    }
+    return (int)value;
+}
+
 - (VT100Grid *)gridFromCompactLines:(NSString *)compact {
-    NSArray *lines = [compact componentsSeparatedByString:@"\n"];
-    VT100Grid *grid = [[VT100Grid alloc] initWithSize:VT100GridSizeMake([[lines objectAtIndex:0] length],
-                                                                        [lines count])
-                                             delegate:self];
+    NSArray<NSString *> *lines = [compact componentsSeparatedByString:@"\n"];
+    const int width = [self gridCount:lines.firstObject.length];
+    const VT100GridSize size = VT100GridSizeMake(width, [self gridCount:lines.count]);
+    VT100Grid *grid = [[VT100Grid alloc] initWithSize:size delegate:self];
     int i = 0;
     for (NSString *line in lines) {
         screen_char_t *s = [grid screenCharsAtLineNumber:i++];
@@ -306,10 +314,10 @@ do { \
 }
 
 - (VT100Grid *)gridFromCompactLinesWithContinuationMarks:(NSString *)compact {
-    NSArray *lines = [compact componentsSeparatedByString:@"\n"];
-    VT100Grid *grid = [[VT100Grid alloc] initWithSize:VT100GridSizeMake([[lines objectAtIndex:0] length] - 1,
-                                                                        [lines count])
-                                             delegate:self];
+    NSArray<NSString *> *lines = [compact componentsSeparatedByString:@"\n"];
+    const int width = [self gridCount:lines.firstObject.length] - 1;
+    const VT100GridSize size = VT100GridSizeMake(width, [self gridCount:lines.count]);
+    VT100Grid *grid = [[VT100Grid alloc] initWithSize:size delegate:self];
     int i = 0;
     for (NSString *line in lines) {
         screen_char_t *s = [grid screenCharsAtLineNumber:i++];
@@ -558,10 +566,10 @@ do { \
     VT100Grid *grid = [self mediumGrid]; // 4x4
 
     NSString *string = @"abcdef";
-    screen_char_t *line = [self screenCharLineForString:string];
+    NSData *line = [self screenCharLineForString:string];
     LineBuffer *lineBuffer = [[LineBuffer alloc] initWithBlockSize:1000];
-    [grid appendCharsAtCursor:line
-                       length:[string length]
+    [grid appendCharsAtCursor:line.bytes
+                       length:[self gridCount:string.length]
       scrollingIntoLineBuffer:lineBuffer
           unlimitedScrollback:YES
       useScrollbackWithRegion:NO
@@ -590,10 +598,10 @@ do { \
                                               delegate:self];
 
     NSString *string = @"abc-";  // c is double-width
-    screen_char_t *line = [self screenCharLineForString:string];
+    NSData *line = [self screenCharLineForString:string];
     LineBuffer *lineBuffer = [[LineBuffer alloc] initWithBlockSize:1000];
-    [grid appendCharsAtCursor:line
-                       length:[string length]
+    [grid appendCharsAtCursor:line.bytes
+                       length:[self gridCount:string.length]
       scrollingIntoLineBuffer:lineBuffer
           unlimitedScrollback:YES
       useScrollbackWithRegion:NO
@@ -620,10 +628,10 @@ do { \
     VT100Grid *grid = [self mediumGrid]; // 4x4
 
     NSString *string = @"abc";
-    screen_char_t *line = [self screenCharLineForString:string];
+    NSData *line = [self screenCharLineForString:string];
     LineBuffer *lineBuffer = [[LineBuffer alloc] initWithBlockSize:1000];
-    [grid appendCharsAtCursor:line
-                       length:[string length]
+    [grid appendCharsAtCursor:line.bytes
+                       length:[self gridCount:string.length]
       scrollingIntoLineBuffer:lineBuffer
           unlimitedScrollback:YES
       useScrollbackWithRegion:NO
@@ -642,8 +650,8 @@ do { \
 
     string = @"d";
     line = [self screenCharLineForString:string];
-    [grid appendCharsAtCursor:line
-                       length:[string length]
+    [grid appendCharsAtCursor:line.bytes
+                       length:[self gridCount:string.length]
       scrollingIntoLineBuffer:lineBuffer
           unlimitedScrollback:YES
       useScrollbackWithRegion:NO
@@ -810,13 +818,11 @@ do { \
 - (void)testSetContentsFromDVRFrame {
     NSString *compactLines = @"abcd\nefgh\nijkl\nmnop";
     VT100Grid *grid = [self gridFromCompactLines:compactLines];
-    const int w = 5, h = 4;
-    screen_char_t frame[(w + 1) * h];
-    int o = 0;
-    for (int y = 0; y < h; y++) {
+    enum { width = 4, height = 4, stride = width + 1 };
+    screen_char_t frame[height][stride];
+    for (int y = 0; y < height; y++) {
         const screen_char_t *line = [grid screenCharsAtLineNumber:y];
-        memmove(frame + o, line, sizeof(screen_char_t) * (w + 1));
-        o += w;
+        memcpy(frame[y], line, sizeof(frame[y]));
     }
 
     // Test basic functionality -- save and restore 4x4 into 4x4.
@@ -831,7 +837,7 @@ do { \
         .frameType = DVRFrameTypeKeyFrame
     };
     iTermMetadata md[5] = { iTermMetadataDefault(), iTermMetadataDefault(), iTermMetadataDefault(), iTermMetadataDefault(), iTermMetadataDefault() };
-    [testGrid setContentsFromDVRFrame:frame metadataArray:md info:info];
+    [testGrid setContentsFromDVRFrame:&frame[0][0] metadataArray:md info:info];
     XCTAssert([[testGrid compactLineDump] isEqualToString:compactLines]);
     XCTAssert(testGrid.cursorX == 1);
     XCTAssert(testGrid.cursorY == 2);
@@ -839,7 +845,7 @@ do { \
     // Put it into a smaller grid.
     testGrid = [[VT100Grid alloc] initWithSize:VT100GridSizeMake(3, 3)
                                        delegate:self];
-    [testGrid setContentsFromDVRFrame:frame metadataArray:md info:info];
+    [testGrid setContentsFromDVRFrame:&frame[0][0] metadataArray:md info:info];
     NSString *truncatedCompactLines =
         @"efg\n"
         @"ijk\n"
@@ -851,7 +857,7 @@ do { \
     // Put it into a bigger grid
     testGrid = [[VT100Grid alloc] initWithSize:VT100GridSizeMake(5, 5)
                                        delegate:self];
-    [testGrid setContentsFromDVRFrame:frame metadataArray:md info:info];
+    [testGrid setContentsFromDVRFrame:&frame[0][0] metadataArray:md info:info];
     NSString *paddedCompactLines =
         @"abcd.\n"
         @"efgh.\n"
@@ -972,7 +978,7 @@ do { \
 // - is a DWC_RIGHT
 // . is null
 // All other chars are taken literally
-- (screen_char_t *)screenCharLineForString:(NSString *)string {
+- (NSData *)screenCharLineForString:(NSString *)string {
     NSMutableData *data = [NSMutableData dataWithLength:string.length * sizeof(screen_char_t)];
     screen_char_t *line = data.mutableBytes;
     for (int i = 0; i < string.length; i++) {
@@ -984,7 +990,7 @@ do { \
         }
         line[i].code = c;
     }
-    return line;
+    return data;
 }
 
 // Put a * in a string to designate the char after it as the cursor's location. The * will not be
@@ -1004,14 +1010,14 @@ do { \
         NSRange range = [string rangeOfString:@"*"];  // gives cursor position
         if (range.location != NSNotFound) {
             string = [string stringByReplacingOccurrencesOfString:@"*" withString:@""];
-            [lineBuffer setCursor:range.location];
+            [lineBuffer setCursor:[self gridCount:range.location]];
         }
         if ([string rangeOfString:@"-"].location != NSNotFound) {
             lineBuffer.mayHaveDoubleWidthCharacter = YES;
         }
         screen_char_t continuation = { 0 };
-        [lineBuffer appendLine:[self screenCharLineForString:string]
-                        length:string.length
+        [lineBuffer appendLine:[self screenCharLineForString:string].bytes
+                        length:[self gridCount:string.length]
                        partial:i == strings.count - 1
                          width:80
                       metadata:iTermImmutableMetadataDefault()
@@ -1435,10 +1441,10 @@ do { \
     if (scrollRect.size.height >= 0) {
         grid.scrollRegionRows = VT100GridRangeMake(scrollRect.origin.y, scrollRect.size.height);
     }
-    screen_char_t *line = [self screenCharLineForString:stringToAppend];
+    NSData *line = [self screenCharLineForString:stringToAppend];
     grid.cursor = initialCursor;
-    int numLinesDropped = [grid appendCharsAtCursor:line
-                                             length:[stringToAppend length]
+    int numLinesDropped = [grid appendCharsAtCursor:line.bytes
+                                             length:[self gridCount:stringToAppend.length]
                             scrollingIntoLineBuffer:lineBuffer
                                 unlimitedScrollback:unlimitedScrollback
                             useScrollbackWithRegion:useScrollbackWithRegion
@@ -2241,9 +2247,9 @@ do { \
     VT100Grid *grid = [self largeGrid];
     grid.scrollRegionRows = VT100GridRangeMake(0, 4);
     NSString *stringToAppend = @"0123456789abcdefghijklmnopqrstuvwxyz";
-    screen_char_t *line = [self screenCharLineForString:stringToAppend];
-    [grid appendCharsAtCursor:line
-                       length:stringToAppend.length
+    NSData *line = [self screenCharLineForString:stringToAppend];
+    [grid appendCharsAtCursor:line.bytes
+                       length:[self gridCount:stringToAppend.length]
       scrollingIntoLineBuffer:nil
           unlimitedScrollback:NO
       useScrollbackWithRegion:NO
@@ -2342,9 +2348,9 @@ do { \
     LineBuffer *lineBuffer = [[LineBuffer alloc] initWithBlockSize:1000];
 
     for (NSString *stringToAppend in @[ @"hello", @"world" ]) {
-        screen_char_t *line = [self screenCharLineForString:stringToAppend];
-        [grid appendCharsAtCursor:line
-                           length:stringToAppend.length
+        NSData *line = [self screenCharLineForString:stringToAppend];
+        [grid appendCharsAtCursor:line.bytes
+                           length:[self gridCount:stringToAppend.length]
           scrollingIntoLineBuffer:nil
               unlimitedScrollback:NO
           useScrollbackWithRegion:NO
@@ -2367,9 +2373,9 @@ do { \
 
 - (void)appendStrings:(NSArray<NSString *> *)strings toGrid:(VT100Grid *)grid lineBuffer:(LineBuffer *)lineBuffer {
     for (NSString *stringToAppend in strings) {
-        screen_char_t *line = [self screenCharLineForString:stringToAppend];
-        [grid appendCharsAtCursor:line
-                           length:stringToAppend.length
+        NSData *line = [self screenCharLineForString:stringToAppend];
+        [grid appendCharsAtCursor:line.bytes
+                           length:[self gridCount:stringToAppend.length]
           scrollingIntoLineBuffer:nil
               unlimitedScrollback:NO
           useScrollbackWithRegion:NO

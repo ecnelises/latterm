@@ -42,12 +42,7 @@ class ButtonPillInfo: NSObject {
         super.init()
     }
 
-    /// Create pill info from a dictionary of buttons grouped by y-coordinate.
-    /// - Parameters:
-    ///   - buttonsByLine: Buttons grouped by their absY coordinate
-    ///   - horizontalPadding: Extra padding on left/right of the pill
-    ///   - verticalPadding: Extra padding on top/bottom of the pill
-    /// - Returns: Array of ButtonPillInfo for each group
+    /// Group visible buttons by absolute row and pad each pill on both axes.
     @objc static func createPillInfos(from buttons: [TerminalButton],
                                        absCoordProvider: (TerminalButton) -> VT100GridAbsCoord,
                                        horizontalPadding: CGFloat,

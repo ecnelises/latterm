@@ -24,11 +24,16 @@
 #else
 #import "iTerm2SharedARC-Swift.h"
 #endif
-// Informational note (not a #warning): under AddressSanitizer the sandboxed
-// image-decoding worker is bypassed and images decode in this process. Emitted
-// via #pragma message so it stays visible in the build log without tripping
-// -Werror in the ASan-instrumented test build.
-#pragma message("Decoding images in process because address sanitizer is enabled.")
+static void LogInProcessDecoding(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+#ifdef SANDBOXED_WORKER
+        DLog(@"AddressSanitizer enabled in-process image decoding");
+#else
+        RLog(@"AddressSanitizer enabled in-process image decoding");
+#endif
+    });
+}
 #endif
 
 static const CGFloat kMaxDimension = 10000;
@@ -56,7 +61,7 @@ static const CGFloat kMaxDimension = 10000;
         return [self imageWithSixelData:compressedData];
     }
 #if DECODE_IMAGES_IN_PROCESS
-    NSLog(@"** WARNING: Decompressing image in-process **");
+    LogInProcessDecoding();
     return [[iTermImage alloc] initWithData:compressedData];
 #else
     return [iTermSandboxedWorkerClient imageFromData:compressedData];
@@ -65,6 +70,7 @@ static const CGFloat kMaxDimension = 10000;
 
 + (instancetype)imageWithSixelData:(NSData *)sixelData {
 #if DECODE_IMAGES_IN_PROCESS
+    LogInProcessDecoding();
     NSImage *nativeImage = [iTermSixelDecoder decodeImageFromData:sixelData];
     if (!nativeImage) {
         return nil;

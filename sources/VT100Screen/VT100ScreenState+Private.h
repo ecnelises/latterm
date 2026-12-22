@@ -7,6 +7,8 @@
 
 #import "VT100ScreenMutableState.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
 extern NSString *VT100ScreenTerminalStateKeyVT100Terminal;
 extern NSString *VT100ScreenTerminalStateKeySavedColors;
 extern NSString *VT100ScreenTerminalStateKeyTabStops;
@@ -27,7 +29,7 @@ const screen_char_t * _Nonnull VT100ScreenReadRow(int index,
 @interface VT100ScreenState() <VT100ScreenMutableState> {
 @protected
     VT100Grid *_primaryGrid;
-    VT100Grid *_altGrid;
+    VT100Grid * _Nullable _altGrid;
 }
 - (instancetype _Nonnull)initForMutationOnQueue:(dispatch_queue_t _Nonnull)queue;
 - (instancetype _Nonnull)initWithState:(VT100ScreenMutableState * _Nonnull)source
@@ -35,3 +37,5 @@ const screen_char_t * _Nonnull VT100ScreenReadRow(int index,
 - (NSArray<iTermFoldMark *> *)foldMarksInRange:(NSRange)absLineRange max:(NSUInteger)maxCount;
 
 @end
+
+NS_ASSUME_NONNULL_END

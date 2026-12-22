@@ -22,6 +22,7 @@
 }
 
 - (void)tearDown {
+    CVectorReleaseObjects(&_incidentals);
     CVectorDestroy(&_incidentals);
 }
 

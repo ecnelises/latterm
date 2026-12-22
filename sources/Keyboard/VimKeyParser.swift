@@ -40,12 +40,8 @@ final class VimKeyParser: NSObject {
         currentIndex = self.input.startIndex
     }
 
-    /// Parses a vim-style key sequence into an array of NSEvent (KeyDown) events.
-    ///
-    /// - Parameters:
-    ///   - input: The string containing the key sequence.
-    ///   - error: If parsing fails, upon return contains an NSError describing the invalid range.
-    /// - Returns: An array of KeyDown events.
+    /// Parses the stored Vim key sequence into key-down events.
+    /// Throws an error identifying the invalid range on failure.
     @discardableResult
     @objc(eventsWithError:)
     func events() throws -> [NSEvent] {
