@@ -85,7 +85,7 @@
  *
  *							Use only this initializer, otherwise no key comparator exists.
  *
- * @param akeyComparator	A NSComparator block which compares the keys with each other.
+ * @param aKeyComparator	A NSComparator block which compares the keys with each other.
  * @result					An initialized AA tree object.
  */
 - (id) initWithKeyComparator:(NSComparator)aKeyComparator;

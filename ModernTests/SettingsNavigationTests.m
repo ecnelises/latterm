@@ -58,6 +58,10 @@
 + (NSDictionary *)localizedActionMap;
 @end
 
+@interface ProfilesColorsPreferencesViewController (SettingsTests)
+- (void)popupButtonWillPopUp:(id)sender;
+@end
+
 @interface PreferencePanel (NavigationTests)
 - (void)resizeWindowForTabViewItem:(NSTabViewItem *)item animated:(BOOL)animated;
 - (NSArray<iTermPreferencesSearchDocument *> *)searchResults;
@@ -339,8 +343,12 @@
     @try {
         [defaults setInteger:123 forKey:@"MinTabWidth"];
         sidebarSearch.stringValue = @"";
-        [quickly presentWindow];
+        // Exercise the real table, resize and open action without making
+        // this nonactivating panel capture someone else's keystrokes.
+        quickly.window.ignoresMouseEvents = YES;
+        [quickly.window orderFront:nil];
         NSTextField *input = [quickly valueForKey:@"_textField"];
+        input.editable = NO;
         input.stringValue = @"/, MinTabWidth";
         [quickly update];
         NSTableView *table = [quickly valueForKey:@"_table"];
@@ -355,6 +363,13 @@
         // Under ASan, an application activation can occupy it for several seconds.
         const NSTimeInterval windowTransitionTimeout = 60;
         [self waitForExpectationsWithTimeout:windowTransitionTimeout handler:nil];
+        iTermOpenQuicklyModel *model = [quickly valueForKey:@"model"];
+        if (table.selectedRow != 0 || model.items.count != 1 ||
+            ![model.items.firstObject isKindOfClass:iTermOpenQuicklySettingItem.class]) {
+            XCTFail(@"Open Quickly lost the selected setting");
+            return;
+        }
+        XCTAssertTrue(quickly.window.visible);
         [self attachSettingsWindow:quickly.window name:@"Open Quickly setting result"];
         [quickly openSelectedRow];
         iTermAdvancedSettingsViewController *advanced = [panel valueForKey:@"_advancedViewController"];
@@ -2419,7 +2434,7 @@
             reloadCount += 1;
         }];
         @try {
-            [(id)colorsVC performSelector:@selector(popupButtonWillPopUp:) withObject:nil];
+            [colorsVC popupButtonWillPopUp:nil];
             [(id<NSMenuDelegate>)colorsVC menuDidClose:presetsMenu];
             XCTAssertEqual(reloadCount, 0);
         } @finally {

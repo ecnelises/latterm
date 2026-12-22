@@ -39,7 +39,7 @@
  *							then display the node itself, using the specified indent,
  *							and lastly display the left node, using a bigger indent.
  *
- * @param ident				The indent to use.
+ * @param indent				The indent to use.
  */
 - (void) printWithIndent:(int)indent;
 - (NSString *)stringWithIndent:(int)indent
