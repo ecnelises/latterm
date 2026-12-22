@@ -123,6 +123,17 @@ class iTermScreenshotRedactionManager: NSObject {
 
     // MARK: - Rect Computation
 
+    /// Check the whole export before starting a writer. Avoid allocating
+    /// one rectangle per line for a long selection.
+    func requiresObscuring(for textView: PTYTextView, lineRange: NSRange) -> Bool {
+        guard let context = RectComputationContext(textView: textView, lineRange: lineRange) else {
+            return annotations.contains { $0.annotationType == .redaction }
+        }
+        return annotations.contains { annotation in
+            annotation.annotationType == .redaction && annotation.subSelections.contains { context.lines(for: $0) != nil }
+        }
+    }
+
     /// Computes rects relative to a rendered image for the given line range.
     /// Used for applying obscuring to the preview image.
     /// Returns rects in image coordinates (origin at bottom-left, like NSImage).
@@ -263,6 +274,23 @@ class iTermScreenshotRedactionManager: NSObject {
             lastLineInRange = Int64(lineRange.location + lineRange.length - 1)
             imageHeight = Double(lineRange.length) * lineHeight
         }
+
+        /// A character selection ending at column zero covers no pixels on
+        /// its final row. Box selections use their own column bounds.
+        func lines(for sub: iTermSubSelection) -> (start: Int64, end: Int64, visible: ClosedRange<Int64>)? {
+            let range = sub.absRange.coordRange
+            let start = Int64(range.start.y) - overflow
+            let end = Int64(range.end.y) - overflow
+            let first = max(start, firstLineInRange)
+            var last = min(end, lastLineInRange)
+            guard first <= last else { return nil }
+            if last == end, !sub.originatedFromBoxSelection, sub.selectionMode != .kiTermSelectionModeBox,
+               range.end.x <= (start == end ? range.start.x : 0) {
+                guard first < last else { return nil }
+                last -= 1
+            }
+            return (start, end, first...last)
+        }
     }
 
     /// Computes rects for an annotation, grouped by sub-selection.
@@ -318,16 +346,9 @@ class iTermScreenshotRedactionManager: NSObject {
         var maxY: Int64 = Int64.min
 
         for sub in subs {
-            let absRange = sub.absRange.coordRange
-            let subStartY = Int64(absRange.start.y) - context.overflow
-            let subEndY = Int64(absRange.end.y) - context.overflow
-
-            if subEndY < context.firstLineInRange || subStartY > context.lastLineInRange {
-                continue
-            }
-
-            minY = min(minY, max(subStartY, context.firstLineInRange))
-            maxY = max(maxY, min(subEndY, context.lastLineInRange))
+            guard let lines = context.lines(for: sub) else { continue }
+            minY = min(minY, lines.visible.lowerBound)
+            maxY = max(maxY, lines.visible.upperBound)
         }
 
         guard minY <= maxY else { return nil }
@@ -357,17 +378,9 @@ class iTermScreenshotRedactionManager: NSObject {
         context: RectComputationContext,
         coordinateSystem: CoordinateSystem
     ) -> [NSRect] {
-        let absRange = sub.absRange.coordRange
-        let startY = Int64(absRange.start.y) - context.overflow
-        let endY = Int64(absRange.end.y) - context.overflow
-
-        // Skip subselections completely outside the line range
-        if endY < context.firstLineInRange || startY > context.lastLineInRange {
-            return []
-        }
-
-        let clampedStartY = max(startY, context.firstLineInRange)
-        let clampedEndY = min(endY, context.lastLineInRange)
+        guard let lines = context.lines(for: sub) else { return [] }
+        let clampedStartY = lines.visible.lowerBound
+        let clampedEndY = lines.visible.upperBound
 
         if sub.selectionMode == .kiTermSelectionModeBox {
             let leftColumn = Int(sub.absRange.columnWindow.location)
@@ -393,27 +406,10 @@ class iTermScreenshotRedactionManager: NSObject {
         } else {
             // Character/line selection
             var rects: [NSRect] = []
-            guard clampedStartY <= clampedEndY else { return rects }
-
-            for line in clampedStartY...clampedEndY {
-                let startX: Int32
-                let endX: Int32
-
-                if line == startY {
-                    startX = absRange.start.x
-                } else {
-                    startX = 0
-                }
-
-                if line == endY {
-                    endX = absRange.end.x
-                } else {
-                    endX = context.width
-                }
-
-                if startX >= endX && line == endY {
-                    continue
-                }
+            let absRange = sub.absRange.coordRange
+            for line in lines.visible {
+                let startX = line == lines.start ? absRange.start.x : 0
+                let endX = line == lines.end ? absRange.end.x : context.width
 
                 let yCoord: Double
                 switch coordinateSystem {

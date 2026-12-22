@@ -212,6 +212,7 @@ Terminal-first fork changes:
   profile once in its own window.
 - Restore the profile tag sidebar correctly.
 - Stop screenshot exports if a redaction fails.
+  Check for a missing mask before rendering.
   Keep redactions consistent across parts.
 - Stream large screenshots to PNG in batches.
   Cancelling an export preserves existing files.

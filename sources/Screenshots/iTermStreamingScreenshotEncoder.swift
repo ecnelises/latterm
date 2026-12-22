@@ -82,7 +82,8 @@ final class iTermStreamingScreenshotEncoder: NSObject {
     @objc func start() {
         guard !started else { return }
         started = true
-        guard !cancelled, let textView, let layout = Layout(textView, range: lineRange) else {
+        guard !cancelled, let textView, let layout = Layout(textView, range: lineRange),
+              redactionMethod != nil || redactionManager?.requiresObscuring(for: textView, lineRange: lineRange) != true else {
             onCompletion?(nil)
             return
         }

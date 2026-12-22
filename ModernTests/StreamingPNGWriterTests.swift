@@ -108,7 +108,7 @@ final class StreamingPNGWriterTests: XCTestCase {
     }
 
     func testTerminalExportAndCancellationAtLastProgressUpdate() throws {
-        let fixture = TerminalWindowTestFixture()
+        let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
         let session = try XCTUnwrap(fixture.terminal.currentSession())
         let view = try XCTUnwrap(session.textview)
@@ -146,7 +146,7 @@ final class StreamingPNGWriterTests: XCTestCase {
     }
 
     func testRedactionSpansBatchesEvenIfPanelAnnotationsChange() throws {
-        let fixture = TerminalWindowTestFixture()
+        let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
         let session = try XCTUnwrap(fixture.terminal.currentSession())
         let view = try XCTUnwrap(session.textview)
@@ -202,7 +202,7 @@ final class StreamingPNGWriterTests: XCTestCase {
     }
 
     func testMissingObscuringMethodCannotPublishAnUnredactedImage() throws {
-        let fixture = TerminalWindowTestFixture()
+        let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
         let session = try XCTUnwrap(fixture.terminal.currentSession())
         let view = try XCTUnwrap(session.textview)
@@ -212,17 +212,57 @@ final class StreamingPNGWriterTests: XCTestCase {
         let sub = iTermSubSelection(absRange: range, mode: .kiTermSelectionModeCharacter, width: session.screen.width())
         textSelection.add(sub)
         _ = try XCTUnwrap(manager.addAnnotation(from: textSelection, annotationType: .redaction, label: "test"))
-        let url = try destination()
-        let encoder = iTermStreamingScreenshotEncoder(textView: view, lineRange: NSRange(location: 0, length: 1),
-                                                     destinationURL: url, redactionManager: manager,
-                                                     redactionMethod: nil, session: session)
-        let done = expectation(description: "Redaction failed")
-        encoder.onCompletion = { result in
-            XCTAssertNil(result)
-            done.fulfill()
+        for existing in [false, true] {
+            let url = try destination()
+            let previous = Data("existing screenshot".utf8)
+            if existing { try previous.write(to: url) }
+            let encoder = iTermStreamingScreenshotEncoder(textView: view, lineRange: NSRange(location: 0, length: 1),
+                                                         destinationURL: url, redactionManager: manager,
+                                                         redactionMethod: nil, session: session)
+            var completions = 0
+            encoder.onProgress = { _, _ in XCTFail("An invalid export must not start writing") }
+            encoder.onCompletion = { result in
+                XCTAssertNil(result)
+                completions += 1
+            }
+            encoder.start()
+            encoder.start()
+            XCTAssertEqual(completions, 1, "A missing mask must be rejected synchronously")
+            let files = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            XCTAssertEqual(files, existing ? [url.lastPathComponent] : [])
+            if existing { XCTAssertEqual(try Data(contentsOf: url), previous) }
         }
-        encoder.start()
-        wait(for: [done], timeout: 30)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testPreflightAndRenderingAgreeOnWhichRowsNeedObscuring() throws {
+        let fixture = TerminalWindowTestFixture(showWindow: false)
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let view = try XCTUnwrap(session.textview)
+        let selection = try XCTUnwrap(view.selection)
+        let manager = iTermScreenshotRedactionManager()
+        let range = VT100GridAbsWindowedRangeMake(VT100GridAbsCoordRangeMake(1, 2, 0, 4), 0, 0)
+        selection.add(iTermSubSelection(absRange: range, mode: .kiTermSelectionModeCharacter, width: session.screen.width()))
+        _ = try XCTUnwrap(manager.addAnnotation(from: selection, annotationType: .highlight, label: "highlight"))
+        let all = NSRange(location: 0, length: 6)
+        XCTAssertFalse(manager.requiresObscuring(for: view, lineRange: all))
+        _ = try XCTUnwrap(manager.addAnnotation(from: selection, annotationType: .redaction, label: "redaction"))
+        XCTAssertTrue(manager.requiresObscuring(for: view, lineRange: all))
+        for index in 0..<all.length {
+            let row = NSRange(location: index, length: 1)
+            let expected = (2...3).contains(index)
+            XCTAssertEqual(manager.requiresObscuring(for: view, lineRange: row), expected)
+            XCTAssertEqual(manager.imageRects(for: view, lineRange: row, annotationType: .redaction).count, expected ? 1 : 0)
+        }
+        selection.clear()
+        manager.clearAll()
+        let box = iTermSubSelection(absRange: range, mode: .kiTermSelectionModeCharacter, width: session.screen.width())
+        box.originatedFromBoxSelection = true
+        box.boxColumnBounds = VT100GridRangeMake(1, 3)
+        selection.add(box)
+        _ = try XCTUnwrap(manager.addAnnotation(from: selection, annotationType: .redaction, label: "box"))
+        let last = NSRange(location: 4, length: 1)
+        XCTAssertTrue(manager.requiresObscuring(for: view, lineRange: last))
+        XCTAssertEqual(manager.imageRects(for: view, lineRange: last, annotationType: .redaction).count, 1)
     }
 }

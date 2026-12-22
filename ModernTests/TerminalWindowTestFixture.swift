@@ -21,8 +21,9 @@ final class TerminalWindowTestFixture {
         return window
     }
 
-    /// Opens a window with one tab holding one session.
-    init() {
+    /// Build a window with one tab and one session. Rendering tests can
+    /// keep its view hierarchy offscreen and avoid changing keyboard focus.
+    init(showWindow: Bool = true) {
         guard let profile = ProfileModel.sharedInstance().defaultBookmark(),
               let terminal = PseudoTerminal(smartLayout: false,
                                             windowType: .WINDOW_TYPE_NORMAL,
@@ -36,7 +37,11 @@ final class TerminalWindowTestFixture {
         self.terminal = terminal
         iTermController.sharedInstance()?.addTerminalWindow(terminal)
         _ = addTab()
-        window.makeKeyAndOrderFront(nil)
+        if showWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
     }
 
     /// Closes the window. Call from tearDown.
