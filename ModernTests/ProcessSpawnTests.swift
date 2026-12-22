@@ -150,6 +150,11 @@ final class ProcessSpawnTests: XCTestCase {
         XCTAssertEqual(fcntl(initial, F_GETFL) & O_NONBLOCK, O_NONBLOCK)
         let greeting = try readUntil("ready", from: initial)
         XCTAssertTrue(greeting.contains("\(job)|one=two|two words|31 96|/private/tmp|ready"), greeting)
+        let restored = SingleJobManager(queue: DispatchQueue(label: "test.legacy.restore"), server: true)
+        let task = PausedTask()
+        defer {
+            if restored.closeFileDescriptor() { TaskNotifier.sharedInstance.deregister(task) }
+        }
         if reconnect {
             close(received)
             close(connection)
@@ -165,10 +170,18 @@ final class ProcessSpawnTests: XCTestCase {
             let result = iTermFileDescriptorClientRun(pid)
             guard result.ok == 1 else { return XCTFail("Could not reconnect to single-job helper") }
             XCTAssertEqual(result.childPid, job)
-            received = result.ptyMasterFd
-            connection = result.socketFd
+            var general = iTermGeneralServerConnection()
+            general.type = .mono
+            general.mono = result
+            var attached: iTermJobManagerAttachResults?
+            restored.attach(toServer: general, withProcessID: nil, task: task) { attached = $0 }
+            XCTAssertEqual(attached, [.attached, .registered])
+            XCTAssertEqual(restored.externallyVisiblePid, job)
+            XCTAssertEqual(restored.pidToWaitOn, pid)
+            XCTAssertEqual(restored.sessionRestorationIdentifier as? NSNumber, NSNumber(value: pid))
+            XCTAssertEqual(restored.fd, result.ptyMasterFd)
         }
-        let fd = server ? received : master
+        let fd = reconnect ? restored.fd : (server ? received : master)
         XCTAssertEqual(tcgetpgrp(fd), job)
         var interrupt = UInt8(3)
         XCTAssertEqual(Darwin.write(fd, &interrupt, 1), 1)
@@ -240,7 +253,7 @@ extension ProcessSpawnTests {
         func didRegister() { didRegisterTask?() }
     }
 
-    private func launch(_ manager: MultiServerJobManager, task: PausedTask,
+    private func launch(_ manager: iTermJobManager, task: PausedTask,
                         completion: @escaping (iTermJobManagerForkAndExecStatus) -> Void) {
         var tty = iTermTTYState()
         iTermTTYStateInit(&tty, iTermTTYCellSizeMake(80, 24), iTermTTYPixelSizeMake(640, 480), 1)
@@ -249,6 +262,93 @@ extension ProcessSpawnTests {
                             initialPwd: "/", newEnviron: ["PATH=/bin:/usr/bin"], task: task) { status, _ in
             completion(status)
         }
+    }
+
+    func testDirectAndDedicatedManagersReportTheRightPIDAndRetireOnlyOnce() throws {
+        for server in [false, true] {
+            let queue = DispatchQueue(label: "test.manager.launch")
+            let manager = SingleJobManager(queue: queue, server: server)
+            let task = PausedTask()
+            defer {
+                manager.kill(with: .force)
+                manager.kill(with: .brokenPipe)
+                _ = manager.closeFileDescriptor()
+                TaskNotifier.sharedInstance.deregister(task)
+            }
+            XCTAssertFalse(manager.hasJob)
+            XCTAssertNil(manager.sessionRestorationIdentifier)
+            let done = expectation(description: "Launch and registration")
+            done.expectedFulfillmentCount = 2
+            task.didRegisterTask = { done.fulfill() }
+            launch(manager, task: task) { result in
+                XCTAssertTrue(Thread.isMainThread)
+                XCTAssertEqual(result, .success)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 15)
+            guard manager.fd >= 0 else { return XCTFail("No PTY for the job") }
+            _ = try readUntil("ready", from: manager.fd)
+            let pid = manager.externallyVisiblePid
+            let parent = manager.pidToWaitOn
+            XCTAssertGreaterThan(pid, 0)
+            XCTAssertGreaterThan(parent, 0)
+            XCTAssertEqual(pid != parent, server)
+            XCTAssertEqual(tcgetpgrp(manager.fd), pid)
+            XCTAssertEqual(manager.isSessionRestorationPossible, server)
+            XCTAssertEqual(manager.sessionRestorationIdentifier as? NSNumber,
+                           server ? NSNumber(value: parent) : nil)
+            XCTAssertTrue(try XCTUnwrap(manager.tty).hasPrefix("/dev/"))
+            manager.kill(with: .regular)
+            manager.kill(with: .brokenPipe)
+            XCTAssertFalse(manager.isSessionRestorationPossible)
+            XCTAssertTrue(manager.closeFileDescriptor())
+            XCTAssertFalse(manager.closeFileDescriptor())
+            XCTAssertFalse(manager.hasJob)
+            XCTAssertNil(manager.sessionRestorationIdentifier)
+            XCTAssertEqual(manager.fd, -1)
+            XCTAssertEqual(manager.externallyVisiblePid, -1)
+        }
+    }
+
+    func testDirectAndDedicatedManagersCancelBeforeSpawning() {
+        for server in [false, true] {
+            let queue = DispatchQueue(label: "test.manager.cancel")
+            queue.suspend()
+            let task = PausedTask()
+            task.didRegisterTask = { XCTFail("Registered after cancellation") }
+            let manager = SingleJobManager(queue: queue, server: server)
+            let done = expectation(description: "Cancelled job reported")
+            launch(manager, task: task) { result in
+                XCTAssertEqual(result, .taskDiedImmediately)
+                done.fulfill()
+            }
+            XCTAssertTrue(manager.hasJob)
+            XCTAssertFalse(manager.closeFileDescriptor())
+            queue.resume()
+            wait(for: [done], timeout: 5)
+            XCTAssertFalse(manager.hasJob)
+            XCTAssertEqual(manager.pidToWaitOn, -1)
+        }
+    }
+
+    func testRefusedDedicatedConnectionClosesBothReceivedDescriptors() throws {
+        let files = LaunchDescriptors()
+        let (master, _) = try files.pipe()
+        let (channel, _) = try files.socketPair()
+        var connection = iTermGeneralServerConnection()
+        connection.type = .mono
+        connection.mono.ok = 1
+        connection.mono.serverPid = 0
+        connection.mono.childPid = 9
+        connection.mono.ptyMasterFd = files.release(master)
+        connection.mono.socketFd = files.release(channel)
+        let manager = SingleJobManager(queue: .main, server: true)
+        var reply: iTermJobManagerAttachResults?
+        manager.attach(toServer: connection, withProcessID: nil, task: PausedTask()) { reply = $0 }
+        XCTAssertEqual(reply, [])
+        XCTAssertEqual(fcntl(master, F_GETFD), -1)
+        XCTAssertEqual(fcntl(channel, F_GETFD), -1)
+        XCTAssertFalse(manager.hasJob)
     }
 
     func testTwoManagedShellsShareAHelperAndClosingOneLeavesTheOtherInteractive() throws {

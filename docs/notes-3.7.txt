@@ -73,6 +73,8 @@ Terminal-first fork changes:
 - Keep a restored job available if its pane
   closes while reconnecting.
 - Share one helper across simultaneous launches.
+- Release PTYs and control sockets when a
+  single-job launch or reconnect fails.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

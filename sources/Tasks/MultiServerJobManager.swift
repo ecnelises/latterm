@@ -73,7 +73,7 @@ class MultiServerJobManager: NSObject, iTermJobManager {
         set { it_assert(newValue == job?.child?.tty) }
     }
     var externallyVisiblePid: pid_t { job?.child?.pid ?? 0 }
-    var hasJob: Bool { job != nil }
+    var hasJob: Bool { state.withLock { $0.phase == .opening || $0.job != nil } }
     var sessionRestorationIdentifier: Any? { job?.identity?.restorationIdentifier }
     var pidToWaitOn: pid_t { -1 }
     var isSessionRestorationPossible: Bool { job?.child?.hasTerminated == false }

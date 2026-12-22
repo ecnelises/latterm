@@ -4,7 +4,7 @@
 #import "VT100Screen.h"
 #import "VT100ScreenMutableState.h"
 #import "VT100Terminal.h"
-#import "iTermLegacyJobManager.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermPasteHelper.h"
 
 #include <errno.h>
@@ -32,7 +32,7 @@
     }
     _reader = fds[0];
     _task = [[PTYTask alloc] init];
-    _task.jobManager = [[iTermLegacyJobManager alloc] initWithQueue:dispatch_get_main_queue()];
+    _task.jobManager = [[SingleJobManager alloc] initWithQueue:dispatch_get_main_queue() server:NO];
     _task.fd = fds[1];
     XCTAssertEqual(fcntl(_reader, F_SETFL, O_NONBLOCK), 0);
     XCTAssertEqual(fcntl(_task.fd, F_SETFL, O_NONBLOCK), 0);

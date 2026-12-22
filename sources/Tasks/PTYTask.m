@@ -9,8 +9,6 @@
 #import "TaskNotifier.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"
-#import "iTermLegacyJobManager.h"
-#import "iTermMonoServerJobManager.h"
 #import "iTermOpenDirectory+MainApp.h"
 #import "iTermThreadSafety.h"
 #import "iTermTmuxJobManager.h"
@@ -63,16 +61,7 @@
         _winSizeController = [[iTermWinSizeController alloc] init];
         _winSizeController.delegate = self;
         writeBuffer = [[PTYWriteBuffer alloc] init];
-        if ([iTermAdvancedSettingsModel runJobsInServers]) {
-            if ([iTermMultiServerJobManager available]) {
-                self.jobManager = [[iTermMultiServerJobManager alloc] initWithQueue:_jobManagerQueue];
-            } else {
-                self.jobManager = [[iTermMonoServerJobManager alloc] initWithQueue:_jobManagerQueue];
-            }
-        } else {
-            self.jobManager = [[iTermLegacyJobManager alloc] initWithQueue:_jobManagerQueue];
-        }
-        self.fd = -1;
+        self.jobManager = [PTYJobManagers defaultManagerWithQueue:_jobManagerQueue];
     }
     return self;
 }
@@ -247,7 +236,8 @@
     RLog(@"Launch job with %@ arguments and %@ environment overrides, grid %@, UTF8=%@",
          @(args.count), @(env.count), VT100GridSizeDescription(gridSize), @(isUTF8));
 
-    if ([self.jobManager isKindOfClass:iTermMonoServerJobManager.class] &&
+    if ([self.jobManager isKindOfClass:SingleJobManager.class] &&
+        [(SingleJobManager *)self.jobManager usesServer] &&
         ![iTermAdvancedSettingsModel bootstrapDaemon]) {
         env = [env dictionaryBySettingObject:@"1" forKey:@"ITERM2_DISABLE_BOOTSTRAP"];
     }
@@ -440,39 +430,21 @@
                                                  waitUntilDone:NO];
 }
 
-- (void)setJobManagerType:(iTermGeneralServerConnectionType)type {
-    assert([self canAttach]);
-    assert([NSThread isMainThread]);
-    switch (type) {
-        case iTermGeneralServerConnectionTypeMono:
-            if ([self.jobManager isKindOfClass:[iTermMonoServerJobManager class]]) {
-                return;
-            }
-            RLog(@"Replace jobmanager %@ with monoserver instance", self.jobManager);
-            self.jobManager = [[iTermMonoServerJobManager alloc] initWithQueue:self->_jobManagerQueue];
-            return;
-
-        case iTermGeneralServerConnectionTypeMulti:
-            if ([self.jobManager isKindOfClass:[iTermMultiServerJobManager class]]) {
-                return;
-            }
-            RLog(@"Replace jobmanager %@ with multiserver instance", self.jobManager);
-            self.jobManager = [[iTermMultiServerJobManager alloc] initWithQueue:self->_jobManagerQueue];
-            return;
-    }
-    ITAssertWithMessage(NO, @"Unrecognized job type %@", @(type));
-}
-
-// This works for any kind of connection. It finishes the process of attaching a PTYTask to a child
-// that we know is in a server, either newly launched or an orphan.
+// Accept an already connected helper. A restore can use a different
+// server mode from the default for newly launched jobs.
 - (void)attachToServer:(iTermGeneralServerConnection)serverConnection
             completion:(void (^)(iTermJobManagerAttachResults))completion {
+    assert([NSThread isMainThread]);
     assert([self canAttach]);
-    [self setJobManagerType:serverConnection.type];
-    [_jobManager attachToServer:serverConnection
-                  withProcessID:nil
-                           task:self
-                     completion:completion];
+    id<iTermJobManager> manager = [PTYJobManagers managerForConnectionType:serverConnection.type
+                                                                 current:self.jobManager
+                                                                   queue:_jobManagerQueue];
+    if (!manager) {
+        completion(0);
+        return;
+    }
+    self.jobManager = manager;
+    [manager attachToServer:serverConnection withProcessID:nil task:self completion:completion];
 }
 
 - (BOOL)canAttach {
@@ -485,8 +457,7 @@
     return YES;
 }
 
-// Monoserver only. Used when restoring a non-ophan session. May block while connecting to the
-// server. Deletes the socket after connecting.
+// The legacy restoration API must complete synchronously.
 - (BOOL)tryToAttachToServerWithProcessId:(pid_t)thePid tty:(NSString *)tty {
     if (![self canAttach]) {
         return NO;
@@ -495,7 +466,7 @@
     RLog(@"tryToAttachToServerWithProcessId: Attempt to connect to server for pid %d, tty %@", (int)thePid, tty);
     iTermFileDescriptorServerConnection serverConnection = iTermFileDescriptorClientRun(thePid);
     if (!serverConnection.ok) {
-        NSLog(@"Failed with error %s", serverConnection.error);
+        DLog(@"Could not restore job server: %s", serverConnection.error);
         return NO;
     }
     DLog(@"Succeeded.");
@@ -503,14 +474,18 @@
         .type = iTermGeneralServerConnectionTypeMono,
         .mono = serverConnection
     };
-    [self setJobManagerType:general.type];
-    // This assumes the monoserver finishes synchronously and can't fail.
+    self.jobManager = [PTYJobManagers managerForConnectionType:general.type current:self.jobManager queue:_jobManagerQueue];
+    __block BOOL attached = NO;
     [self.jobManager attachToServer:general
                       withProcessID:@(thePid)
                                task:self
-                         completion:^(iTermJobManagerAttachResults results) {}];
-    [self setTty:tty];
-    return YES;
+                         completion:^(iTermJobManagerAttachResults results) {
+        attached = (results & iTermJobManagerAttachResultsRegistered) != 0;
+    }];
+    if (attached) {
+        self.tty = tty;
+    }
+    return attached;
 }
 
 - (iTermJobManagerAttachResults)finishAttachingToMultiserver:(id<iTermJobManagerPartialResult>)partialResult

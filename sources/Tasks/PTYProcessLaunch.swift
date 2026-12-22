@@ -4,9 +4,9 @@ import Foundation
 /// Both direct jobs and the compatibility server start in the small bundled
 /// helper. It acquires the controlling TTY before exec. No fork callbacks,
 /// temporary filesystem socket or cross-thread accept are needed in the app.
-@objc final class PTYProcessLaunch: NSObject {
-    @objc let pid: pid_t
-    @objc let tty: String
+final class PTYProcessLaunch {
+    let pid: pid_t
+    let tty: String
     private let master: Int32
     private let connection: Int32
     private let death: Int32
@@ -22,11 +22,10 @@ import Foundation
         self.handles = handles
     }
 
-    @objc func takeMaster() -> Int32 { handles.release(master) }
-    @objc func takeConnection() -> Int32 { handles.release(connection) }
-    @objc func takeDeathPipe() -> Int32 { handles.release(death) }
+    func takeMaster() -> Int32 { handles.release(master) }
+    func takeConnection() -> Int32 { handles.release(connection) }
+    func takeDeathPipe() -> Int32 { handles.release(death) }
 
-    @objc(startWithCommand:arguments:environment:directory:state:server:error:)
     static func start(command: String, arguments: [String], environment: [String], directory: String?,
                       state: UnsafeMutablePointer<iTermTTYState>, server: Bool) throws -> PTYProcessLaunch {
         guard !arguments.isEmpty, !command.isEmpty else { throw POSIXError(.EINVAL) }
