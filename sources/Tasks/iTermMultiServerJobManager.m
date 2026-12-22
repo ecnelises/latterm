@@ -10,7 +10,6 @@
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermAdvancedSettingsModel.h"
-#import "iTermFileDescriptorMultiClient.h"
 #import "iTermMultiServerConnection.h"
 #import "iTermNotificationCenter.h"
 #import "iTermProcessCache.h"
@@ -159,27 +158,11 @@
          ^(NSError * _Nonnull error) {
             RLog(@"Fork and exec %@ failed. Set child to nil", self);
             [self replaceChild:nil];
-            assert([error.domain isEqualToString:iTermFileDescriptorMultiClientErrorDomain]);
-            const iTermFileDescriptorMultiClientErrorCode code = (iTermFileDescriptorMultiClientErrorCode)error.code;
-            switch (code) {
-                case iTermFileDescriptorMultiClientErrorCodePreemptiveWaitResponse:
-                case iTermFileDescriptorMultiClientErrorCodeConnectionLost:
-                case iTermFileDescriptorMultiClientErrorCodeNoSuchChild:
-                case iTermFileDescriptorMultiClientErrorCodeCanNotWait:
-                case iTermFileDescriptorMultiClientErrorCodeUnknown:
-                case iTermFileDescriptorMultiClientErrorIO:
-                case iTermFileDescriptorMultiClientErrorCannotConnect:
-                case iTermFileDescriptorMultiClientErrorProtocolError:
-                case iTermFileDescriptorMultiClientErrorAlreadyWaited:
-                    completion(iTermJobManagerForkAndExecStatusServerError, nil);
-                    return;
-                    
-                case iTermFileDescriptorMultiClientErrorCodeForkFailed:
-                    completion(iTermJobManagerForkAndExecStatusFailedToFork,
-                               error.userInfo[@"code"]);
-                    return;
+            if ([error.domain isEqualToString:MultiServerClient.errorDomain] && error.code == MultiServerFailureForkFailed) {
+                completion(iTermJobManagerForkAndExecStatusFailedToFork, error.userInfo[@"code"]);
+            } else {
+                completion(iTermJobManagerForkAndExecStatusServerError, nil);
             }
-            assert(NO);
         }];
     }];
     [conn launchChild:launch callback:callback];

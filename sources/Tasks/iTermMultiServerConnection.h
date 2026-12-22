@@ -7,15 +7,16 @@
 
 #import <Foundation/Foundation.h>
 
-#import "iTermFileDescriptorMultiClient.h"
+#import "iTermResult.h"
 #import "iTermThreadSafety.h"
 #import "iTermTTYState.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class MultiServerChild;
+@class MultiServerChild, MultiServerLaunch;
+typedef iTermCallback<id, iTermResult<MultiServerChild *> *> iTermMultiClientLaunchCallback;
 
-@interface iTermMultiServerConnection: NSObject<iTermFileDescriptorMultiClientDelegate>
+@interface iTermMultiServerConnection: NSObject
 
 @property (nonatomic, readonly) pid_t pid;
 @property (nonatomic, readonly) NSArray<MultiServerChild *> *unattachedChildren;

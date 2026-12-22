@@ -1,5 +1,6 @@
 #import <XCTest/XCTest.h>
-#import "iTermFileDescriptorMultiClient.h"
+#import "iTermMultiServerProtocol.h"
+#import "iTermThreadSafety.h"
 #import "iTermMultiServerJobManager.h"
 #import "iTermProcessCache.h"
 #import "PTYTask+Private.h"
@@ -12,32 +13,12 @@
 - (void)didAttachToProcess:(pid_t)pid task:(id<iTermTask>)task state:(iTermMainThreadState *)state;
 @end
 
-// Exercise the C/Objective-C client protocol using a private socket and the
-// helper built for the tests. Never install a daemon or open a user's socket.
-@interface HandoffTestClient : iTermFileDescriptorMultiClient
-@property(nonatomic) BOOL usePosixSpawnForChildren;
-@end
-
-@implementation HandoffTestClient
-- (NSString *)serverPathCopyingIfNeeded {
-    NSBundle *bundle = [NSBundle bundleForClass:iTermFileDescriptorMultiClient.class];
-    return [bundle pathForAuxiliaryExecutable:@"iTermServer"];
+// Always use the bundled test helper on a private socket.
+static MultiServerClient *TestClient(NSString *path, int version, BOOL spawn) {
+    NSBundle *bundle = [NSBundle bundleForClass:MultiServerClient.class];
+    NSString *executable = [bundle pathForAuxiliaryExecutable:@"iTermServer"];
+    return [[MultiServerClient alloc] initWithPath:path executable:executable maximumVersion:version spawn:spawn];
 }
-@end
-
-@interface ReplayHandoffClient : HandoffTestClient
-@end
-
-@implementation ReplayHandoffClient
-- (int)maximumProtocolVersion { return iTermMultiServerProtocolVersion3; }
-@end
-
-@interface LegacyHandoffClient : HandoffTestClient
-@end
-
-@implementation LegacyHandoffClient
-- (int)maximumProtocolVersion { return iTermMultiServerProtocolVersion2; }
-@end
 
 // Consume actual TaskNotifier deliveries, including the EOF that must
 // follow the last byte of a job that exited without a client.
@@ -67,7 +48,7 @@
 - (void)taskDidReadFromCoprocessWhileSSHIntegrationInUse:(NSData *)data {}
 @end
 
-@interface MultiServerHandoffTests : XCTestCase<iTermFileDescriptorMultiClientDelegate>
+@interface MultiServerHandoffTests : XCTestCase<MultiServerClientDelegate>
 @property (atomic, strong) MultiServerChild *recovered;
 @property (atomic) NSUInteger discoveryCount;
 @property (atomic, strong) XCTestExpectation *closed;
@@ -79,45 +60,40 @@
 
 @implementation MultiServerHandoffTests
 
-- (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                didDiscoverChild:(MultiServerChild *)child {
+- (void)client:(MultiServerClient *)client
+                discovered:(MultiServerChild *)child {
     self.discoveryCount += 1;
     self.recovered = child;
 }
 
-- (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
+- (void)client:(MultiServerClient *)client
                childDidTerminate:(MultiServerChild *)child {
     [self.terminated fulfill];
 }
 
-- (void)fileDescriptorMultiClientDidClose:(iTermFileDescriptorMultiClient *)client {
+- (void)clientDidClose:(MultiServerClient *)client {
     [self.closed fulfill];
 }
 
-- (BOOL)connect:(HandoffTestClient *)client launch:(BOOL)launch {
+- (BOOL)connect:(MultiServerClient *)client launch:(BOOL)launch {
     BOOL ok = [self tryConnecting:client launch:launch];
     XCTAssertTrue(ok);
     return ok;
 }
 
-- (BOOL)tryConnecting:(HandoffTestClient *)client launch:(BOOL)launch {
+- (BOOL)tryConnecting:(MultiServerClient *)client launch:(BOOL)launch {
     client.delegate = self;
     XCTestExpectation *ready = [self expectationWithDescription:@"Client handshake"];
     __block BOOL ok = NO;
-    iTermCallback *callback = [iTermThread.main newCallbackWithBlock:^(id state, NSNumber *result) {
-        ok = result.boolValue;
+    [client connectAllowingLaunch:launch completion:^(BOOL success) {
+        ok = success;
         [ready fulfill];
     }];
-    if (launch) {
-        [client attachToOrLaunchNewDaemonWithCallback:callback];
-    } else {
-        [client attachWithCallback:callback];
-    }
     [self waitForExpectations:@[ ready ] timeout:15];
     return ok;
 }
 
-- (void)waitForHandoffs:(HandoffTestClient *)client {
+- (void)waitForHandoffs:(MultiServerClient *)client {
     if (client.protocolVersion >= iTermMultiServerProtocolVersion4) {
         XCTestExpectation *received = [[XCTestExpectation alloc] initWithDescription:@"Server confirmed handoff"];
         if ([SessionHandoffWrites.shared waitIfNeeded:^(BOOL finished) {
@@ -129,7 +105,7 @@
     }
 }
 
-- (void)disconnect:(HandoffTestClient *)client {
+- (void)disconnect:(MultiServerClient *)client {
     [self waitForHandoffs:client];
     self.closed = [self expectationWithDescription:@"Client disconnected"];
     [client disconnect];
@@ -137,7 +113,7 @@
     self.closed = nil;
 }
 
-- (MultiServerChild *)launchShell:(HandoffTestClient *)client
+- (MultiServerChild *)launchShell:(MultiServerClient *)client
                                           directory:(NSString *)directory
                                              closed:(BOOL)closed {
     // Both reads have a time limit so a failed test cannot leave a running shell.
@@ -147,7 +123,7 @@
     return [self launchShell:client directory:directory command:command];
 }
 
-- (MultiServerChild *)launchShell:(HandoffTestClient *)client
+- (MultiServerChild *)launchShell:(MultiServerClient *)client
                                           directory:(NSString *)directory
                                             command:(char *)command {
     NSArray *args = @[ @"/bin/bash", @"--noprofile", @"--norc", @"-c", @(command) ];
@@ -162,10 +138,11 @@
                                                                   directory:directory
                                                                    ttyState:tty];
     XCTAssertNotNil(launch);
-    [client launchChild:launch callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
-        [result handleObject:^(id value) { child = value; } error:^(NSError *error) { XCTFail(@"%@", error); }];
+    [client launchChild:launch completion:^(MultiServerChild *value, NSError *error) {
+        XCTAssertNil(error);
+        child = value;
         [launched fulfill];
-    }]];
+    }];
     [self waitForExpectations:@[ launched ] timeout:15];
     XCTAssertNotNil(child);
     return child;
@@ -197,20 +174,20 @@
     [self waitForExpectations:@[ read ] timeout:15];
 }
 
-- (void)discardUndoJob:(MultiServerChild *)job client:(HandoffTestClient *)client {
+- (void)discardUndoJob:(MultiServerChild *)job client:(MultiServerClient *)client {
     [self readFromChild:job untilMarker:@"undo-ready"];
     [iTermMultiServerJobManager signalChild:job forMode:iTermJobManagerKillingModeForceUnrestorable];
     XCTestExpectation *removed = [self expectationWithDescription:@"Only the closed pane is forgotten"];
-    [client waitForChild:job removePreemptively:YES callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
-        [result handleObject:^(id status) {
+    [client waitForChild:job removePreemptively:YES completion:^(NSNumber *status, NSError *error) {
+        if (error) {
+            XCTAssertEqualObjects(error.domain, MultiServerClient.errorDomain);
+            XCTAssertEqual(error.code, MultiServerFailurePreemptiveWaitResponse);
+        } else {
             // The daemon may have already reaped the job before the request.
             XCTAssertNotNil(status);
-        } error:^(NSError *error) {
-            XCTAssertEqualObjects(error.domain, iTermFileDescriptorMultiClientErrorDomain);
-            XCTAssertEqual(error.code, iTermFileDescriptorMultiClientErrorCodePreemptiveWaitResponse);
-        }];
+        }
         [removed fulfill];
-    }]];
+    }];
     [self waitForExpectations:@[ removed ] timeout:15];
     [job closeFileDescriptor];
 }
@@ -288,7 +265,7 @@
     NSString *directory = self.directory;
     NSString *socket = self.socketPath;
     const int control = self.gate;
-    HandoffTestClient *first = [[HandoffTestClient alloc] initWithPath:socket];
+    MultiServerClient *first = TestClient(socket, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:first launch:YES]) { return; }
     XCTAssertTrue(first.didLaunchDaemon);
     XCTAssertEqual(first.protocolVersion, iTermMultiServerProtocolVersion4);
@@ -331,7 +308,7 @@
     XCTestExpectation *output = [self expectationForPredicate:ack evaluatedWithObject:nil handler:nil];
     [self waitForExpectations:@[ output ] timeout:15];
 
-    HandoffTestClient *second = [[HandoffTestClient alloc] initWithPath:socket];
+    MultiServerClient *second = TestClient(socket, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:second launch:NO]) { return; }
     XCTAssertFalse(second.didLaunchDaemon);
     XCTAssertEqual(second.serverPID, server);
@@ -351,17 +328,16 @@
     [self disconnect:second];
 }
 
-- (void)verifyWait:(MultiServerChild *)child client:(HandoffTestClient *)client {
+- (void)verifyWait:(MultiServerChild *)child client:(MultiServerClient *)client {
     XCTestExpectation *reaped = [self expectationWithDescription:@"Exit status delivered"];
-    [client waitForChild:child removePreemptively:NO callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
-        [result handleObject:^(NSNumber *status) {
-            const int value = status.intValue;
-            XCTAssertEqualObjects(child.terminationStatus, status);
-            XCTAssertTrue(WIFEXITED(value));
-            XCTAssertEqual(WEXITSTATUS(value), 7);
-        } error:^(NSError *error) { XCTFail(@"%@", error); }];
+    [client waitForChild:child removePreemptively:NO completion:^(NSNumber *status, NSError *error) {
+        XCTAssertNil(error);
+        const int value = status.intValue;
+        XCTAssertEqualObjects(child.terminationStatus, status);
+        XCTAssertTrue(WIFEXITED(value));
+        XCTAssertEqual(WEXITSTATUS(value), 7);
         [reaped fulfill];
-    }]];
+    }];
     [self waitForExpectations:@[ reaped ] timeout:15];
 }
 
@@ -383,7 +359,7 @@
     }
     NSString *path = [self.directory stringByAppendingPathComponent:@"payload"];
     XCTAssertTrue([payload writeToFile:path atomically:NO]);
-    HandoffTestClient *first = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *first = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:first launch:YES]) { return nil; }
     char *command = finish ?
         "read -rt 60 -u 3 gate 3<>gate || exit 10; stty -opost -echo; cat payload; : > written; exit 7" :
@@ -410,7 +386,7 @@
     return payload;
 }
 
-- (void)verifyTaskDelivery:(NSData *)expected client:(HandoffTestClient *)client live:(BOOL)live {
+- (void)verifyTaskDelivery:(NSData *)expected client:(MultiServerClient *)client live:(BOOL)live {
     MultiServerChild *child = self.recovered;
     XCTAssertNotNil(child);
     if (!child) { [self disconnect:client]; return; }
@@ -453,11 +429,11 @@
 - (void)testDetachedBinaryPrefixSurvivesUnclaimedReconnectAndPrecedesLiveOutput {
     NSData *expected = [self startDetachedProducerWithLength:512 * 1024 + 17 finishWhileDetached:NO];
     if (!expected) { return; }
-    LegacyHandoffClient *legacy = [[LegacyHandoffClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *legacy = TestClient(self.socketPath, iTermMultiServerProtocolVersion2, NO);
     XCTAssertFalse([self tryConnecting:legacy launch:NO]);
     XCTAssertEqual(self.discoveryCount, 0u);
 
-    ReplayHandoffClient *probe = [[ReplayHandoffClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *probe = TestClient(self.socketPath, iTermMultiServerProtocolVersion3, NO);
     if (![self connect:probe launch:NO]) { return; }
     XCTAssertEqual(probe.protocolVersion, iTermMultiServerProtocolVersion3);
     MultiServerChild *unclaimed = self.recovered;
@@ -466,7 +442,7 @@
     [unclaimed closeFileDescriptor];
     [self disconnect:probe];
 
-    HandoffTestClient *last = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *last = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:last launch:NO]) { return; }
     XCTAssertEqual(self.recovered.launchID, unclaimed.launchID);
     XCTAssertEqual(self.recovered.pid, unclaimed.pid);
@@ -484,7 +460,7 @@
 - (void)testDetachedExitReplaysBeforeEOFAndRetainsExitStatus {
     NSData *expected = [self startDetachedProducerWithLength:256 * 1024 finishWhileDetached:YES];
     if (!expected) { return; }
-    HandoffTestClient *second = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *second = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:second launch:NO]) { return; }
     [self verifyTaskDelivery:expected client:second live:NO];
 }
@@ -492,7 +468,7 @@
 - (void)testSecondHandoffKeepsOnlyTheUndeliveredSuffix {
     NSData *expected = [self startDetachedProducerWithLength:512 * 1024 finishWhileDetached:NO];
     if (!expected) { return; }
-    HandoffTestClient *second = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *second = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:second launch:NO]) { return; }
     MultiServerChild *child = self.recovered;
     uint8_t prefix[4096];
@@ -505,7 +481,7 @@
     [child closeFileDescriptor];
     [self disconnect:second];
 
-    HandoffTestClient *third = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *third = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:third launch:NO]) { return; }
     NSData *suffix = [expected subdataWithRange:NSMakeRange(sizeof(prefix), expected.length - sizeof(prefix))];
     [self verifyTaskDelivery:suffix client:third live:YES];
@@ -520,7 +496,7 @@
     if (!expected) { return; }
     [expected replaceBytesInRange:NSMakeRange(limit, 0) withBytes:tail.bytes length:tail.length];
     XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:[self.directory stringByAppendingPathComponent:@"finished"]]);
-    HandoffTestClient *last = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *last = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:last launch:NO]) { return; }
     XCTAssertLessThanOrEqual(self.recovered.replay.length, limit);
     XCTAssertGreaterThan(self.recovered.replay.length, limit / 2);
@@ -529,8 +505,7 @@
 }
 
 - (void)testSpawnModePreservesDirectoryAndInteractiveJob {
-    HandoffTestClient *client = [[HandoffTestClient alloc] initWithPath:self.socketPath];
-    client.usePosixSpawnForChildren = YES;
+    MultiServerClient *client = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, YES);
     if (![self connect:client launch:YES]) { return; }
     MultiServerChild *job = [self launchShell:client directory:self.directory closed:NO];
     if (job) {
@@ -547,7 +522,7 @@
 }
 
 - (void)testLateWaitCannotRemoveAConfirmedHandoffEvenWhenTheJobExitsBeforeDisconnect {
-    HandoffTestClient *first = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *first = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:first launch:YES]) { return; }
     MultiServerChild *original = [self launchShell:first directory:self.directory
                                           command:"read -rt 60 -u 3 go 3<>gate || exit 10; exit 7"];
@@ -563,18 +538,14 @@
     // A delayed notification from the previous owner may still poll wait.
     // The next owner must be the one to retrieve the real exit status.
     XCTestExpectation *ignored = [self expectationWithDescription:@"Late wait ignored"];
-    [first waitForChild:original removePreemptively:NO
-               callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
-        [result handleObject:^(NSNumber *value) {
-            XCTFail(@"Previous client took exit status %@", value);
-        } error:^(NSError *error) {
-            XCTAssertEqual(error.code, iTermFileDescriptorMultiClientErrorCodeNoSuchChild);
-        }];
+    [first waitForChild:original removePreemptively:NO completion:^(NSNumber *status, NSError *error) {
+        XCTAssertNil(status);
+        XCTAssertEqual(error.code, MultiServerFailureNoSuchChild);
         [ignored fulfill];
-    }]];
+    }];
     [self waitForExpectations:@[ ignored ] timeout:15];
     [self disconnect:first];
-    HandoffTestClient *second = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *second = TestClient(self.socketPath, iTermMultiServerProtocolVersion4, NO);
     if (![self connect:second launch:NO]) { return; }
     XCTAssertTrue(self.recovered.hasTerminated);
     XCTAssertEqual(self.recovered.launchID, original.launchID);
@@ -586,7 +557,7 @@
 }
 
 - (void)testVersionTwoReconnectLeavesBytesOnThePTY {
-    LegacyHandoffClient *first = [[LegacyHandoffClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *first = TestClient(self.socketPath, iTermMultiServerProtocolVersion2, NO);
     if (![self connect:first launch:YES]) { return; }
     XCTAssertEqual(first.protocolVersion, iTermMultiServerProtocolVersion2);
     MultiServerChild *original = [self launchShell:first directory:self.directory closed:NO];
@@ -597,7 +568,7 @@
     [self disconnect:first];
     XCTAssertEqual(write(self.gate, "job\n", 4), 4);
     [self waitForFile:@"written"];
-    LegacyHandoffClient *second = [[LegacyHandoffClient alloc] initWithPath:self.socketPath];
+    MultiServerClient *second = TestClient(self.socketPath, iTermMultiServerProtocolVersion2, NO);
     if (![self connect:second launch:NO]) { return; }
     MultiServerChild *child = self.recovered;
     XCTAssertEqual(child.pid, original.pid);

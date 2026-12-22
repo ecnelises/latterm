@@ -1,8 +1,7 @@
 #import <XCTest/XCTest.h>
-#import "iTermFileDescriptorMultiClientState.h"
 #import "iTermThreadSafety.h"
 
-@interface CheckedConnectionState : iTermFileDescriptorMultiClientState
+@interface CheckedConnectionState : iTermSynchronizedState
 @property (nonatomic) NSUInteger checkCount;
 @end
 
@@ -18,7 +17,7 @@
 
 @implementation ThreadCallbackLifetimeTests
 
-- (void)testStateCanBeHandedOffAndChecksReadsAndWritesOnReturn {
+- (void)testHandedOffStateChecksItsOwnerOnReturn {
     dispatch_queue_t queue = dispatch_queue_create("latterm.tests.connection-state", DISPATCH_QUEUE_SERIAL);
     iTermThread *thread = [[iTermThread alloc] initWithQueue:queue stateFactory:^iTermSynchronizedState *(dispatch_queue_t owner) {
         return [[CheckedConnectionState alloc] initWithQueue:owner];
@@ -30,10 +29,7 @@
     iTermCallback *callback = [thread newCallbackWithBlock:^(CheckedConnectionState *state, id value) {
         XCTAssertEqual(value, state);
         NSUInteger checks = state.checkCount;
-        state.serverPID = 42;
-        XCTAssertGreaterThan(state.checkCount, checks);
-        checks = state.checkCount;
-        XCTAssertEqual(state.serverPID, 42);
+        XCTAssertEqual(state.state, value);
         XCTAssertGreaterThan(state.checkCount, checks);
     }];
     [callback invokeMaybeImmediatelyWithObject:handedOff];

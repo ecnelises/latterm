@@ -49,19 +49,19 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 
 @class iTermMultiServerPerConnectionState;
 @interface iTermMultiServerPerConnectionState: iTermSynchronizedState<iTermMultiServerPerConnectionState *>
-@property (nonatomic, strong) iTermFileDescriptorMultiClient *client;
+@property (nonatomic, strong) MultiServerClient *client;
 @property (nonatomic, strong, readonly) MultiServerChildInventory *inventory;
 @end
 
 @implementation iTermMultiServerPerConnectionState
 @synthesize client = _client, inventory = _inventory;
 
-- (iTermFileDescriptorMultiClient *)client {
+- (MultiServerClient *)client {
     [self check];
     return _client;
 }
 
-- (void)setClient:(iTermFileDescriptorMultiClient *)client {
+- (void)setClient:(MultiServerClient *)client {
     [self check];
     _client = client;
 }
@@ -71,7 +71,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     return _inventory;
 }
 
-- (instancetype)initWithQueue:(dispatch_queue_t)queue client:(iTermFileDescriptorMultiClient *)client {
+- (instancetype)initWithQueue:(dispatch_queue_t)queue client:(MultiServerClient *)client {
     self = [super initWithQueue:queue];
     if (self) {
         _client = client;
@@ -81,7 +81,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 }
 @end
 
-@interface iTermMultiServerConnection()
+@interface iTermMultiServerConnection()<MultiServerClientDelegate>
 @property (nonatomic, readonly) iTermThread<iTermMultiServerPerConnectionState *> *thread;
 @end
 
@@ -239,51 +239,20 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 
     globalState.pending[@(number)] = [NSMutableArray arrayWithObject:callback];
 
-    DLog(@"Don't have an existing or pending connection for %@", @(number));
-    [result.thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable connectionState) {
-        iTermFileDescriptorMultiClient *client = connectionState.client;
-        if (shouldCreate) {
-            // Attach or launch
-            DLog(@"Attach or launch socket %@", @(number));
-            [client attachToOrLaunchNewDaemonWithCallback:[self.thread newCallbackWithBlock:^(iTermMultiServerConnectionGlobalState *globalState, NSNumber *statusNumber) {
+    [result.thread dispatchAsync:^(iTermMultiServerPerConnectionState *connectionState) {
+        MultiServerClient *client = connectionState.client;
+        [client connectAllowingLaunch:shouldCreate completion:^(BOOL ok) {
+            [self.thread dispatchAsync:^(iTermMultiServerConnectionGlobalState *state) {
                 if (client.didLaunchDaemon) {
-                    // Record even when the handshake failed. We forked that server, so if it
-                    // is still running, a later attach must not mistake it for one left by an
-                    // earlier run of the app.
                     [[iTermForkedServerRegistry sharedInstance] recordSocketNumber:number];
                 }
-                iTermResult *resultObject;
-                if (!statusNumber.boolValue) {
-                    RLog(@"Failed to attach or launch socket %@", @(number));
-                    resultObject = [iTermResult withError:self.cannotConnectError];
-                } else {
-                    RLog(@"Succeeded to attach or launch socket %@", @(number));
-                    resultObject = [iTermResult withObject:result];
-                    [self addConnection:result number:number state:globalState];
+                if (ok) {
+                    [self addConnection:result number:number state:state];
                 }
-                [self invokePendingCallbacksForSocketNumber:number
-                                                      state:globalState
-                                                     result:resultObject];
-            }]];
-            return;
-        }
-
-        // Attach
-        DLog(@"Attach to %@", @(number));
-        [connectionState.client attachWithCallback:[self.thread newCallbackWithBlock:^(iTermMultiServerConnectionGlobalState *globalState, NSNumber *statusNumber) {
-            if (!statusNumber.boolValue) {
-                RLog(@"Attach failed for socket %@", @(number));
-                [self invokePendingCallbacksForSocketNumber:number
-                                                      state:globalState
-                                                     result:[iTermResult withError:self.cannotConnectError]];
-            } else {
-                [self addConnection:result number:number state:globalState];
-                RLog(@"Attach succeeded for socket %@", @(number));
-                [self invokePendingCallbacksForSocketNumber:number
-                                                      state:globalState
-                                                     result:[iTermResult withObject:result]];
-            }
-        }]];
+                iTermResult *reply = ok ? [iTermResult withObject:result] : [iTermResult withError:self.cannotConnectError];
+                [self invokePendingCallbacksForSocketNumber:number state:state result:reply];
+            }];
+        }];
     }];
 }
 
@@ -299,8 +268,8 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 }
 
 + (NSError *)cannotConnectError {
-    return [NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
-                               code:iTermFileDescriptorMultiClientErrorCannotConnect
+    return [NSError errorWithDomain:MultiServerClient.errorDomain
+                               code:MultiServerFailureCannotConnect
                            userInfo:nil];
 }
 
@@ -317,7 +286,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     self = [super init];
     if (self) {
         _thread = [iTermThread withLabel:@"com.iterm2.multi-server-conn" stateFactory:^iTermSynchronizedState * _Nullable(dispatch_queue_t  _Nonnull queue) {
-            iTermFileDescriptorMultiClient *client = [[iTermFileDescriptorMultiClient alloc] initWithPath:path];
+            MultiServerClient *client = [[MultiServerClient alloc] initWithPath:path];
             client.delegate = self;
             return [[iTermMultiServerPerConnectionState alloc] initWithQueue:queue client:client];
         }];
@@ -368,14 +337,16 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
         DLog(@"dispatched");
         if (!state.client) {
             DLog(@"No client");
-            NSError *error = [NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
-                                                 code:iTermFileDescriptorMultiClientErrorCodeConnectionLost
+            NSError *error = [NSError errorWithDomain:MultiServerClient.errorDomain
+                                                 code:MultiServerFailureConnectionLost
                                              userInfo:nil];
             [callback invokeWithObject:[iTermResult withError:error]];
             return;
         }
 
-        [state.client launchChild:launch callback:callback];
+        [state.client launchChild:launch completion:^(MultiServerChild *child, NSError *error) {
+            [callback invokeWithObject:error ? [iTermResult withError:error] : [iTermResult withObject:child]];
+        }];
     }];
 }
 
@@ -385,29 +356,33 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         if (!state.client) {
-            NSError *error = [NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
-                                                 code:iTermFileDescriptorMultiClientErrorCodeConnectionLost
+            NSError *error = [NSError errorWithDomain:MultiServerClient.errorDomain
+                                                 code:MultiServerFailureConnectionLost
                                              userInfo:nil];
             [callback invokeWithObject:[iTermResult withError:error]];
             return;
         }
-        [state.client waitForChild:child removePreemptively:removePreemptively callback:callback];
+        [state.client waitForChild:child removePreemptively:removePreemptively completion:^(NSNumber *status, NSError *error) {
+            [callback invokeWithObject:error ? [iTermResult withError:error] : [iTermResult withObject:status]];
+        }];
     }];
 }
 
-#pragma mark - iTermFileDescriptorMultiClientDelegate
+#pragma mark - MultiServerClientDelegate
 
-- (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                 didDiscoverChild:(MultiServerChild *)child {
+- (void)client:(MultiServerClient *)client
+                 discovered:(MultiServerChild *)child {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         RLog(@"Discovered child %@. Add to unattached children.", child);
         [state.inventory discover:child];
     }];
 }
 
-- (void)fileDescriptorMultiClientDidClose:(iTermFileDescriptorMultiClient *)client {
+- (void)clientDidClose:(MultiServerClient *)client {
     [[iTermMultiServerConnection thread] dispatchAsync:^(iTermMultiServerConnectionGlobalState * _Nullable state) {
-        [state.registry removeObjectForKey:@(self.socketNumber)];
+        if (state.registry[@(self.socketNumber)] == self) {
+            [state.registry removeObjectForKey:@(self.socketNumber)];
+        }
         [self.thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
             assert(client == state.client);
             state.client.delegate = nil;
@@ -416,15 +391,13 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     }];
 }
 
-- (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
+- (void)client:(MultiServerClient *)client
                 childDidTerminate:(MultiServerChild *)child {
     // Extended jobs can exit while the application is handing them off,
     // even before the first byte of detached output has been read. The PTY
     // owner waits after EOF or explicit close. Preserve the record until then.
     if (child.launchID) { return; }
-    [client waitForChild:child
-      removePreemptively:NO
-                callback:nil];
+    [client waitForChild:child removePreemptively:NO completion:nil];
 }
 
 @end

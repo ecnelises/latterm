@@ -14,7 +14,7 @@ import Synchronization
     @objc let launchID: UInt64
     @objc let tty: String
     @objc let replay: MultiServerReplay?
-    private weak var client: iTermFileDescriptorMultiClient?
+    private weak var client: MultiServerClient?
     private let descriptor: Synchronization.Atomic<Int32>
     private struct Exit {
         var terminated: Bool
@@ -30,7 +30,7 @@ import Synchronization
 
     @objc(initWithProcessID:launchID:tty:takingDescriptor:terminated:queue:client:replay:)
     init?(pid: pid_t, launchID: UInt64, tty: UnsafePointer<CChar>, taking fd: Int32, terminated: Bool,
-          queue: DispatchQueue, client: iTermFileDescriptorMultiClient?, replay: MultiServerReplay?) {
+          queue: DispatchQueue, client: MultiServerClient?, replay: MultiServerReplay?) {
         guard fd >= 0 else { return nil }
         let flags = fcntl(fd, F_GETFL)
         guard pid > 0, flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
