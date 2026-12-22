@@ -6,9 +6,40 @@
 
 import AppKit
 
-extension VT100TerminalColorValue: Equatable {
-    public static func == (lhs: VT100TerminalColorValue, rhs: VT100TerminalColorValue) -> Bool {
-        return lhs.red == rhs.red && lhs.green == rhs.green && lhs.blue == rhs.blue && lhs.mode == rhs.mode
+extension VT100TerminalColorValue: Hashable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.red == rhs.red, lhs.green == rhs.green, lhs.blue == rhs.blue, lhs.mode == rhs.mode,
+              lhs.hasDarkVariant.boolValue == rhs.hasDarkVariant.boolValue else { return false }
+        return !lhs.hasDarkVariant.boolValue ||
+            (lhs.redDark == rhs.redDark && lhs.greenDark == rhs.greenDark && lhs.blueDark == rhs.blueDark)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(mode.rawValue)
+        hasher.combine(red)
+        hasher.combine(green)
+        hasher.combine(blue)
+        hasher.combine(hasDarkVariant.boolValue)
+        if hasDarkVariant.boolValue {
+            hasher.combine(redDark)
+            hasher.combine(greenDark)
+            hasher.combine(blueDark)
+        }
+    }
+}
+
+extension iTermDualModeColor: Hashable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.valid.boolValue == rhs.valid.boolValue &&
+            (!lhs.valid.boolValue || (lhs.light == rhs.light && lhs.dark == rhs.dark))
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(valid.boolValue)
+        if valid.boolValue {
+            hasher.combine(light)
+            hasher.combine(dark)
+        }
     }
 }
 

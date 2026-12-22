@@ -7,6 +7,7 @@
 //
 
 #import "VT100Grid.h"
+#import "iTerm2SharedARC-Swift.h"
 
 #import <stdatomic.h>
 

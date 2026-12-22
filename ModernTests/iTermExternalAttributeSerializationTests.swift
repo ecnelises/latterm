@@ -282,6 +282,82 @@ final class iTermExternalAttributeSerializationTests: XCTestCase {
 
     // MARK: - TLV round-trip
 
+    func testControlCodeAloneSurvivesBothArchiveFormats() throws {
+        for code in [0, 7, 27, 127, 255] {
+            let value = try XCTUnwrap(makeAttribute(controlCode: NSNumber(value: code)))
+            let raw = try XCTUnwrap(iTermExternalAttribute.fromData(value.data()))
+            XCTAssertEqual(raw.controlCodeNumber?.intValue, code)
+            let legacy = try XCTUnwrap(iTermExternalAttribute(dictionary: raw.dictionaryValue))
+            XCTAssertEqual(legacy.controlCodeNumber?.intValue, code)
+            XCTAssertEqual(legacy.data(), value.data())
+        }
+    }
+
+    func testDarkVariantChangesPreventMergingDistinctAttributes() throws {
+        var color = VT100TerminalColorValue(red: 40, green: 23, blue: 4, mode: ColorMode24bit,
+                                            hasDarkVariant: true, redDark: 1, greenDark: 2, blueDark: 3)
+        let first = try XCTUnwrap(makeAttribute(hasUC: true, uc: color))
+        color.blueDark = 4
+        let second = try XCTUnwrap(makeAttribute(hasUC: true, uc: color))
+        XCTAssertNotEqual(first.underlineColor, second.underlineColor)
+        XCTAssertNotEqual(first, second)
+        let line = iTermExternalAttributeIndex()
+        line.setAttributes(first, at: 2, count: 2)
+        line.setAttributes(second, at: 4, count: 2)
+        let result = try XCTUnwrap(iTermExternalAttributeIndex.fromData(line.data()))
+        XCTAssertEqual(result.attribute(at: 3)?.underlineColor.blueDark, 3)
+        XCTAssertEqual(result.attribute(at: 4)?.underlineColor.blueDark, 4)
+    }
+
+    func testEveryCombinationOfArchivedAttributeFields() throws {
+        let link = iTermURL(url: try XCTUnwrap(URL(string: "https://example.org/path")), identifier: "id", target: "t")
+        let uc = VT100TerminalColorValue(red: 3, green: 5, blue: 10, mode: ColorMode24bit,
+                                         hasDarkVariant: true, redDark: 12, greenDark: 15, blueDark: 21)
+        for mask in 1..<128 {
+            let base = makeAttribute(hasUC: mask & 1 != 0, uc: uc,
+                                     url: mask & 2 != 0 ? link : nil,
+                                     blockIDList: mask & 4 != 0 ? "α,β" : nil,
+                                     controlCode: mask & 8 != 0 ? 27 : nil,
+                                     dualFg: mask & 16 != 0 ? makeDualIndexed(4, 11) : iTermDualModeColor(),
+                                     dualBg: mask & 32 != 0 ? makeDualRGB(1, 3, 5, 7, 9, 11) : iTermDualModeColor())
+            let value = try XCTUnwrap(mask & 64 == 0 ? base : (base ?? iTermExternalAttribute()).copy(with: .doubleWidth))
+            let binary = try XCTUnwrap(iTermExternalAttribute.fromData(value.data()))
+            let legacy = try XCTUnwrap(iTermExternalAttribute(dictionary: value.dictionaryValue))
+            for restored in [binary, legacy] {
+                XCTAssertEqual(value, restored, "fields \(mask)")
+                XCTAssertEqual(value.hash, restored.hash, "fields \(mask)")
+                XCTAssertEqual(value.data(), restored.data(), "fields \(mask)")
+            }
+        }
+    }
+
+    func testEarlyWritersMayOmitEntireFieldsButNotTruncateThem() throws {
+        let encoder = iTermTLVEncoder()
+        encoder.encode(true)
+        encoder.encode(Int32(1))
+        encoder.encode(Int32(2))
+        encoder.encode(Int32(3))
+        encoder.encode(Int32(ColorMode24bit.rawValue))
+        func checkBoundary(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertNotNil(iTermExternalAttribute.fromData(encoder.data), file: file, line: line)
+            XCTAssertNil(iTermExternalAttribute.fromData(encoder.data.dropLast()), file: file, line: line)
+        }
+        checkBoundary()
+        encoder.encodeUnsignedInt(UInt32.max)
+        checkBoundary()
+        encoder.encodeData(Data("build".utf8))
+        checkBoundary()
+        encoder.encode(Int32(0x1b))
+        checkBoundary()
+        encoder.encodeData(Data())
+        checkBoundary()
+        encoder.encode(iTermLineAttribute.doubleWidth.rawValue)
+        checkBoundary()
+        encoder.encode(true)
+        XCTAssertNil(iTermExternalAttribute.fromData(encoder.data))
+        XCTAssertNil(iTermExternalAttribute(dictionary: ["uc": [1, "bad", 3, 4] as [Any]]))
+    }
+
     func testTLVRoundTripDefaultIsNil() {
         XCTAssertNil(makeAttribute())
     }

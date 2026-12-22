@@ -6,6 +6,7 @@
 //
 
 #import "VT100GraphicRendition.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermParser.h"
 
 void VT100GraphicRenditionInitialize(VT100GraphicRendition *rendition) {

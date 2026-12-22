@@ -35,6 +35,8 @@ Terminal-first fork changes:
   hyperlink from a previous row or column.
 - Keep link identifiers and targets distinct
   across sessions and restored lines.
+- Preserve standalone control codes and
+  dark underline colors in saved scrollback.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

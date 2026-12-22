@@ -23,52 +23,7 @@ typedef struct {
     int code;
 } iTermControlCodeAttribute;
 
-// Immutable
-@interface iTermExternalAttribute: NSObject<NSCopying>
-@property (atomic, readonly) BOOL hasUnderlineColor;
-@property (atomic, readonly) VT100TerminalColorValue underlineColor;
-@property (atomic, copy, readonly, nullable) NSString *blockIDList;  // comma delimited
-@property (nonatomic, readonly) NSString *humanReadableDescription;
-@property (atomic, readonly) iTermControlCodeAttribute controlCode;
-@property (atomic, readonly, nullable) NSNumber *controlCodeNumber;
-@property (atomic, readonly, nullable) iTermURL *url;
-// Per-line attribute stored on the first character of a wrapped line in LineBuffer.
-// Used as a signal to re-insert DWL_SPACERs when reading from scrollback.
-// Only set when entering LineBuffer; stripped when reading out.
-@property (atomic, readonly) iTermLineAttribute lineAttribute;
-@property (nonatomic, readonly) BOOL isDefault;
-// Dual-mode foreground/background color carriers. When .valid is YES, the cell's
-// foregroundColorMode (or backgroundColorMode) on screen_char_t is
-// ColorModeExternal and the renderer picks .light or .dark based on the
-// terminal's current appearance.
-@property (atomic, readonly) iTermDualModeColor dualModeForeground;
-@property (atomic, readonly) iTermDualModeColor dualModeBackground;
-
-@property(nonatomic, readonly) NSDictionary *dictionaryValue;
-
-+ (iTermExternalAttribute * _Nullable)attributeHavingUnderlineColor:(BOOL)hasUnderlineColor
-                                                     underlineColor:(VT100TerminalColorValue)underlineColor
-                                                                url:(iTermURL * _Nullable)url
-                                                        blockIDList:(NSString * _Nullable)blockIDList
-                                                        controlCode:(NSNumber * _Nullable)code
-                                                 dualModeForeground:(iTermDualModeColor)dualFg
-                                                 dualModeBackground:(iTermDualModeColor)dualBg;
-
-+ (instancetype _Nullable)fromData:(NSData *)data;
-+ (BOOL)externalAttribute:(iTermExternalAttribute * _Nullable)lhs
-isEqualToExternalAttribute:(iTermExternalAttribute * _Nullable)rhs;
-- (instancetype)init;
-- (instancetype)initWithUnderlineColor:(VT100TerminalColorValue)color
-                                   url:(iTermURL * _Nullable)url
-                           blockIDList:(NSString * _Nullable)blocokIDList
-                           controlCode:(NSNumber * _Nullable)code;
-- (instancetype _Nullable)initWithDictionary:(NSDictionary *)dict;
-- (BOOL)isEqualToExternalAttribute:(iTermExternalAttribute *)rhs;
-- (NSData *)data;
-// Leaves the shared value unchanged. Returns nil if no attributes remain.
-- (nullable iTermExternalAttribute *)copyWithLineAttribute:(iTermLineAttribute)attr;
-+ (iTermExternalAttribute * _Nullable)attributeWithLineAttribute:(iTermLineAttribute)attr;
-@end
+@class iTermExternalAttribute;
 
 @protocol iTermExternalAttributeIndexReading<NSCopying, NSMutableCopying, NSObject>
 @property (nonatomic, readonly) NSDictionary<NSNumber *, iTermExternalAttribute *> *attributes;
