@@ -870,6 +870,11 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app
 {
     DLog(@"applicationShouldTerminateAfterLastWindowClosed called");
+    quittingBecauseLastWindowClosed_ = NO;
+    if (SessionQuitPolicy.hasRunningBackgroundSessions) {
+        DLog(@"Keeping the terminal running for background sessions");
+        return NO;
+    }
     if (_restorableStateController.restoring) {
         // Don't quit while restoring windows. This can happen if a modal dialog
         // (like the database integrity check timeout alert) is dismissed before
@@ -948,7 +953,6 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSNotification *)theNotification {
     DLog(@"applicationShouldTerminate:");
-    NSArray *terminals;
     if (_disableTermination) {
         return NSTerminateCancel;
     }
@@ -958,45 +962,21 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
     // releasing the key doesn’t change the answer.
     const BOOL optionHeldAtQuit = ([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0;
 
-    terminals = [[iTermController sharedInstance] terminals];
-    int numSessions = 0;
-
-    iTermPromptOnCloseReason *reason = [iTermPromptOnCloseReason noReason];
-    if (![self systemIsShuttingDown] || ![iTermPreferences boolForKey:kPreferenceKeyNeverBlockSystemShutdown]) {
-        for (PseudoTerminal *term in terminals) {
-            numSessions += [[term allSessions] count];
-
-            [reason addReason:term.promptOnCloseReason];
-        }
-
-        // Display prompt if we need to
-        if (!quittingBecauseLastWindowClosed_ &&  // cmd-q
-            [iTermPreferences boolForKey:kPreferenceKeyPromptOnQuit]) {  // preference is to prompt on quit cmd
-            if (terminals.count > 0) {
-                [reason addReason:[iTermPromptOnCloseReason alwaysConfirmQuitPreferenceEnabled]];
-            } else if ([iTermPreferences boolForKey:kPreferenceKeyPromptOnQuitEvenIfThereAreNoWindows]) {
-                [reason addReason:[iTermPromptOnCloseReason alwaysConfirmQuitPreferenceEvenIfThereAreNoWindowsEnabled]];
-            }
-        }
-        quittingBecauseLastWindowClosed_ = NO;
-        if ([iTermPreferences boolForKey:kPreferenceKeyConfirmClosingMultipleTabs] && numSessions > 1) {
-            // closing multiple sessions
-            [reason addReason:[iTermPromptOnCloseReason closingMultipleSessionsPreferenceEnabled]];
-        }
+    const BOOL shuttingDown = [self systemIsShuttingDown];
+    const BOOL discard = optionHeldAtQuit && !shuttingDown &&
+        [[iTermUserDefaults userDefaults] boolForKey:@"NSQuitAlwaysKeepsWindows"];
+    const BOOL automatic = quittingBecauseLastWindowClosed_;
+    quittingBecauseLastWindowClosed_ = NO;
+    NSString *appName = iTermApplicationDisplayName();
+    NSString *message = nil;
+    if (!shuttingDown || ![iTermPreferences boolForKey:kPreferenceKeyNeverBlockSystemShutdown]) {
+        const BOOL preserving = !discard && [[iTermController sharedInstance] shouldLeaveSessionsRunningOnQuit];
+        message = [SessionQuitPolicy confirmationForApp:appName
+                                 afterLastWindowClosed:automatic
+                                    preservingSessions:preserving];
     }
-
-    if (reason.hasReason) {
+    if (message) {
         RLog(@"Showing quit alert");
-        NSString *message;
-        NSString *appName = iTermApplicationDisplayName();
-        if ([[iTermController sharedInstance] shouldLeaveSessionsRunningOnQuit]) {
-            message = [NSString stringWithFormat:NSLocalizedString(@"Sessions will be restored automatically when %@ is relaunched.",
-                                                                   @"Prompt-on-quit informative text when sessions will be restored"),
-                       appName];
-        } else {
-            message = NSLocalizedString(@"All sessions will be closed.",
-                                        @"Prompt-on-quit informative text when sessions will be closed");
-        }
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [[NSAlert alloc] init];
         alert.messageText = [NSString stringWithFormat:NSLocalizedString(@"Quit %@?",
@@ -1018,9 +998,7 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
     // pref is off, the option-modified item is “Quit and Keep Windows”, which
     // we must not interpret as discard. We commit the flag here, past the
     // confirmation prompt, so a canceled quit does not leave it set.
-    if (optionHeldAtQuit &&
-        [[iTermUserDefaults userDefaults] boolForKey:@"NSQuitAlwaysKeepsWindows"] &&
-        ![self systemIsShuttingDown]) {
+    if (discard) {
         RLog(@"Option held on user-initiated quit; force discarding saved state.");
         iTermRestorableStateController.forceDiscardState = YES;
     }

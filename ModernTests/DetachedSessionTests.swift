@@ -60,6 +60,23 @@ final class DetachedSessionTests: XCTestCase {
         session.locked = false
     }
 
+    func testWorkspaceWatchSeesTabClosureAfterSessionLeavesLookup() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = fixture.addTab()
+        let id = session.guid
+        let snapshot = try await send(.init(operation: .events))
+        XCTAssertTrue(try XCTUnwrap(snapshot.events).contains { $0.status.sessionID == id })
+        fixture.terminal.closeSessionWithoutConfirmation(session)
+        defer { session.swiftState.terminationUndoTimer?.fire() }
+        XCTAssertFalse(TaskSession.current().contains { $0.id == id })
+        let page = try await send(.init(operation: .events, cursor: snapshot.cursor))
+        let events = try XCTUnwrap(page.events).filter { $0.status.sessionID == id }
+        XCTAssertEqual(events.map(\.event), [.exited])
+        XCTAssertNil(events.first?.status.commandID)
+    }
+
     func testRunningShellKeepsItsIdentityAndProducesOutputWithoutAWindow() async throws {
         try OnscreenTestGate.skipUnlessEnabled()
         let fixture = TerminalWindowTestFixture()

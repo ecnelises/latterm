@@ -62,32 +62,6 @@ final class PromptOnCloseReason: NSObject {
         return lines.joined(separator: "\n")
     }
 
-    private static var applicationName: String {
-        for key in ["CFBundleDisplayName", "CFBundleName"] {
-            if let name = Bundle.main.object(forInfoDictionaryKey: key) as? String, !name.isEmpty { return name }
-        }
-        return "Latterm"
-    }
-
-    @objc(alwaysConfirmQuitPreferenceEnabled)
-    static func confirmQuit() -> PromptOnCloseReason {
-        let format = NSLocalizedString("“Settings > General > Closing > Confirm Quit %@” is enabled and there is at least one terminal window.",
-                                       comment: "Prompt-on-quit reason when confirm-quit is enabled")
-        return PromptOnCloseReason(String(format: format, applicationName), priority: 100)
-    }
-
-    @objc(alwaysConfirmQuitPreferenceEvenIfThereAreNoWindowsEnabled)
-    static func confirmQuitWithoutWindows() -> PromptOnCloseReason {
-        let format = NSLocalizedString("“Settings > General > Closing > Confirm Quit %@” and “Even if there are no windows” is enabled.",
-                                       comment: "Prompt-on-quit reason when confirm-quit-without-windows is enabled")
-        return PromptOnCloseReason(String(format: format, applicationName), priority: 100)
-    }
-
-    @objc(closingMultipleSessionsPreferenceEnabled)
-    static func multipleSessions() -> PromptOnCloseReason {
-        PromptOnCloseReason("“Settings > General > Closing > Confirm closing multiple sessions” is enabled.", priority: 90)
-    }
-
     @objc(profileAlwaysPrompts:)
     static func profileAlwaysPrompts(_ profile: [AnyHashable: Any]?) -> PromptOnCloseReason {
         let name = profile?[KEY_NAME] as? String ?? "(null)"

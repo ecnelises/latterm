@@ -5,6 +5,7 @@
 "%@ Help" = "%@ 帮助";
 "Sessions will be restored automatically when %@ is relaunched." = "重新启动 %@ 时，会话会自动恢复。";
 "All sessions will be closed." = "所有会话都会关闭。";
+"All sessions will be closed, including background sessions." = "所有会话都会关闭，包括正在后台运行的会话。";
 "Quit %@?" = "要退出 %@ 吗？";
 "OK" = "确定";
 "Cancel" = "取消";

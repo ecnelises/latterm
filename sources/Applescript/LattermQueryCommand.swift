@@ -117,9 +117,15 @@ enum LattermQueryService {
             current = try status(target.pane, index: target.index, commandID: nil)
         }
         let byID = Dictionary(panes.map { ($0.pane.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let watchingWorkspace = query.session == nil && query.limit == nil
+        if watchingWorkspace {
+            journal.observeWorkspace(byID.mapValues(\.index))
+        }
         let anchor = query.cursor?.uppercased()
         let page = journal.page(after: anchor, limit: query.limit ?? LattermQuery.pageLimit) { entry in
-            guard let target = byID[entry.sessionID] else { return false }
+            guard let target = byID[entry.sessionID] else {
+                return watchingWorkspace && entry.state == .exited && entry.lastVisibleIndex != nil
+            }
             return !target.pane.restricted || entry.state == .restricted
         }
         var events = [LattermQuery.Event]()
@@ -137,7 +143,15 @@ enum LattermQueryService {
             if !events.isEmpty { events[events.count - 1].cursor = page.cursor }
         } else {
             for item in page.entries {
-                guard let target = byID[item.sessionID] else { continue }
+                let timestamp = Int64(item.date.timeIntervalSince1970 * 1_000)
+                guard let target = byID[item.sessionID] else {
+                    // A previous index is for display only. The new occupant
+                    // must never supply metadata for a closed session.
+                    guard let index = item.lastVisibleIndex else { continue }
+                    let final = LattermQuery.Session(index: index, sessionID: item.sessionID, state: .exited)
+                    events.append(.init(event: .exited, status: final, cursor: item.cursor, timestampMs: timestamp))
+                    continue
+                }
                 let info = LattermQuery.Session(index: target.index, sessionID: item.sessionID, state: item.state,
                                                 pane: target.pane.location, commandID: item.commandID,
                                                 exitCode: item.exitCode, atShellPrompt: item.atShellPrompt)
@@ -148,7 +162,7 @@ enum LattermQueryService {
                 case nil: kind = info.eventKind
                 }
                 events.append(.init(event: kind, status: info, cursor: item.cursor,
-                                    timestampMs: Int64(item.date.timeIntervalSince1970 * 1_000),
+                                    timestampMs: timestamp,
                                     durationMs: item.duration.map { Int64($0 * 1_000) }))
             }
         }

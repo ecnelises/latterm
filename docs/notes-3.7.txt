@@ -24,8 +24,11 @@ Terminal-first fork changes:
   stopping its job. Bring it back from the
   Background Sessions menu. Watches follow
   the same session as it moves.
+- Keep background jobs alive when the last
+  window closes. Quit checks these jobs too.
 - Read recent tasks with latterm timeline.
   Watch across panes with latterm watch --all.
+  See exits even when panes close immediately.
   Resume either command with --since CURSOR.
   Events stay in memory without command text.
 - Reconnect saved jobs without blocking the UI.

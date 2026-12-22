@@ -22,6 +22,62 @@ final class iTermPromptOnCloseReasonTests: XCTestCase {
         XCTAssertEqual(tab.promptOnCloseReason.message, "• This pane is locked.")
     }
 
+    @MainActor
+    func testQuitPromptsForBackgroundSessionsAndHonorsPreferences() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.profile = [KEY_NAME: "Build", KEY_PROMPT_CLOSE: PROMPT_NEVER]
+        let defaults = SessionQuitPolicy.Preferences(confirmQuit: true, confirmWithoutWindows: false, confirmMultiple: true)
+        let quiet = SessionQuitPolicy.Preferences(confirmQuit: false, confirmWithoutWindows: true, confirmMultiple: false)
+        func prompt(_ sessions: [PTYSession], _ preferences: SessionQuitPolicy.Preferences,
+                    automatic: Bool = false, preserving: Bool = false) -> String? {
+            SessionQuitPolicy.confirmation(appName: "TestApp", automatic: automatic, preserving: preserving,
+                                           windows: [], background: sessions, preferences: preferences)
+        }
+        XCTAssertNil(prompt([], defaults))
+        XCTAssertNotNil(prompt([], .init(confirmQuit: true, confirmWithoutWindows: true, confirmMultiple: false)))
+        XCTAssertNotNil(prompt([session], defaults))
+        XCTAssertTrue(try XCTUnwrap(prompt([session], defaults, preserving: true)).contains("TestApp"))
+        XCTAssertNil(prompt([session], defaults, automatic: true))
+        XCTAssertNil(prompt([session], quiet))
+        let other = try XCTUnwrap(PTYSession(synthetic: false))
+        other.profile = session.profile
+        XCTAssertNotNil(prompt([session, other], defaults, automatic: true))
+        XCTAssertNil(prompt([session, other], quiet))
+        session.profile = [KEY_NAME: "Build", KEY_PROMPT_CLOSE: PROMPT_ALWAYS]
+        XCTAssertNotNil(prompt([session], quiet))
+        session.setExitedSilently(true)
+        XCTAssertNil(prompt([session], defaults))
+        XCTAssertNil(prompt([session], quiet))
+        XCTAssertTrue(SessionQuitPolicy.running([session]).isEmpty)
+    }
+
+    @MainActor
+    func testBackgroundHandoffCountsOneSessionAndProtectsTheLastPane() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        session.profile = [KEY_NAME: "Build", KEY_PROMPT_CLOSE: PROMPT_NEVER]
+        let multiple = SessionQuitPolicy.Preferences(confirmQuit: false, confirmWithoutWindows: false, confirmMultiple: true)
+        XCTAssertNil(SessionQuitPolicy.confirmation(appName: "TestApp", automatic: false, preserving: false,
+                                                     windows: [fixture.terminal], background: [session], preferences: multiple))
+        let another = try XCTUnwrap(PTYSession(synthetic: false))
+        another.profile = session.profile
+        XCTAssertNotNil(SessionQuitPolicy.confirmation(appName: "TestApp", automatic: false, preserving: false,
+                                                        windows: [fixture.terminal], background: [another], preferences: multiple))
+        guard session.moveToBackground() else { return XCTFail("Cannot detach the last pane") }
+        defer {
+            iTermBuriedSessions.sharedInstance()?.restore(session)
+            let restored = iTermController.sharedInstance()?.terminal(with: session)
+            if restored !== fixture.terminal { restored?.window?.close() }
+        }
+        XCTAssertTrue(SessionQuitPolicy.hasRunningBackgroundSessions)
+        XCTAssertFalse(session.exited)
+        XCTAssertNil(session.delegate)
+        let delegate = try XCTUnwrap(NSApp.delegate)
+        XCTAssertEqual(delegate.applicationShouldTerminateAfterLastWindowClosed?(NSApp), false)
+    }
+
     func testJobsAreGroupedByProfileAndSortedBeforePinnedTabs() {
         let reason = compound()
         reason.add(pinned(1))

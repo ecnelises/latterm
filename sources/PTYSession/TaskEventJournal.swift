@@ -16,6 +16,7 @@ final class TaskEventJournal: NSObject {
         var date = Date()
         var duration: TimeInterval?
         var attachment: Attachment?
+        fileprivate(set) var lastVisibleIndex: Int?
         enum Attachment { case detached, attached }
         let cursor = UUID().uuidString
     }
@@ -36,6 +37,7 @@ final class TaskEventJournal: NSObject {
     private var revision: UInt64 = 0
     private var pendingChanges = [String: UInt64]()
     private var waiters = [UUID: Waiter]()
+    private var visibleIndices = [String: Int]()
     private let waiterLimit: Int
 
     init(capacity: Int = 2_048, waiterLimit: Int = 32) {
@@ -49,7 +51,18 @@ final class TaskEventJournal: NSObject {
         entries[(head + offset) % capacity]
     }
 
-    func append(_ entry: Entry) {
+    /// A pane can disappear before the main queue resumes a workspace watch.
+    /// Remember only its previously published identifier and display index.
+    /// Never enumerate windows or read the screen from a teardown callback.
+    func observeWorkspace(_ indices: [String: Int]) {
+        visibleIndices = indices
+    }
+
+    func append(_ event: Entry) {
+        var entry = event
+        if entry.state == .exited {
+            entry.lastVisibleIndex = visibleIndices.removeValue(forKey: entry.sessionID)
+        }
         if entries.count < capacity {
             entries.append(entry)
         } else {

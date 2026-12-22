@@ -67,7 +67,7 @@ import Foundation
         pending.removeAll()
         if context.passwordInput || context.exited {
             TaskEventJournal.shared.append(.init(sessionID: context.guid,
-                                                 state: context.passwordInput ? .restricted : .exited))
+                                                 state: context.exited ? .exited : .restricted))
         } else {
             TaskEventJournal.shared.changed(context.guid)
         }

@@ -46,6 +46,38 @@ final class TaskSubscriptionTests: XCTestCase {
         XCTAssertNil(snapshot.events?.first?.status.commandID)
     }
 
+    func testWorkspaceWatchReportsOnlyObservedExitsAfterThePanesDisappeared() throws {
+        let journal = TaskEventJournal()
+        let harness = TerminalTestHarness()
+        let history = PTYSessionCommandOutput(screen: harness.screen)
+        let leaving = Pane(id: UUID().uuidString, history: history, location: "w0t0p0")
+        let replacement = Pane(id: UUID().uuidString, history: history, location: leaving.location)
+        let initial = try read(.init(operation: .events), panes: [leaving], journal: journal)
+        let cursor = try XCTUnwrap(initial.cursor)
+        let commandID = UUID().uuidString
+        journal.append(.init(sessionID: leaving.id, state: .completed, commandID: commandID, exitCode: 1))
+        journal.append(.init(sessionID: UUID().uuidString, state: .exited))
+        journal.append(.init(sessionID: leaving.id, state: .exited))
+        journal.append(.init(sessionID: leaving.id, state: .exited))
+        let reply = try read(.init(operation: .events, cursor: cursor), panes: [replacement], journal: journal)
+        XCTAssertEqual(reply.events?.map(\.event), [.exited])
+        let event = try XCTUnwrap(reply.events?.first)
+        XCTAssertEqual(event.status.sessionID, leaving.id)
+        XCTAssertEqual(event.status.index, 1)
+        XCTAssertNil(event.status.commandID)
+        XCTAssertNil(event.status.pane)
+        XCTAssertNil(event.status.exitCode)
+        XCTAssertNotNil(event.cursor)
+        let resumed = try read(.init(operation: .events, cursor: event.cursor), panes: [], journal: journal)
+        XCTAssertEqual(resumed.events?.count, 0)
+        let timeline = try read(.init(operation: .events, cursor: cursor, limit: 5), panes: [], journal: journal)
+        XCTAssertEqual(timeline.events?.count, 0)
+        XCTAssertThrowsError(try read(.init(operation: .events, session: leaving.id, cursor: cursor),
+                                      panes: [replacement], journal: journal)) {
+            XCTAssertEqual($0 as? Query.Failure, .sessionNotFound)
+        }
+    }
+
     func testQuietWatchRechecksAccessAfterNotification() async throws {
         let journal = TaskEventJournal()
         let harness = TerminalTestHarness()
