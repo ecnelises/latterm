@@ -31,6 +31,25 @@ struct FIFOQueue<Element>: Sequence {
         return storage[startIndex_]
     }
 
+    var last: Element? { isEmpty ? nil : storage[storage.count - 1] }
+
+    /// Index relative to the first live entry, including after compaction.
+    subscript(index: Int) -> Element {
+        it_assert(index >= 0 && index < count)
+        return storage[startIndex_ + index]!
+    }
+
+    mutating func popLast() -> Element? {
+        guard !isEmpty else { return nil }
+        let element = storage.removeLast()
+        compactIfNeeded()
+        return element
+    }
+
+    mutating func reserveCapacity(_ capacity: Int) {
+        storage.reserveCapacity(startIndex_ + capacity)
+    }
+
     /// Adds an element to the back of the queue. O(1) amortized.
     mutating func enqueue(_ element: Element) {
         storage.append(element)

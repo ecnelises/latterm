@@ -21,6 +21,53 @@ final class ScrollbackSnapshotTests: XCTestCase {
         return block
     }
 
+    func testIndexesAcrossTwoWidthsAndAChangingTail() {
+        let live = ScrollbackBlocks()
+        live.resizing = true
+        var rows = [Int]()
+        for i in 0..<160 {
+            let n = i % 13 + 1
+            let block = live.addBlock(ofSize: 32, number: Int64(i), mayHaveDoubleWidthCharacter: false)
+            append(String(repeating: "x", count: n), to: block, partial: false)
+            rows.append(n)
+        }
+        func check(_ index: ScrollbackBlocks, _ expected: [Int], file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(index.liveCellCount, expected.reduce(0, +), file: file, line: line)
+            XCTAssertEqual(index.numberOfRawLines, expected.count, file: file, line: line)
+            for width: Int32 in [3, 7] {
+                let wrap = Int(width)
+                let total = expected.reduce(0) { $0 + ($1 + wrap - 1) / wrap }
+                XCTAssertEqual(index.wrappedCount(width), Int32(total), file: file, line: line)
+            }
+            XCTAssertEqual(index.cachedWidths, [3, 7], file: file, line: line)
+            if let last = expected.last {
+                let hit = index.position(Int64(index.liveCellCount), width: 7)
+                XCTAssertEqual(hit?.remainder, Int32(last), file: file, line: line)
+                XCTAssertEqual(hit?.index, Int32(expected.count - 1), file: file, line: line)
+            }
+        }
+        check(live, rows)
+        let original = rows
+        let copy = live.copy(startingAt: 0)
+        for i in 0..<100 {
+            live.removeFirstBlock()
+            rows.removeFirst()
+            live.removeLastBlock()
+            rows.removeLast()
+            let n = i % 15 + 1
+            let block = live.addBlock(ofSize: 32, number: 159, mayHaveDoubleWidthCharacter: false)
+            append(String(repeating: "y", count: n), to: block, partial: false)
+            rows.append(n)
+            check(live, rows)
+        }
+        check(copy, original)
+        live.resizing = false
+        XCTAssertEqual(live.cachedWidths, [7])
+        _ = live.wrappedCount(6)
+        XCTAssertEqual(live.cachedWidths, [6])
+        check(copy, original)
+    }
+
     func testLocalEditAfterParentDetachesCannotBorrowItsTail() {
         let parent = source()
         let snapshot = parent.cowCopy()

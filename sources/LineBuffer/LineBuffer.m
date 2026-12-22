@@ -33,7 +33,6 @@
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermGCD.h"
 #import "iTerm2SharedARC-Swift.h"
-#import "iTermLineBlockArray.h"
 #import "iTermMalloc.h"
 #import "LineBlock.h"
 #import "LineBufferSorting.h"
@@ -48,12 +47,12 @@
 // Cells and line ends move together. Metadata can detach on its own so
 // caching a layout for a different width never copies the cells.
 
-@interface LineBuffer()<iTermLineBlockArrayDelegate>
+@interface LineBuffer()<ScrollbackBlocksDelegate>
 @end
 
 @implementation LineBuffer {
     // An array of LineBlock*s.
-    iTermLineBlockArray *_lineBlocks;
+    ScrollbackBlocks *_lineBlocks;
 
     // The default storage for a LineBlock (some may be larger to accommodate very long lines).
     int block_size;
@@ -117,7 +116,7 @@
 }
 
 - (void)commonInit {
-    _lineBlocks = [[iTermLineBlockArray alloc] init];
+    _lineBlocks = [[ScrollbackBlocks alloc] init];
 #if DEBUG
     _lineBlocks.delegate = self;
 #endif
@@ -191,10 +190,7 @@
         return;
     }
     int count = [_lineBlocks numberOfWrappedLinesForWidth:width];
-    if (count != num_wrapped_lines_cache) {
-        [_lineBlocks numberOfWrappedLinesForWidth:width];
-         ITAssertWithMessage(count == num_wrapped_lines_cache, @"Cached number of wrapped lines is incorrect");
-    }
+    ITAssertWithMessage(count == num_wrapped_lines_cache, @"Cached number of wrapped lines is incorrect");
     [self assertUniqueBlockIDs];
 
     // No empty interior blocks
@@ -208,7 +204,8 @@
 #if DEBUG
 - (void)assertUniqueBlockIDs {
     NSMutableSet<NSString *> *uniqueIDs = [NSMutableSet set];
-    for (LineBlock *block in _lineBlocks.blocks) {
+    for (NSUInteger i = 0; i < _lineBlocks.count; i++) {
+        LineBlock *block = _lineBlocks[i];
         BOOL dup = [uniqueIDs containsObject:block.stringUniqueIdentifier];
         assert(!dup);
         [uniqueIDs addObject:block.stringUniqueIdentifier];
@@ -883,7 +880,9 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     while (_lineBlocks.lastBlock.isEmpty) {
         [_lineBlocks removeLastBlock];
     }
-    for (LineBlock *block in other->_lineBlocks.blocks) {
+    const NSUInteger count = other->_lineBlocks.count;
+    for (NSUInteger i = 0; i < count; i++) {
+        LineBlock *block = other->_lineBlocks[i];
         [_lineBlocks addBlock:[block copyWithAbsoluteBlockNumber:num_dropped_blocks + _lineBlocks.count]];
         if (block != other->_lineBlocks.lastBlock) {
             [self commitLastBlock];
@@ -927,7 +926,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:line width:width remainder:&remainder];
     if (!block) {
         ITAssertWithMessage(NO, @"Failed to find line %@ with width %@. Cache is: %@", @(line), @(width),
-                            [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
+                            [[[[_lineBlocks dumpWidths:nil] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
         return nil;
     }
     if (generation) {
@@ -988,7 +987,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     id<LineBlockRowReading> block = [_lineBlocks blockContainingLineNumber:lineNum width:width remainder:&remainder];
     if (!block) {
         ITAssertWithMessage(NO, @"Failed to find line %@ with width %@. Cache is: %@", @(lineNum), @(width),
-                            [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
+                            [[[[_lineBlocks dumpWidths:nil] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
         return nil;
     }
 
@@ -1026,35 +1025,13 @@ static int RawNumLines(LineBuffer* buffer, int width) {
 }
 
 - (ScreenCharArray *)unwrappedLineAtIndex:(int)i {
-    int passed = 0;
-    for (LineBlock *block in _lineBlocks.blocks) {
-        const int count = [block numRawLines];
-        if (i >= passed && i < passed + count) {
-            return [block screenCharArrayForRawLine:i - passed + block.firstEntry];
-        }
-        passed += count;
-    }
-    return nil;
+    return [_lineBlocks unwrappedLineAtIndex:i];
 }
 
 - (BOOL)enumerateLinesInRange:(NSRange)range
                         width:(int)width
                         block:(void (^)(int, ScreenCharArray *, iTermImmutableMetadata, BOOL *))block {
-    __block int count = range.location;
-    return [_lineBlocks enumerateLinesInRange:range
-                                 width:width
-                                 block:
-     ^(const screen_char_t * _Nonnull chars,
-       int length,
-       int eol,
-       screen_char_t continuation,
-       iTermImmutableMetadata metadata,
-       BOOL * _Nonnull stop) {
-        ScreenCharArray *array = [[ScreenCharArray alloc] initWithLine:chars
-                                                                length:length
-                                                          continuation:continuation];
-        block(count++, array, metadata, stop);
-    }];
+    return [_lineBlocks enumerateLinesInRange:range width:width block:block];
 }
 
 - (int)numLinesWithWidth:(int)width {
@@ -1323,7 +1300,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
             yoffset += [block getNumLinesWithWrapWidth:width];
             i++;
             if (i < numBlocks) {
-                block = _lineBlocks.blocks[i];
+                block = _lineBlocks[i];
                 used = block.numberOfCharacters;
             }
         }
@@ -1334,7 +1311,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                              @"Position %@ out of bounds [%@, %@) in block %d/%d (used=%@, rawSpaceUsed=%@). Cache: %@",
                              @(position), @(passed), @(passed + used), i, numBlocks,
                              @(used), @([block rawSpaceUsed]),
-                             [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
+                             [[[[_lineBlocks dumpWidths:nil] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
                 continue;
             }
             const int raw = position - passed + block.startOffset;
@@ -1786,7 +1763,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     return _lineBlocks.lastBlock.hasPartial;
 }
 
-- (iTermLineBlockArray *)testOnly_lineBlockArray {
+- (ScrollbackBlocks *)testOnly_lineBlockArray {
     return _lineBlocks;
 }
 
@@ -1795,11 +1772,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
 }
 
 - (unsigned int)numberOfUnwrappedLines {
-    unsigned int sum = 0;
-    for (LineBlock *block in _lineBlocks.blocks) {
-        sum += [block numRawLines];
-    }
-    return sum;
+    return (unsigned int)_lineBlocks.numberOfRawLines;
 }
 
 - (void)ensureLastBlockUncopied {
@@ -2052,9 +2025,9 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                                           width:width];
 }
 
-#pragma mark - iTermLineBlockArrayDelegate
+#pragma mark - ScrollbackBlocksDelegate
 
-- (void)lineBlockArrayDidChange:(iTermLineBlockArray *)lineBlockArray {
+- (void)lineBlockArrayDidChange:(ScrollbackBlocks *)lineBlockArray {
     [self sanityCheck];
 }
 

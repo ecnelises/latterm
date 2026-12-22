@@ -10,7 +10,7 @@ final class ScrollbackSlice: NSObject {
     private let omittedRows: Int64
 
     @objc(initWithBlocks:minimumLines:width:limitAt80Columns:)
-    init(blocks: iTermLineBlockArray, minimumLines: Int, width: Int32, limitAt80Columns: Int) {
+    init(blocks: ScrollbackBlocks, minimumLines: Int, width: Int32, limitAt80Columns: Int) {
         var start: UInt = 0
         if minimumLines != .max, width > 0 {
             start = blocks.count
@@ -38,7 +38,7 @@ final class ScrollbackSlice: NSObject {
     }
 
     @objc(encodeBlocks:using:blockSize:cursorX:cursorRow:limit:droppedBlocks:droppedCells:wide:truncated:)
-    func encode(_ blocks: iTermLineBlockArray, using encoder: iTermEncoderAdapter,
+    func encode(_ blocks: ScrollbackBlocks, using encoder: iTermEncoderAdapter,
                 blockSize: Int32, cursorX: Int32, cursorRow: Int32, limit: Int32,
                 droppedBlocks: Int64, droppedCells: Int64, wide: Bool, truncated: Bool) {
         typealias Key = ScrollbackHistoryArchive.Key
@@ -87,7 +87,7 @@ final class ScrollbackHistoryArchive: NSObject {
         static let generation = wrapper + iTermEncoderGraphRecordGenerationKeySuffix
     }
 
-    @objc let blocks: iTermLineBlockArray
+    @objc let blocks: ScrollbackBlocks
     @objc let blockSize: Int32
     @objc let cursorX: Int32
     @objc let cursorRow: Int32
@@ -113,7 +113,7 @@ final class ScrollbackHistoryArchive: NSObject {
               let wide = (dictionary[Key.wide] ?? false) as? Bool,
               (dictionary[Key.truncated] ?? false) is Bool else { return nil }
 
-        let blocks = iTermLineBlockArray()
+        let blocks = ScrollbackBlocks()
         var identifiers = Set<String>()
         var cells: Int64 = 0
         var rows: Int64 = 0

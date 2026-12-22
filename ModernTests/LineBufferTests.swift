@@ -10,25 +10,79 @@ import XCTest
 
 class LineBufferTests: XCTestCase {
     func testCumulativeSumsAfterDroppingAndCopyingBlocks() throws {
-        let cache = CumulativeSumCache()
-        [2, 3, 4, 5, 6].forEach(cache.appendValue)
+        var cache = CumulativeSumCache()
+        for value in [2, 3, 4, 5, 6] { cache.appendValue(value) }
         cache.removeFirstValue()
-        let snapshot = try XCTUnwrap(cache.copy() as? CumulativeSumCache)
+        let snapshot = cache
         cache.setFirstValue(1)
         cache.removeFirstValue()
         cache.removeFirstValue()
         cache.setLastValue(8)
         cache.appendValue(9)
         XCTAssertEqual(cache.sumOfAllValues, 22)
-        var roundUp = ObjCBool(true)
-        XCTAssertEqual(cache.index(containingValue: 5, roundUp: &roundUp), 1)
-        XCTAssertTrue(roundUp.boolValue)
+        XCTAssertEqual(cache.locate(5, boundary: .next), .init(index: 1, remainder: 0))
+        XCTAssertEqual(cache.locate(5, boundary: .previous), .init(index: 0, remainder: 5))
         XCTAssertEqual(snapshot.sumOfAllValues, 18)
         XCTAssertEqual(snapshot.value(at: 0), 3)
         while cache.count > 0 { cache.removeLastValue() }
         cache.appendValue(7)
         XCTAssertEqual(cache.sumOfAllValues, 7)
-        XCTAssertEqual(cache.offset, 0)
+        XCTAssertEqual(cache.locate(0, boundary: .next), .init(index: 0, remainder: 0))
+    }
+
+    func testPrefixSumsMatchADequeAcrossCompactionAndAlternatingEndChanges() {
+        var values = [Int]()
+        var index = CumulativeSumCache()
+        var seed: UInt64 = 7831
+        func next(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1
+            return Int((seed >> 32) % UInt64(n))
+        }
+        for step in 0..<3000 {
+            let operation = values.isEmpty ? 0 : next(7)
+            let value = next(9)
+            switch operation {
+            case 0, 1, 2:
+                index.appendValue(value)
+                values.append(value)
+            case 3:
+                index.removeFirstValue()
+                values.removeFirst()
+            case 4:
+                index.removeLastValue()
+                values.removeLast()
+            case 5:
+                index.setFirstValue(value)
+                values[0] = value
+            default:
+                index.setLastValue(value)
+                values[values.count - 1] = value
+            }
+            let total = values.reduce(0, +)
+            XCTAssertEqual(index.count, values.count)
+            XCTAssertEqual(index.sumOfAllValues, total)
+            let lower = next(values.count + 1)
+            let suffix = index.droppingFirst(lower)
+            XCTAssertEqual(suffix.count, values.count - lower)
+            XCTAssertEqual(suffix.sumOfAllValues, values[lower...].reduce(0, +))
+            let n = next(values.count + 1 - lower)
+            XCTAssertEqual(index.sumOfValues(in: NSRange(location: lower, length: n)),
+                           values[lower..<(lower + n)].reduce(0, +))
+            for target in [0, total, next(total + 1), index.prefix(lower)] {
+                for edge in [CumulativeSumCache.Boundary.previous, .next] {
+                    var expected: CumulativeSumCache.Location?
+                    var remaining = target
+                    for (i, length) in values.enumerated() {
+                        if remaining < length || (edge == .previous && remaining == length) {
+                            expected = .init(index: i, remainder: remaining)
+                            break
+                        }
+                        remaining -= length
+                    }
+                    XCTAssertEqual(index.locate(target, boundary: edge), expected, "Step \(step)")
+                }
+            }
+        }
     }
 
     func testBasic() throws {
@@ -748,18 +802,8 @@ class LineBufferTests: XCTestCase {
 
     // MARK: - firstBlockContainingPosition unit tests (fast vs slow)
     //
-    // These tests call fast_ and slow_firstBlockContainingPosition: directly through
-    // the testOnly_ wrappers on iTermLineBlockArray and check (block index,
-    // remainder, blockOffset) against a chosen expected value. The chosen
-    // semantic is: at a boundary position (position == sum of all blocks up to
-    // and including block i), the answer is block i with
-    // remainder == block_i.rawSpaceUsed and blockOffset == numLines(blocks
-    // before i). This is the natural "past end of content of block i" view, and
-    // is what coordinateForPosition: needs to produce coords that round-trip
-    // through positionForCoordinate:.
-    //
-    // Both paths *should* return the same answer for any given input. When they
-    // diverge, the test fails for whichever path disagrees.
+    // Compare the index with a linear walk independent of the prefix
+    // sums. End-of-block positions belong to the preceding block.
 
     private struct BlockLookup: Equatable {
         let index: Int32
@@ -771,27 +815,26 @@ class LineBufferTests: XCTestCase {
                         path: BlockContainingPath,
                         position: Int64,
                         width: Int32) -> BlockLookup? {
-        var remainder: Int32 = -1
-        var blockOffset: Int32 = -1
-        var index: Int32 = -1
         let array = buffer.testOnly_lineBlockArray()
-        let block: LineBlock?
         switch path {
         case .fast:
-            block = array.testOnly_fast_firstBlockContainingPosition(position,
-                                                                width: width,
-                                                                remainder: &remainder,
-                                                                blockOffset: &blockOffset,
-                                                                index: &index)
+            guard let hit = array.position(position, width: width) else { return nil }
+            return BlockLookup(index: hit.index, remainder: hit.remainder, blockOffset: hit.blockOffset)
         case .slow:
-            block = array.testOnly_slow_firstBlockContainingPosition(position,
-                                                                width: width,
-                                                                remainder: &remainder,
-                                                                blockOffset: &blockOffset,
-                                                                index: &index)
+            guard position >= 0 else { return nil }
+            var remaining = position
+            var y: Int32 = 0
+            for i in 0..<array.count {
+                let block = array[i]
+                let length = Int64(block.numberOfCharacters)
+                if remaining <= length {
+                    return BlockLookup(index: Int32(i), remainder: Int32(remaining) + block.startOffset(), blockOffset: y)
+                }
+                remaining -= length
+                y += block.getNumLines(withWrapWidth: width)
+            }
+            return nil
         }
-        guard block != nil else { return nil }
-        return BlockLookup(index: index, remainder: remainder, blockOffset: blockOffset)
     }
 
     private enum BlockContainingPath {

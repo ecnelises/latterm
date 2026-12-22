@@ -12,6 +12,24 @@ class FIFOQueueTests: XCTestCase {
 
     // MARK: - Basic Operations
 
+    func testRelativeIndicesAndTailRemovalAcrossCompaction() {
+        var queue = FIFOQueue<Int>()
+        for i in 0..<320 { queue.enqueue(i) }
+        for i in 0..<170 { XCTAssertEqual(queue.dequeue(), i) }
+        let snapshot = queue
+        for i in (170..<320).reversed() {
+            XCTAssertEqual(queue.last, i)
+            XCTAssertEqual(queue[queue.count - 1], i)
+            XCTAssertEqual(queue[0], 170)
+            XCTAssertEqual(queue.popLast(), i)
+        }
+        XCTAssertNil(queue.last)
+        XCTAssertNil(queue.popLast())
+        queue.enqueue(8)
+        XCTAssertEqual(queue[0], 8)
+        XCTAssertEqual(Array(snapshot), Array(170..<320))
+    }
+
     func testEmptyQueue() {
         let queue = FIFOQueue<Int>()
         XCTAssertTrue(queue.isEmpty)

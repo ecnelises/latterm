@@ -64,7 +64,7 @@ public final class FindContext: NSObject {
     }
 
     @objc(searchIn:firstBlock:droppedCells:until:)
-    func search(in blocks: iTermLineBlockArray, firstBlock: Int64, droppedCells: Int64, until stop: Int64) {
+    func search(in blocks: ScrollbackBlocks, firstBlock: Int64, droppedCells: Int64, until stop: Int64) {
         results = []
         includesPartialLastLine = false
         status = .NotFound

@@ -384,6 +384,70 @@ class PerformanceTests: XCTestCase {
         return block
     }
 
+    private func makeIndexedHistory() -> LineBuffer {
+        let buffer = LineBuffer(blockSize: 64)
+        var continuation = screen_char_t()
+        continuation.code = UInt16(EOL_HARD)
+        var row = [screen_char_t](repeating: screen_char_t(), count: 32)
+        for i in row.indices { row[i].code = UInt16(i + 65) }
+        for _ in 0..<1024 {
+            buffer.appendLine(&row, length: 32, partial: false, width: 80,
+                              metadata: iTermImmutableMetadataDefault(), continuation: continuation)
+            buffer.appendLine(&row, length: 32, partial: false, width: 80,
+                              metadata: iTermImmutableMetadataDefault(), continuation: continuation)
+        }
+        XCTAssertEqual(buffer.numLines(withWidth: 80), 2048)
+        return buffer
+    }
+
+    func testPTYHistoryCoordinates() {
+        let source = makeIndexedHistory()
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            var valid = ObjCBool(false)
+            var roundTrips = 0
+            self.startMeasuring()
+            for index in 0..<8192 {
+                let coord = VT100GridCoord(x: 7, y: Int32(index * 683 % 2048))
+                guard let position = source.position(forCoordinate: coord, width: 80, offset: 0) else { continue }
+                let result = source.coordinate(for: position, width: 80, extendsRight: false, ok: &valid)
+                if valid.boolValue && coord.x == result.x && coord.y == result.y { roundTrips += 1 }
+            }
+            self.stopMeasuring()
+            XCTAssertEqual(roundTrips, 8192)
+        }
+    }
+
+    func testPTYHistorySeek() {
+        let source = makeIndexedHistory()
+        let context = FindContext()
+        let position = source.firstPosition()
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            var valid = 0
+            self.startMeasuring()
+            for index in 0..<2048 {
+                position.absolutePosition = Int64((index * 683 % 2048) * 32 + 7)
+                source.prepareToSearch(for: "value", startingAt: position, options: [],
+                                       mode: .caseSensitiveSubstring, with: context)
+                if context.status == .Searching { valid += 1 }
+            }
+            self.stopMeasuring()
+            XCTAssertEqual(valid, 2048)
+        }
+    }
+
+    func testPTYHistorySuffix() {
+        let source = makeIndexedHistory()
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            self.startMeasuring()
+            let snapshots = (0..<64).map { _ in source.copy(withMinimumLines: 16, atWidth: 80) }
+            self.stopMeasuring()
+            for snapshot in snapshots {
+                XCTAssertEqual(snapshot.numLines(withWidth: 80), 16)
+                XCTAssertEqual(snapshot.firstPosition().absolutePosition, 65_024)
+            }
+        }
+    }
+
     private func makeArchiveBuffer() -> LineBuffer {
         let buffer = LineBuffer()
         var continuation = screen_char_t()

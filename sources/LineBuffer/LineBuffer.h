@@ -43,7 +43,7 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 @class LineBlock;
 @class LineBuffer;
 @class iTermBidiDisplayInfo;
-@class iTermLineBlockArray;
+@class ScrollbackBlocks;
 
 @protocol iTermLineBufferDelegate<NSObject>
 - (void)lineBufferDidDropLines:(LineBuffer * _Nonnull)lineBuffer;
@@ -224,7 +224,7 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 
 // Tests only!
 - (LineBlock * _Nonnull)testOnlyBlockAtIndex:(int)i;
-- (iTermLineBlockArray * _Nonnull)testOnly_lineBlockArray;
+- (ScrollbackBlocks * _Nonnull)testOnly_lineBlockArray;
 
 - (unsigned int)numberOfUnwrappedLines;
 - (BOOL)isEqual:(LineBuffer *)other;

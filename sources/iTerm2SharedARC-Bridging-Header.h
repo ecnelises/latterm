@@ -175,7 +175,6 @@
 #import "LineBlock.h"
 #import "LineBlock+Private.h"
 #import "LineBufferHelpers.h"
-#import "iTermLineBlockArray.h"
 #import "NSAlert+iTerm.h"
 #import "NSAppearance+iTerm.h"
 #import "NSBezierPath+iTerm.h"

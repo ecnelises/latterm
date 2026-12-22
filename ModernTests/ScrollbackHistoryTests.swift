@@ -419,6 +419,36 @@ final class ScrollbackHistoryTests: XCTestCase {
         }
     }
 
+    func testRawRangeCountsOnlyRetainedRowsOfTheFirstBlock() {
+        let buffer = LineBuffer()
+        for text in ["gone", "abcd", "ef"] {
+            buffer.append(screenCharArrayWithDefaultStyle(text, eol: EOL_HARD), width: 4)
+        }
+        buffer.forceSeal()
+        buffer.append(screenCharArrayWithDefaultStyle("tail", eol: EOL_HARD), width: 4)
+        buffer.setMaxLines(3)
+        XCTAssertEqual(buffer.dropExcessLines(withWidth: 4), 1)
+        XCTAssertEqual(buffer.testOnlyBlock(at: 0).firstEntry, 1)
+        XCTAssertEqual(buffer.numberOfUnwrappedLines(in: .init(location: 0, length: 3), width: 4), 3)
+        XCTAssertEqual(buffer.numberOfUnwrappedLines(in: .init(location: 1, length: 2), width: 4), 2)
+        XCTAssertEqual(buffer.numberOfUnwrappedLines(in: .init(location: 0, length: 4), width: 2), 3)
+        XCTAssertEqual(texts(buffer), ["abcd", "ef", "tail"])
+    }
+
+    func testWrappedRangesEnumerateEmptyRowsAcrossBlocksAndHonorStop() {
+        let buffer = history(["abcdef", "", "gh", "ijklmn"])
+        var seen = [Int32]()
+        var values = [String]()
+        let complete = buffer.enumerateLines(in: NSRange(location: 1, length: 5), width: 3) { n, row, _, stop in
+            seen.append(n)
+            values.append(row.stringValue)
+            if seen.count == 4 { stop.pointee = true }
+        }
+        XCTAssertFalse(complete)
+        XCTAssertEqual(seen, [1, 2, 3, 4])
+        XCTAssertEqual(values, ["def", "", "gh", "ijk"])
+    }
+
     func testAbsoluteBlockNumbersSurviveLongRunningSessions() throws {
         var state = archive(history(["first", "needle"]))
         let origin = Int64(Int32.max) + 9

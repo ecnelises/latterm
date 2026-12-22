@@ -1,166 +1,111 @@
-//
-//  CumulativeSumCache.swift
-//  Latterm
-//
-
 import Foundation
 
-@objc(iTermCumulativeSumCache)
-final class CumulativeSumCache: NSObject, NSCopying {
-    private struct Bucket {
-        var value: Int
-        var sum: Int
+/// Prefix sums over a deque of nonnegative lengths. Only the two end
+/// buckets can change. Advancing the origin changes the first length
+/// without having to touch any subsequent entry.
+struct CumulativeSumCache: CustomStringConvertible {
+    enum Boundary {
+        /// A wrapped row belongs to the next nonempty block.
+        case next
+        /// A cell position may denote the insertion point past a block.
+        case previous
     }
 
-    // Dropping old scrollback advances the head. Compact only after at least
-    // half the storage has been consumed, so front removal is amortized O(1).
-    private var buckets: [Bucket] = []
+    struct Location: Equatable {
+        let index: Int
+        let remainder: Int
+    }
+
+    private var ends = [Int]()
     private var head = 0
-    @objc var offset: Int = 0
-    @objc var count: Int { buckets.count - head }
+    private var origin = 0
+    var count: Int { ends.count - head }
+    var sumOfAllValues: Int { (ends.last ?? origin) - origin }
 
-    @objc var sumOfAllValues: Int {
-        sumOfValues(in: NSRange(location: 0, length: count))
+    init(capacity: Int = 0) { ends.reserveCapacity(capacity) }
+
+    func prefix(_ length: Int) -> Int {
+        length == 0 ? 0 : ends[head + length - 1] - origin
     }
 
-    @objc func dump() {
-        DLog(description)
-    }
-
-    override var description: String {
-        var out = ""
-        for index in 0..<count {
-            out += "_sums[\(index)] = \(sum(at: index) + offset)\n"
-        }
-        for index in 0..<count {
-            out += "_values[\(index)] = \(value(at: index))\n"
-        }
-        return out
-    }
-
-    @objc(sumOfValuesInRange:)
     func sumOfValues(in range: NSRange) -> Int {
-        it_assert(range.location < Int.max, "Invalid range location")
-        guard range.length > 0 else {
-            return 0
-        }
-        let lowIndex = max(0, range.location)
-        let highIndex = max(0, range.location + range.length) - 1
-        if highIndex < lowIndex {
-            return 0
-        }
-        it_assert(highIndex < count,
-                  "Range out of bounds")
-        return sum(at: highIndex) - sum(at: lowIndex) + value(at: lowIndex)
+        it_assert(range.location >= 0 && range.location <= count &&
+                  range.length >= 0 && range.length <= count - range.location)
+        return prefix(range.location + range.length) - prefix(range.location)
     }
 
-    @objc(appendValue:)
-    func appendValue(_ value: Int) {
-        if count == 0 { offset = 0 }
-        buckets.append(Bucket(value: value, sum: (buckets.last?.sum ?? 0) + value))
-    }
+    func value(at index: Int) -> Int { prefix(index + 1) - prefix(index) }
 
-    /// Returns first index `i` where `sums[i] >= target`, or `count` if none.
-    private func lowerBound(for target: Int) -> Int {
-        var lo = 0
-        var hi = count
+    func locate(_ value: Int, boundary: Boundary) -> Location? {
+        guard value >= 0, value <= sumOfAllValues else { return nil }
+        let target = origin + value
+        var lo = head
+        var hi = ends.count
         while lo < hi {
             let mid = lo + (hi - lo) / 2
-            if sum(at: mid) < target {
+            let end = ends[mid]
+            if end < target || (boundary == .next && end == target) {
                 lo = mid + 1
             } else {
                 hi = mid
             }
         }
-        return lo
+        guard lo < ends.count else { return nil }
+        let index = lo - head
+        return Location(index: index, remainder: value - prefix(index))
     }
 
-    @objc(indexContainingValue:roundUp:)
-    func index(containingValue value: Int, roundUp: UnsafeMutablePointer<ObjCBool>) -> Int {
-        let adjusted = value - offset
-        var idx = lowerBound(for: adjusted)
-        if idx == count {
-            return NSNotFound
-        }
-        let isLastValueOfBucket = (sum(at: idx) == adjusted)
-        if roundUp.pointee.boolValue && isLastValueOfBucket {
-            idx += 1
-            if idx == count {
-                return NSNotFound
-            }
-        }
-        roundUp.pointee = ObjCBool(isLastValueOfBucket)
-        return idx
+    /// Copy just the live suffix. Long-lived small snapshots should not
+    /// keep a discarded history's entire index allocation alive.
+    func droppingFirst(_ n: Int) -> Self {
+        if n == 0 { return self }
+        it_assert(n <= count)
+        var result = Self()
+        result.origin = ends[head + n - 1]
+        result.ends = Array(ends[(head + n)...])
+        return result
     }
 
-    @objc(verboseIndexContainingValue:)
-    func verboseIndex(containingValue value: Int) -> Int {
-        let adjusted = value - offset
-        var idx = lowerBound(for: adjusted)
-        if idx == count {
-            return NSNotFound
-        }
-        if sum(at: idx) == adjusted {
-            idx += 1
-            if idx == count {
-                return NSNotFound
-            }
-        }
-        return idx
+    mutating func appendValue(_ value: Int) {
+        it_assert(value >= 0)
+        ends.append((ends.last ?? origin) + value)
     }
 
-    @objc func removeFirstValue() {
-        offset -= buckets[head].value
+    mutating func update(_ value: Int, first: Bool) {
+        guard self.value(at: first ? 0 : count - 1) != value else { return }
+        if first { setFirstValue(value) } else { setLastValue(value) }
+    }
+
+    mutating func setFirstValue(_ value: Int) {
+        it_assert(count > 0 && value >= 0)
+        origin = ends[head] - value
+    }
+
+    mutating func setLastValue(_ value: Int) {
+        it_assert(count > 0 && value >= 0)
+        ends[ends.count - 1] = (count == 1 ? origin : ends[ends.count - 2]) + value
+    }
+
+    mutating func removeFirstValue() {
+        origin = ends[head]
         head += 1
         if head >= count {
-            buckets.removeFirst(head)
+            ends.removeFirst(head)
             head = 0
+            if ends.isEmpty { origin = 0 }
         }
-        if count == 0 { offset = 0 }
     }
 
-    @objc func removeLastValue() {
-        buckets.removeLast()
+    mutating func removeLastValue() {
+        ends.removeLast()
         if count == 0 {
-            buckets.removeAll()
+            ends.removeAll(keepingCapacity: true)
             head = 0
-            offset = 0
+            origin = 0
         }
     }
 
-    @objc(setLastValue:)
-    func setLastValue(_ value: Int) {
-        it_assert(count >= 2, "setLastValue requires at least two buckets")
-        let last = buckets.count - 1
-        buckets[last] = Bucket(value: value, sum: buckets[last - 1].sum + value)
-    }
-
-    @objc(setFirstValue:)
-    func setFirstValue(_ value: Int) {
-        let cachedNumLines = buckets[head].value
-        let delta = value - cachedNumLines
-        if count > 1 {
-            it_assert(delta <= 0, "First bucket cannot grow when multiple buckets exist")
-        }
-        offset += delta
-        buckets[head].value = value
-    }
-
-    func copy(with zone: NSZone? = nil) -> Any {
-        let copy = CumulativeSumCache()
-        copy.buckets = buckets
-        copy.head = head
-        copy.offset = offset
-        return copy
-    }
-
-    @objc(valueAtIndex:)
-    func value(at index: Int) -> Int {
-        buckets[head + index].value
-    }
-
-    @objc(sumAtIndex:)
-    func sum(at index: Int) -> Int {
-        buckets[head + index].sum
+    var description: String {
+        (0..<count).map { "\($0) \(value(at: $0)) → \(prefix($0 + 1))" }.joined(separator: "\n")
     }
 }
