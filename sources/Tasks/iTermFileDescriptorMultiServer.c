@@ -9,6 +9,7 @@
 
 #include "iTermCLogging.h"
 #include "iTermFileDescriptorServerShared.h"
+#include "iTermResourceLimitsHelper.h"
 
 #include <Availability.h>
 #include <Carbon/Carbon.h>
@@ -35,16 +36,16 @@
 
 const char *gMultiServerSocketPath;
 
-// On entry there should be three file descriptors:
+// On entry there are five file descriptors:
 // 0: A socket we can accept() on. listen() was already called on it.
-// 1: A connection we can sendmsg() on. accept() was already called on it.
-// 2: A pipe that can be used to detect this process's termination. Do nothing with it.
+// 1: The server end of a private socket pair.
+// 2: Standard error, redirected to /dev/null by the parent.
 // 3: A pipe we can read on.
 // 4: Advisory lock on iterm2-daemon-1.socket.lock. Remains open for the lifetime of the process.
 typedef enum {
     iTermMultiServerFileDescriptorAcceptSocket = 0,
     iTermMultiServerFileDescriptorInitialWrite = 1,
-    iTermMultiServerFileDescriptorDeadMansPipe = 2,
+    iTermMultiServerFileDescriptorStandardError = 2,
     iTermMultiServerFileDescriptorInitialRead = 3,
     iTermMultiServerFileDescriptorLock = 4
 } iTermMultiServerFileDescriptor;
@@ -1003,7 +1004,7 @@ static int MakeStandardFileDescriptorsNonBlocking(void) {
     if (MakeBlocking(iTermMultiServerFileDescriptorInitialWrite)) {
         goto done;
     }
-    if (MakeBlocking(iTermMultiServerFileDescriptorDeadMansPipe)) {
+    if (MakeBlocking(iTermMultiServerFileDescriptorStandardError)) {
         goto done;
     }
     if (MakeBlocking(iTermMultiServerFileDescriptorInitialRead)) {
@@ -1120,26 +1121,6 @@ static int Initialize(char *path) {
     return 0;
 }
 
-static int iTermFileDescriptorMultiServerDaemonize(void) {
-    switch (fork()) {
-        case -1:
-            // Error
-            return -1;
-        case 0:
-            // Child
-            break;
-        default:
-            // Parent
-            _exit(0);
-    }
-
-    if (setsid() == -1) {
-        return -1;
-    }
-
-    return 0;
-}
-
 static void CleanUp(void) {
     FDLog(LOG_DEBUG, "Cleaning up to exit");
     if (!gPath) {
@@ -1151,11 +1132,9 @@ static void CleanUp(void) {
 }
 
 static int iTermFileDescriptorMultiServerRun(char *path, int socketFd, int writeFD, int readFD) {
-    const int daemonize = 0;
-
-    if (daemonize) {
-        iTermFileDescriptorMultiServerDaemonize();
-    }
+    // The parent starts us in a separate session with posix_spawn.
+    iTermResourceLimitsHelperApplySpawnLimits();
+    if (chdir("/") != 0) { return 1; }
 
     SetRunningServer();
     // If iTerm2 dies while we're blocked in sendmsg we get a deadly sigpipe.

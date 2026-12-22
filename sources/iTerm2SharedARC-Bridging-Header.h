@@ -221,6 +221,8 @@
 #import "PSMDarkTabStyle.h"
 #import "PTYScrollView.h"
 #import "iTermMultiServerJobManager.h"
+#import "iTermFileDescriptorServerShared.h"
+#import "iTermResourceLimitsHelper.h"
 #import "iTermFileDescriptorMultiClientChild.h"
 #import "iTermOrphanServerAdopter.h"
 #import "iTermThreadSafety.h"

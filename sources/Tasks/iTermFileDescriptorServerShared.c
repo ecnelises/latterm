@@ -347,22 +347,32 @@ int iTermFileDescriptorServerSocketBindListen(const char *path) {
     // Mask off all permissions for group and other. Only user can use this socket.
     mode_t oldMask = umask(S_IRWXG | S_IRWXO);
 
-    struct sockaddr_un local;
-    local.sun_family = AF_UNIX;
-    assert((uint64_t)strlen(path) + 1 < (uint64_t)sizeof(local.sun_path));
-    strcpy(local.sun_path, path);
+    struct sockaddr_un local = { .sun_family = AF_UNIX };
+    if (strlcpy(local.sun_path, path, sizeof(local.sun_path)) >= sizeof(local.sun_path)) {
+        umask(oldMask);
+        close(socketFd);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     unlink(local.sun_path);
     socklen_t len = SizeTToSockLenT(strlen(local.sun_path)) + SizeTToSockLenT(sizeof(local.sun_family)) + 1;
     if (bind(socketFd, (struct sockaddr *)&local, len) == -1) {
-        FDLog(LOG_NOTICE, "bind() failed: %s", strerror(errno));
+        const int error = errno;
+        FDLog(LOG_NOTICE, "bind() failed: %s", strerror(error));
         umask(oldMask);
+        close(socketFd);
+        errno = error;
         return -1;
     }
     FDLog(LOG_DEBUG, "bind() created %s", local.sun_path);
 
     if (listen(socketFd, kMaxConnections) == -1) {
-        FDLog(LOG_DEBUG, "listen() failed: %s", strerror(errno));
+        const int error = errno;
+        FDLog(LOG_DEBUG, "listen() failed: %s", strerror(error));
         umask(oldMask);
+        unlink(local.sun_path);
+        close(socketFd);
+        errno = error;
         return -1;
     }
     umask(oldMask);
@@ -373,7 +383,7 @@ int iTermAcquireAdvisoryLock(const char *path) {
     int fd;
     do {
         FDLog(LOG_DEBUG, "Attempting to lock %s", path);
-        fd = open(path, O_CREAT | O_TRUNC | O_EXLOCK | O_NONBLOCK, 0600);
+        fd = open(path, O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK, 0600);
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         FDLog(LOG_DEBUG, "Failed: %s", strerror(errno));

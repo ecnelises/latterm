@@ -6,7 +6,6 @@
 //
 
 #import "iTermFileDescriptorMultiClient.h"
-#import "iTermFileDescriptorMultiClient+MRR.h"
 
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
@@ -83,8 +82,8 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         [self tryAttachWithState:state callback:[thread newCallbackWithBlock:
                                                  ^(iTermFileDescriptorMultiClientState *_Nonnull state,
                                                    NSNumber *_Nullable value) {
-            const iTermFileDescriptorMultiClientAttachStatus status = value.unsignedIntegerValue;
-            if (status != iTermFileDescriptorMultiClientAttachStatusSuccess) {
+            const MultiServerAttachStatus status = value.unsignedIntegerValue;
+            if (status != MultiServerAttachStatusSuccess) {
                 [callback invokeWithObject:@NO];
                 return;
             }
@@ -145,7 +144,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                                                NSNumber *_Nullable statusNumber) {
         __strong __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
-            [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusFatalError)];
+            [callback invokeWithObject:@(MultiServerAttachStatusFatalError)];
             return;
         }
         [strongSelf didAttachWithState:state status:statusNumber.integerValue callback:callback];
@@ -153,21 +152,20 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 }
 
 - (void)didAttachWithState:(iTermFileDescriptorMultiClientState *)state
-                    status:(iTermFileDescriptorMultiClientAttachStatus)status
+                    status:(MultiServerAttachStatus)status
                   callback:(iTermCallback<id, NSNumber *> *)callback {
     switch (status) {
-        case iTermFileDescriptorMultiClientAttachStatusInProgress:
-        case iTermFileDescriptorMultiClientAttachStatusSuccess:
+        case MultiServerAttachStatusSuccess:
             RLog(@"Attached to %@. Will handshake.", _socketPath);
             [self handshakeWithState:state callback:callback];
             return;
 
-        case iTermFileDescriptorMultiClientAttachStatusConnectFailed:
+        case MultiServerAttachStatusConnectFailed:
             RLog(@"Connection failed to %@. Will launch..", _socketPath);
             [self launchNewDaemonAndHandshakeWithState:state callback:callback];
             return;
 
-        case iTermFileDescriptorMultiClientAttachStatusFatalError:
+        case MultiServerAttachStatusFatalError:
             RLog(@"Fatal error attaching to %@.", _socketPath);
             assert(state.readFD < 0);
             if (state.writeFD >= 0) {
@@ -182,7 +180,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 // Connect to the unix domain socket. Read the hello message. Then run the callback.
 // NOTE: Sets _readFD and_writeFD as a side-effect.
-// Result will be @(enum iTermFileDescriptorMultiClientAttachStatus).
+// Result will be @(enum MultiServerAttachStatus).
 - (void)tryAttachWithState:(iTermFileDescriptorMultiClientState *)state
                   callback:(iTermCallback<id, NSNumber *> *)callback {
     DLog(@"tryAttachWithState(%@): Try attach", _socketPath);
@@ -191,12 +189,9 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
     // Connect to the socket. This gets us the reading file descriptor.
     int temp = -1;
-    iTermFileDescriptorMultiClientAttachStatus status =
-    iTermConnectToUnixDomainSocket(_socketPath,
-                                   &temp,
-                                   0 /* async */);
+    const MultiServerAttachStatus status = [MultiServerEndpoint connectPath:_socketPath readFD:&temp];
     state.readFD = temp;
-    if (status != iTermFileDescriptorMultiClientAttachStatusSuccess) {
+    if (status != MultiServerAttachStatusSuccess) {
         // Server dead or already connected.
         DLog(@"tryAttachWithState(%@): Server dead or already connected", _socketPath);
         [callback invokeWithObject:@(status)];
@@ -211,7 +206,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                                                  iTermResult<MultiServerFrame *> *_Nullable result) {
         __strong __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
-            [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusFatalError)];
+            [callback invokeWithObject:@(MultiServerAttachStatusFatalError)];
             return;
         }
 
@@ -220,7 +215,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             if (messageBox.decoded && messageBox.decoded->type == iTermMultiServerRPCTypeHello) {
                 state.writeFD = [messageBox takeFileDescriptor];
                 DLog(@"tryAttachWithState(%@): Success", strongSelf->_socketPath);
-                [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusSuccess)];
+                [callback invokeWithObject:@(MultiServerAttachStatusSuccess)];
                 ok = YES;
             } else {
                 DLog(@"tryAttachWithState(%@): Failed to get a file descriptor", strongSelf->_socketPath);
@@ -236,7 +231,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             // You can get here if the server crashes right after accepting the connection. It can
             // also happen if the server already has a connected client and rejects.
             DLog(@"tryAttachWithState(%@): Fatal error (see above)", strongSelf->_socketPath);
-            [callback invokeWithObject:@(iTermFileDescriptorMultiClientAttachStatusFatalError)];
+            [callback invokeWithObject:@(MultiServerAttachStatusFatalError)];
         }
     }]];
 }
@@ -900,11 +895,11 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
     int readFD = -1;
     int writeFD = -1;
-    iTermForkState forkState = [self launchWithSocketPath:_socketPath
-                                               executable:executable
-                                                   readFD:&readFD
-                                                  writeFD:&writeFD];
-    if (forkState.pid < 0) {
+    const pid_t serverPID = [MultiServerEndpoint launchAtPath:_socketPath
+                                                   executable:executable
+                                                       readFD:&readFD
+                                                      writeFD:&writeFD];
+    if (serverPID < 0) {
         return NO;
     }
     // This process is the server's parent, so it is also the responsible process for every
@@ -914,17 +909,13 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
 
     // Capture locals so the handler block doesn't retain self (the source is owned by
     // `state`), and so we have context to log with.
-    const pid_t serverPID = forkState.pid;
     NSString *socketPath = [_socketPath copy];
     state.daemonProcessSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
                                                        serverPID,
                                                        DISPATCH_PROC_EXIT,
                                                        state.queue);
     dispatch_source_set_event_handler(state.daemonProcessSource, ^{
-        // iTerm2 is the server's parent (single fork, deliberately not daemonized; see the
-        // "Don't daemonize iTermServer" comment in iTermFileDescriptorMultiClient+MRR.m), so it
-        // must reap the zombie here. Log the exit status with RLog: a server death takes down
-        // every session on this connection, and this is the only place that learns why it died.
+        // The server remains a direct child. Record its status and reap it.
         int statLoc = 0;
         const pid_t reaped = waitpid(serverPID, &statLoc, WNOHANG);
         if (reaped != serverPID) {
