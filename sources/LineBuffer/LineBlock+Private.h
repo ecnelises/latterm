@@ -74,8 +74,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (int)bufferStartOffset;
 - (LineBlock *)copyDeep:(BOOL)deep absoluteBlockNumber:(long long)absoluteBlockNumber;
 - (void)ensureUniqueStorage;
-- (int) _lineLength:(int)anIndex;
-- (int)_lineRawOffset:(int) anIndex;
 
 
 typedef struct {

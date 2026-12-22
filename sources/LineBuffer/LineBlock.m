@@ -453,7 +453,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     [metadata->doubleWidthCharacters sanityCheckWithCharacters:_storage.pointer + _startOffset + (i > 0 ? cumulative_line_lengths[i - 1] : 0)
                                                         length:[self lengthOfRawLine:i]];
     if (metadata->width_for_number_of_wrapped_lines > 0) {
-        int actual = [self calculateNumberOfFullLinesWithOffset:[self _lineRawOffset:i]
+        int actual = [self calculateNumberOfFullLinesWithOffset:[self offsetOfRawLine:i]
                                                          length:[self lengthOfRawLine:i]
                                                           width:metadata->width_for_number_of_wrapped_lines
                                                      mayHaveDWC:YES];
@@ -1581,60 +1581,18 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
 }
 
 - (int)numberOfWrappedLinesForLastRawLineWrappedToWidth:(int)width {
-    int temp = [self getNumLinesWithWrapWidth:width];
-    if (temp == 0) {
-        return 0;
-    }
-    temp -= 1;
-    const LineBlockLocation location = [self locationOfRawLineForWidth:width lineNum:&temp];
-    if (!location.found) {
-        return 0;
-    }
-    int x;
-    int y;
-    if (![self convertPosition:location.prev withWidth:width wrapOnEOL:YES toX:&x toY:&y]) {
-        return 0;
-    }
-
-    const int numLines = [self getNumLinesWithWrapWidth:width];
-    return (numLines - y);
+    if (width <= 0 || cll_entries <= _firstEntry) { return 0; }
+    const int start = [self offsetOfRawLine:cll_entries - 1];
+    return 1 + [self numberOfFullLinesFromOffset:start length:self.rawSpaceUsed - start width:width];
 }
 
 - (int)lengthOfLastWrappedLineForWidth:(int)width {
-    if (cll_entries == 0) {
-        return 0;
-    }
-    const int length = [self lengthOfLastLine];
-    if (length == 0) {
-        return 0;
-    }
-    int temp = [self getNumLinesWithWrapWidth:width];
-    if (temp == 0) {
-        return 0;
-    }
-    temp -= 1;
-    const LineBlockLocation location = {
-        // Is this structure valid?
-        .found = YES,
-
-        // Offset of the start of the wrapped line from bufferStart.
-        .prev = cumulative_line_lengths[cll_entries - 1] - self.startOffset,
-
-        // How many empty lines to skip at prev.
-        .numEmptyLines = 0,
-
-        // Raw line number.
-        .index = cll_entries - 1,
-
-        // Length of the raw line.
-        .length = length
-    };
-    int x;
-    int y;
-    if (![self convertPosition:location.prev withWidth:width wrapOnEOL:NO toX:&x toY:&y]) {
-        return 0;
-    }
-    return x;
+    if (width <= 0 || cll_entries <= _firstEntry) { return 0; }
+    const int start = [self offsetOfRawLine:cll_entries - 1];
+    const int length = self.rawSpaceUsed - start;
+    if (length <= width) { return length; }
+    const int count = [self numberOfFullLinesFromOffset:start length:length width:width];
+    return length - OffsetOfWrappedLine(_storage.pointer + start, count, length, width, _mayHaveDoubleWidthCharacter);
 }
 
 - (ScreenCharArray *)lastRawLine {
@@ -1655,12 +1613,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     }
     ITAssertWithMessage(linenum < cll_entries && linenum >= _firstEntry, @"Out of bounds");
 
-    int offset = 0;
-    if (linenum == _firstEntry) {
-        offset = _startOffset;
-    } else {
-        offset = cumulative_line_lengths[linenum - 1];
-    }
+    const int offset = [self offsetOfRawLine:linenum];
     return cumulative_line_lengths[linenum] - offset;
 }
 
@@ -1681,12 +1634,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
 }
 
 - (const screen_char_t*)rawLine:(int)linenum {
-    int start;
-    if (linenum == _firstEntry) {
-        start = self.bufferStartOffset;
-    } else {
-        start = cumulative_line_lengths[linenum - 1];
-    }
+    const int start = [self offsetOfRawLine:linenum];
     return _storage.pointer + start;
 }
 
@@ -1982,14 +1930,6 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     iTermLineBlockDidChange(self, LineBlockEditMerge);
 }
 
-- (int)_lineRawOffset:(int) anIndex {
-    if (anIndex == _firstEntry) {
-        return self.bufferStartOffset;
-    } else {
-        return cumulative_line_lengths[anIndex - 1];
-    }
-}
-
 // Returns the index into rawline that a result was found.
 // Fills in *resultLength with the number of screen_char_t's the result spans.
 // Fills in *rangeOut with the range of haystack/charHaystack where the result was found.
@@ -2052,7 +1992,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
 
     unichar *charHaystack;
     int *deltas;
-    const int rawOffset = [self _lineRawOffset:entry];
+    const int rawOffset = [self offsetOfRawLine:entry];
     NSString *haystack = [self stringFromOffset:rawOffset
                                          length:raw_line_length
                                    backingStore:&charHaystack
@@ -2090,16 +2030,6 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
 
     free(deltas);
     free(charHaystack);
-}
-
-- (int) _lineLength:(int)anIndex {
-    int prev;
-    if (anIndex == _firstEntry) {
-        prev = self.bufferStartOffset;
-    } else {
-        prev = cumulative_line_lengths[anIndex - 1];
-    }
-    return cumulative_line_lengths[anIndex] - prev;
 }
 
 - (int) _findEntryBeforeOffset:(int)offset {
@@ -2183,14 +2113,14 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
             // forward: position >= skip), so we need to use an unrestricted value for
             // non-initial entries. Without this, a continuation with skip=0 would filter
             // out matches at non-zero positions in backward search.
-            const int lineSkip = (i == startIndex && priorState == nil) ? skipped : (backward ? [self _lineLength:rawLineIndex] : 0);
+            const int lineSkip = (i == startIndex && priorState == nil) ? skipped : (backward ? [self lengthOfRawLine:rawLineIndex] : 0);
             DLog(@"Search raw line %d for query line %@ ('%@'). skip=%d", rawLineIndex, @(queryLineIndex), queryLine, lineSkip);
             [self _findInRawLine:rawLineIndex
                           needle:queryLine
                          options:options
                             mode:mode
                             skip:lineSkip
-                          length:MIN(MAX_SEARCHABLE_LINE_LENGTH, [self _lineLength:rawLineIndex])
+                          length:MIN(MAX_SEARCHABLE_LINE_LENGTH, [self lengthOfRawLine:rawLineIndex])
                  multipleResults:multipleResults
                          results:lineResults];
         }
@@ -2313,16 +2243,10 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
                                                                multipleResults:multipleResults
                                                                     priorState:priorState];
         if (state.result) {
-            // Found a complete match spanning blocks.
-            // The result's position is relative to the first line of the match.
-            // For forward search: first line was in a prior block, use startingBlockPosition.
-            // For backward search: first line is in this block, position is already correct
-            // (will be adjusted by blockPosition in LineBuffer like normal results).
-            if (!backward) {
-                state.result->position += priorState.startingBlockPosition;
-                if (crossBlockResultCount) {
-                    (*crossBlockResultCount)++;
-                }
+            // The Swift search cursor resolves the original block’s
+            // position against the current history, after leading drops.
+            if (!backward && crossBlockResultCount) {
+                (*crossBlockResultCount)++;
             }
             // For backward, the position needs to be relative to the first query line's entry
             // in this block. We need to add the raw offset of that entry.
@@ -2331,7 +2255,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
                 int firstLineEntry = continuationEntry - ((int)splitLines.count - 1 - (int)priorState.queryLineIndex);
                 ITAssertWithMessage(firstLineEntry >= _firstEntry,
                                     @"firstLineEntry=%d < _firstEntry=%d", firstLineEntry, _firstEntry);
-                state.result->position += [self _lineRawOffset:firstLineEntry];
+                state.result->position += [self offsetOfRawLine:firstLineEntry];
             }
             [results addObject:state.result];
             // Check if this cross-block match touches the partial last line.
@@ -2372,7 +2296,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
         dir = 1;
     }
     while (entry != limit) {
-        int line_raw_offset = [self _lineRawOffset:entry];
+        int line_raw_offset = [self offsetOfRawLine:entry];
         int skipped = offset - line_raw_offset;
         if (skipped < 0) {
             skipped = 0;
@@ -2455,7 +2379,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
                          options:options
                             mode:mode
                             skip:skipped
-                          length:MIN(MAX_SEARCHABLE_LINE_LENGTH, [self _lineLength:entry])
+                          length:MIN(MAX_SEARCHABLE_LINE_LENGTH, [self lengthOfRawLine:entry])
                  multipleResults:multipleResults
                          results:newResults];
         }
@@ -2464,7 +2388,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
             // of the match, which is entry - (numberOfQueryLines - 1), not entry.
             int positionOffset;
             if ((options & FindOptMultiLine) && (options & FindOptBackwards)) {
-                positionOffset = [self _lineRawOffset:entry - (numberOfQueryLines - 1)];
+                positionOffset = [self offsetOfRawLine:entry - (numberOfQueryLines - 1)];
             } else {
                 positionOffset = line_raw_offset;
             }

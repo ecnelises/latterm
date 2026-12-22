@@ -62,8 +62,8 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 
 @protocol LineBufferReading<LineBufferRowReading, NSCopying>
 @property(nonatomic, readonly) BOOL mayHaveDoubleWidthCharacter;
-// Absolute block number of last block.
-@property(nonatomic, readonly) int largestAbsoluteBlockNumber;
+// Exclusive upper bound of the retained absolute block numbers.
+@property(nonatomic, readonly) long long largestAbsoluteBlockNumber;
 @property(nonatomic, readonly) BOOL dirty;
 @property(nonatomic, readonly) long long numberOfDroppedChars;
 @property(atomic, readonly) long long generation;
@@ -202,7 +202,7 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 - (void)dumpWrappedToWidth:(int)width;
 - (NSString * _Nonnull)compactLineDumpWithWidth:(int)width andContinuationMarks:(BOOL)continuationMarks;
 
-- (int)numberOfDroppedBlocks;
+- (long long)numberOfDroppedBlocks;
 
 // Returns a dictionary with the contents of the line buffer. If it is more than 10k lines @ 80 columns
 // then it is truncated. The data is a weak reference and will be invalid if the line buffer is
@@ -215,7 +215,7 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 - (LineBuffer * _Nonnull)copyWithMinimumLines:(int)minLines atWidth:(int)width;
 
 - (int)numberOfWrappedLinesWithWidth:(int)width;
-- (int)numberOfWrappedLinesWithWidth:(int)width upToAbsoluteBlockNumber:(int)absBlock;
+- (int)numberOfWrappedLinesWithWidth:(int)width upToAbsoluteBlockNumber:(long long)absBlock;
 
 - (LineBuffer *)copy;
 
@@ -334,8 +334,6 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 - (void)ensureLastBlockUncopied;
 
 - (void)mergeFrom:(LineBuffer *)source;
-
-- (void)performBlockWithTemporaryChanges:(void (^ NS_NOESCAPE)(void))block;
 
 - (void)clear;
 

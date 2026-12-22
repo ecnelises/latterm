@@ -59,10 +59,6 @@ NS_ASSUME_NONNULL_BEGIN
 // When passing in: the partial range to continue building from the previous block.
 @property (nonatomic, strong, nullable) MutableResultRange *partialResult;
 
-// The global position of the block where the partial match started.
-// Set by LineBuffer when saving continuation state, used when completing the match.
-@property (nonatomic) int startingBlockPosition;
-
 // Convenience initializer for starting a fresh search (not resuming).
 + (instancetype)initialState;
 

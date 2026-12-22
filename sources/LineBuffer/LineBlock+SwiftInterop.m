@@ -16,8 +16,8 @@
     const LineBlockMetadata *metadata = [_metadataArray metadataAtIndex:i];
     iTermBidiDisplayInfo *actual = metadata->bidi_display_info;
     if (actual) {
-        MutableScreenCharArray *msca = [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self _lineRawOffset:i]
-                                                                             length:[self _lineLength:i]
+        MutableScreenCharArray *msca = [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self offsetOfRawLine:i]
+                                                                             length:[self lengthOfRawLine:i]
                                                                        continuation:metadata->continuation];
         iTermBidiDisplayInfo *expected = [[iTermBidiDisplayInfo alloc] initUnpaddedWithScreenCharArray:msca];
         ITAssertWithMessage([actual isEqual:expected], @"actual=%@ expected=%@", actual, expected);
@@ -42,8 +42,8 @@
 
 - (MutableScreenCharArray *)mutableScreenCharArrayForRawLine:(int)i {
     const LineBlockMetadata *md = [_metadataArray metadataAtIndex:i];
-    return [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self _lineRawOffset:i]
-                                                 length:[self _lineLength:i]
+    return [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self offsetOfRawLine:i]
+                                                 length:[self lengthOfRawLine:i]
                                            continuation:md->continuation];
 }
 

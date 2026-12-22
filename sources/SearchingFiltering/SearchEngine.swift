@@ -513,7 +513,8 @@ class SearchOperation: Pausable {
     private let queue: MockableQueue
     private(set) var snapshot: TerminalContentSnapshot
     private(set) var request: SearchRequest
-    private var context = FindContext()
+    private let context = FindContext()
+    private var completedProgress = 0.0
     private(set) var positions: Positions
     private let resultQueue = ProducerConsumerQueue<SearchEngineOutput>()
     // Search operations are paused when the main thread gets synced with the mutation thread.
@@ -733,7 +734,7 @@ class SearchOperation: Pausable {
         case .Matched:
             // found matches
             lastLocationSearched = snapshot.lineBuffer.position(of: context, width: snapshot.width())
-            SELog("searchOnce(): Found \(context.results?.count ?? 0) matches. Update lastLocationSearched to \(lastLocationSearched.debugDescriptionOrNil)")
+            SELog("searchOnce(): Found \(context.results.count) matches. Update lastLocationSearched to \(lastLocationSearched.debugDescriptionOrNil)")
             handleMatches(searchInfo: searchInfo)
             SELog("searchOnce(): After handling matches queue has \(resultQueue.count) items")
         case .NotFound:
@@ -779,8 +780,7 @@ class SearchOperation: Pausable {
 
     private func wrap() {
         SELog("wrap")
-        precondition(!context.hasWrapped);
-        precondition(!positions.wrapped)
+        it_assert(!positions.wrapped)
 
         let updated = Positions(snapshot: snapshot, request: request, wrapped: true)
         SELog("Positions before=\(positions) after=\(String(describing: updated)). Position of context is \(snapshot.lineBuffer.position(of: context, width: snapshot.width()))")
@@ -794,15 +794,13 @@ class SearchOperation: Pausable {
 #endif
         }
         self.positions = updated
+        completedProgress += context.progress
 
-        let tempFindContext = FindContext()
         snapshot.lineBuffer.prepareToSearch(for: request.query,
                                             startingAt: positions.start,
                                             options: context.options,
                                             mode: context.mode,
-                                            with: tempFindContext)
-        context.copy(from: tempFindContext)
-        context.hasWrapped = true
+                                            with: context)
         SELog("Updated position of context is \(snapshot.lineBuffer.position(of: context, width: snapshot.width()))")
     }
 
@@ -872,13 +870,12 @@ class SearchOperation: Pausable {
             SELog("findContextBeforeStart. skip ahead to new start. next=\(snapshot.lineBuffer.position(of: context, width: snapshot.width())) start=\(positions.start)")
             // Stuff between the original start and the new start was deleted, and we were still
             // searching the deleted region. Skip ahead to the new start.
-            let temp = FindContext()
+            completedProgress += context.progress
             snapshot.lineBuffer.prepareToSearch(for: request.query,
                                                 startingAt: positions.start,
                                                 options: request.findOptions,
                                                 mode: request.findMode,
-                                                with: temp)
-            context.copy(from: temp)
+                                                with: context)
         }
         SELog("Positions is now \(positions), context=\(context.briefDescription)")
     }
@@ -920,13 +917,9 @@ class SearchOperation: Pausable {
         return resultQueue.peek()
     }
 
-    private var results: [ResultRange] {
-        (context.results ?? []) as! [ResultRange]
-    }
-
     // Take matches from the context and convert them into SearchResult objects and put them on the result queue.
     private func handleMatches(searchInfo: SearchInfo) {
-        let allPositions = snapshot.lineBuffer.convertPositions(results,
+        let allPositions = snapshot.lineBuffer.convertPositions(context.takeResults(),
                                                                 withWidth: snapshot.width()) ?? []
         let searchResults = allPositions.compactMap { xyrange -> SearchResult? in
 
@@ -963,11 +956,10 @@ class SearchOperation: Pausable {
                                                    finished: state == .finished))
             finish()
         } else {
-            context.results?.removeAllObjects()
             resultQueue.produce(SearchEngineOutput(results: searchResults,
                                                    lineRange: searchInfo.lineRange,
                                                    coordRange: searchInfo.coordRange,
-                                                   progress: context.progress,
+                                                   progress: min(1, completedProgress + context.progress),
                                                    finished: state == .finished))
         }
     }

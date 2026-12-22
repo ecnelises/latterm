@@ -1,0 +1,209 @@
+import XCTest
+@testable import iTerm2SharedARC
+
+final class ScrollbackHistoryTests: XCTestCase {
+    private func history(_ lines: [String]) -> LineBuffer {
+        let buffer = LineBuffer()
+        for (i, text) in lines.enumerated() {
+            if i > 0 { buffer.forceSeal() }
+            buffer.append(screenCharArrayWithDefaultStyle(text, eol: EOL_HARD), width: 80)
+        }
+        return buffer
+    }
+
+    private func archive(_ buffer: LineBuffer, maxLines: Int = 1000) -> [AnyHashable: Any] {
+        let adapter = iTermMutableDictionaryEncoderAdapter.encoder()
+        buffer.encode(adapter, maxLines: maxLines)
+        return adapter.mutableDictionary as? [AnyHashable: Any] ?? [:]
+    }
+
+    private func restore(_ dictionary: [AnyHashable: Any]) throws -> LineBuffer {
+        try XCTUnwrap(LineBuffer(dictionary: dictionary, maintainBidiInfo: true))
+    }
+
+    private func texts(_ buffer: LineBuffer) -> [String] {
+        buffer.allScreenCharArrays.map(\.stringValue)
+    }
+
+    func testWrapperAndLegacyBlocksRetainSearchOrigins() throws {
+        let buffer = history(["first", "second"])
+        var state = archive(buffer)
+        let wrappers = try XCTUnwrap(state["Blocks"] as? [[String: Any]])
+        XCTAssertEqual(wrappers.count, 2)
+        let origin = Int64(Int32.max) + 716
+        state["Dropped Chars"] = origin
+        let restored = try restore(state)
+        XCTAssertEqual(texts(restored), ["first", "second"])
+        XCTAssertEqual(restored.firstPosition().absolutePosition, origin)
+        XCTAssertEqual(restored.lastPosition().absolutePosition, origin + 11)
+        XCTAssertTrue(restored.maintainBidiInfo)
+
+        state["Blocks"] = try wrappers.map { try XCTUnwrap($0["Block Wrapper"] as? [String: Any]) }
+        let legacy = try restore(state)
+        XCTAssertEqual(texts(legacy), ["first", "second"])
+        XCTAssertEqual(legacy.numberOfDroppedChars, origin)
+    }
+
+    func testForwardSearchResumesAtFirstLiveCellAfterWholeBlocksScrollOff() {
+        let buffer = history(["start here", "also gone", "needle"])
+        let search = FindContext()
+        let start = buffer.firstPosition()
+        start.absolutePosition += 6
+        buffer.prepareToSearch(for: "needle", startingAt: start, options: [],
+                               mode: .caseSensitiveSubstring, with: search)
+        buffer.setMaxLines(1)
+        XCTAssertEqual(buffer.dropExcessLines(withWidth: 80), 2)
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        XCTAssertEqual(search.status, .Matched)
+        XCTAssertEqual(search.results.count, 1)
+        XCTAssertEqual(search.lastAbsPositionsSearched, NSRange(location: 19, length: 6))
+    }
+
+    func testBackwardSearchStopsWhenItsPositionScrollsOff() {
+        let buffer = history(["gone", "needle"])
+        let search = FindContext()
+        buffer.prepareToSearch(for: "needle", startingAt: buffer.firstPosition(), options: .optBackwards,
+                               mode: .caseSensitiveSubstring, with: search)
+        buffer.setMaxLines(1)
+        XCTAssertEqual(buffer.dropExcessLines(withWidth: 80), 1)
+        buffer.findSubstring(search, stopAt: buffer.firstPosition())
+        XCTAssertEqual(search.status, .NotFound)
+        XCTAssertTrue(search.results.isEmpty)
+    }
+
+    func testMultiLineContinuationTracksItsOriginAcrossDroppedBlocks() {
+        for keepStart in [false, true] {
+            let buffer = history(["unrelated", "left", "right"])
+            let search = FindContext()
+            buffer.prepareToSearch(for: "left\nright", startingAt: buffer.firstPosition(),
+                                   options: .optMultiLine, mode: .caseSensitiveSubstring, with: search)
+            for _ in 0..<2 {
+                buffer.findSubstring(search, stopAt: buffer.lastPosition())
+                XCTAssertEqual(search.status, .Searching)
+            }
+            buffer.setMaxLines(keepStart ? 2 : 1)
+            XCTAssertEqual(buffer.dropExcessLines(withWidth: 80), keepStart ? 1 : 2)
+            buffer.findSubstring(search, stopAt: buffer.lastPosition())
+            if keepStart {
+                XCTAssertEqual(search.status, .Matched)
+                XCTAssertEqual(search.results, [ResultRange(position: 0, length: 9)])
+            } else {
+                XCTAssertTrue(search.results.isEmpty)
+            }
+        }
+    }
+
+    func testRestartCannotReusePartialMatchOrPreviousResults() {
+        let buffer = history(["first", "second", "third"])
+        let search = FindContext()
+        buffer.prepareToSearch(for: "first\nsecond", startingAt: buffer.firstPosition(),
+                               options: .optMultiLine, mode: .caseSensitiveSubstring, with: search)
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        let refined = search.refining("unmatched\nsecond")
+        buffer.findSubstring(refined, stopAt: buffer.lastPosition())
+        XCTAssertTrue(refined.results.isEmpty)
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        XCTAssertEqual(search.results, [ResultRange(position: 0, length: 11)])
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        XCTAssertTrue(search.results.isEmpty)
+        XCTAssertEqual(search.status, .Searching)
+        buffer.prepareToSearch(for: "third", startingAt: buffer.lastPosition(),
+                               options: .optBackwards, mode: .caseSensitiveSubstring, with: search)
+        buffer.findSubstring(search, stopAt: buffer.firstPosition())
+        XCTAssertEqual(search.takeResults(), [ResultRange(position: 11, length: 5)])
+        XCTAssertTrue(search.results.isEmpty)
+    }
+
+    func testSearchPositionsStayStableWhenPartOfTheFirstBlockRollsOff() throws {
+        let buffer = LineBuffer()
+        buffer.append(screenCharArrayWithDefaultStyle("abc", eol: EOL_HARD), width: 80)
+        buffer.append(screenCharArrayWithDefaultStyle("left", eol: EOL_HARD), width: 80)
+        buffer.forceSeal()
+        buffer.append(screenCharArrayWithDefaultStyle("right", eol: EOL_HARD), width: 80)
+        let end = buffer.lastPosition().absolutePosition
+        let search = FindContext()
+        buffer.prepareToSearch(for: "left\nright", startingAt: buffer.firstPosition(),
+                               options: .optMultiLine, mode: .caseSensitiveSubstring, with: search)
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        buffer.setMaxLines(2)
+        XCTAssertEqual(buffer.dropExcessLines(withWidth: 80), 1)
+        XCTAssertEqual(buffer.firstPosition().absolutePosition, 3)
+        XCTAssertEqual(buffer.lastPosition().absolutePosition, end)
+        buffer.findSubstring(search, stopAt: buffer.lastPosition())
+        let match = try XCTUnwrap(search.results.first)
+        XCTAssertEqual(buffer.positionForStart(of: match).absolutePosition, 3)
+        let xy = try XCTUnwrap(buffer.convertPositions([match], withWidth: 80)?.first)
+        XCTAssertEqual(xy.xStart, 0)
+        XCTAssertEqual(xy.yStart, 0)
+        XCTAssertEqual(xy.xEnd, 4)
+        XCTAssertEqual(xy.yEnd, 1)
+    }
+
+    func testRepeatedTrimsPreserveAllLiveCoordinatesAndAbsoluteOrigins() throws {
+        let width: Int32 = 4
+        let segments = ["abcdefgh", "i", "jklmn", "opqrst", "uvwxy", "z"]
+        for split in [false, true] {
+            let buffer = LineBuffer()
+            for (i, text) in segments.enumerated() {
+                if split && i > 0 && i % 2 == 0 { buffer.forceSeal() }
+                buffer.append(screenCharArrayWithDefaultStyle(text, eol: EOL_HARD), width: width)
+            }
+            let lengths = [4, 4, 1, 4, 1, 4, 2, 4, 1, 1]
+            let frozen = buffer.copy()
+            var origin: Int64 = 0
+            for start in lengths.indices {
+                let count = Int32(lengths.count - start)
+                buffer.setMaxLines(count)
+                XCTAssertEqual(buffer.dropExcessLines(withWidth: width), start == 0 ? 0 : 1)
+                XCTAssertEqual(buffer.numLines(withWidth: width), count)
+                XCTAssertEqual(buffer.firstPosition().absolutePosition, origin)
+                XCTAssertEqual(buffer.lastPosition().absolutePosition, 26)
+                var absolute = origin
+                for (y, length) in lengths[start...].enumerated() {
+                    for x in 0..<length {
+                        let coord = VT100GridCoord(x: Int32(x), y: Int32(y))
+                        let position = try XCTUnwrap(buffer.position(forCoordinate: coord, width: width, offset: 0))
+                        var valid = ObjCBool(false)
+                        let found = buffer.coordinate(for: position, width: width, extendsRight: false, ok: &valid)
+                        guard valid.boolValue && position.absolutePosition == absolute && found == coord else {
+                            XCTFail("Split \(split), drop \(start), \(coord) expected \(absolute), got \(position) at \(found)")
+                            return
+                        }
+                        absolute += 1
+                    }
+                }
+                XCTAssertEqual(absolute, 26)
+                origin += Int64(lengths[start])
+            }
+            XCTAssertEqual(texts(frozen), segments)
+        }
+    }
+
+    func testExpandedMatchesAtEqualBlockOffsetsBelongToDifferentRows() throws {
+        let buffer = history(["abc", "def", "ghi"])
+        let hits = [1, 2, 4, 7].map { ResultRange(position: $0, length: 1) }
+        let expanded = NSMutableArray()
+        let positions = try XCTUnwrap(buffer.convertPositions(hits, expandedResultRanges: expanded, withWidth: 80))
+        XCTAssertEqual(positions.map(\.yStart), [0, 1, 2])
+        XCTAssertEqual(expanded as? [ResultRange], [0, 3, 6].map { ResultRange(position: $0, length: 3) })
+    }
+
+    func testAbsoluteBlockNumbersSurviveLongRunningSessions() throws {
+        var state = archive(history(["first", "needle"]))
+        let origin = Int64(Int32.max) + 9
+        state["Num Dropped Blocks"] = origin
+        state["Dropped Chars"] = origin * 80
+        let restored = try restore(state)
+        XCTAssertEqual(restored.nextBlockNumber, origin + 2)
+        XCTAssertEqual(restored.testOnlyBlock(at: 0).absoluteBlockNumber, origin)
+        let search = FindContext()
+        restored.prepareToSearch(for: "needle", startingAt: restored.firstPosition(), options: [],
+                                 mode: .caseSensitiveSubstring, with: search)
+        XCTAssertEqual(search.absBlockNum, origin)
+        restored.findSubstring(search, stopAt: restored.lastPosition())
+        XCTAssertEqual(search.absBlockNum, origin + 1)
+        restored.findSubstring(search, stopAt: restored.lastPosition())
+        XCTAssertEqual(search.status, .Matched)
+        XCTAssertEqual(search.lastAbsPositionsSearched, NSRange(location: Int(origin * 80) + 5, length: 6))
+    }
+}

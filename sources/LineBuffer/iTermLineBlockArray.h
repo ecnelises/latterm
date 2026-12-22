@@ -60,8 +60,10 @@ NS_ASSUME_NONNULL_BEGIN
                                         iTermImmutableMetadata metadata,
                                         BOOL *stop))block;
 - (NSInteger)numberOfRawLines;
-- (NSInteger)rawSpaceUsed;
-- (NSInteger)rawSpaceUsedInRangeOfBlocks:(NSRange)range;
+// Linear history positions count retained cells only. A returned
+// remainder is an offset in the original storage of its block.
+- (NSInteger)liveCellCount;
+- (NSInteger)liveCellCountInRangeOfBlocks:(NSRange)range NS_SWIFT_NAME(liveCellCount(in:));
 
 // Returns the first block (lowest index) whose raw-character range covers
 // `position`, using closed-right semantics: a position equal to the end of
@@ -69,7 +71,7 @@ NS_ASSUME_NONNULL_BEGIN
 // start of block i+1.
 //
 // Multiple blocks can contain the same raw position. Any block whose
-// rawSpaceUsed is 0 (i.e. contains only empty raw lines) shares its raw
+// live cell count is 0 (only empty raw lines) shares its raw
 // offset with the block before and after it, and the boundary value at the
 // end of block i equals the start of block i+1. The visual y-coordinate of
 // the position is what disambiguates which logical block the caller meant,

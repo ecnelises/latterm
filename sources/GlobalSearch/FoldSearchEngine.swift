@@ -122,12 +122,9 @@ class FoldSearchEngine: NSObject {
 
             switch context.status {
             case .Matched:
-                if let resultRanges = context.results as? [ResultRange],
-                   let xyRanges = lineBuffer.convertPositions(resultRanges,
-                                                              withWidth: width) {
+                if let xyRanges = lineBuffer.convertPositions(context.takeResults(), withWidth: width) {
                     allXYRanges.append(contentsOf: xyRanges)
                 }
-                context.results?.removeAllObjects()
 
             case .Searching:
                 continue

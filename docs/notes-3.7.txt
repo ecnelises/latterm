@@ -49,6 +49,8 @@ Terminal-first fork changes:
   line boundaries before restoring it.
 - Keep search snapshots independent after
   a line is replaced or edited in two panes.
+- Keep search results aligned as older rows
+  scroll away, including in long sessions.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

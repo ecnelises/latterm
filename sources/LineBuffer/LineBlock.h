@@ -222,8 +222,8 @@ firstSurvivorPartialOffset:(int * _Nullable)firstSurvivorPartialOffset;
 // For multi-line searches that may span blocks:
 // - Pass priorState if continuing a partial match from a previous block
 // - continuationState will be set if a partial match needs to continue on the next block
-// - crossBlockResultCount returns the number of results that came from cross-block matches
-//   (these already have global positions and should not be adjusted by blockPosition)
+// - crossBlockResultCount counts leading matches relative to the earlier
+//   block where a forward multiline query began.
 - (void)findSubstring:(NSString *)substring
               options:(FindOptions)options
                  mode:(iTermFindMode)mode

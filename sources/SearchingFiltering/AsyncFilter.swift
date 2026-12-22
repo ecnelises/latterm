@@ -163,15 +163,7 @@ class FilteringUpdater: HexAddressFormatting {
     // This allows the new updater to continue from where the previous one left off.
     func copyStateForRefining(from other: FilteringUpdater) {
         lastPosition = other.lastPosition
-        context = other.context.copy()
-        // The copied context carries the refining updater's needle, which is the
-        // previous (less specific) query. We reuse its search position but must
-        // search for our own query. Otherwise, resuming a search that never
-        // completed (lastPosition == nil) would keep matching the stale query.
-        // Because an interrupted refine chain propagates the needle from the very
-        // first keystroke, that stale needle can be as short as one character and
-        // match essentially every line.
-        context.substring = query
+        context = other.context.refining(query)
         stopAt = other.stopAt
         lastY = other.lastY
         acceptedLines = other.acceptedLines
@@ -257,7 +249,7 @@ class FilteringUpdater: HexAddressFormatting {
         switch context.status {
         case .Matched:
             DLog("\(hexAddress): FilteringUpdater: update: status == Matched")
-            let resultRanges = context.results as! [ResultRange]
+            let resultRanges = context.takeResults()
             let expandedResultRanges = NSMutableArray(array: [ResultRange]())
             let positions = lineBuffer.convertPositions(resultRanges,
                                                         expandedResultRanges: expandedResultRanges,
@@ -273,7 +265,6 @@ class FilteringUpdater: HexAddressFormatting {
                 }
                 lastY = range.yEnd
             }
-            context.results?.removeAllObjects()
         case .Searching, .NotFound:
             DLog("\(hexAddress): FilteringUpdater: update: status != Matched")
             break

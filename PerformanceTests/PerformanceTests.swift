@@ -272,6 +272,65 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    private func measureSearch(query: String, mode: iTermFindMode, normal: String, hit: String,
+                               perHit: Int = 1, perMiss: Int = 0) {
+        let history = LineBuffer()
+        let lines = 8_192
+        var continuation = screen_char_t()
+        continuation.code = UInt16(EOL_HARD)
+        let metadata = iTermImmutableMetadataDefault()
+        for i in 0..<lines {
+            let text = i % 64 == 0 ? hit : normal
+            var cells = text.utf16.map { code in
+                var cell = screen_char_t()
+                cell.code = code
+                return cell
+            }
+            let length = Int32(cells.count)
+            history.appendLine(&cells, length: length, partial: false, width: 120,
+                               metadata: metadata, continuation: continuation)
+        }
+        let matches = (lines / 64) * perHit + (lines - lines / 64) * perMiss
+        let end = history.lastPosition()
+        _ = history.numLines(withWidth: 120)
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            let search = FindContext()
+            var found = 0
+            self.startMeasuring()
+            history.prepareToSearch(for: query, startingAt: history.firstPosition(), options: .multipleResults,
+                                    mode: mode, with: search)
+            repeat {
+                history.findSubstring(search, stopAt: end)
+                found += search.results.count
+            } while search.status != .NotFound
+            self.stopMeasuring()
+            XCTAssertEqual(found, matches)
+        }
+    }
+
+    private let logLine = "10:20:30 [worker] GET /v1/documents/45 200 OK (32 ms) request completed"
+    private let failureLine = "10:20:30 [worker] GET /v1/documents/45 500 FAILED (32 ms) retry in 5s"
+
+    func testPTYSearchLiteral() {
+        measureSearch(query: "FAILED", mode: .caseSensitiveSubstring, normal: logLine, hit: failureLine)
+    }
+
+    func testPTYSearchSmartCase() {
+        measureSearch(query: "failed", mode: .smartCaseSensitivity, normal: logLine, hit: failureLine)
+    }
+
+    func testPTYSearchRegex() {
+        measureSearch(query: "5[0-9]{2} FAILED", mode: .caseSensitiveRegex, normal: logLine, hit: failureLine)
+    }
+
+    func testPTYSearchUnicode() {
+        measureSearch(query: "失败", mode: .caseSensitiveSubstring, normal: logLine + " 请求完成", hit: failureLine + " 请求失败")
+    }
+
+    func testPTYSearchFrequent() {
+        measureSearch(query: "GET", mode: .caseSensitiveSubstring, normal: logLine, hit: failureLine, perMiss: 1)
+    }
+
     func testLongScrollbackResize() {
         let lines = 16_384
         let line = String(repeating: "abcdefghij", count: 10) + "\r\n"

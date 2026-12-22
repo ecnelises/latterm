@@ -160,7 +160,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     BOOL _mayHaveDoubleWidthCharacter;
     iTermLineBlockCacheCollection *_numLinesCaches;
 
-    iTermCumulativeSumCache *_rawSpaceCache;
+    iTermCumulativeSumCache *_liveCellCache;
     iTermCumulativeSumCache *_rawLinesCache;
 
     LineBlock *_head;
@@ -257,16 +257,16 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
 
 - (void)buildCacheForWidth:(int)width {
     [self buildNumLinesCacheForWidth:width];
-    if (!_rawSpaceCache) {
+    if (!_liveCellCache) {
         [self buildWidthInsensitiveCaches];
     }
 }
 
 - (void)buildWidthInsensitiveCaches {
-    _rawSpaceCache = [[iTermCumulativeSumCache alloc] init];
+    _liveCellCache = [[iTermCumulativeSumCache alloc] init];
     _rawLinesCache = [[iTermCumulativeSumCache alloc] init];
     for (LineBlock *block in _blocks) {
-        [_rawSpaceCache appendValue:[block rawSpaceUsed]];
+        [_liveCellCache appendValue:block.numberOfCharacters];
         [_rawLinesCache appendValue:[block numRawLines]];
     }
 }
@@ -296,7 +296,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     DLog(@"-- Begin raw lines dump --");
     [_rawLinesCache dump];
     DLog(@"-- Begin raw space dump --");
-    [_rawSpaceCache dump];
+    [_liveCellCache dump];
     DLog(@"-- Begin blocks dump --");
     int i = 0;
     for (LineBlock *block in _blocks) {
@@ -491,26 +491,25 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     return sum;
 }
 
-- (NSInteger)rawSpaceUsed {
-    return [self rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, _blocks.count)];
+- (NSInteger)liveCellCount {
+    return [self liveCellCountInRangeOfBlocks:NSMakeRange(0, _blocks.count)];
 }
 
-- (NSInteger)rawSpaceUsedInRangeOfBlocks:(NSRange)range{
-    if (_rawSpaceCache) {
+- (NSInteger)liveCellCountInRangeOfBlocks:(NSRange)range{
+    if (_liveCellCache) {
         [self updateCacheIfNeeded];
-        const NSInteger result = [_rawSpaceCache sumOfValuesInRange:range];
+        const NSInteger result = [_liveCellCache sumOfValuesInRange:range];
         return result;
     } else {
-        return [self slow_rawSpaceUsedInRangeOfBlocks:range];
+        return [self slow_liveCellCountInRangeOfBlocks:range];
     }
 }
 
-- (NSInteger)slow_rawSpaceUsedInRangeOfBlocks:(NSRange)range {
+- (NSInteger)slow_liveCellCountInRangeOfBlocks:(NSRange)range {
     NSInteger position = 0;
     for (NSInteger i = 0; i < range.length; i++) {
         LineBlock *block = _blocks[i + range.location];
-        int  n = [block rawSpaceUsed];
-        position += n;
+        position += block.numberOfCharacters;
     }
     return position;
 }
@@ -560,7 +559,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
         [self buildCacheForWidth:width];
     }
     [self updateCacheIfNeeded];
-    if (width > 0 && _rawSpaceCache) {
+    if (width > 0 && _liveCellCache) {
         int r=0, y=0, i=0;
         LineBlock *result = [self fast_firstBlockContainingPosition:position
                                                          width:width
@@ -594,7 +593,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     [self buildCacheForWidth:width];
     [self updateCacheIfNeeded];
     BOOL roundUp = NO;
-    NSInteger index = [_rawSpaceCache indexContainingValue:position roundUp:&roundUp];
+    NSInteger index = [_liveCellCache indexContainingValue:position roundUp:&roundUp];
     if (index == NSNotFound) {
         return nil;
     }
@@ -607,7 +606,8 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     LineBlock *block = _blocks[index];
 
     if (remainderPtr) {
-        *remainderPtr = position - [_rawSpaceCache sumOfValuesInRange:NSMakeRange(0, index)];
+        const NSInteger preceding = [_liveCellCache sumOfValuesInRange:NSMakeRange(0, index)];
+        *remainderPtr = (int)(position - preceding) + block.startOffset;
         assert(*remainderPtr >= 0);
     }
     if (blockOffsetPtr) {
@@ -640,7 +640,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     int yoffset = 0;
     int index = 0;
     for (LineBlock *block in _blocks) {
-        const int used = [block rawSpaceUsed];
+        const int used = block.numberOfCharacters;
         if (p > used) {
             // Definitely not in this block; advance.
             p -= used;
@@ -653,7 +653,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
         // p <= used: position belongs to this block (closed-right at p == used).
         assert(p >= 0);
         if (remainderPtr) {
-            *remainderPtr = (int)p;
+            *remainderPtr = (int)p + block.startOffset;
         }
         if (blockOffsetPtr) {
             *blockOffsetPtr = yoffset;
@@ -761,15 +761,15 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     _tail = block;
     _lastTailGeneration = [self generationOf:block];
     [_numLinesCaches appendValue:0];
-    if (_rawSpaceCache) {
-        [_rawSpaceCache appendValue:0];
+    if (_liveCellCache) {
+        [_liveCellCache appendValue:0];
         [_rawLinesCache appendValue:0];
         // The block might not be empty. Treat it like a bunch of lines just got appended.
         if (hints.tailIsEmpty && _blocks.count > 1) {
             // NOTE: If you update this also update updateCacheForBlock:
             _lastTailGeneration = [self generationOf:block];
             [_numLinesCaches setLastValue:0];
-            [_rawSpaceCache setLastValue:0];
+            [_liveCellCache setLastValue:0];
             [_rawLinesCache setLastValue:0];
         } else {
             [self updateCacheForBlock:block];
@@ -782,7 +782,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     [self updateCacheIfNeeded];
     [_blocks.firstObject invalidate];
     [_numLinesCaches removeFirstValue];
-    [_rawSpaceCache removeFirstValue];
+    [_liveCellCache removeFirstValue];
     [_rawLinesCache removeFirstValue];
     [_blocks removeObjectAtIndex:0];
     _head = _blocks.firstObject;
@@ -803,7 +803,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     [_blocks.lastObject invalidate];
     [_blocks removeLastObject];
     [_numLinesCaches removeLastValue];
-    [_rawSpaceCache removeLastValue];
+    [_liveCellCache removeLastValue];
     [_rawLinesCache removeLastValue];
     _head = _blocks.firstObject;
     _lastHeadGeneration = [self generationOf:_head];
@@ -826,8 +826,8 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
 
 // NOTE: If you modify this also modify addBlock:hints:
 - (void)updateCacheForBlock:(LineBlock *)block {
-    if (_rawSpaceCache) {
-        assert(_rawSpaceCache.count == _blocks.count);
+    if (_liveCellCache) {
+        assert(_liveCellCache.count == _blocks.count);
         assert(_rawLinesCache.count == _blocks.count);
     }
     assert(_blocks.count > 0);
@@ -838,7 +838,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
             const int value = [block getNumLinesWithWrapWidth:width];
             return value;
         }];
-        [_rawSpaceCache setFirstValue:[block rawSpaceUsed]];
+        [_liveCellCache setFirstValue:block.numberOfCharacters];
         [_rawLinesCache setFirstValue:[block numRawLines]];
         if (block == _blocks.lastObject) {
             _lastTailGeneration = [self generationOf:_tail];
@@ -850,7 +850,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
             const int value = [block getNumLinesWithWrapWidth:width];
             return value;
         }];
-        [_rawSpaceCache setLastValue:[block rawSpaceUsed]];
+        [_liveCellCache setLastValue:block.numberOfCharacters];
         [_rawLinesCache setLastValue:[block numRawLines]];
     } else {
         ITAssertWithMessage(block == _blocks.firstObject || block == _blocks.lastObject,
@@ -909,7 +909,7 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
         [theCopy->_blocks addObject:copiedBlock];
     }
     theCopy->_numLinesCaches = [_numLinesCaches copy];
-    theCopy->_rawSpaceCache = [_rawSpaceCache copy];
+    theCopy->_liveCellCache = [_liveCellCache copy];
     theCopy->_rawLinesCache = [_rawLinesCache copy];
     theCopy->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
     theCopy->_head = theCopy->_blocks.firstObject;

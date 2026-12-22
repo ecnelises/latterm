@@ -1109,7 +1109,8 @@ class LineBufferTests: XCTestCase {
         }
         XCTAssertEqual(context.status, .Matched,
                        "Search starting at the inner block boundary should find content in the next block")
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.first?.yStart, 2, "Match should be on row 2 (the 'xthird' row)")
             XCTAssertEqual(xyRanges?.first?.xStart, 0, "Match should start at column 0")
@@ -1585,10 +1586,10 @@ class LineBufferTests: XCTestCase {
                        "Multi-line search should find patterns spanning block boundaries")
 
         // Verify we have results and they're at the expected position
-        XCTAssertNotNil(context.results)
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1627,10 +1628,10 @@ class LineBufferTests: XCTestCase {
                        "Multi-line search should find patterns within a single block")
 
         // Verify we have results and they're at the expected position
-        XCTAssertNotNil(context.results)
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1671,10 +1672,10 @@ class LineBufferTests: XCTestCase {
                        "Backward multi-line search should find patterns within a single block")
 
         // Verify we have results and they're at the expected position
-        XCTAssertNotNil(context.results)
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1710,10 +1711,10 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(context.status, .Matched,
                        "Backward multi-line search should find the pattern")
 
-        XCTAssertNotNil(context.results)
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1759,7 +1760,8 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(context.status, .Matched,
                        "Backward multi-line search should find patterns spanning block boundaries")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1806,9 +1808,10 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(context.status, .Matched,
                        "Should find '8\\n19\\n20\\n21\\n22' spanning block boundary")
 
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1872,9 +1875,10 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(context.status, .Matched,
                        "Backward search for '1\\n12\\n13\\n14\\n1' should find match spanning blocks")
 
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -1924,9 +1928,10 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(context.status, .Matched,
                        "Backward search for '1\\n12' should find match spanning blocks where first query line is at non-zero position")
 
-        XCTAssertEqual(context.results?.count, 1, "Should have exactly one result")
+        XCTAssertEqual(context.results.count, 1, "Should have exactly one result")
 
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.count, 1)
             if let xyRange = xyRanges?.first {
@@ -2124,7 +2129,8 @@ class LineBufferTests: XCTestCase {
                        "Backward search should include match at firstPosition (position 0)")
 
         // Verify the match is at position 0
-        if let results = context.results as? [ResultRange], results.count > 0 {
+        let results = context.results
+        if !results.isEmpty {
             let xyRanges = buffer.convertPositions(results, withWidth: width)
             XCTAssertEqual(xyRanges?.first?.yStart, 0, "Match should be on line 0")
             XCTAssertEqual(xyRanges?.first?.xStart, 0, "Match should start at column 0")

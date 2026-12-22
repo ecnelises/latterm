@@ -84,7 +84,7 @@ static const int kLineBufferVersion = 1;
     int max_lines;
 
     // The number of blocks at the head of the list that have been removed.
-    int num_dropped_blocks;
+    long long num_dropped_blocks;
 
     // Cache of the number of wrapped lines
     int num_wrapped_lines_cache;
@@ -168,7 +168,7 @@ static const int kLineBufferVersion = 1;
         cursor_x = [dictionary[kLineBufferCursorXKey] intValue];
         cursor_rawline = [dictionary[kLineBufferCursorRawlineKey] intValue];
         max_lines = [dictionary[kLineBufferMaxLinesKey] intValue];
-        num_dropped_blocks = [dictionary[kLineBufferNumDroppedBlocksKey] intValue];
+        num_dropped_blocks = [dictionary[kLineBufferNumDroppedBlocksKey] longLongValue];
         droppedChars = [dictionary[kLineBufferDroppedCharsKey] longLongValue];
         // Key for wrapper generation injected by iTermEncoderGraphRecord's implicitDictionaryValue
         NSString *wrapperGenerationKey = [kLineBufferBlockWrapperKey stringByAppendingString:iTermEncoderGraphRecordGenerationKeySuffix];
@@ -422,7 +422,7 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     for (i = 0; i < _lineBlocks.count; ++i) {
         NSLog(@"\n-- BEGIN BLOCK %d --\n", i);
         [_lineBlocks[i] dump:rawOffset droppedChars:droppedChars toDebugLog:NO];
-        rawOffset += [_lineBlocks[i] rawSpaceUsed];
+        rawOffset += _lineBlocks[i].numberOfCharacters;
     }
 }
 - (NSString *)dumpString {
@@ -432,13 +432,13 @@ static int RawNumLines(LineBuffer* buffer, int width) {
     for (i = 0; i < _lineBlocks.count; ++i) {
         [strings addObject:@""];
         const int rawSpaceUsed = [_lineBlocks[i] rawSpaceUsed];
-        [strings addObject:[NSString stringWithFormat:@"-- BEGIN BLOCK %d (abs block number %d, abs-position %@, raw size %@) --",
+        [strings addObject:[NSString stringWithFormat:@"-- BEGIN BLOCK %d (abs block number %lld, abs-position %@, raw size %@) --",
                             i,
                             i + num_dropped_blocks,
                             @(pos),
                             @(rawSpaceUsed)]];
         [strings addObject:[_lineBlocks[i] dumpStringWithDroppedChars:pos]];
-        pos += rawSpaceUsed;
+        pos += _lineBlocks[i].numberOfCharacters;
     }
     return [strings componentsJoinedByString:@"\n"];
 }
@@ -1271,7 +1271,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                 const int linesInNext = [next getNumLinesWithWrapWidth:width];
                 if (yOffsetRemaining <= linesInNext) {
                     *block_num = currentIndex;
-                    *offset = 0;
+                    *offset = next.startOffset;
                     return YES;
                 }
                 yOffsetRemaining -= linesInNext;
@@ -1281,174 +1281,27 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     return YES;
 }
 
-- (int)_blockPosition:(int) block_num {
-    return [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, block_num)];
-}
-
-- (void)prepareToSearchFor:(NSString*)substring
+- (void)prepareToSearchFor:(NSString *)substring
                 startingAt:(LineBufferPosition *)start
                    options:(FindOptions)options
                       mode:(iTermFindMode)mode
-               withContext:(FindContext*)context {
-    DLog(@"Prepare to search for %@", substring);
-    context.substring = substring;
-    context.options = options;
-    if (options & FindOptBackwards) {
-        context.dir = -1;
-    } else {
-        context.dir = 1;
-    }
-    context.mode = mode;
-    int offset = context.offset;
-    int absBlockNum = context.absBlockNum;
-    // width:-1 skips the yOffset walk; search advances raw-character by
-    // raw-character so the starting position is correct regardless of yOffset.
-    if ([self _findPosition:start inBlock:&absBlockNum inOffset:&offset width:-1]) {
-        DLog(@"Converted %@ to absBlock=%@, offset=%@", start, @(absBlockNum), @(offset));
-        context.offset = offset;
-        context.absBlockNum = absBlockNum + num_dropped_blocks;
-        context.status = Searching;
-    } else {
-        DLog(@"Failed to convert %@", start);
-        [self _findPosition:start inBlock:&absBlockNum inOffset:&offset width:-1];
-        context.status = NotFound;
-    }
-    context.results = [NSMutableArray array];
+               withContext:(FindContext *)context {
+    int index = 0;
+    int offset = 0;
+    // Searching advances by raw characters, independent of the wrapped row.
+    const BOOL found = [self _findPosition:start inBlock:&index inOffset:&offset width:-1];
+    [context prepareFor:substring
+                options:options
+                   mode:mode
+            blockNumber:found ? num_dropped_blocks + index : -1
+                 offset:offset];
 }
 
-- (void)findSubstring:(FindContext*)context stopAt:(LineBufferPosition *)stopPosition {
-    NSInteger blockIndex = context.absBlockNum - num_dropped_blocks;
-    const NSInteger numBlocks = _lineBlocks.count;  // This avoids involving unsigned integers in comparisons
-    if (context.dir > 0) {
-        // Search forwards
-        if (context.absBlockNum < num_dropped_blocks) {
-            // The next block to search was dropped. Skip ahead to the first block.
-            // NSLog(@"Next to search was dropped. Skip to start");
-            context.absBlockNum = num_dropped_blocks;
-        }
-        if (blockIndex >= numBlocks) {
-            // Got to bottom
-            // NSLog(@"Got to bottom");
-            context.status = NotFound;
-            return;
-        }
-        if (blockIndex < 0) {
-            DLog(@"Negative index %@ in forward search", @(blockIndex));
-            context.status = NotFound;
-            return;
-        }
-    } else {
-        // Search backwards
-        if (blockIndex < 0) {
-            // Got to top
-            // NSLog(@"Got to top");
-            context.status = NotFound;
-            return;
-        }
-        if (blockIndex >= numBlocks) {
-            DLog(@"Out of bounds index %@ (>=%@) in backward search", @(blockIndex), @(numBlocks));
-            context.status = NotFound;
-            return;
-        }
-    }
-
-    assert(blockIndex >= 0);
-    assert(blockIndex < numBlocks);
-    LineBlock* block = _lineBlocks[blockIndex];
-
-    if (blockIndex == 0 &&
-        context.offset != -1 &&
-        context.offset < [block startOffset]) {
-        if (context.dir > 0) {
-            // Part of the first block has been dropped. Skip ahead to its
-            // current beginning.
-            context.offset = [block startOffset];
-        } else {
-            // This block has scrolled off.
-            // NSLog(@"offset=%d, block's startOffset=%d. give up", context.offset, [block startOffset]);
-            context.status = NotFound;
-            return;
-        }
-    }
-
-    // NSLog(@"search block %d starting at offset %d", context.absBlockNum - num_dropped_blocks, context.offset);
-
-    const NSRange blockAbsolutePositions = NSMakeRange([self absPositionOfAbsBlock:blockIndex + num_dropped_blocks],
-                                                       block.rawSpaceUsed);
-    BOOL includesPartialLastLine = NO;
-    LineBlockMultiLineSearchState *continuationState = nil;
-    NSInteger crossBlockResultCount = 0;
-    [block findSubstring:context.substring
-                 options:context.options
-                    mode:context.mode
-                atOffset:context.offset
-                 results:context.results
-         multipleResults:((context.options & FindMultipleResults) != 0)
- includesPartialLastLine:&includesPartialLastLine
-     multiLinePriorState:context.multiLineSearchState
-       continuationState:&continuationState
-   crossBlockResultCount:&crossBlockResultCount];
-    context.lastAbsPositionsSearched = blockAbsolutePositions;
-    context.includesPartialLastLine = includesPartialLastLine && (blockIndex + 1 == numBlocks);
-    NSMutableArray* filtered = [NSMutableArray arrayWithCapacity:[context.results count]];
-    BOOL haveOutOfRangeResults = NO;
-    const int blockPosition = [self _blockPosition:blockIndex];
-    if (continuationState && !context.multiLineSearchState) {
-        // This is a new partial match starting in this block.
-        // Save the block's global position so we can compute the correct final position later.
-        continuationState.startingBlockPosition = blockPosition;
-    } else if (continuationState && context.multiLineSearchState) {
-        // Continuing a partial match that spans multiple blocks.
-        // Preserve the starting block position from the prior state.
-        continuationState.startingBlockPosition = context.multiLineSearchState.startingBlockPosition;
-    }
-    context.multiLineSearchState = continuationState;
-    const int blockSize = _lineBlocks.blocks[blockIndex].rawSpaceUsed;  // TODO: Is this right when lines are dropped?
-    const int stopAt = stopPosition.absolutePosition - droppedChars;
-    if (context.dir > 0 && blockPosition >= stopAt) {
-        DLog(@"status<-NotFound because dir>0, blockPosition(%@)>=stopAt(%@)", @(blockPosition), @(stopAt));
-        context.status = NotFound;
-    } else if (context.dir < 0 && blockPosition + blockSize < stopAt) {
-        DLog(@"status<-NotFound because dir<0, blockPosition(%@)+blockSize(%@)<stopAt(%@)", @(blockPosition), @(blockSize), @(stopAt));
-        context.status = NotFound;
-    } else {
-        NSInteger resultIndex = 0;
-        for (ResultRange* range in context.results) {
-            // Skip position adjustment for cross-block results (they already have global positions).
-            // This relies on cross-block results being at the beginning of context.results,
-            // which is guaranteed because the continuation handler in findSubstring: appends
-            // them before the main search loop runs.
-            if (resultIndex >= crossBlockResultCount) {
-                range->position += blockPosition;
-            }
-            resultIndex++;
-            // For forward search (dir > 0): filter out results at position >= stopAt
-            // For backward search (dir < 0): filter out results at position < stopAt
-            // Note: >= for forward ensures matches exactly at stopAt are excluded (half-open interval)
-            const BOOL positionOutOfRange = (context.dir > 0) ? (range->position >= stopAt) : (range->position < stopAt);
-            if (positionOutOfRange ||
-                context.dir * (range->position + context.matchLength - stopAt) > 0) {
-                // result was outside the range to be searched
-                haveOutOfRangeResults = YES;
-            } else {
-                // Found a good result.
-                context.status = Matched;
-                [filtered addObject:range];
-            }
-        }
-    }
-    context.results = filtered;
-    if ([filtered count] == 0 && haveOutOfRangeResults) {
-        context.status = NotFound;
-    }
-
-    // Prepare to continue searching next block.
-    if (context.dir < 0) {
-        context.offset = -1;
-    } else {
-        context.offset = 0;
-    }
-    context.absBlockNum = context.absBlockNum + context.dir;
+- (void)findSubstring:(FindContext *)context stopAt:(LineBufferPosition *)stopPosition {
+    [context searchIn:_lineBlocks
+           firstBlock:num_dropped_blocks
+         droppedCells:droppedChars
+                until:stopPosition.absolutePosition];
 }
 
 // Returns an array of XRange values
@@ -1463,13 +1316,14 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     if (width <= 0) {
         return nil;
     }
+    if (!resultRanges.count || !_lineBlocks.count) { return @[]; }
     int *sortedPositions = SortedPositionsFromResultRanges(resultRanges, !expanded);
     int i = 0;
     int yoffset = 0;
     int numBlocks = _lineBlocks.count;
     int passed = 0;
     LineBlock *block = _lineBlocks[0];
-    int used = [block rawSpaceUsed];
+    int used = block.numberOfCharacters;
 
     LineBufferSearchIntermediateMap *intermediate = [[LineBufferSearchIntermediateMap alloc] initWithCapacity:resultRanges.count * 2];
     int prev = -1;
@@ -1489,7 +1343,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
             i++;
             if (i < numBlocks) {
                 block = _lineBlocks.blocks[i];
-                used = [block rawSpaceUsed];
+                used = block.numberOfCharacters;
             }
         }
         if (i < numBlocks) {
@@ -1502,14 +1356,11 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                              [[[[_lineBlocks dumpForCrashlog] dataUsingEncoding:NSUTF8StringEncoding] it_compressedData] it_hexEncoded]);
                 continue;
             }
-            const int positionToConvert = expanded ? [block offsetOfStartOfLineIncludingOffset:position - passed] : position - passed;
-            if (expanded) {
-                // Prevent duplicates when expanding.
-                if (positionToConvert == lastPositionToConvert) {
-                    continue;
-                }
-                lastPositionToConvert = positionToConvert;
-            }
+            const int raw = position - passed + block.startOffset;
+            const int positionToConvert = expanded ? [block offsetOfStartOfLineIncludingOffset:raw] : raw;
+            const int livePosition = passed + (positionToConvert - block.startOffset);
+            if (expanded && livePosition == lastPositionToConvert) { continue; }
+            lastPositionToConvert = livePosition;
             BOOL isOk = [block convertPosition:positionToConvert
                                      withWidth:width
                                      wrapOnEOL:YES
@@ -1518,7 +1369,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
             if (isOk) {
                 y += yoffset;
                 [intermediate addCoordinate:VT100GridCoordMake(x, y)
-                                forPosition:positionToConvert + passed];
+                                forPosition:livePosition];
             } else {
                 ITBetaAssert(NO,
                              @"convertPosition:%@ withWidth:%@ failed in block %d/%d (passed=%@, used=%@)",
@@ -1530,7 +1381,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                                                                                   width:width];
                 if (rawLineNumber) {
                     const int length = [block lengthOfRawLine:rawLineNumber.intValue];
-                    [expandedResultRanges addObject:[[ResultRange alloc] initWithPosition:positionToConvert + passed
+                    [expandedResultRanges addObject:[[ResultRange alloc] initWithPosition:livePosition
                                                                                    length:length]];
 
                     isOk = [block convertPosition:positionToConvert + length - 1
@@ -1541,7 +1392,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
                     if (isOk) {
                         y += yoffset;
                         [intermediate addCoordinate:VT100GridCoordMake(x, y)
-                                        forPosition:positionToConvert + passed + length - 1];
+                                        forPosition:livePosition + length - 1];
                     } else {
                         ITBetaAssert(NO,
                                      @"convertPosition:%@ (expanded end) withWidth:%@ failed in block %d/%d (passed=%@, used=%@)",
@@ -1577,15 +1428,16 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
         DLog(@"Position of find context (%@-%@=%@) is after last block (%@)", @(context.absBlockNum), @(num_dropped_blocks), @(context.absBlockNum - num_dropped_blocks), @(_lineBlocks.count));
         return [self lastPosition];
     }
-    int blockNumber = context.absBlockNum - num_dropped_blocks;
+    const NSUInteger blockNumber = (NSUInteger)(context.absBlockNum - num_dropped_blocks);
     LineBufferPosition *position = [LineBufferPosition position];
     if (context.offset >= 0) {
-        const long long precedingBlocksLength = [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, blockNumber)];
-        position.absolutePosition = precedingBlocksLength + context.offset + droppedChars;
+        const long long precedingBlocksLength = [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, blockNumber)];
+        const int visibleOffset = MAX(0, context.offset - _lineBlocks[blockNumber].startOffset);
+        position.absolutePosition = precedingBlocksLength + visibleOffset + droppedChars;
     } else {
         // Offset of -1 means we will search beginning at the end of the specified block regardless
         // of its length.
-        const long long blocksLength = [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, blockNumber + 1)];
+        const long long blocksLength = [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, blockNumber + 1)];
         position.absolutePosition = blocksLength + droppedChars;
     }
     position.yOffset = 0;
@@ -1609,7 +1461,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     }
 
     LineBlock *block = _lineBlocks[index];
-    long long absolutePosition = droppedChars + [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, index)];
+    long long absolutePosition = droppedChars + [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, index)];
     VLog(@"positionForCoord: Absolute position of block %@ is %@", @(index), @(absolutePosition));
     int pos;
     int yOffset = 0;  // Number of lines from start of block to coord
@@ -1625,10 +1477,12 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
         return nil;
     }
 
-    absolutePosition += pos + offset;
+    absolutePosition += (long long)pos - block.startOffset + offset;
     LineBufferPosition *result = [LineBufferPosition position];
     result.absolutePosition = absolutePosition;
-    result.yOffset = yOffset;
+    // A nonzero raw offset can refer to the first retained cell.
+    // No preceding row can share that cell on the first visible row.
+    result.yOffset = coord.y == 0 ? 0 : yOffset;
     result.extendsToEndOfLine = extends;
     VLog(@"positionForCoord: Initialize result %@", result);
 
@@ -1781,13 +1635,13 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
 - (LineBufferPosition *)lastPosition {
     LineBufferPosition *position = [LineBufferPosition position];
 
-    position.absolutePosition = droppedChars + [_lineBlocks rawSpaceUsed];
+    position.absolutePosition = droppedChars + [_lineBlocks liveCellCount];
 
     return position;
 }
 
 - (LineBufferPosition *)penultimatePosition {
-    if (_lineBlocks.rawSpaceUsed == 0) {
+    if (_lineBlocks.liveCellCount == 0) {
         return [self lastPosition];
     }
     return [[self lastPosition] predecessor];
@@ -1807,11 +1661,11 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     if (![self _findPosition:limit inBlock:&blockNum inOffset:&offset width:width]) {
         return [self positionForStartOfLastLine];
     }
-    const long long precedingBlocksLength = [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, blockNum)];
+    const long long precedingBlocksLength = [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, blockNum)];
     LineBlock *block = _lineBlocks[blockNum];
     LineBufferPosition *position = [LineBufferPosition position];
     const int offsetInBlock = [block offsetOfStartOfLineIncludingOffset:offset];
-    position.absolutePosition = droppedChars + precedingBlocksLength + offsetInBlock;
+    position.absolutePosition = droppedChars + precedingBlocksLength + offsetInBlock - block.startOffset;
     return position;
 }
 
@@ -1825,50 +1679,27 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
 }
 
 - (long long)absPositionOfFindContext:(FindContext *)findContext {
-    if (findContext.absBlockNum < 0) {
-        if (_lineBlocks.count == 0) {
-            return 0;
-        }
-        return findContext.offset + droppedChars + [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, _lineBlocks.count)];
-    }
-    const int numBlocks = MIN(_lineBlocks.count, findContext.absBlockNum - num_dropped_blocks);
-    const NSInteger rawSpaceUsed = numBlocks > 0 ? [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, numBlocks)] : 0;
-    return droppedChars + rawSpaceUsed + findContext.offset;
+    return [self positionOfFindContext:findContext width:0].absolutePosition;
 }
 
-- (int)positionForAbsPosition:(long long)absPosition
-{
-    absPosition -= droppedChars;
-    if (absPosition < 0) {
-        return [_lineBlocks[0] startOffset];
-    }
-    if (absPosition > INT_MAX) {
-        absPosition = INT_MAX;
-    }
-    return (int)absPosition;
+- (int)positionForAbsPosition:(long long)absPosition {
+    if (absPosition <= droppedChars) { return 0; }
+    return (int)MIN(INT_MAX, absPosition - droppedChars);
 }
 
 - (long long)absPositionForPosition:(int)pos {
-    long long absPos = pos;
-    return absPos + droppedChars;
-}
-
-- (long long)absPositionOfAbsBlock:(int)absBlockNum {
-    if (absBlockNum <= num_dropped_blocks) {
-        return droppedChars;
-    }
-    return droppedChars + [_lineBlocks rawSpaceUsedInRangeOfBlocks:NSMakeRange(0, absBlockNum - num_dropped_blocks)];
+    return droppedChars + pos;
 }
 
 - (long long)numberOfDroppedChars {
     return droppedChars;
 }
 
-- (int)numberOfDroppedBlocks {
+- (long long)numberOfDroppedBlocks {
     return num_dropped_blocks;
 }
 
-- (int)largestAbsoluteBlockNumber {
+- (long long)largestAbsoluteBlockNumber {
     return _lineBlocks.count + num_dropped_blocks;
 }
 
@@ -1929,61 +1760,13 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
         kLineBufferMayHaveDWCKey: @(_mayHaveDoubleWidthCharacter) }];
 }
 
-// Note that the current implementation restores appends but not other kinds of
-// changes like deleting from the start or end.
-- (void)performBlockWithTemporaryChanges:(void (^ NS_NOESCAPE)(void))block {
-    _deferSanityCheck++;
-    if (gDebugLogging) {
-        [_lineBlocks sanityCheck:droppedChars];
-    }
-
-    LineBlock *lastBlock = [_lineBlocks.blocks.lastObject cowCopy];
-    const int savedMaxLines = max_lines;
-    const int savedNumLines = num_wrapped_lines_cache;
-    const int savedNumLinesWidth = num_wrapped_lines_width;
-    const int savedCursorRawline = cursor_rawline;
-    const int savedDroppedChars = droppedChars;
-    const int savedNumDroppedBlocks = num_dropped_blocks;
-    const int savedCursorX = cursor_x;
-
-    // Don't try to restore _mayHaveDoubleWidthCharacter because setting it also modifies the line
-    // blocks. It has to be a monotonic transition and is OK to leave because it's merely a
-    // heuristic.
-
-    const NSInteger numberOfBlocks = _lineBlocks.blocks.count;
-
-    max_lines = -1;
-    block();
-    max_lines = savedMaxLines;
-    num_wrapped_lines_cache = savedNumLines;
-    num_wrapped_lines_width = savedNumLinesWidth;
-    cursor_rawline = savedCursorRawline;
-    droppedChars = savedDroppedChars;
-    num_dropped_blocks = savedNumDroppedBlocks;
-    cursor_x = savedCursorX;
-
-    while (_lineBlocks.blocks.count > numberOfBlocks) {
-        [_lineBlocks removeLastBlock];
-    }
-    if (lastBlock) {
-        [_lineBlocks removeLastBlock];
-        [_lineBlocks addBlock:lastBlock];
-    }
-    
-    if (gDebugLogging) {
-        [_lineBlocks sanityCheck:droppedChars];
-    }
-    _deferSanityCheck--;
-    [self sanityCheck];
-}
-
 - (ScreenCharArray *)lastRawLine {
     return _lineBlocks.lastBlock.lastRawLine;
 }
 
 #pragma mark - NSCopying
 
-- (LineBlock *)copy {
+- (LineBuffer *)copy {
     return [self copyWithZone:nil];
 }
 
@@ -2018,15 +1801,6 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     return numBlocks;
 }
 
-- (long long)numCharsInRangeOfBlocks:(NSRange)range {
-    long long n = 0;
-    for (int i = 0; i < range.length; i++) {
-        NSUInteger j = range.location + i;
-        n += [_lineBlocks[j] numberOfCharacters];
-    }
-    return n;
-}
-
 - (LineBuffer *)copyWithMinimumLines:(int)minLines atWidth:(int)width {
     // Calculate how many blocks to keep.
     const int numBlocks = [self numBlocksAtEndToGetMinimumLines:minLines width:width];
@@ -2043,7 +1817,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     // Update stats and nuke cache.
     theCopy->num_dropped_blocks += numDroppedBlocks;
     theCopy->num_wrapped_lines_width = -1;
-    theCopy->droppedChars += [self numCharsInRangeOfBlocks:NSMakeRange(0, numDroppedBlocks)];
+    theCopy->droppedChars += [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, numDroppedBlocks)];
     theCopy->_deferSanityCheck--;
 
     return theCopy;
@@ -2053,7 +1827,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     return [_lineBlocks numberOfWrappedLinesForWidth:width];
 }
 
-- (int)numberOfWrappedLinesWithWidth:(int)width upToAbsoluteBlockNumber:(int)absBlock {
+- (int)numberOfWrappedLinesWithWidth:(int)width upToAbsoluteBlockNumber:(long long)absBlock {
     if (absBlock <= num_dropped_blocks) {
         return 0;
     }
