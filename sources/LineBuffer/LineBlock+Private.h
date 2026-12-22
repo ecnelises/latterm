@@ -8,36 +8,24 @@
 #import "LineBlock.h"
 
 @class LineBlockMetadataArray;
-@protocol iTermLineBlockMutationCertificate;
-@class iTermCharacterBuffer;
-@class iTermWeakBox<T>;
+@class ScrollbackStorage;
 
 NS_ASSUME_NONNULL_BEGIN
 
-// The Objective-C++ storage engine only needs this view of the Swift client list.
-@protocol LineBlockClientList <NSObject>
-@property(nonatomic, readonly) NSInteger count;
-@property(nonatomic, readonly) NSArray *strongObjects;
-- (void)prune;
-- (void)addObject:(id)object NS_SWIFT_NAME(append(_:));
-- (void)removeAllObjects NS_SWIFT_NAME(removeAll());
-- (void)removeObjectsPassingTest:(BOOL (NS_NOESCAPE ^)(id _Nullable))predicate NS_SWIFT_NAME(removeObjects(passingTest:));
-@end
-
+// Mutation and copying of a particular block are serialized by its
+// owning queue. Independent forks may be used on different queues.
 @interface LineBlock() {
-    int _startOffset;  // Index of the first non-dropped screen_char_t in _rawBuffer.
+    int _startOffset;  // Index of the first non-dropped screen_char_t in storage.
 
 @public
     // The raw lines, end-to-end. There is no delimiter between each line.
-    iTermCharacterBuffer *_characterBuffer;
+    ScrollbackStorage *_storage;
+    BOOL _mayShareStorage;
 
     int _firstEntry;  // first valid cumulative_line_length
 
-
-    // There will be as many entries in this array as there are lines in _characterBuffer.
-    // The ith value is the length of the ith line plus the value of
-    // cumulative_line_lengths[i-1] for i>0 or 0 for i==0.
-    //    const int * const cumulative_line_lengths;
+    // Borrowed from _storage for inner loops. Refresh after any split
+    // or growth. The i-th value is the exclusive end of raw line i.
     int *cumulative_line_lengths;
     LineBlockMetadataArray *_metadataArray;
 
@@ -59,8 +47,6 @@ NS_ASSUME_NONNULL_BEGIN
 
     NSString *_guid;
 
-    NSObject *_cachedMutationCert;  // DON'T USE DIRECTLY THIS UNLESS YOU LOVE PAIN. Only -validMutationCertificate should touch it.
-
     __weak LineBlock *_progenitor;
     long long _absoluteBlockNumber;
 
@@ -68,9 +54,9 @@ NS_ASSUME_NONNULL_BEGIN
     // Reset to YES on cowCopy, set to NO on any non-append mutation.
     BOOL _appendOnlySinceLastCopy;
 
-    // In copy: YES if this copy has been mutated (cloned its buffer).
-    // Set when validMutationCertificate clones buffer for a copy (self.owner != nil).
-    // Used to prevent incremental merge for diverged copies.
+    // Forks remember the prefix they share. A newer fork must not
+    // requalify a snapshot made before a destructive edit.
+    NSInteger _prefixRevision;
     BOOL _hasDiverged;
 
     // The value of _mutationCounter when bidi info was last brought up to date by
@@ -81,113 +67,6 @@ NS_ASSUME_NONNULL_BEGIN
     int64_t _bidiValidForMutationCounter;
 }
 
-// These are synchronized on [LineBlock class]. Sample graph:
-//
-// Begin with just one LineBlock, A:
-//
-// A-----------+
-// | LineBlock |
-// |-----------|
-// | owner     |o---> nil
-// | clients   |o--------------------------> [o, o]
-// | buffer    |o---> [malloced memory]       :  :
-// +-----------+                    ^         :  :
-//
-// Now call -cowCopy on it to create B, and you get:
-//
-// A-----------+
-// | LineBlock |
-// |-----------|
-// | owner     |o---> nil
-// | clients   |o--------------------------> [o]
-// | buffer    |o---> [malloced memory]       :
-// +-----------+                    ^         :
-//       ^                          |         :
-//       |             ,- - - - - - ) - - -  -'
-//       |             :            |
-//       |             V            |
-//       |       B-----------+      |
-//       |       | LineBlock |      |
-//       |       |-----------|      |
-//       |       | buffer    |o-----'
-//       `------o| owner     |
-//               | clients   |o---> []
-//               +-----------+
-//
-// Calling -cowCopy again on either A or B gives C, resulting in this state:
-//
-// A-----------+
-// | LineBlock |
-// |-----------|
-// | owner     |o---> nil
-// | clients   |o--------------------------> [o, o]
-// | buffer    |o---> [malloced memory]       :  :
-// +-----------+                    ^         :  :
-//       ^                          |         :  :
-//       |             ,- - - - - - ) - - -  -'  ` - - - -,
-//       |             :            |                   :
-//       |             V            |                   V
-//       |       B-----------+      |             C-----------+
-//       |       | LineBlock |      |             | LineBlock |
-//       |       |-----------|      |             |-----------|
-//       |       | buffer    |o-----+------------o| buffer    |
-//       +------o| owner     |               .---o| owner     |
-//       |       | clients   |o---> []       |    | clients   |o---> []
-//       |       +-----------+               |    +-----------+
-//       |                                   |
-//       `-----------------------------------'
-//
-// If you modify A (an owner) then you get this situation:
-//
-// A-----------+
-// | LineBlock |
-// |-----------|
-// | owner     |o---> nil
-// | clients   |o---> []
-// | buffer    |o---> [copy of malloced memory]
-// +-----------+
-//                    [original malloced memory]
-//                                  ^
-//                                  |
-//               B-----------+      |             C-----------+
-//               | LineBlock |      |             | LineBlock |
-//               |-----------|      |             |-----------|
-//               | buffer    |o-----+------------o| buffer    |
-//               | owner     |<------------------o| owner     |
-//               | clients   |o---> [o]           | clients   |o---> []
-//               +-----------+       |            +-----------+
-//                                   |                  ^
-//                                   |                  |
-//                                   `------------------`
-//  From here, if you modify C (a client) you get:
-//
-// A-----------+
-// | LineBlock |
-// |-----------|
-// | owner     |o---> nil
-// | clients   |o---> []
-// | buffer    |o---> [copy of malloced memory]
-// +-----------+
-//                    [original malloced memory]
-//                                  ^
-//                                  |
-//               B-----------+      |             C-----------+
-//               | LineBlock |      |             | LineBlock |
-//               |-----------|      |             |-----------|
-//               | buffer    |o-----`             | buffer    |o---> [another copy of malloced memory]
-//               | owner     |o---> nil           | owner     |o---> nil
-//               | clients   |o---> []            | clients   |o---> []
-//               +-----------+                    +-----------+
-//
-// Clients strongly retain their owners. That means that when a LineBlock is dealloced, it must have
-// no clients and it is safe to free memory.
-// When a client gets dealloced it does not need to free memory.
-// An owner "owns" the memory and is responsible for freeing it.
-// When owner is nonnil or clients is not empty, a copy must be made before mutation.
-// Use -modifyWithBlock: to get a iTermLineBlockMutationCertificate which allows mutation safely because
-// you can't get a certificate without copying (if needed).
-@property(nonatomic, nullable) LineBlock *owner;  // nil if I am an owner. This is the line block that is responsible for freeing malloced data.
-@property(nonatomic) id<LineBlockClientList> clients;  // Copy-on write instances that still exist and have me as the owner.
 @property(nonatomic, readwrite) NSInteger generation;
 @property(nonatomic, readwrite) int64_t mutationCounter;
 @property(atomic, readwrite) BOOL hasBeenCopied;
@@ -195,7 +74,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (int)bufferStartOffset;
 - (void)setBufferStartOffset:(ptrdiff_t)offset;
 - (LineBlock *)copyDeep:(BOOL)deep absoluteBlockNumber:(long long)absoluteBlockNumber;
-- (id<iTermLineBlockMutationCertificate>)validMutationCertificate;
+- (void)ensureUniqueStorage;
 - (int) _lineLength:(int)anIndex;
 - (int)_lineRawOffset:(int) anIndex;
 

@@ -153,50 +153,24 @@ class LineBufferTests: XCTestCase {
         XCTAssertEqual(third.allScreenCharArrays, [s1, s3])
     }
 
-    func testCopyOnWrite_ClientKeepsOwnerAliveUntilWriteToSecond() throws {
-        let width = Int32(80)
-        let s1 = screenCharArrayWithDefaultStyle("Hello world",
-                                                 eol: EOL_HARD)
-        let first = LineBuffer()
-        first.append(s1, width: width)
-        let second = first.copy()
+    func testCopyOnWrite_SharesCellsUntilEitherBranchWrites() {
+        let line = screenCharArrayWithDefaultStyle("Hello world", eol: EOL_HARD)
+        for writeToOriginal in [false, true] {
+            let first = LineBuffer()
+            first.append(line, width: 80)
+            let second = first.copy()
+            let original = first.testOnlyBlock(at: 0)
+            let snapshot = second.testOnlyBlock(at: 0)
+            XCTAssertTrue(original.sharesStorage(with: snapshot))
+            XCTAssertTrue(snapshot.isSynchronizedWithProgenitor())
 
-        XCTAssertEqual(first.testOnlyBlock(at: 0).numberOfClients, 1)
-        XCTAssertFalse(first.testOnlyBlock(at: 0).hasOwner())
-
-        XCTAssertEqual(second.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertTrue(second.testOnlyBlock(at: 0).hasOwner())
-
-        second.append(s1, width: width)
-
-        XCTAssertEqual(first.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertFalse(first.testOnlyBlock(at: 0).hasOwner())
-
-        XCTAssertEqual(second.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertFalse(second.testOnlyBlock(at: 0).hasOwner())
-    }
-
-    func testCopyOnWrite_ClientKeepsOwnerAliveUntilWriteToFirst() throws {
-        let width = Int32(80)
-        let s1 = screenCharArrayWithDefaultStyle("Hello world",
-                                                 eol: EOL_HARD)
-        let first = LineBuffer()
-        first.append(s1, width: width)
-        let second = first.copy()
-
-        XCTAssertEqual(first.testOnlyBlock(at: 0).numberOfClients, 1)
-        XCTAssertFalse(first.testOnlyBlock(at: 0).hasOwner())
-
-        XCTAssertEqual(second.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertTrue(second.testOnlyBlock(at: 0).hasOwner())
-
-        first.append(s1, width: width)
-
-        XCTAssertEqual(first.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertFalse(first.testOnlyBlock(at: 0).hasOwner())
-
-        XCTAssertEqual(second.testOnlyBlock(at: 0).numberOfClients, 0)
-        XCTAssertFalse(second.testOnlyBlock(at: 0).hasOwner())
+            let writer = writeToOriginal ? first : second
+            writer.append(line, width: 80)
+            XCTAssertFalse(original.sharesStorage(with: snapshot))
+            XCTAssertFalse(snapshot.isSynchronizedWithProgenitor())
+            XCTAssertEqual(first.allScreenCharArrays, writeToOriginal ? [line, line] : [line])
+            XCTAssertEqual(second.allScreenCharArrays, writeToOriginal ? [line] : [line, line])
+        }
     }
 
     func testCopyOnWrite_Pop() throws {

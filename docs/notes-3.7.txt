@@ -47,6 +47,8 @@ Terminal-first fork changes:
   unknown fields without losing later data.
 - Save only active history text and validate
   line boundaries before restoring it.
+- Keep search snapshots independent after
+  a line is replaced or edited in two panes.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

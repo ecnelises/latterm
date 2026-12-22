@@ -1626,7 +1626,7 @@ class LineBlockTests: XCTestCase {
                        "Original raw line count should stay the same after copy’s removal")
     }
     func testCowCopySetsHasBeenCopiedAndProgenitor() {
-        // After cowCopy, both objects hasBeenCopied==true, copy.progenitor==original, original.clients contains copy.
+        // The copy starts with the same storage as its progenitor.
 
         // Given a fresh LineBlock
         let capacity: Int32 = 16
@@ -4112,77 +4112,36 @@ class LineBlockIncrementalMergeTests: XCTestCase {
     }
 
     func testIncrementalMerge_SecondAppendDoesNotClone() {
-        // This test verifies that after the first append (which clones because
-        // the progenitor has clients), subsequent appends do NOT clone because
-        // the clients have been transferred away.
-
-        // Given: Original with partial line
         let original = makePartialLineBlock("abc")
-
-        // And: A copy is made (original now has clients)
         let copy = original.cowCopy()
-        XCTAssertEqual(original.numberOfClients, 1, "Original should have 1 client after cowCopy")
-
-        // When: Original appends (triggers clone, copy becomes owner of old buffer)
+        XCTAssertTrue(original.sharesStorage(with: copy))
         appendPartial("def", to: original)
+        XCTAssertFalse(original.sharesStorage(with: copy))
+        let address = UInt(bitPattern: original.rawLine(0))
 
-        // Then: Original should have no clients (they were transferred to copy)
-        XCTAssertEqual(original.numberOfClients, 0, "Original should have 0 clients after mutation")
-
-        // When: Original appends again
         appendPartial("ghi", to: original)
-
-        // Then: Original still has no clients (no new cowCopy relationships)
-        XCTAssertEqual(original.numberOfClients, 0, "Original should still have 0 clients")
-
-        // And: Original has the full content
+        XCTAssertEqual(UInt(bitPattern: original.rawLine(0)), address)
         XCTAssertEqual(original.screenCharArray(forRawLine: 0).stringValue, "abcdefghi")
-
-        // And: Copy can still do incremental merge for the second append
         XCTAssertTrue(copy.canIncrementalMergeFromProgenitor)
-
-        // When: We do the incremental merge
         copy.incrementalMergeFromProgenitor()
-
-        // Then: Copy has all the content (both appends merged)
         XCTAssertEqual(copy.screenCharArray(forRawLine: 0).stringValue, "abcdefghi")
     }
 
     func testIncrementalMerge_RepeatedAppendMergeCyclesAreEfficient() {
-        // This test verifies that repeated append+merge cycles don't cause
-        // repeated deep copies. After the first append, subsequent appends
-        // should be O(1) and merges should copy only the delta.
-
-        // Given: Original with partial line
         let original = makePartialLineBlock("a")
         let copy = original.cowCopy()
-
-        // When: First append (triggers the one-time clone)
         appendPartial("b", to: original)
-        XCTAssertEqual(original.numberOfClients, 0, "Clients transferred after first mutation")
+        XCTAssertFalse(original.sharesStorage(with: copy))
+        let address = UInt(bitPattern: original.rawLine(0))
 
-        // Then: Multiple append+merge cycles should all work efficiently
-        for i in 0..<10 {
-            // Append to original (should NOT clone - no clients)
-            let char = String(UnicodeScalar(Int(("c" as UnicodeScalar).value) + i)!)
-            appendPartial(char, to: original)
-
-            // Original still has no clients
-            XCTAssertEqual(original.numberOfClients, 0, "Original should have no clients on iteration \(i)")
-
-            // Incremental merge should still be possible
-            XCTAssertTrue(copy.canIncrementalMergeFromProgenitor, "Should be able to incremental merge on iteration \(i)")
-
-            // Do the merge
+        for character in "cdefghijkl" {
+            appendPartial(String(character), to: original)
+            XCTAssertEqual(UInt(bitPattern: original.rawLine(0)), address)
+            XCTAssertTrue(copy.canIncrementalMergeFromProgenitor)
             copy.incrementalMergeFromProgenitor()
-
-            // Verify content matches
             XCTAssertEqual(copy.screenCharArray(forRawLine: 0).stringValue,
-                           original.screenCharArray(forRawLine: 0).stringValue,
-                           "Content should match after merge on iteration \(i)")
+                           original.screenCharArray(forRawLine: 0).stringValue)
         }
-
-        // Final verification
         XCTAssertEqual(original.screenCharArray(forRawLine: 0).stringValue, "abcdefghijkl")
         XCTAssertEqual(copy.screenCharArray(forRawLine: 0).stringValue, "abcdefghijkl")
     }
@@ -4207,7 +4166,8 @@ class LineBlockIncrementalMergeTests: XCTestCase {
         appendPartial("def", to: b)
 
         // Then: B should have diverged
-        XCTAssertFalse(b.hasOwner(), "B should have no owner after mutation")
+        XCTAssertFalse(b.sharesStorage(with: a))
+        XCTAssertTrue(c.sharesStorage(with: a))
 
         // And: C should be able to merge from B (its progenitor)
         // because B only did partial appends

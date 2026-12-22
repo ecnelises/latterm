@@ -12,12 +12,10 @@
 
 #import "DebugLogging.h"
 #import "FindContext.h"
-#import "iTermCharacterBuffer.h"
 #import "iTermCoreSearch.h"
 #import "iTermExternalAttributeIndex.h"
 #import "iTermMalloc.h"
 #import "iTermMetadata.h"
-#import "iTermWeakBox.h"
 #import "LineBlockMetadataArray.h"
 #import "LineBufferHelpers.h"
 #import "NSArray+iTerm.h"
@@ -26,7 +24,6 @@
 #import "iTermAdvancedSettingsModel.h"
 #import "iTerm2SharedARC-Swift.h"
 
-#import <pthread.h>
 #import <stdatomic.h>
 
 static BOOL gEnableDoubleWidthCharacterLineCache = NO;
@@ -37,20 +34,6 @@ static BOOL gUseCachingNumberOfLines = NO;
 #else
 #define SearchLog(args...)
 #endif
-
-@protocol iTermLineBlockMutationCertificate
-- (int *)mutableCumulativeLineLengths;
-- (void)setCumulativeLineLengthsCapacity:(int)capacity;
-- (screen_char_t *)mutableRawBuffer;
-- (void)setRawBufferCapacity:(size_t)count;
-- (void)invalidate;
-@end
-
-// ONLY -validMutationCertificate should create this!
-@interface iTermLineBlockMutator: NSObject<iTermLineBlockMutationCertificate>
-- (instancetype)initWithLineBlock:(LineBlock *)lineBlock NS_DESIGNATED_INITIALIZER;
-- (instancetype)init NS_UNAVAILABLE;
-@end
 
 static NSString *LineBlockLocationDescription(LineBlockLocation location) {
     return [NSString stringWithFormat:@"<LineBlockLocation found=%@ prev=%@ numEmptyLines=%@ index=%@ length=%@>",
@@ -183,42 +166,8 @@ static void iTermNumFullLinesCacheSet(iTermNumFullLinesCache *cache,
     iTermNumFullLinesCacheInsertNoGrow(cache, key, value);
 }
 
-static pthread_mutex_t *iTermLineBlockMutex(void) {
-    static pthread_mutex_t mutex;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        pthread_mutexattr_t attr;
-        pthread_mutexattr_init(&attr);
-        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-        pthread_mutex_init(&mutex, &attr);
-        pthread_mutexattr_destroy(&attr);
-    });
-    return &mutex;
-}
-
-NS_INLINE void iTermLineBlockWithLock(void (^NS_NOESCAPE block)(void)) {
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-    block();
-    pthread_mutex_unlock(mutex);
-}
-
-// Use iTermAssignToConstPointer if you need to change anything that is `const T * const` to make
-// these calls auditable to ensure we call validMutationCertificate appropriately.
-static inline void ModifyLineBlock(LineBlock *self,
-                                   void (^NS_NOESCAPE lambda)(id<iTermLineBlockMutationCertificate>)) {
-    if (!self.hasBeenCopied) {
-        lambda([self validMutationCertificate]);
-        return;
-    }
-
-    iTermLineBlockWithLock(^{
-        lambda([self validMutationCertificate]);
-    });
-}
-
 @implementation LineBlock {
-    // Keys are (offset from _characterBuffer.pointer, length to examine, width).
+    // Keys are (offset from _storage.pointer, length to examine, width).
     iTermNumFullLinesCache _numberOfFullLinesCache;
 }
 
@@ -252,10 +201,24 @@ static void LineBlockSetMinimumGeneration(NSInteger minValue) {
     }
 }
 
-NS_INLINE void iTermLineBlockDidChange(__unsafe_unretained LineBlock *lineBlock, const char * reason) {
-    const NSInteger g = iTermAllocateGeneration();
-    lineBlock->_generation = g;
+typedef NS_ENUM(unsigned char, LineBlockEdit) {
+    LineBlockEditRewrite,     // May invalidate a previously shared prefix.
+    LineBlockEditExtend,      // Local append to an open line.
+    LineBlockEditMerge,       // Catch up to the progenitor's append.
+    LineBlockEditMirrorDrop,  // Catch up to the progenitor's leading drop.
+};
+
+NS_INLINE void iTermLineBlockDidChange(__unsafe_unretained LineBlock *lineBlock, LineBlockEdit edit) {
+    lineBlock->_generation = iTermAllocateGeneration();
     lineBlock->_mutationCounter = iTermAllocateGeneration();
+    if (edit == LineBlockEditRewrite || edit == LineBlockEditExtend) {
+        // Local edits diverge even after the original has already detached.
+        lineBlock->_hasDiverged = YES;
+    }
+    if (edit == LineBlockEditRewrite) {
+        lineBlock->_appendOnlySinceLastCopy = NO;
+        lineBlock->_prefixRevision = lineBlock->_generation;
+    }
 }
 
 // Central hook for an IN-PLACE content mutation: a cell/bidi/rtlStatus rewrite
@@ -268,32 +231,50 @@ NS_INLINE void iTermLineBlockDidMutateInPlace(__unsafe_unretained LineBlock *lin
     lineBlock->_mutationCounter = iTermAllocateGeneration();
 }
 
-- (instancetype)initWithCharacterBuffer:(iTermCharacterBuffer *)characterBuffer 
-                                   guid:(NSString *)guid {
+- (instancetype)initWithSnapshotOf:(LineBlock *)source
+               absoluteBlockNumber:(long long)absoluteBlockNumber
+                              deep:(BOOL)deep {
     self = [super init];
-    if (self) {
-        _characterBuffer = characterBuffer;
-        _guid = guid;
-        [self commonInit];
+    if (!self) { return nil; }
+    _absoluteBlockNumber = absoluteBlockNumber;
+    _guid = source->_guid;
+    _storage = [source->_storage fork];
+    _mayShareStorage = YES;
+    _metadataArray = [source->_metadataArray cowCopy];
+    cll_capacity = source->cll_capacity;
+    cll_entries = source->cll_entries;
+    [self commonInit];
+
+    _startOffset = source->_startOffset;
+    _firstEntry = source->_firstEntry;
+    is_partial = source->is_partial;
+    cached_numlines = source->cached_numlines;
+    cached_numlines_width = source->cached_numlines_width;
+    _mayHaveDoubleWidthCharacter = source->_mayHaveDoubleWidthCharacter;
+    _generation = source->_generation;
+    _mutationCounter = source->_mutationCounter;
+    _bidiValidForMutationCounter = source->_bidiValidForMutationCounter;
+    _prefixRevision = source->_prefixRevision;
+    self.hasBeenCopied = YES;
+    source.hasBeenCopied = YES;
+    if (deep) {
+        [self ensureUniqueStorage];
+        [_metadataArray willMutate];
+    } else {
+        source->_mayShareStorage = YES;
+        source->_appendOnlySinceLastCopy = YES;
+        _progenitor = source;
     }
     return self;
 }
-
-//static void iTermAssignToConstPointer(void **dest, void *address) {
-//    *dest = address;
-//}
-#define iTermAssignToConstPointer(dest, address) (*(dest) = (address))
 
 - (LineBlock *)initWithRawBufferSize:(int)size
                  absoluteBlockNumber:(long long)absoluteBlockNumber {
     self = [super init];
     if (self) {
         _absoluteBlockNumber = absoluteBlockNumber;
-        _characterBuffer = [[iTermCharacterBuffer alloc] initWithSize:size];
-
-        // Allocate enough space for a bunch of 80-character lines. It can grow if needed.
-        cll_capacity = 1 + size/80;
-        iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMalloc(sizeof(int) * cll_capacity));
+        cll_capacity = 1 + size / 80;
+        _storage = [[ScrollbackStorage alloc] initWithSize:size rowCapacity:cll_capacity];
         [self commonInit];
     }
     return self;
@@ -323,9 +304,8 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
         size += item->length;
         hardLines += !item->partial;
     }
-    _characterBuffer = [[iTermCharacterBuffer alloc] initWithSize:size];
     cll_capacity = hardLines + 1;
-    iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMalloc(sizeof(int) * cll_capacity));
+    _storage = [[ScrollbackStorage alloc] initWithSize:size rowCapacity:cll_capacity];
     [self commonInit];
 
     // Both the grid and the parser supply single-width fragments. A raw
@@ -333,7 +313,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     // Initialize cells, metadata, offsets and the wrap cache together.
     is_partial = end > startIndex && CTVectorGet(items, end - 1).partial;
     cll_entries = hardLines + is_partial;
-    screen_char_t *output = _characterBuffer.mutablePointer;
+    screen_char_t *output = _storage.mutablePointer;
     int *lengths = cumulative_line_lengths;
     __block int wrapped = 0;
     [_metadataArray initializeEntries:cll_entries usingBlock:^(LineBlockMetadata *rows) {
@@ -381,12 +361,13 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     }
     cached_numlines_width = -1;
     _bidiValidForMutationCounter = -1;  // Never computed; force the first reload.
-    _metadataArray = [[LineBlockMetadataArray alloc] initWithCapacity:cll_capacity
-                                                          useDWCCache:gEnableDoubleWidthCharacterLineCache];
-    assert(_metadataArray != nil);
+    cumulative_line_lengths = _storage.lineEnds;
+    if (!_metadataArray) {
+        _metadataArray = [[LineBlockMetadataArray alloc] initWithCapacity:cll_capacity
+                                                              useDWCCache:gEnableDoubleWidthCharacterLineCache];
+    }
     static _Atomic(unsigned int) nextIndex = 0;
     _index = atomic_fetch_add_explicit(&nextIndex, 1, memory_order_relaxed);
-    [self initializeClients];
 }
 
 + (instancetype)blockWithDictionary:(NSDictionary *)dictionary
@@ -421,13 +402,12 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
                                                             fallbackGeneration:fallbackGeneration];
     if (!archive) { return nil; }
     _absoluteBlockNumber = absoluteBlockNumber;
-    _characterBuffer = [[iTermCharacterBuffer alloc] initWithCells:archive.cells capacity:archive.capacity];
+    _storage = [[ScrollbackStorage alloc] initWithArchive:archive];
     _startOffset = archive.offset;
     _firstEntry = archive.first;
     _guid = [archive.guid copy];
     cll_capacity = MAX(1, archive.count);
     cll_entries = archive.count;
-    cumulative_line_lengths = iTermMalloc(sizeof(int) * cll_capacity);
     [self commonInit];
 
     __block BOOL valid = YES;
@@ -458,35 +438,9 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     return self;
 }
 
-// NOTE: You must not acquire a lock in dealloc. Assume it is reentrant.
 - (void)dealloc {
     iTermNumFullLinesCacheDestroy(&_numberOfFullLinesCache);
-    if ([self deinitializeClients]) {
-        if (cumulative_line_lengths) {
-            free((void *)cumulative_line_lengths);
-        }
-    }
 }
-
-- (BOOL)deinitializeClients {
-    // It's safe to access owner without a lock. No other object has a valid reference to this
-    // object. Therefore, it's impossible for `self.owner` to change after `dealloc` begins.
-    __weak LineBlock *owner = self.owner;
-    if (owner == nil) {
-        return YES;
-    }
-    // I don't own my memory so I should not free it.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        iTermLineBlockWithLock(^{
-            // Remove myself from the owner's client list to ensure its list of clients doesn't
-            // get too big. Do it asynchronously to avoid reentrant -[LineBlock dealloc] calls
-            // since the client list is not reentrant.
-            [owner.clients prune];
-        });
-    });
-    return NO;
-}
-
 
 - (void)sanityCheckMetadataCache {
     for (int i = _firstEntry; i < cll_entries; ++i) {
@@ -497,7 +451,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
 - (void)sanityCheckmetadataCacheForRawLine:(int)i {
     const LineBlockMetadata *metadata = [_metadataArray metadataAtIndex:i];
     [self sanityCheckBidiDisplayInfoForRawLine:i];
-    [metadata->doubleWidthCharacters sanityCheckWithCharacters:_characterBuffer.pointer + _startOffset + (i > 0 ? cumulative_line_lengths[i - 1] : 0)
+    [metadata->doubleWidthCharacters sanityCheckWithCharacters:_storage.pointer + _startOffset + (i > 0 ? cumulative_line_lengths[i - 1] : 0)
                                                         length:[self lengthOfRawLine:i]];
     if (metadata->width_for_number_of_wrapped_lines > 0) {
         int actual = [self calculateNumberOfFullLinesWithOffset:[self _lineRawOffset:i]
@@ -513,7 +467,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
             NSStringFromClass([self class]),
             self,
             @(_absoluteBlockNumber),
-            _characterBuffer.shortDescription];
+            ScreenCharArrayToStringDebug(_storage.pointer + _startOffset, MIN(40, self.nonDroppedSpaceUsed))];
 }
 
 - (void)setBufferStartOffset:(ptrdiff_t)offset {
@@ -527,7 +481,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
 }
 
 - (int)rawBufferSize {
-    return _characterBuffer.size;
+    return _storage.size;
 }
 
 - (instancetype)copyWithAbsoluteBlockNumber:(long long)absoluteBlockNumber {
@@ -536,74 +490,8 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     return theCopy;
 }
 
-- (void)copyMetadataTo:(LineBlock *)theCopy {
-    // This is an opportunity for optimization, perhaps. We don't do COW for metadata but we could.
-    theCopy->_metadataArray = [_metadataArray cowCopy];
-    assert(theCopy->_metadataArray != nil);
-}
-
 - (LineBlock *)copyDeep:(BOOL)deep absoluteBlockNumber:(long long)absoluteBlockNumber {
-    assert(_characterBuffer);
-
-    self.hasBeenCopied = YES;
-
-    LineBlock *theCopy;
-    if (!deep) {
-        theCopy = [[LineBlock alloc] initWithCharacterBuffer:_characterBuffer guid:_guid];
-        theCopy->_absoluteBlockNumber = absoluteBlockNumber;
-        [theCopy setBufferStartOffset:self.bufferStartOffset];
-        theCopy->_firstEntry = _firstEntry;
-        iTermAssignToConstPointer((void **)&theCopy->cumulative_line_lengths, (void *)cumulative_line_lengths);
-        [self copyMetadataTo:theCopy];
-        theCopy->cll_capacity = cll_capacity;
-        theCopy->cll_entries = cll_entries;
-        assert(theCopy->_metadataArray.numEntries == cll_entries);
-        assert(theCopy->_metadataArray.first == _firstEntry);
-
-        theCopy->is_partial = is_partial;
-        theCopy->cached_numlines = cached_numlines;
-        theCopy->cached_numlines_width = cached_numlines_width;
-        // Don't copy the cache because doing so is expensive. I blame C++.
-        theCopy->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
-
-        // Preserve these so delta encoding will continue to work when you encode a copy.
-        theCopy->_generation = _generation;
-        theCopy->_mutationCounter = _mutationCounter;
-        // The copy shares the buffer and bidi metadata, so its bidi is valid for
-        // the same mutation counter.
-        theCopy->_bidiValidForMutationCounter = _bidiValidForMutationCounter;
-        theCopy.hasBeenCopied = YES;
-
-        return theCopy;
-    }
-
-    theCopy = [[LineBlock alloc] initWithCharacterBuffer:[_characterBuffer clone]
-                                                    guid:_guid];
-    theCopy->_absoluteBlockNumber = absoluteBlockNumber;
-    [theCopy setBufferStartOffset:self.bufferStartOffset];
-    theCopy->_firstEntry = _firstEntry;
-    size_t cll_size = sizeof(int) * cll_capacity;
-    iTermAssignToConstPointer((void **)&theCopy->cumulative_line_lengths, iTermMalloc(cll_size));
-
-    memmove((void *)theCopy->cumulative_line_lengths,
-            (const void *)cumulative_line_lengths,
-            cll_size);
-    [self copyMetadataTo:theCopy];
-    [theCopy->_metadataArray willMutate];
-    theCopy->cll_capacity = cll_capacity;
-    theCopy->cll_entries = cll_entries;
-    assert(theCopy->_metadataArray.first == _firstEntry);
-    assert(theCopy->_metadataArray.numEntries == cll_entries);
-    theCopy->is_partial = is_partial;
-    theCopy->cached_numlines = cached_numlines;
-    theCopy->cached_numlines_width = cached_numlines_width;
-    theCopy->_generation = _generation;
-    theCopy->_mutationCounter = _mutationCounter;
-    theCopy->_bidiValidForMutationCounter = _bidiValidForMutationCounter;
-    theCopy->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
-    theCopy.hasBeenCopied = YES;
-
-    return theCopy;
+    return [[LineBlock alloc] initWithSnapshotOf:self absoluteBlockNumber:absoluteBlockNumber deep:deep];
 }
 
 - (BOOL)isEqual:(id)object {
@@ -620,7 +508,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     if (_firstEntry != other->_firstEntry) {
         return NO;
     }
-    if (_characterBuffer.size != other->_characterBuffer.size) {
+    if (_storage.size != other->_storage.size) {
         return NO;
     }
     if (cll_entries != other->cll_entries) {
@@ -637,7 +525,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     // Spare capacity and dropped cells are not part of the screen.
     const int offset = self.bufferStartOffset;
     const int length = self.rawSpaceUsed - offset;
-    return memcmp(_characterBuffer.pointer + offset, other->_characterBuffer.pointer + offset,
+    return memcmp(_storage.pointer + offset, other->_storage.pointer + offset,
                   length * sizeof(screen_char_t)) == 0;
 }
 
@@ -655,13 +543,12 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
 
 - (void)_appendCumulativeLineLength:(int)cumulativeLength
                            metadata:(iTermImmutableMetadata)lineMetadata
-                       continuation:(screen_char_t)continuation
-                               cert:(id<iTermLineBlockMutationCertificate>)cert {
+                       continuation:(screen_char_t)continuation {
     ITAssertWithMessage(_metadataArray.numEntries == cll_entries, @"_metadataArray.numEntries=%@ != cll_entries=%@", @(_metadataArray.numEntries), @(cll_entries));
     ITAssertWithMessage(_metadataArray.capacity >= cll_capacity, @"_metadataArray.capacity=%@ < cll_capacity=%@", @(_metadataArray.capacity), @(cll_capacity));
     if (cll_entries == cll_capacity) {
         cll_capacity = MAX(cll_entries + 1, cll_capacity * 2);
-        [cert setCumulativeLineLengthsCapacity:cll_capacity];
+        cumulative_line_lengths = [_storage growRowsTo:cll_capacity];
         [_metadataArray increaseCapacityTo:cll_capacity];
         ITAssertWithMessage(_metadataArray.capacity >= cll_capacity,
                             @"_metadataArray.capacity=%@ < cll_capacity=%@", @(_metadataArray.capacity), @(cll_capacity));
@@ -669,7 +556,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
                             @"_metadataArray.numEntries=%@ >= _metadataArray.capacity=%@",
                             @(_metadataArray.numEntries), @(_metadataArray.capacity));
     }
-    ((int *)cumulative_line_lengths)[cll_entries] = cumulativeLength;
+    cumulative_line_lengths[cll_entries] = cumulativeLength;
     [_metadataArray append:lineMetadata continuation:continuation];
 
     cll_entries += 1;
@@ -686,7 +573,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     }
     for (i = _firstEntry; i < cll_entries; ++i) {
         BOOL iscont = (i == cll_entries-1) && is_partial;
-        NSString *string = ScreenCharArrayToStringDebug(_characterBuffer.pointer + _startOffset + prev - self.bufferStartOffset,
+        NSString *string = ScreenCharArrayToStringDebug(_storage.pointer + _startOffset + prev - self.bufferStartOffset,
                                                         cumulative_line_lengths[i] - prev);
         [s appendFormat:@"%@%c\n",
          string,
@@ -801,7 +688,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
 - (int)numberOfFullLinesFromBuffer:(const screen_char_t *)buffer
                             length:(int)length
                              width:(int)width {
-    return [self numberOfFullLinesFromOffset:buffer - _characterBuffer.pointer
+    return [self numberOfFullLinesFromOffset:buffer - _storage.pointer
                                       length:length
                                        width:width];
 }
@@ -827,7 +714,7 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
         // Need to use max(0) because otherwise we get -1 for length=0 width=1.
         return LineBlockNumberOfFullLinesFastPath(length, width);
     }
-    return iTermLineBlockNumberOfFullLinesImpl(_characterBuffer.pointer + offset, length, width);
+    return iTermLineBlockNumberOfFullLinesImpl(_storage.pointer + offset, length, width);
 }
 
 - (NSInteger)sizeFromLine:(int)lineNum width:(int)width {
@@ -876,53 +763,30 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
              width:(int)width
           metadata:(iTermImmutableMetadata)lineMetadata
       continuation:(screen_char_t)continuation {
-    __block BOOL result;
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        result = [self reallyAppendLine:buffer
-                                 length:length
-                                partial:partial
-                                  width:width
-                               metadata:lineMetadata
-                           continuation:continuation
-                                   cert:cert];
-    });
-    return result;
-}
+    const int spaceUsed = self.rawSpaceUsed;
+    if (length < 0 || length > INT_MAX - spaceUsed) { return NO; }
 
-- (BOOL)reallyAppendLine:(const screen_char_t *)buffer
-                  length:(int)length
-                 partial:(BOOL)partial
-                   width:(int)width
-                metadata:(iTermImmutableMetadata)lineMetadata
-            continuation:(screen_char_t)continuation
-                    cert:(id<iTermLineBlockMutationCertificate>)cert {
-    iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
-    int space_used = [self rawSpaceUsed];
-    int free_space = _characterBuffer.size - space_used - self.bufferStartOffset;
-    if (length > free_space) {
-        // Special case: if we're appending a partial line to a block that contains
-        // only one partial line, resize the buffer instead of failing. This allows
-        // incremental merge to work by keeping _appendOnlySinceLastCopy = YES.
-        // Without this optimization, LineBuffer would pop the line and reappend it,
-        // which sets _appendOnlySinceLastCopy = NO.
-        if (partial && is_partial && cll_entries == _firstEntry + 1 && _firstEntry == 0 && self.bufferStartOffset == 0) {
-            const int newCapacity = space_used + length;
-            [self changeBufferSize:newCapacity cert:cert];
-            // Recalculate free space after resize
-            free_space = _characterBuffer.size - space_used - self.bufferStartOffset;
-        } else {
-            return NO;
-        }
-    }
-    // A line block could hold up to maxint empty lines but that makes
-    // -dictionary return a very large serialized state.
+    // Cap blocks full of empty lines before making a private copy.
     static const int iTermLineBlockMaxLines = 10000;
-    if (cll_entries >= iTermLineBlockMaxLines) {
+    if (cll_entries >= iTermLineBlockMaxLines) { return NO; }
+    const int required = spaceUsed + length;
+    // Preserve block rollover after a leading drop. Its position affects
+    // absolute search coordinates and the packing of later lines.
+    const BOOL growing = required > _storage.size - _startOffset;
+    if (growing && !(partial && is_partial && cll_entries == 1 && !_firstEntry && !_startOffset)) {
         return NO;
     }
-    memcpy(cert.mutableRawBuffer + space_used,
-           buffer,
-           sizeof(screen_char_t) * length);
+
+    [self ensureUniqueStorage];
+    iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
+    if (growing) {
+        // Keep a single, open line eligible for an incremental merge.
+        [_storage resize:required];
+        cached_numlines_width = -1;
+    }
+    if (length) {
+        memcpy(_storage.mutablePointer + spaceUsed, buffer, sizeof(screen_char_t) * length);
+    }
     // There's an edge case here. In the else clause, the line buffer looks like this originally:
     //   |xxxx| EOL_SOFT
     // Then append an empty line with EOL_HARD. The desired result is
@@ -934,14 +798,8 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
     // This can happen in practice if the now-empty line being appended formerly had some stuff
     // but that stuff was erased and the EOL_SOFT was left behind.
     BOOL didFindRTL = NO;
-    if (is_partial && !(!partial && length == 0)) {
-        // append to an existing line
-        ITAssertWithMessage(cll_entries > 0, @"is_partial but has no entries");
-        // If completing the line (hard EOL), invalidate incremental merge eligibility
-        // since the copy will still think it's partial.
-        if (!partial) {
-            _appendOnlySinceLastCopy = NO;
-        }
+    const BOOL extending = is_partial && (partial || length > 0);
+    if (extending) {
         const int last = cll_entries - 1;
         const int start = [self offsetOfRawLine:last];
         const int originalLength = cumulative_line_lengths[last] - start;
@@ -952,7 +810,7 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
             const int newnum = [self numberOfFullLinesFromOffset:start length:originalLength + length width:width];
             cached_numlines += newnum - oldnum;
         }
-        cert.mutableCumulativeLineLengths[cll_entries - 1] += length;
+        cumulative_line_lengths[cll_entries - 1] = required;
         const iTermMetadata *amendedMetadata = [_metadataArray appendToLastLine:&lineMetadata
                                                                  originalLength:originalLength
                                                                additionalLength:length
@@ -962,17 +820,14 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
         [self checkAndResetCachedNumlines:@"appendLine partial case" width:width];
 #endif
     } else {
-        // add a new line
-        _appendOnlySinceLastCopy = NO;
         didFindRTL = lineMetadata.rtlFound;
-        [self _appendCumulativeLineLength:(space_used + length)
+        [self _appendCumulativeLineLength:required
                                  metadata:lineMetadata
-                             continuation:continuation
-                                     cert:cert];
+                             continuation:continuation];
         if (width != cached_numlines_width) {
             cached_numlines_width = -1;
         } else {
-            const int marginalLines = [self numberOfFullLinesFromOffset:space_used
+            const int marginalLines = [self numberOfFullLinesFromOffset:spaceUsed
                                                                  length:length
                                                                   width:width] + 1;
             cached_numlines += marginalLines;
@@ -983,13 +838,13 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
     }
     is_partial = partial;
     if (didFindRTL) {
-        [self didFindRTLInLine:cll_entries - 1 cert:cert];
+        [self didFindRTLInLine:cll_entries - 1];
     }
-    iTermLineBlockDidChange(self, "append line");
+    iTermLineBlockDidChange(self, extending && partial ? LineBlockEditExtend : LineBlockEditRewrite);
     return YES;
 }
 
-- (void)didFindRTLInLine:(int)line cert:(id<iTermLineBlockMutationCertificate>)cert {
+- (void)didFindRTLInLine:(int)line {
     const LineBlockMetadata *existing = [_metadataArray metadataAtIndex:line];
     if (!existing->lineMetadata.rtlFound) {
         [_metadataArray setRTLFound:YES atIndex:line];
@@ -1068,11 +923,11 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
     if (x > length || (x == length && *yOffsetPtr == 0)) {
         VLog(@"getPositionOfLine: Set extends and advance pos to end of line");
         *extendsPtr = YES;
-        pos = p - _characterBuffer.pointer + length;
+        pos = p - _storage.pointer + length;
     } else {
         VLog(@"getPositionOfLine: Clear extends and advance pos by x");
         *extendsPtr = NO;
-        pos = p - _characterBuffer.pointer + x;
+        pos = p - _storage.pointer + x;
     }
     if (length > 0 && (!isStartOfWrappedLine || x > 0)) {
         VLog(@"getPositionOfLine: Set *yOffsetPtr <- 0");
@@ -1106,7 +961,7 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
                                               width:(int)width {
     assert(gEnableDoubleWidthCharacterLineCache);
     mutableMetadata.metadata->doubleWidthCharacters =
-        [[iTermDoubleWidthCharacterCache alloc] initWithCharacters:_characterBuffer.pointer + _startOffset + startingOffset
+        [[iTermDoubleWidthCharacterCache alloc] initWithCharacters:_storage.pointer + _startOffset + startingOffset
                                                             length:length
                                                              width:width];
 }
@@ -1255,7 +1110,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
                                                    width:width
                                                 metadata:[_metadataArray metadataProviderAtIndex:location.index]];
     }
-    return OffsetOfWrappedLine(_characterBuffer.pointer + _startOffset + location.prev,
+    return OffsetOfWrappedLine(_storage.pointer + _startOffset + location.prev,
                                lineNum,
                                location.length,
                                width,
@@ -1273,7 +1128,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
                         metadata:(out iTermImmutableMetadata *)metadataPtr
                         bidiInfo:(out iTermBidiDisplayInfo **)bidiInfoPtr
                       lineOffset:(out int *)lineOffset {
-    const screen_char_t *bufferStart = _characterBuffer.pointer + _startOffset;
+    const screen_char_t *bufferStart = _storage.pointer + _startOffset;
     int offset = [self cacheAwareOffsetOfWrappedLineInBuffer:location
                                            wrappedLineNumber:*lineNum
                                                        width:width];
@@ -1286,10 +1141,10 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     if (*lineLength > width) {
         // return an infix of the full line
         const int i = location.prev + offset + width;
-        ITAssertWithMessage(i < _characterBuffer.size && i >= 0,
+        ITAssertWithMessage(i < _storage.size && i >= 0,
                             @"i=%@ characterBuffer.size=%@ startOffset=%@ offset=%@ location=%@ width=%@",
                             @(i),
-                            @(_characterBuffer.size),
+                            @(_storage.size),
                             @(_startOffset),
                             @(offset),
                             LineBlockLocationDescription(location),
@@ -1455,7 +1310,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
                                             lineOffset:NULL];
     ITAssertWithMessage(*lineLength >= 0, @"Length is negative %@", @(*lineLength));
 
-    return _characterBuffer.pointer + _startOffset + offset;
+    return _storage.pointer + _startOffset + offset;
 }
 
 - (ScreenCharArray *)screenCharArrayForWrappedLineWithWrapWidth:(int)width
@@ -1473,7 +1328,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     int length = 0;
     screen_char_t continuation = { 0 };
     int eol = 0;
-    const screen_char_t *chunk = _characterBuffer.pointer + _startOffset;
+    const screen_char_t *chunk = _storage.pointer + _startOffset;
     iTermBidiDisplayInfo *bidiInfo = nil;
     const int offset = [self _wrappedLineWithWrapWidth:width
                                               location:location
@@ -1515,7 +1370,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     if (!location.found) {
         return NULL;
     }
-    const screen_char_t *buffer = _characterBuffer.pointer + _startOffset + location.prev;
+    const screen_char_t *buffer = _storage.pointer + _startOffset + location.prev;
     const int length = location.length;
     screen_char_t continuation = { 0 };
     if (is_partial && location.index + 1 == cll_entries) {
@@ -1618,7 +1473,6 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
 }
 
 - (void)removeLastRawLine {
-    _appendOnlySinceLastCopy = NO;
     if (cll_entries == _firstEntry) {
         return;
     }
@@ -1640,7 +1494,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     assert(_metadataArray.numEntries == cll_entries);
 
     cached_numlines_width = -1;
-    iTermLineBlockDidChange(self, "remove last raw line");
+    iTermLineBlockDidChange(self, LineBlockEditRewrite);
 }
 
 - (BOOL)popLastLineInto:(screen_char_t const **)ptr
@@ -1648,25 +1502,6 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
               upToWidth:(int)width
                metadata:(out iTermImmutableMetadata *)metadataPtr
            continuation:(screen_char_t *)continuationPtr {
-    __block BOOL result;
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        result = [self reallyPopLastLineInto:ptr
-                                  withLength:length
-                                   upToWidth:width
-                                    metadata:metadataPtr
-                                continuation:continuationPtr
-                                        cert:cert];
-    });
-    return result;
-}
-
-- (BOOL)reallyPopLastLineInto:(screen_char_t const **)ptr
-                   withLength:(int *)length
-                    upToWidth:(int)width
-                     metadata:(out iTermImmutableMetadata *)metadataPtr
-                 continuation:(screen_char_t *)continuationPtr
-                         cert:(id<iTermLineBlockMutationCertificate>)cert {
-    _appendOnlySinceLastCopy = NO;
     if (cll_entries == _firstEntry) {
         // There is no last line to pop.
         return NO;
@@ -1685,6 +1520,9 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     const int end = cumulative_line_lengths[cll_entries - 1] - self.bufferStartOffset;
     const int available_len = end - start;
     if (available_len > width) {
+        // Only a split changes the stored line end. Popping an entire
+        // row can narrow this block’s view of the existing allocation.
+        [self ensureUniqueStorage];
         // The last raw line is longer than width. So get the last part of it after wrapping.
         // If the width is four and the last line is "0123456789" then return "89". It would
         // wrap as: 0123/4567/89. If there are double-width characters, this ensures they are
@@ -1692,16 +1530,16 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
         const int numLines = [self numberOfFullLinesFromOffset:self.bufferStartOffset + start
                                                         length:available_len
                                                          width:width];
-        int offset_from_start = OffsetOfWrappedLine(_characterBuffer.pointer + _startOffset + start,
+        int offset_from_start = OffsetOfWrappedLine(_storage.pointer + _startOffset + start,
                                                     numLines,
                                                     available_len,
                                                     width,
                                                     _mayHaveDoubleWidthCharacter);
         *length = available_len - offset_from_start;
         if (ptr) {
-            *ptr = _characterBuffer.pointer + _startOffset + start + offset_from_start;
+            *ptr = _storage.pointer + _startOffset + start + offset_from_start;
         }
-        cert.mutableCumulativeLineLengths[cll_entries - 1] -= *length;
+        cumulative_line_lengths[cll_entries - 1] -= *length;
         [_metadataArray eraseLastLineCache];
         id<iTermExternalAttributeIndexReading> attrs = [_metadataArray lastExternalAttributeIndex];
         const int split_index = available_len - *length;
@@ -1726,7 +1564,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
         // The last raw line is not longer than width. Return the whole thing.
         *length = available_len;
         if (ptr) {
-            *ptr = _characterBuffer.pointer + _startOffset + start;
+            *ptr = _storage.pointer + _startOffset + start;
         }
         if (metadataPtr) {
             *metadataPtr = [_metadataArray immutableLineMetadataAtIndex:cll_entries - 1];
@@ -1748,7 +1586,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     }
     // refresh cache
     cached_numlines_width = -1;
-    iTermLineBlockDidChange(self, "pop");
+    iTermLineBlockDidChange(self, LineBlockEditRewrite);
     return YES;
 }
 
@@ -1894,37 +1732,17 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     } else {
         start = cumulative_line_lengths[linenum - 1];
     }
-    return _characterBuffer.pointer + start;
-}
-
-- (BOOL)shouldOptimizeOutBufferSizeChangeTo:(int)desiredCapacity
-                               assumeLocked:(BOOL)assumeLocked {
-    if (self.hasBeenCopied && !assumeLocked) {
-        return NO;
-    }
-    const int existing = _characterBuffer.size;
-    if (desiredCapacity > existing) {
-        return NO;
-    }
-    return (existing - desiredCapacity) > 100;
+    return _storage.pointer + start;
 }
 
 - (void)changeBufferSize:(int)capacity {
-    if ([self shouldOptimizeOutBufferSizeChangeTo:capacity assumeLocked:NO]) {
-        return;
-    }
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        if ([self shouldOptimizeOutBufferSizeChangeTo:capacity assumeLocked:YES]) {
-            return;
-        }
-        [self changeBufferSize:capacity cert:cert];
-    });
-}
-
-- (void)changeBufferSize:(int)capacity cert:(id<iTermLineBlockMutationCertificate>)cert {
-    ITAssertWithMessage(capacity >= [self rawSpaceUsed], @"Truncating used space");
-    capacity = MAX(1, capacity);
-    [cert setRawBufferCapacity:capacity];
+    ITAssertWithMessage(capacity >= 0, @"Negative cell capacity");
+    const int existing = _storage.size;
+    // Preserve the existing policy for retaining spare space.
+    if (capacity == existing || (capacity < existing && existing - capacity > 100)) { return; }
+    ITAssertWithMessage(capacity >= self.rawSpaceUsed, @"Truncating used space");
+    [self ensureUniqueStorage];
+    [_storage resize:MAX(1, capacity)];
     cached_numlines_width = -1;
 }
 
@@ -1936,22 +1754,12 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
     if (partial == is_partial) {
         return;
     }
-    _appendOnlySinceLastCopy = NO;
     is_partial = partial;
-    iTermLineBlockDidChange(self, "set partial");
+    iTermLineBlockDidChange(self, LineBlockEditRewrite);
 }
 
 - (void)shrinkToFit {
-    if ([self shouldOptimizeOutBufferSizeChangeTo:self.rawSpaceUsed assumeLocked:NO]) {
-        return;
-    }
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        // If the difference is tiny, don't bother.
-        if ([self shouldOptimizeOutBufferSizeChangeTo:self.rawSpaceUsed assumeLocked:YES]) {
-            return;
-        }
-        [self changeBufferSize:[self rawSpaceUsed] cert:cert];
-    });
+    [self changeBufferSize:self.rawSpaceUsed];
 }
 
 - (int)dropLines:(int)orig_n withWidth:(int)width chars:(int *)charsDropped {
@@ -1965,19 +1773,15 @@ firstSurvivorPartialOffset:NULL];
        withWidth:(int)width
            chars:(int *)charsDropped
 firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
-    _appendOnlySinceLastCopy = NO;
-    // Note that there's no mutation certificate because we aren't touching the character buffer.
-    [_metadataArray willMutate];
+    if (charsDropped) { *charsDropped = 0; }
+    if (firstSurvivorPartialOffset) { *firstSurvivorPartialOffset = 0; }
+    if (orig_n <= 0 || cll_entries == _firstEntry) { return 0; }
 
     int n = orig_n;
     int prev = 0;
     int length;
     int i;
-    *charsDropped = 0;
-    if (firstSurvivorPartialOffset) {
-        *firstSurvivorPartialOffset = 0;
-    }
-    int initialOffset = self.bufferStartOffset;
+    const int initialOffset = self.bufferStartOffset;
 
     iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
 
@@ -1999,7 +1803,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
             // We found the raw line that includes the wrapped line we're searching for.
             // Set offset to the offset into the raw line where the nth wrapped
             // line begins.
-            int offset = OffsetOfWrappedLine(_characterBuffer.pointer + _startOffset + prev,
+            int offset = OffsetOfWrappedLine(_storage.pointer + _startOffset + prev,
                                              n,
                                              length,
                                              width,
@@ -2016,7 +1820,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
             assert(_metadataArray.first == _firstEntry);
             [_metadataArray trimPrefixOfFirstLine:offset];
 
-            *charsDropped = self.bufferStartOffset - initialOffset;
+            if (charsDropped) { *charsDropped = self.bufferStartOffset - initialOffset; }
             if (firstSurvivorPartialOffset) {
                 *firstSurvivorPartialOffset = offset;
             }
@@ -2024,21 +1828,21 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
 #ifdef TEST_LINEBUFFER_SANITY
             [self checkAndResetCachedNumlines:"dropLines" width:width];
 #endif
-            iTermLineBlockDidChange(self, "drop");
+            iTermLineBlockDidChange(self, LineBlockEditRewrite);
             return orig_n;
         }
         prev = cll;
     }
 
     // Consumed the whole buffer.
-    *charsDropped = [self rawSpaceUsed];
+    if (charsDropped) { *charsDropped = self.nonDroppedSpaceUsed; }
     [_metadataArray reset];
     cached_numlines_width = -1;
     cll_entries = 0;
     is_partial = NO;
     [self setBufferStartOffset:0];
     _firstEntry = 0;
-    iTermLineBlockDidChange(self, "drop lines");
+    iTermLineBlockDidChange(self, LineBlockEditRewrite);
     assert(_metadataArray.first == _firstEntry);
     assert(_metadataArray.numEntries == cll_entries);
     return orig_n - n;
@@ -2065,14 +1869,9 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
         return;
     }
     [_metadataArray willMutate];
-    // reallyReloadBidiInfo rewrites rtlStatus into _characterBuffer in place.
-    // Route it through ModifyLineBlock so the (possibly COW-shared) buffer is
-    // uniquified first (validMutationCertificate clones _characterBuffer in
-    // place), otherwise a sibling block sharing the buffer would be corrupted.
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        (void)cert;  // Needed only for its uniquification side effect.
-        [self reallyReloadBidiInfo];
-    });
+    // reallyReloadBidiInfo rewrites rtlStatus into _storage in place.
+    [self ensureUniqueStorage];
+    [self reallyReloadBidiInfo];
     // Rewrites rtlStatus and (re)computes bidi without going through
     // iTermLineBlockDidChange, so bump the content-identity counter like the other
     // in-place mutators.
@@ -2093,24 +1892,18 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     if (cll_entries == 0) {
         return;
     }
-    // Route through ModifyLineBlock so the (possibly COW-shared) character buffer
-    // is uniquified before we write rtlStatus; writing _characterBuffer directly
-    // would corrupt a sibling block that shares the buffer. cert.mutableRawBuffer
-    // is that uniquified buffer.
-    ModifyLineBlock(self, ^(id<iTermLineBlockMutationCertificate> cert) {
-        screen_char_t *c = cert.mutableRawBuffer;
-        for (int i = self.bufferStartOffset; i < self->cumulative_line_lengths[self->cll_entries - 1]; i++) {
-            c[i].rtlStatus = RTLStatusUnknown;
-        }
-    });
+    [self ensureUniqueStorage];
+    screen_char_t *cells = _storage.mutablePointer;
+    const int end = self.rawSpaceUsed;
+    for (int i = self.bufferStartOffset; i < end; i++) {
+        cells[i].rtlStatus = RTLStatusUnknown;
+    }
     // In-place character mutation that does not change structure (RTL status
     // affects rendering).
     iTermLineBlockDidMutateInPlace(self, "erase RTL status");
 }
 
-// self and other will have a common ancestor by following `owner`. It may be like:
-//
-//                 [mutation thread instance] <-owner- [main thread instance] <-owner- [search instance]
+// Leading drops move the view into shared cells without mutating them.
 - (void)dropMirroringProgenitor:(LineBlock *)other {
     assert(_progenitor == other);
     assert(cll_capacity <= other->cll_capacity);
@@ -2146,18 +1939,22 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
 #ifdef TEST_LINEBUFFER_SANITY
     [self checkAndResetCachedNumlines:"dropLines" width:width];
 #endif
-    iTermLineBlockDidChange(self, "drop mirroring progenitor");
+    _prefixRevision = other->_prefixRevision;
+    iTermLineBlockDidChange(self, LineBlockEditMirrorDrop);
+}
+
+- (BOOL)sharesStorageWithBlock:(LineBlock *)other {
+    return [_storage sharesAllocationWith:other->_storage];
 }
 
 - (BOOL)isSynchronizedWithProgenitor {
-    if (!_progenitor) {
-        return NO;
-    }
-    if (_progenitor.invalidated) {
-        return NO;
-    }
-    // Mutating an object nils its owner and points its clients at a different or nil owner.
-    return _progenitor == _owner;
+    LineBlock *source = _progenitor;
+    // Leading drops are mirrored separately. Other changes to the shape
+    // (e.g. removing an entire row) need not have written the cells.
+    return source && !source.invalidated && !_hasDiverged &&
+        cll_entries == source->cll_entries && is_partial == source->is_partial &&
+        _firstEntry <= source->_firstEntry && _startOffset <= source->_startOffset &&
+        [self sharesStorageWithBlock:source];
 }
 
 - (BOOL)appendOnlySinceLastCopy {
@@ -2165,58 +1962,33 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
 }
 
 - (BOOL)canIncrementalMergeFromProgenitor {
-    if (!_progenitor || _progenitor.invalidated) {
+    LineBlock *source = _progenitor;
+    if (!source || source.invalidated || _hasDiverged ||
+        !source->_appendOnlySinceLastCopy || _prefixRevision != source->_prefixRevision) {
         return NO;
     }
-    // If copy has diverged (was mutated), we can't do incremental merge
-    // because its buffer no longer matches the sync-time state.
-    if (_hasDiverged) {
-        return NO;
-    }
-    if (!_progenitor->_appendOnlySinceLastCopy) {
-        return NO;
-    }
-    // Both must have exactly one raw line, both partial, no drops
-    if (cll_entries != _firstEntry + 1 ||
-        _progenitor->cll_entries != _progenitor->_firstEntry + 1) {
-        return NO;
-    }
-    if (!is_partial || !_progenitor->is_partial) {
-        return NO;
-    }
-    if (_firstEntry != 0 || self.bufferStartOffset != 0) {
-        return NO;
-    }
-    // Progenitor must have grown
-    const int progenitorLen = _progenitor->cumulative_line_lengths[_progenitor->_firstEntry] - _progenitor.bufferStartOffset;
-    const int myLen = cumulative_line_lengths[_firstEntry] - self.bufferStartOffset;
-    return progenitorLen > myLen;
+    // Only an undropped, still-open line can borrow a suffix.
+    return cll_entries == 1 && source->cll_entries == 1 &&
+        is_partial && source->is_partial &&
+        !_firstEntry && !_startOffset && !source->_firstEntry && !source->_startOffset &&
+        source->cumulative_line_lengths[0] > cumulative_line_lengths[0];
 }
 
 - (void)incrementalMergeFromProgenitor {
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-
     LineBlock *progenitor = _progenitor;
-    const int progenitorLen = progenitor->cumulative_line_lengths[progenitor->_firstEntry] - progenitor.bufferStartOffset;
-    const int myLen = cumulative_line_lengths[_firstEntry] - self.bufferStartOffset;
+    if (!progenitor || !self.canIncrementalMergeFromProgenitor) { return; }
+    const int progenitorLen = progenitor->cumulative_line_lengths[0];
+    const int myLen = cumulative_line_lengths[0];
     const int appendedLen = progenitorLen - myLen;
 
-    // Get private buffers (clones OLD shared state = data at sync point)
-    id<iTermLineBlockMutationCertificate> cert = [self validMutationCertificate];
-
-    // Resize if needed
-    if (_characterBuffer.size < progenitorLen) {
-        [cert setRawBufferCapacity:progenitorLen];
+    [self ensureUniqueStorage];
+    if (_storage.size < progenitorLen) {
+        [_storage resize:progenitorLen];
     }
-
-    // Copy only appended characters
-    memcpy(cert.mutableRawBuffer + myLen,
-           progenitor->_characterBuffer.pointer + progenitor.bufferStartOffset + myLen,
+    memcpy(_storage.mutablePointer + myLen,
+           progenitor->_storage.pointer + myLen,
            appendedLen * sizeof(screen_char_t));
-
-    // Update cumulative line length
-    cert.mutableCumulativeLineLengths[_firstEntry] = progenitorLen;
+    cumulative_line_lengths[0] = progenitorLen;
 
     // Sync metadata from progenitor
     // We need to extract the metadata for just the appended portion.
@@ -2258,8 +2030,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
         _mayHaveDoubleWidthCharacter = YES;
     }
 
-    iTermLineBlockDidChange(self, "incremental merge");
-    pthread_mutex_unlock(mutex);
+    iTermLineBlockDidChange(self, LineBlockEditMerge);
 }
 
 - (int)_lineRawOffset:(int) anIndex {
@@ -2307,7 +2078,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
                   backingStore:(unichar **)backingStorePtr
                         deltas:(int **)deltasPtr {
     // Search treats cells the cursor skipped over as spaces, since that's how they look.
-    return ScreenCharArrayToStringWithInteriorNulsAsSpaces(_characterBuffer.pointer + offset,
+    return ScreenCharArrayToStringWithInteriorNulsAsSpaces(_storage.pointer + offset,
                                                            0,
                                                            length,
                                                            backingStorePtr,
@@ -2339,7 +2110,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
                                          deltas:&deltas];
 
 #ifdef DEBUG_SEARCH
-    SearchLog(@"Searching rawline %@", [self prettyRawLine:_characterBuffer.pointer + rawOffset
+    SearchLog(@"Searching rawline %@", [self prettyRawLine:_storage.pointer + rawOffset
                                                     length:raw_line_length]);
     SearchLog(@"Deltas: %@", [self prettyDeltas:deltas length:haystack.length]);
 #endif
@@ -2776,7 +2547,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
     *x = 0;
     *y = 0;
     int prev = self.bufferStartOffset;
-    const screen_char_t *p = _characterBuffer.pointer;
+    const screen_char_t *p = _storage.pointer;
     for (i = _firstEntry; i < cll_entries; ++i) {
         int eol = cumulative_line_lengths[i];
         int line_length = eol - prev;
@@ -2799,7 +2570,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
 
             if (bytes_to_consume_in_this_line < line_length &&
                 prev + bytes_to_consume_in_this_line + 1 < eol) {
-                assert(prev + bytes_to_consume_in_this_line + 1 < _characterBuffer.size);
+                assert(prev + bytes_to_consume_in_this_line + 1 < _storage.size);
                 const int i = prev + bytes_to_consume_in_this_line + 1;
                 const screen_char_t c = p[i];
                 if (width > 1 && ScreenCharIsDWC_RIGHT(c)) {
@@ -2840,7 +2611,7 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
 }
 
 - (NSDictionary *)dictionary {
-    NSData *cells = [_characterBuffer dataFromOffset:self.bufferStartOffset end:self.rawSpaceUsed];
+    NSData *cells = [_storage dataFromOffset:self.bufferStartOffset end:self.rawSpaceUsed];
     return [ScrollbackArchive encodeBlock:self
                                   cells:cells
                                 lengths:[self cumulativeLineLengthsArray]
@@ -2884,138 +2655,18 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
 
 #pragma mark - COW
 
-// On exit, these postconditions are guaranteed:
-// self.owner==nil
-// self.clients.arrayByStrongifyingWeakBoxes.count==0.
-- (id<iTermLineBlockMutationCertificate>)validMutationCertificate {
-    // The access to _hasBeenCopied is not a race because the line block must be copied on the
-    // same thread that mutates it.
-    if (!self.hasBeenCopied) {
-        if (!_cachedMutationCert) {
-            _cachedMutationCert = [[iTermLineBlockMutator alloc] initWithLineBlock:self];
-        }
-        return (id<iTermLineBlockMutationCertificate>)_cachedMutationCert;
-    }
-
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-    id<iTermLineBlockMutationCertificate> cert = [self lockedValidMutationCertificate];
-    pthread_mutex_unlock(mutex);
-    return cert;
-}
-
-- (id<iTermLineBlockMutationCertificate>)lockedValidMutationCertificate {
-    [_metadataArray willMutate];
-
-    if (!_cachedMutationCert) {
-        _cachedMutationCert = [[iTermLineBlockMutator alloc] initWithLineBlock:self];
-    }
-    assert(self.clients != nil);
-
-    if (self.owner == nil && self.clients.count == 0) {
-        // I have neither an owner nor clients, so copy-on-write is unneeded.
-        [self.clients prune];
-        return (id<iTermLineBlockMutationCertificate>)_cachedMutationCert;
-    }
-
-    NSArray<LineBlock *> *myClients = (NSArray<LineBlock *> *)self.clients.strongObjects;
-    const NSUInteger numberOfClients = myClients.count;
-
-    // Perform copy-on-write copying.
-    const ptrdiff_t offset = self.bufferStartOffset;
-    _characterBuffer = [_characterBuffer clone];
-    [self setBufferStartOffset:offset];
-    iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMemdup(self->cumulative_line_lengths, cll_capacity, sizeof(int)));
-
-    if (self.owner != nil) {
-        // This copy is diverging from its progenitor by mutating.
-        // Mark it so incremental merge knows not to use it.
-        _hasDiverged = YES;
-
-        // I am no longer a client. Remove myself from my owner's client list.
-        [self.owner.clients removeObjectsPassingTest:^BOOL(id block) {
-            return block == self;
-        }];
-        // Since I am not a client anymore, I now have no owner.
-        self.owner = nil;
-    }
-
-    if (numberOfClients == 0) {
-        // I have no clients.
-        // Nothing else to do since my owner pointer was already nilled out.
-        [self.clients removeAllObjects];
-        return (id<iTermLineBlockMutationCertificate>)_cachedMutationCert;
-    }
-
-    // I have one or more clients.
-    assert(numberOfClients >= 1);
-
-    // Designate the first client as the owner.
-    LineBlock *newOwner = myClients[0];
-
-    // The new owner should not have an owner anymore.
-    assert(newOwner.owner == self);
-    newOwner.owner = nil;
-
-    // Transfer ownership of additional clients to newOwner.
-    for (LineBlock *client in [myClients subarrayFromIndex:1]) {
-        assert(client != newOwner);
-        client.owner = newOwner;
-        [newOwner.clients addObject:client];
-    }
-
-    // All clients were transferred and now I should have none.
-    [self.clients removeAllObjects];
-
-    return (id<iTermLineBlockMutationCertificate>)_cachedMutationCert;
+// A LineBlock is copied on its mutation queue. After publication each
+// fork writes only through its own Swift storage handle. The allocation
+// owns both pointers, including when this was the last surviving fork.
+- (void)ensureUniqueStorage {
+    if (!_mayShareStorage) { return; }
+    [_storage prepareForWriteFrom:_startOffset end:self.rawSpaceUsed rows:cll_entries];
+    cumulative_line_lengths = _storage.lineEnds;
+    _mayShareStorage = NO;
 }
 
 - (LineBlock *)cowCopy {
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-
-    self.hasBeenCopied = YES;
-    // Make a shallow copy, sharing memory with me (and I may even be a shallow copy of some other LineBlock).
-    LineBlock *copy = [self copyDeep:NO absoluteBlockNumber:_absoluteBlockNumber];
-
-    // Walk owner pointers up to the root.
-    LineBlock *owner = self;
-    while (owner.owner) {
-        owner = owner.owner;
-    }
-
-    // Create ownership relation.
-    copy.owner = owner;
-    [owner.clients addObject:copy];
-
-    [(id<iTermLineBlockMutationCertificate>)_cachedMutationCert invalidate];
-    _cachedMutationCert = nil;
-    copy->_progenitor = self;
-
-    // Reset append tracking - new copies start clean
-    _appendOnlySinceLastCopy = YES;
-
-    pthread_mutex_unlock(mutex);
-    return copy;
-}
-
-- (NSInteger)numberOfClients {
-    if (!self.hasBeenCopied) {
-        return 0;
-    }
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-    const NSInteger count = self.clients.count;
-    pthread_mutex_unlock(mutex);
-    return count;
-}
-
-- (BOOL)hasOwner {
-    pthread_mutex_t *mutex = iTermLineBlockMutex();
-    pthread_mutex_lock(mutex);
-    const BOOL hasOwner = (self.owner != nil);
-    pthread_mutex_unlock(mutex);
-    return hasOwner;
+    return [self copyDeep:NO absoluteBlockNumber:_absoluteBlockNumber];
 }
 
 - (void)invalidate {
@@ -3028,50 +2679,6 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
 
 - (NSString *)stringUniqueIdentifier {
     return _guid;
-}
-
-@end
-
-@implementation iTermLineBlockMutator {
-    __weak LineBlock *_lineBlock;
-
-    // Validity is tracked to catch bugs where you do a cowCopy followed by a mutation using an existing cert.
-    BOOL _valid;
-}
-- (instancetype)initWithLineBlock:(LineBlock *)lineBlock {
-    self = [super init];
-    if (self) {
-        _valid = YES;
-        _lineBlock = lineBlock;
-    }
-    return self;
-}
-
-#pragma mark - iTermLineBlockMutationCertificate
-
-- (void)invalidate {
-    _valid = NO;
-}
-
-- (int *)mutableCumulativeLineLengths {
-    assert(_valid);
-    return (int *)_lineBlock->cumulative_line_lengths;
-}
-
-- (screen_char_t *)mutableRawBuffer {
-    assert(_valid);
-    return _lineBlock->_characterBuffer.mutablePointer;
-}
-
-- (void)setRawBufferCapacity:(size_t)count {
-    assert(_valid);
-    [_lineBlock->_characterBuffer resize:count];
-}
-
-- (void)setCumulativeLineLengthsCapacity:(int)capacity {
-    assert(_valid);
-    iTermAssignToConstPointer((void **)&_lineBlock->cumulative_line_lengths,
-                              iTermRealloc((void *)_lineBlock->cumulative_line_lengths, capacity, sizeof(int)));
 }
 
 @end

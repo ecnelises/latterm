@@ -7,21 +7,16 @@
 
 #import "LineBlock+SwiftInterop.h"
 #import "LineBlock+Private.h"
-#import "iTermCharacterBuffer.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "ScreenCharArray.h"
 
 @implementation LineBlock(SwiftInterop)
 
-- (void)initializeClients {
-    self.clients = [[iTermAtomicMutableArrayOfWeakObjects alloc] init];
-}
-
 - (void)sanityCheckBidiDisplayInfoForRawLine:(int)i {
     const LineBlockMetadata *metadata = [_metadataArray metadataAtIndex:i];
     iTermBidiDisplayInfo *actual = metadata->bidi_display_info;
     if (actual) {
-        MutableScreenCharArray *msca = [[MutableScreenCharArray alloc] initWithLine:_characterBuffer.pointer + [self _lineRawOffset:i]
+        MutableScreenCharArray *msca = [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self _lineRawOffset:i]
                                                                              length:[self _lineLength:i]
                                                                        continuation:metadata->continuation];
         iTermBidiDisplayInfo *expected = [[iTermBidiDisplayInfo alloc] initUnpaddedWithScreenCharArray:msca];
@@ -47,7 +42,7 @@
 
 - (MutableScreenCharArray *)mutableScreenCharArrayForRawLine:(int)i {
     const LineBlockMetadata *md = [_metadataArray metadataAtIndex:i];
-    return [[MutableScreenCharArray alloc] initWithLine:_characterBuffer.pointer + [self _lineRawOffset:i]
+    return [[MutableScreenCharArray alloc] initWithLine:_storage.pointer + [self _lineRawOffset:i]
                                                  length:[self _lineLength:i]
                                            continuation:md->continuation];
 }

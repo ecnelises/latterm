@@ -92,12 +92,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Get the size of the raw buffer.
 @property(nonatomic, readonly) int rawBufferSize;
 
-// This is true if there is either a shallow (cowCopy) or deep (post-write) copy.
-// We can make certain convenient assumptions when this is false:
-// - It is not available to other threads so locking can be omitted.
-// - There's no need to check if copy-on-write should be performed.
-// - There are no clients.
-// The only purpose is as a performance optimization. It is a nice win when appending lots of text.
+// Sticky hint used when sealing the current block at a snapshot boundary.
 @property(atomic, readonly) BOOL hasBeenCopied;
 
 // Unique 0-based counter. Does not survive app restoration.
@@ -106,7 +101,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Called when an assertion fails to add more contextual information to the message.
 @property(nonatomic, copy, nullable) NSString *(^debugInfo)(void);
 @property(nonatomic, readonly) int firstEntry;
-@property(nonatomic, readonly) NSInteger numberOfClients;
 
 + (nullable instancetype)blockWithDictionary:(NSDictionary *)dictionary
                          absoluteBlockNumber:(long long)absoluteBlockNumber;
@@ -299,8 +293,7 @@ crossBlockResultCount:(NSInteger * _Nullable)crossBlockResultCount;
 // The slow code for dealing with DWCs is run only if mayHaveDwc is YES.
 int OffsetOfWrappedLine(const screen_char_t * _Nonnull p, int n, int length, int width, BOOL mayHaveDwc);
 
-// Returns a dictionary with the contents of this block. The data is a weak reference and will be
-// invalid if the block is changed.
+// Returns a snapshot of the live history and its line coordinates.
 - (NSDictionary *)dictionary;
 
 // Number of empty lines at the end of the block.
@@ -316,7 +309,7 @@ void EnableDoubleWidthCharacterLineCache(void);
 
 // For tests only
 - (LineBlockMutableMetadata)internalMetadataForLine:(int)line;
-- (BOOL)hasOwner;
+- (BOOL)sharesStorageWithBlock:(LineBlock *)other NS_SWIFT_NAME(sharesStorage(with:));
 - (void)dropMirroringProgenitor:(LineBlock *)other;
 - (BOOL)isSynchronizedWithProgenitor;
 - (void)invalidate;

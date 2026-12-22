@@ -129,20 +129,12 @@
 }
 
 - (void)dealloc {
-    if (!_array) {
-        return;
-    }
-    if (_useDWCCache) {
-        for (int i = 0; i < _numEntries; i++) {
-            _array[i].doubleWidthCharacters = nil;
-            _array[i].bidi_display_info = nil;
-        }
-    }
     for (int i = 0; i < _numEntries; i++) {
+        _array[i].doubleWidthCharacters = nil;
+        _array[i].bidi_display_info = nil;
         iTermMetadataRelease(_array[i].lineMetadata);
     }
     free(_array);
-    _array = (LineBlockMetadata *)0xdeadbeef;
 }
 
 @end
@@ -382,11 +374,10 @@
     _guts->_numEntries -= 1;
     _guts->_structuralGeneration += 1;
     _guts->_array[_guts->_numEntries].number_of_wrapped_lines = 0;
-    if (_guts->_useDWCCache) {
-        _guts->_array[_guts->_numEntries].doubleWidthCharacters = nil;
-        iTermMetadataSetExternalAttributes(&_guts->_array[_guts->_numEntries].lineMetadata, nil);
-    }
-    _guts->_array[_guts->_numEntries].bidi_display_info = nil;
+    LineBlockMetadata *removed = &_guts->_array[_guts->_numEntries];
+    removed->doubleWidthCharacters = nil;
+    removed->bidi_display_info = nil;
+    iTermMetadataSetExternalAttributes(&removed->lineMetadata, nil);
 }
 
 - (void)eraseLastLineCache {

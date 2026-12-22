@@ -2202,8 +2202,8 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     }
 
     // Drop blocks from the end until we get to one that is in sync or can be incrementally merged.
-    // Note that if the first block has experienced drops but not appends then it will still have
-    // its progenitor as its owner and be considered "synchronized".
+    // A leading drop only changes the visible range. Mirror it below
+    // while the source and its fork still share the same cells.
     while (_lineBlocks.count > 0) {
         LineBlock *lastBlock = _lineBlocks.lastBlock;
 
