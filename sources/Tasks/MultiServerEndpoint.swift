@@ -13,9 +13,8 @@ import Foundation
 @objc final class MultiServerEndpoint: NSObject {
     private static func address(_ path: String) -> sockaddr_un? {
         var result = sockaddr_un()
+        guard MultiServerSocketPaths.fits(path) else { return nil }
         let bytes = path.utf8CString
-        guard path.hasPrefix("/"), !path.utf8.contains(0),
-              bytes.count <= MemoryLayout.size(ofValue: result.sun_path) else { return nil }
         result.sun_family = sa_family_t(AF_UNIX)
         result.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         withUnsafeMutableBytes(of: &result.sun_path) { target in

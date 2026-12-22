@@ -10,14 +10,8 @@
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermAdvancedSettingsModel.h"
-#import "iTermNotificationCenter.h"
-#import "iTermProcessCache.h"
 #import "iTermThreadSafety.h"
-#import "iTermUserDefaults.h"
 #import "NSArray+iTerm.h"
-#import "NSFileManager+iTerm.h"
-#import "TaskNotifier.h"
-#include <sys/un.h>
 
 // A healthy attach to a server this process did not launch is not an error, so it gets a
 // separate and much larger budget than the hard connect/launch failure count.
@@ -209,7 +203,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 }
 
 + (BOOL)available {
-    return [self pathIsSafe:[self pathForNumber:1000]];
+    return [MultiServerSocketPaths.current pathForNumber:1000 allowCreation:YES] != nil;
 }
 
 + (void)connectionForSocketNumber:(int)number
@@ -236,8 +230,12 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
         [callback invokeWithObject:[iTermResult withError:self.cannotConnectError]];
         return;
     }
-    result = [[self alloc] initWithSocketNumber:number];
-    assert(result);
+    NSString *path = [MultiServerSocketPaths.current pathForNumber:number allowCreation:shouldCreate];
+    if (!path) {
+        [callback invokeWithObject:[iTermResult withError:self.cannotConnectError]];
+        return;
+    }
+    result = [[self alloc] initWithSocketNumber:number path:path];
 
     globalState.pending[@(number)] = [NSMutableArray arrayWithObject:callback];
 
@@ -313,82 +311,12 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     state.registry[@(number)] = result;
 }
 
-+ (BOOL)pathIsSafe:(NSString *)path {
-    if (!path) {
-        return NO;
-    }
-    struct sockaddr_un addr;
-    return (strlen(path.UTF8String) + 1 < sizeof(addr.sun_path));
-}
-
-+ (NSString *)pathForNumber:(int)number {
-    // Normally use application support for the socket because that's where we keep everything
-    // else. But for some users the path may be too long to fit in sockaddr_un.sun_path, in which
-    // case we'll fall back to their home directory.
-    //
-    // Both appSupport and the dotdir fallback are already per-suite directories (e.g.
-    // ~/Library/Application Support/{suite}/ and ~/.{suite}/), so the filename does not need to
-    // re-encode the suite name.
-    NSString *suiteName = [iTermUserDefaults customSuiteName];
-
-    NSString *appSupportPath = [[NSFileManager defaultManager] applicationSupportDirectory];
-    NSString *normalFilename = [NSString stringWithFormat:@"iterm2-daemon-%d.socket", number];
-    NSURL *normalURL = nil;
-    if (appSupportPath) {
-        // Transitional: 3.7 betas before the fix for issue 12860 named the socket file
-        // {suite}-daemon-N.socket. If such a file already exists, prefer it so we don't
-        // strand a daemon that's still alive at the old path.
-        if (suiteName) {
-            NSString *legacyFilename = [NSString stringWithFormat:@"%@-daemon-%d.socket", suiteName, number];
-            NSString *legacyPath = [appSupportPath stringByAppendingPathComponent:legacyFilename];
-            if ([self pathIsSafe:legacyPath] &&
-                [[NSFileManager defaultManager] fileExistsAtPath:legacyPath]) {
-                return legacyPath;
-            }
-        }
-        normalURL = [[NSURL fileURLWithPath:appSupportPath] URLByAppendingPathComponent:normalFilename];
-        if ([self pathIsSafe:normalURL.path] && [[NSFileManager defaultManager] directoryIsWritable:appSupportPath]) {
-            return normalURL.path;
-        }
-    }
-
-    NSString *homedir = NSHomeDirectory();
-    NSString *dotdirName = suiteName
-        ? [NSString stringWithFormat:@".%@", suiteName]
-        : @".iterm2";
-    NSString *dotdir = [homedir stringByAppendingPathComponent:dotdirName];
-    NSString *shortFilename = [NSString stringWithFormat:@"%d.socket", number];
-    NSURL *shortURL = [[NSURL fileURLWithPath:dotdir] URLByAppendingPathComponent:shortFilename];
-
-    BOOL isdir = NO;
-
-    // Try to create the dot directory (e.g., ~/.iterm2 or ~/.{suite})
-    // NOTE: If this fails we return the known-to-be-too-long normal path. It is important to check
-    // that the path is legal before using it.
-    if (![[NSFileManager defaultManager] fileExistsAtPath:dotdir isDirectory:&isdir]) {
-        NSError *error = nil;
-        [[NSFileManager defaultManager] createDirectoryAtPath:dotdir withIntermediateDirectories:NO attributes:nil error:&error];
-        if (error) {
-            // Failed to create it.
-            // check.
-            return normalURL.path;
-        }
-    }
-    if (!isdir) {
-        // Can't put a directory there because a file already exists.
-        return normalURL.path;
-    }
-
-    return shortURL.path;
-}
-
 #pragma mark - Instance Methods
 
-- (instancetype)initWithSocketNumber:(int)number {
+- (instancetype)initWithSocketNumber:(int)number path:(NSString *)path {
     self = [super init];
     if (self) {
         _thread = [iTermThread withLabel:@"com.iterm2.multi-server-conn" stateFactory:^iTermSynchronizedState * _Nullable(dispatch_queue_t  _Nonnull queue) {
-            NSString *const path = [self.class pathForNumber:number];
             iTermFileDescriptorMultiClient *client = [[iTermFileDescriptorMultiClient alloc] initWithPath:path];
             client.delegate = self;
             return [[iTermMultiServerPerConnectionState alloc] initWithQueue:queue client:client];

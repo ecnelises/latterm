@@ -27,7 +27,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (atomic, readonly) BOOL launchedByThisProcess;
 
 + (BOOL)available;
-+ (BOOL)pathIsSafe:(NSString *)path;
 
 // Returns a connection whose server this process launched, launching one if there is none.
 // Never returns a connection to a server left behind by an earlier run of the app, because

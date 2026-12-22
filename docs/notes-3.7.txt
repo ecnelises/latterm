@@ -66,6 +66,8 @@ Terminal-first fork changes:
   copying formatted text and reporting styles.
 - Restore saved text styles, including dark
   colors, after a relaunch or cursor restore.
+- Find retained jobs after a restart even
+  with a long application support path.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
