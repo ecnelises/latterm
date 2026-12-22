@@ -52,6 +52,11 @@
     return _readFD;
 }
 
+- (BOOL)hasPendingWrites {
+    [self check];
+    return _writeQueue.count > 0;
+}
+
 - (int)writeFD {
     [self check];
     return _writeFD;

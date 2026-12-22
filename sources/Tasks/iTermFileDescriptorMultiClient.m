@@ -31,6 +31,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 @interface iTermFileDescriptorMultiClient()
 @property (atomic, readwrite) BOOL didLaunchDaemon;
+@property (atomic, readwrite) int protocolVersion;
 @end
 
 @implementation iTermFileDescriptorMultiClient {
@@ -268,13 +269,12 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                                                                         NSNumber *sendResult) {
         [weakSelf didSendHandshakeRequestWithSuccess:sendResult.boolValue
                                                state:state
-                                            callback:innerCallback
-                                 childDiscoveryBlock:^(iTermFileDescriptorMultiClientState *state,
-                                                       iTermMultiServerReportChild *report) {
-            // Report must be consumed synchronously!
-            [weakSelf didDiscoverChild:report state:state];
-        }];
+                                            callback:innerCallback];
     }]];
+}
+
+- (int)maximumProtocolVersion {
+    return iTermMultiServerProtocolVersion3;
 }
 
 - (void)sendHandshakeRequestWithState:(iTermFileDescriptorMultiClientState *)state
@@ -283,20 +283,17 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         .type = iTermMultiServerRPCTypeHandshake,
         .payload = {
             .handshake = {
-                .maximumProtocolVersion = iTermMultiServerProtocolVersion2
+                .maximumProtocolVersion = self.maximumProtocolVersion
             }
         }
     };
     [self send:&message state:state callback:callback];
 }
 
-// Read the handshake response. Read the child reports, calling `block` for
-// each. Run the callback. Then start the read-dispatch loop.
+// Publish children only once the entire handshake has succeeded.
 - (void)didSendHandshakeRequestWithSuccess:(BOOL)sendOK
                                      state:(iTermFileDescriptorMultiClientState *)state
-                                  callback:(iTermCallback<id, NSNumber *> *)callback
-                       childDiscoveryBlock:(void (^)(iTermFileDescriptorMultiClientState *state,
-                                                     iTermMultiServerReportChild *))block {
+                                  callback:(iTermCallback<id, NSNumber *> *)callback {
     if (!sendOK) {
         RLog(@"FAILED: Send handshake request for %@", _socketPath);
         [callback invokeWithObject:@NO];
@@ -316,7 +313,9 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         state.serverPID = pid;
         [self readInitialChildReports:numberOfChildren
                                 state:state
-                                block:block
+                         outputBudget:(self.protocolVersion >= iTermMultiServerProtocolVersion3 ?
+                                       iTermMultiServerMaximumOutputPerServer : 0)
+                             children:[NSMutableArray array]
                            completion:^(iTermFileDescriptorMultiClientState *state, BOOL ok) {
             RLog(@"Done reading child reports for %@ with ok=%@", socketPath, @(ok));
             if (!ok) {
@@ -355,10 +354,12 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                 return;
             }
             DLog(@"Got a valid handshake response for %@", socketPath);
-            if (boxedMessage.decoded->payload.handshake.protocolVersion != iTermMultiServerProtocolVersion2) {
+            const int version = boxedMessage.decoded->payload.handshake.protocolVersion;
+            if (version < iTermMultiServerProtocolVersion2 || version > self.maximumProtocolVersion) {
                 completion(state, NO, 0, -1);
                 return;
             }
+            self.protocolVersion = version;
             completion(state,
                        YES,
                        boxedMessage.decoded->payload.handshake.numChildren,
@@ -370,79 +371,47 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }]];
 }
 
-// Read exactly `numberOfChildren` child reports. This happens before the
-// read-dispatch loop begins so it is safe to do a bunch of async read calls.
-// It will call itself recursively until numberOfChildren is 0. Then the
-// completion block will be called.
-- (void)readInitialChildReports:(int)numberOfChildren
+- (void)readInitialChildReports:(int)remaining
                           state:(iTermFileDescriptorMultiClientState *)state
-                          block:(void (^)(iTermFileDescriptorMultiClientState *state, iTermMultiServerReportChild *))block
+                   outputBudget:(NSInteger)budget
+                       children:(NSMutableArray<iTermFileDescriptorMultiClientChild *> *)children
                      completion:(void (^)(iTermFileDescriptorMultiClientState *state, BOOL ok))completion {
-    DLog(@"Read initial child reports (%@) for %@", @(numberOfChildren), _socketPath);
-    if (numberOfChildren == 0) {
-        DLog(@"Have no children for %@", _socketPath);
+    if (remaining == 0) {
+        for (iTermFileDescriptorMultiClientChild *child in children) {
+            [self addChild:child state:state attached:NO];
+        }
         completion(state, YES);
         return;
     }
-    __weak __typeof(self) weakSelf = self;
-    NSString *socketPath = _socketPath;
-    [self readMessageWithState:state
-                      callback:[_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *state,
-                                                               iTermResult<MultiServerFrame *> *result) {
-        [result handleObject:^(MultiServerFrame * _Nonnull box) {
-            __strong __typeof(self) strongSelf = weakSelf;
-            DLog(@"Read a child report for %@", socketPath);
-            if (!strongSelf) {
-                completion(state, NO);
-                return;
-            }
-            if (!box.decoded) {
-                DLog(@"Failed to decode message for %@", socketPath);
-                completion(state, NO);
-                return;
-            }
-            if (box.decoded->type != iTermMultiServerRPCTypeReportChild) {
-                DLog(@"Unexpected message type when reading child reports for %@", socketPath);
-                completion(state, NO);
-                return;
-            }
+    MultiServerFrame *frame = [[MultiServerFrame alloc] initWithOutputBudget:budget];
+    [self readFrame:frame state:state callback:[_thread newCallbackWithBlock:
+        ^(iTermFileDescriptorMultiClientState *state, iTermResult<MultiServerFrame *> *result) {
+        [result handleObject:^(MultiServerFrame *box) {
             iTermMultiServerServerOriginatedMessage *message = box.decoded;
-            const BOOL foundLast = message->payload.reportChild.isLast;
-            if (foundLast != (numberOfChildren == 1)) {
+            if (!message || message->type != iTermMultiServerRPCTypeReportChild) {
                 completion(state, NO);
                 return;
             }
-            message->payload.reportChild.fd = [box takeFileDescriptor];
-            block(state, &message->payload.reportChild);
-            if (!foundLast) {
-                assert(numberOfChildren > 0);
-                [strongSelf->_thread dispatchAsync:^(iTermFileDescriptorMultiClientState * _Nullable state) {
-                    DLog(@"Want another child report for %@", socketPath);
-                    [strongSelf readInitialChildReports:numberOfChildren - 1
-                                                  state:state
-                                                  block:block
-                                             completion:completion];
-                }];
+            iTermMultiServerReportChild *report = &message->payload.reportChild;
+            const BOOL extended = self.protocolVersion >= iTermMultiServerProtocolVersion3;
+            if (!!report->isLast != (remaining == 1) || report->pid <= 0 ||
+                !!report->uniqueId != extended || report->outputLength != box.replay.length) {
+                completion(state, NO);
                 return;
             }
-            DLog(@"Got last child report for %@", socketPath);
-            completion(state, YES);
-        } error:^(NSError * _Nonnull error) {
-            DLog(@"FAILED to read initial child report %@: %@", socketPath, error);
+            report->fd = [box takeFileDescriptor];
+            iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
+                initWithReport:report thread:self->_thread client:self replay:box.replay];
+            [children addObject:child];
+            [self readInitialChildReports:remaining - 1
+                                    state:state
+                             outputBudget:budget - report->outputLength
+                                 children:children
+                               completion:completion];
+        } error:^(NSError *error) {
             completion(state, NO);
         }];
     }]];
-}
-
-// Called during handshake as children are reported.
-// The `report` must be consumed synchronously because its memory will not
-// survive the return of this function.
-- (void)didDiscoverChild:(iTermMultiServerReportChild *)report
-                   state:(iTermFileDescriptorMultiClientState *)state {
-    iTermFileDescriptorMultiClientChild *child =
-    [[iTermFileDescriptorMultiClientChild alloc] initWithReport:report
-                                                         thread:self->_thread];
-    [self addChild:child state:state attached:NO];
 }
 
 #pragma mark - Launch Child
@@ -458,8 +427,8 @@ static int LengthOfNullTerminatedPointerArray(const void **array) {
 static unsigned long long MakeUniqueID(void) {
     unsigned long long result = arc4random_uniform(0xffffffff);
     result <<= 32;
-    result |= arc4random_uniform(0xffffffff);;
-    return (long long)result;
+    result |= arc4random_uniform(0xffffffff);
+    return result ?: 1;
 }
 
 // Send a launch request and then run the callback. Eventually, you may receive
@@ -613,11 +582,12 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
         .pwd = pendingLaunch.launchRequest.pwd,
         .terminated = 0,
         .tty = launch.tty,
+        .uniqueId = self.protocolVersion >= iTermMultiServerProtocolVersion3 ? launch.uniqueId : 0,
         .fd = launch.fd
     };
 
-    iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc] initWithReport:&fakeReport
-                                                                                                      thread:_thread];
+    iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
+        initWithReport:&fakeReport thread:_thread client:self replay:nil];
     [self addChild:child state:state attached:YES];
     RLog(@"handleLaunch: Success for pid %@ from %@", @(launch.pid), _socketPath);
     [pendingLaunch.launchCallback invokeWithObject:[iTermResult withObject:child]];
@@ -1100,6 +1070,7 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
             [self handleTermination:decoded->payload.termination state:state];
             break;
 
+        case iTermMultiServerRPCTypeHandoff:
         case iTermMultiServerRPCTypeHello:  // Shouldn't happen at this point
         case iTermMultiServerRPCTypeHandshake:
         case iTermMultiServerRPCTypeReportChild:
@@ -1153,6 +1124,10 @@ static NSString *iTermMultiServerStringForMessageFromClient(iTermMultiServerClie
     [state whenReadable:^(iTermFileDescriptorMultiClientState *state) {
         __strong __typeof(self) strongSelf = weakSelf;
         if (!strongSelf) {
+            NSError *error = [NSError errorWithDomain:iTermFileDescriptorMultiClientErrorDomain
+                                                code:iTermFileDescriptorMultiClientErrorCodeConnectionLost
+                                            userInfo:nil];
+            [callback invokeWithObject:[iTermResult withError:error]];
             return;
         }
         const MultiServerReadStatus status = state.readFD < 0 ? MultiServerReadStatusClosed : [frame receiveFrom:state.readFD];
@@ -1199,25 +1174,14 @@ static void HexDump(NSData *data) {
 }
 #endif
 
-// Send a message. Then run the callback.
-- (void)send:(iTermMultiServerClientOriginatedMessage *)message
-       state:(iTermFileDescriptorMultiClientState *)state
-    callback:(iTermCallback<id, NSNumber *> *)callback {
-    DLog(@"begin");
-    if (state.writeFD < 0) {
-        DLog(@"no write fd");
-        [callback invokeWithObject:@NO];
-        return;
-    }
-
+- (NSData *)encodedRequest:(iTermMultiServerClientOriginatedMessage *)message {
     iTermClientServerProtocolMessage clientServerProtocolMessage;
     iTermClientServerProtocolMessageInitialize(&clientServerProtocolMessage);
     if (iTermMultiServerProtocolEncodeMessageFromClient(message, &clientServerProtocolMessage)) {
         DLog(@"Failed to encode message from client");
         iTermMultiServerProtocolLogMessageFromClient(message);
-        [callback invokeWithObject:@NO];
         iTermClientServerProtocolMessageFree(&clientServerProtocolMessage);
-        return;
+        return nil;
     }
 
     DLog(@"Encoded message from from client");
@@ -1241,6 +1205,50 @@ static void HexDump(NSData *data) {
     HexDump([data subdataFromOffset:sizeof(temp)]);
 #endif
 
+    return data;
+}
+
+- (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading {
+    if (!child.uniqueId) { return; }
+    [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
+        if (state.writeFD < 0 || ![state.children containsObject:child]) { return; }
+        iTermMultiServerClientOriginatedMessage message = {
+            .type = iTermMultiServerRPCTypeHandoff,
+            .payload.handoff = {
+                .pid = child.pid,
+                .uniqueId = child.uniqueId,
+                .consumed = (int)child.replay.consumed,
+                .keepReading = keepReading
+            }
+        };
+        // App termination may follow immediately. On an idle control pipe,
+        // issue one atomic, nonblocking write before relinquishing the PTY.
+        // Never interleave this request with a pending launch or wait.
+        NSData *data = [self encodedRequest:&message];
+        if (!data) { return; }
+        if (!state.hasPendingWrites && data.length <= PIPE_BUF &&
+            iTermFileDescriptorClientWrite(state.writeFD, data.bytes, data.length) == (ssize_t)data.length) {
+            return;
+        }
+        [self enqueueRequest:data state:state callback:nil];
+    }];
+}
+
+// Send a message. Then run the callback.
+- (void)send:(iTermMultiServerClientOriginatedMessage *)message
+       state:(iTermFileDescriptorMultiClientState *)state
+    callback:(iTermCallback<id, NSNumber *> *)callback {
+    NSData *data = [self encodedRequest:message];
+    if (state.writeFD < 0 || !data) {
+        [callback invokeWithObject:@NO];
+        return;
+    }
+    [self enqueueRequest:data state:state callback:callback];
+}
+
+- (void)enqueueRequest:(NSData *)data
+                 state:(iTermFileDescriptorMultiClientState *)state
+              callback:(iTermCallback<id, NSNumber *> *)callback {
     __weak __typeof(self) weakSelf = self;
     [state whenWritable:^(iTermFileDescriptorMultiClientState * _Nullable state) {
         DLog(@"called back");

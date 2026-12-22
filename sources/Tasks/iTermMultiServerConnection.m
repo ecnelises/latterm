@@ -417,7 +417,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 - (NSArray<iTermFileDescriptorMultiClientChild *> *)unattachedChildren {
     __block NSArray<iTermFileDescriptorMultiClientChild *> *result;
     [_thread dispatchSync:^(iTermMultiServerPerConnectionState * _Nullable state) {
-        result = state.unattachedChildren;
+        result = [state.unattachedChildren copy];
     }];
     return result;
 }
@@ -509,6 +509,11 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
                 childDidTerminate:(iTermFileDescriptorMultiClientChild *)child {
+    if (child.replay.consumed < child.replay.length) {
+        // Task teardown sends wait after the last PTY bytes have arrived.
+        // An early wait would discard the daemon's unacknowledged prefix.
+        return;
+    }
     [client waitForChild:child
       removePreemptively:NO
                 callback:nil];

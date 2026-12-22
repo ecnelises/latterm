@@ -256,6 +256,10 @@ typedef struct {
     return c ? c.fd : -1;
 }
 
+- (void)prepareForHandoff {
+    [self.cachedChild prepareForHandoff];
+}
+
 - (BOOL)closeFileDescriptor {
     __block BOOL result = NO;
     [self.thread dispatchRecursiveSync:^(iTermMultiServerJobManagerState * _Nullable state) {
@@ -339,9 +343,15 @@ typedef struct {
     [self.thread dispatchRecursiveSync:^(iTermMultiServerJobManagerState * _Nullable state) {
         iTermFileDescriptorMultiClientChild *child = state.child;
         DLog(@"child=%@", child);
-        result = (child != nil);
+        result = child != nil && !child.hasTerminated;
     }];
     return result;
+}
+
+static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
+    // Version 3 jobs may have exited while detached. The notifier still
+    // has to drain the saved prefix and any final bytes on the master.
+    return child && child.fd >= 0 && (child.uniqueId || !child.hasTerminated);
 }
 
 - (void)attachToServer:(iTermGeneralServerConnection)serverConnection
@@ -353,15 +363,10 @@ typedef struct {
          @(serverConnection.multi.pid), [NSThread callStackSymbols]);
     void (^finish)(iTermFileDescriptorMultiClientChild *) = ^(iTermFileDescriptorMultiClientChild *child) {
         [[iTermThread main] dispatchAsync:^(id  _Nullable state) {
-            if (child != nil && !child.hasTerminated) {
+            iTermJobManagerAttachResults results = child ? iTermJobManagerAttachResultsAttached : 0;
+            if (ShouldRegisterChild(child)) {
                 [self didAttachToProcess:child.pid task:task state:state];
-            }
-            iTermJobManagerAttachResults results = 0;
-            if (child != nil) {
-                results |= iTermJobManagerAttachResultsAttached;
-                if (!child.hasTerminated) {
-                    results |= iTermJobManagerAttachResultsRegistered;
-                }
+                results |= iTermJobManagerAttachResultsRegistered;
             }
             completion(results);
         }];
@@ -384,7 +389,7 @@ typedef struct {
                 withProcessID:thePid
                    brokenPipe:^{ result.brokenPipe = YES; }
                    completion:^(iTermFileDescriptorMultiClientChild *child) {
-        result.shouldRegister = (child != nil && !child.hasTerminated);
+        result.shouldRegister = ShouldRegisterChild(child);
         result.attached = (child != nil);
         result.pid = child.pid;
         completion(result);
@@ -435,7 +440,11 @@ typedef struct {
     RLog(@"Did attach to process with pid %@", @(pid));
     [state check];
 
-    [[iTermProcessCache sharedInstance] registerTrackedPID:pid];
+    iTermFileDescriptorMultiClientChild *child = self.cachedChild;
+    task.pendingOutput = child.replay;
+    if (!child.hasTerminated) {
+        [[iTermProcessCache sharedInstance] registerTrackedPID:pid];
+    }
     DLog(@"Register task %@ after attaching", @(pid));
     [[TaskNotifier sharedInstance] registerTask:task];
     [[iTermProcessCache sharedInstance] setNeedsUpdate:YES];
@@ -470,7 +479,7 @@ typedef struct {
                     [completionCallback invokeWithObject:nil];
                     return;
                 }
-                if (state.child.hasTerminated) {
+                if (state.child.hasTerminated && !state.child.uniqueId) {
                     RLog(@"Found child with pid %@, but it already terminated.", @(serverConnection.multi.pid));
                     const pid_t pid = state.child.pid;
                     [state.conn waitForChild:state.child
@@ -530,6 +539,7 @@ typedef struct {
             return;
     }
     [[iTermProcessCache sharedInstance] unregisterTrackedPID:pid];
+    if (child.hasTerminated) { return; }
     DLog(@"Send signal %@ to child group %@", @(signal), @(pid));
     killpg(pid, signal);
 }

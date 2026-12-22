@@ -8,7 +8,7 @@
 "All sessions will be closed, including background sessions." = "所有会话都会关闭，包括正在后台运行的会话。";
 "Quit %@?" = "要退出 %@ 吗？";
 "Quit and keep sessions?" = "退出并保留会话吗？";
-"For this quit only, Latterm will save your windows and scrollback locally and try to reconnect to running jobs on the next launch. Heavy output may pause until then." = "仅本次退出时，Latterm 会在本机保存窗口和滚动历史，下次启动时尝试重新连接正在运行的任务。在此期间，输出量大的任务可能会暂停。";
+"For this quit only, Latterm will save windows and scrollback locally and try to reconnect on the next launch. New job servers buffer output in memory. Jobs may pause when the buffer fills." = "仅本次退出时，Latterm 会在本机保存窗口和滚动历史，下次启动时尝试重连。新版任务进程会在内存中暂存输出，缓冲区满后任务可能暂停。";
 "Quit and Keep Sessions" = "退出并保留会话";
 "Latterm stayed open" = "Latterm 已取消退出";
 "Use the default startup behavior and enable session and window content restoration in Latterm. Wait for the current restoration to finish before trying again." = "请在 Latterm 中使用默认启动方式，启用会话恢复和窗口内容恢复。如果正在恢复窗口，请等待恢复完成后重试。";

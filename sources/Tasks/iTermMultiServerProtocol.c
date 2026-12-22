@@ -27,7 +27,7 @@ typedef enum iTermMultiServerProtocolError {
     iTermMultiServerProtocolErrorUnknownType = 2,
     iTermMultiServerProtocolErrorUnexpectedType = 3,
     iTermMultiServerProtocolErrorMissingFileDescriptor = 4,
-    iTermMultiServerProtocolErrorBrokenHeader = 5,
+    iTermMultiServerProtocolErrorInvalidHandoff = 5,
 
     iTermMultiServerProtocolErrorHandshakeRequestMissingVersion = 100,
 
@@ -302,6 +302,16 @@ static int ParseReportChild(iTermClientServerProtocolMessageParser *parser,
     if (iTermClientServerProtocolParseTaggedString(parser, (char **)&out->tty, iTermMultiServerTagReportChildTTY)) {
         return iTermMultiServerProtocolErrorReportChildMissingTTY;
     }
+    // Old daemons end the report after tty.
+    const size_t end = parser->message->ioVectors[0].iov_len;
+    if ((size_t)parser->offset < end) {
+        if (iTermClientServerProtocolParseTaggedInt(parser, &out->uniqueId, sizeof(out->uniqueId), iTermMultiServerTagJobID) ||
+            iTermClientServerProtocolParseTaggedInt(parser, &out->outputLength, sizeof(out->outputLength), iTermMultiServerTagOutputLength) ||
+            !out->uniqueId || out->outputLength < 0 || out->outputLength > iTermMultiServerMaximumOutputPerJob ||
+            (size_t)parser->offset != end) {
+            return iTermMultiServerProtocolErrorInvalidHandoff;
+        }
+    }
     return 0;
 }
 
@@ -332,6 +342,33 @@ static int EncodeReportChild(iTermClientServerProtocolMessageEncoder *encoder,
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
     if (iTermClientServerProtocolEncodeTaggedString(encoder, obj->tty, iTermMultiServerTagReportChildTTY)) {
+        return iTermMultiServerProtocolErrorEncodingFailed;
+    }
+    if (obj->uniqueId &&
+        (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->uniqueId, sizeof(obj->uniqueId), iTermMultiServerTagJobID) ||
+         iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->outputLength, sizeof(obj->outputLength), iTermMultiServerTagOutputLength))) {
+        return iTermMultiServerProtocolErrorEncodingFailed;
+    }
+    return 0;
+}
+
+static int ParseHandoff(iTermClientServerProtocolMessageParser *parser, iTermMultiServerRequestHandoff *out) {
+    if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagHandoffPID) ||
+        iTermClientServerProtocolParseTaggedInt(parser, &out->uniqueId, sizeof(out->uniqueId), iTermMultiServerTagJobID) ||
+        iTermClientServerProtocolParseTaggedInt(parser, &out->consumed, sizeof(out->consumed), iTermMultiServerTagHandoffConsumed) ||
+        iTermClientServerProtocolParseTaggedInt(parser, &out->keepReading, sizeof(out->keepReading), iTermMultiServerTagHandoffKeepReading) ||
+        out->pid <= 0 || !out->uniqueId || out->consumed < 0 || out->consumed > iTermMultiServerMaximumOutputPerJob ||
+        (out->keepReading != 0 && out->keepReading != 1)) {
+        return iTermMultiServerProtocolErrorInvalidHandoff;
+    }
+    return 0;
+}
+
+static int EncodeHandoff(iTermClientServerProtocolMessageEncoder *encoder, iTermMultiServerRequestHandoff *obj) {
+    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->pid, sizeof(obj->pid), iTermMultiServerTagHandoffPID) ||
+        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->uniqueId, sizeof(obj->uniqueId), iTermMultiServerTagJobID) ||
+        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->consumed, sizeof(obj->consumed), iTermMultiServerTagHandoffConsumed) ||
+        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->keepReading, sizeof(obj->keepReading), iTermMultiServerTagHandoffKeepReading)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
     return 0;
@@ -383,6 +420,8 @@ int iTermMultiServerProtocolParseMessageFromClient(iTermClientServerProtocolMess
             return ParseLaunchReqest(&parser, &out->payload.launch);
         case iTermMultiServerRPCTypeWait:
             return ParseWaitRequest(&parser, &out->payload.wait);
+        case iTermMultiServerRPCTypeHandoff:
+            return ParseHandoff(&parser, &out->payload.handoff);
 
         case iTermMultiServerRPCTypeReportChild:  // Server-originated, no response.
         case iTermMultiServerRPCTypeTermination: // Server-originated, no response.
@@ -442,6 +481,8 @@ int iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t len
                 return iTermMultiServerProtocolErrorMissingFileDescriptor;
             }
             return ParseHello(&parser, &out->payload.hello);
+        case iTermMultiServerRPCTypeHandoff:
+            return iTermMultiServerProtocolErrorUnexpectedType;
     }
     return iTermMultiServerProtocolErrorUnknownType;
 }
@@ -468,6 +509,9 @@ int iTermMultiServerProtocolEncodeMessageFromClient(iTermMultiServerClientOrigin
 
         case iTermMultiServerRPCTypeWait:
             status = EncodeWaitRequest(&encoder, &obj->payload.wait);
+            break;
+        case iTermMultiServerRPCTypeHandoff:
+            status = EncodeHandoff(&encoder, &obj->payload.handoff);
             break;
 
         case iTermMultiServerRPCTypeReportChild:
@@ -510,6 +554,8 @@ int iTermMultiServerProtocolEncodeMessageFromServer(iTermMultiServerServerOrigin
         case iTermMultiServerRPCTypeHello:
             status = EncodeHello(&encoder, &obj->payload.hello);
             break;
+        case iTermMultiServerRPCTypeHandoff:
+            return iTermMultiServerProtocolErrorUnexpectedType;
     }
     if (status) {
         FDLog(LOG_ERR, "Failed to encode message from server:");
@@ -580,6 +626,7 @@ void iTermMultiServerClientOriginatedMessageFree(iTermMultiServerClientOriginate
         case iTermMultiServerRPCTypeWait:
             FreeWaitRequest(&obj->payload.wait);
             break;
+        case iTermMultiServerRPCTypeHandoff:
         case iTermMultiServerRPCTypeReportChild:
         case iTermMultiServerRPCTypeTermination:
         case iTermMultiServerRPCTypeHello:
@@ -601,6 +648,8 @@ void iTermMultiServerServerOriginatedMessageFree(iTermMultiServerServerOriginate
             break;
         case iTermMultiServerRPCTypeReportChild:
             FreeReportChild(&obj->payload.reportChild);
+            break;
+        case iTermMultiServerRPCTypeHandoff:
             break;
         case iTermMultiServerRPCTypeHello:
             FreeHello(&obj->payload.hello);
@@ -770,6 +819,10 @@ iTermMultiServerProtocolLogMessageFromClient2(iTermMultiServerClientOriginatedMe
         case iTermMultiServerRPCTypeWait:
             LogWaitRequest(&message->payload.wait, logFunction);
             break;
+        case iTermMultiServerRPCTypeHandoff:
+            LogToLogFunc("Handoff [pid=%d consumed=%d keepReading=%d]", message->payload.handoff.pid,
+                         message->payload.handoff.consumed, message->payload.handoff.keepReading);
+            break;
 
         case iTermMultiServerRPCTypeTermination:
         case iTermMultiServerRPCTypeHello:
@@ -887,6 +940,8 @@ iTermMultiServerProtocolLogMessageFromServer2(iTermMultiServerServerOriginatedMe
 
         case iTermMultiServerRPCTypeHello:
             LogHello(&message->payload.hello, logFunction);
+            break;
+        case iTermMultiServerRPCTypeHandoff:
             break;
     }
 }

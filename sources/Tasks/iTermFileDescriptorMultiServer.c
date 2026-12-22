@@ -14,6 +14,7 @@
 #include <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -49,6 +50,7 @@ typedef enum {
 } iTermMultiServerFileDescriptor;
 
 static int MakeBlocking(int fd);
+static int MakeNonBlocking(int fd);
 
 #import "iTermFileDescriptorServer.h"
 #import "iTermMultiServerProtocol.h"
@@ -73,9 +75,11 @@ typedef struct {
     pid_t pid;
     int terminated;  // Nonzero if process is terminated and wait()ed on.
     int willTerminate;  // Preemptively terminated. Stop reporting its existence.
-    int masterFd;  // Valid only if !terminated && !willTerminate
+    int masterFd;  // Kept until wait, even if the child has already exited.
     int status;  // Only valid if terminated. Gives status from wait.
     const char *tty;
+    int handedOff;  // A final cursor sent by this client supersedes later callbacks.
+    iTermDetachedOutput output;
 } iTermMultiServerChild;
 
 static iTermMultiServerChild *children;
@@ -121,6 +125,7 @@ static void AddChild(const iTermMultiServerRequestLaunch *launch,
     }
     const int i = numberOfChildren;
     numberOfChildren += 1;
+    children[i] = (iTermMultiServerChild){ 0 };
     iTermMultiServerClientOriginatedMessage tempClientMessage = {
         .type = iTermMultiServerRPCTypeLaunch,
         .payload = {
@@ -157,6 +162,7 @@ static void FreeChild(int i) {
     assert(i < numberOfChildren);
     FDLog(LOG_DEBUG, "Free child %d", i);
     iTermMultiServerChild *child = &children[i];
+    iTermDetachedOutputRelease(&child->output);
     free((char *)child->tty);
     if (child->masterFd >= 0) {
         close(child->masterFd);
@@ -382,7 +388,7 @@ static int ReportTermination(int fd, pid_t pid) {
 
 #pragma mark - Report Child
 
-static void PopulateReportChild(const iTermMultiServerChild *child, int isLast, iTermMultiServerReportChild *out) {
+static void PopulateReportChild(const iTermMultiServerChild *child, int version, int isLast, iTermMultiServerReportChild *out) {
     iTermMultiServerReportChild temp = {
         .isLast = isLast,
         .pid = child->pid,
@@ -394,12 +400,14 @@ static void PopulateReportChild(const iTermMultiServerChild *child, int isLast, 
         .isUTF8 = child->messageWithLaunchRequest.payload.launch.isUTF8,
         .pwd = child->messageWithLaunchRequest.payload.launch.pwd,
         .terminated = !!child->terminated,
+        .uniqueId = version >= iTermMultiServerProtocolVersion3 ? child->messageWithLaunchRequest.payload.launch.uniqueId : 0,
+        .outputLength = (int)child->output.length,
         .tty = child->tty
     };
     *out = temp;
 }
 
-static int ReportChild(int fd, const iTermMultiServerChild *child, int isLast) {
+static int ReportChild(int fd, const iTermMultiServerChild *child, int version, int isLast) {
     FDLog(LOG_DEBUG, "Report child fd=%d isLast=%d:", fd, isLast);
     LogChild(child);
 
@@ -409,7 +417,7 @@ static int ReportChild(int fd, const iTermMultiServerChild *child, int isLast) {
     iTermMultiServerServerOriginatedMessage message = {
         .type = iTermMultiServerRPCTypeReportChild,
     };
-    PopulateReportChild(child, isLast, &message.payload.reportChild);
+    PopulateReportChild(child, version, isLast, &message.payload.reportChild);
     const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
     if (rc) {
         FDLog(LOG_ERR, "Failed to encode report child");
@@ -422,17 +430,22 @@ static int ReportChild(int fd, const iTermMultiServerChild *child, int isLast) {
                                                                                    obj.ioVectors[0].iov_len,
                                                                                    child->masterFd,
                                                                                    &theError);
-    if (bytes < 0) {
-        FDLog(LOG_ERR, "SendMsg failed with %s", strerror(theError));
-        assert(theError != EAGAIN);
-    } else {
-        FDLog(LOG_DEBUG, "Reported child successfully");
-    }
+    const int complete = bytes == (ssize_t)obj.ioVectors[0].iov_len;
     iTermClientServerProtocolMessageFree(&obj);
-    return bytes < 0;
+    if (!complete) {
+        FDLog(LOG_ERR, "Failed to send child report: %s", strerror(theError));
+        return -1;
+    }
+    // The buffer remains owned by the job until the task consumes it.
+    // An interrupted transfer can therefore be retried on a new connection.
+    const iTermDetachedOutput *output = &child->output;
+    if (output->length && iTermFileDescriptorServerWrite(fd, output->bytes, output->length) != (ssize_t)output->length) {
+        return -1;
+    }
+    return 0;
 }
 
-#pragma mark - Termination Handling
+#pragma mark - Termination Handling
 
 static pid_t WaitPidNoHang(pid_t pid, int *statusOut) {
     FDLog(LOG_DEBUG, "Wait on pid %d", pid);
@@ -456,7 +469,8 @@ static int WaitForAllProcesses(int connectionFd) {
         FDLog(LOG_ERR, "Read of gPipe[0] failed with %s", strerror(errno));
     }
     FDLog(LOG_DEBUG, "Done emptying pipe. Wait on non-terminated children.");
-    for (int i = 0; i < numberOfChildren; i++) {
+    int failed = 0;
+    for (int i = numberOfChildren - 1; i >= 0; i--) {
         if (children[i].terminated) {
             continue;
         }
@@ -469,30 +483,30 @@ static int WaitForAllProcesses(int connectionFd) {
                   WIFSIGNALED(status), WTERMSIG(status),
                   WIFSTOPPED(status), WCOREDUMP(status), WSTOPSIG(status));
             children[i].terminated = 1;
-            if (!children[i].willTerminate &&
-                connectionFd >= 0 &&
-                ReportTermination(connectionFd, children[i].pid)) {
-                FDLog(LOG_DEBUG, "ReportTermination returned an error");
-                return -1;
+            if (children[i].willTerminate) {
+                // A preemptive wait has already answered this client's request.
+                RemoveChild(i);
+            } else if (!failed && connectionFd >= 0 && ReportTermination(connectionFd, children[i].pid)) {
+                // Reap every signaled child even when the client just left.
+                failed = -1;
             }
         }
     }
     FDLog(LOG_DEBUG, "Finished making waitpid calls");
-    return 0;
+    return failed;
 }
 
 #pragma mark - Report Children
 
-static int ReportChildren(int fd) {
+static int ReportChildren(int fd, int version) {
     FDLog(LOG_DEBUG, "Reporting children...");
-    // Iterate backwards because ReportAndRemoveDeadChild deletes the index passed to it.
     const int numberOfReportableChildren = GetNumberOfReportableChildren();
     int numberSent = 0;
     for (int i = numberOfChildren - 1; i >= 0; i--) {
         if (children[i].willTerminate) {
             continue;
         }
-        if (ReportChild(fd, &children[i], numberSent + 1 == numberOfReportableChildren)) {
+        if (ReportChild(fd, &children[i], version, numberSent + 1 == numberOfReportableChildren)) {
             FDLog(LOG_ERR, "ReportChild returned an error code");
             return -1;
         }
@@ -504,20 +518,27 @@ static int ReportChildren(int fd) {
 
 #pragma mark - Handshake
 
-static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake) {
-    FDLog(LOG_DEBUG, "Handle handshake maximumProtocolVersion=%d", handshake->maximumProtocolVersion);;
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-
-    if (handshake->maximumProtocolVersion < iTermMultiServerProtocolVersion2) {
-        FDLog(LOG_ERR, "Maximum protocol version is too low: %d", handshake->maximumProtocolVersion);
+static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake, int *version) {
+    if (*version || handshake->maximumProtocolVersion < iTermMultiServerProtocolVersion2) {
         return -1;
     }
+    const int selected = handshake->maximumProtocolVersion >= iTermMultiServerProtocolVersion3 ?
+        iTermMultiServerProtocolVersion3 : iTermMultiServerProtocolVersion2;
+    if (selected == iTermMultiServerProtocolVersion2) {
+        for (int i = 0; i < numberOfChildren; i++) {
+            // A legacy client would read newer PTY bytes ahead of the prefix.
+            if (children[i].output.length) {
+                return -1;
+            }
+        }
+    }
+    iTermClientServerProtocolMessage obj;
+    iTermClientServerProtocolMessageInitialize(&obj);
     iTermMultiServerServerOriginatedMessage message = {
         .type = iTermMultiServerRPCTypeHandshake,
         .payload = {
             .handshake = {
-                .protocolVersion = iTermMultiServerProtocolVersion2,
+                .protocolVersion = selected,
                 .numChildren = GetNumberOfReportableChildren(),
                 .pid = getpid()
             }
@@ -542,7 +563,19 @@ static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake) 
     if (bytes < 0) {
         return -1;
     }
-    return ReportChildren(fd);
+    if (ReportChildren(fd, selected)) {
+        return -1;
+    }
+    *version = selected;
+    for (int i = 0; i < numberOfChildren; i++) {
+        children[i].handedOff = 0;
+        // A subsequent clean quit must opt in again. Until delivery, an
+        // unclaimed prefix remains available across failed attachments.
+        if (!children[i].output.length) {
+            iTermDetachedOutputRelease(&children[i].output);
+        }
+    }
+    return 0;
 }
 
 #pragma mark - Wait
@@ -570,6 +603,7 @@ static int HandleWait(int fd, iTermMultiServerRequestWait *wait) {
     } else if (!children[childIndex].terminated) {
         if (wait->removePreemptively) {
             children[childIndex].willTerminate = 1;
+            iTermDetachedOutputRelease(&children[childIndex].output);
             close(children[childIndex].masterFd);
             children[childIndex].masterFd = -1;
             status = 0;
@@ -614,6 +648,18 @@ static int HandleWait(int fd, iTermMultiServerRequestWait *wait) {
         RemoveChild(childIndex);
     }
     return 0;
+}
+
+static void HandleHandoff(const iTermMultiServerRequestHandoff *request) {
+    const int i = GetChildIndexByPID(request->pid);
+    if (i < 0 || children[i].willTerminate || children[i].handedOff ||
+        children[i].messageWithLaunchRequest.payload.launch.uniqueId != request->uniqueId) {
+        return;
+    }
+    iTermMultiServerChild *child = &children[i];
+    child->handedOff = request->keepReading;
+    iTermDetachedOutputConsume(&child->output, request->consumed);
+    child->output.keepReading = request->keepReading && !MakeNonBlocking(child->masterFd);
 }
 
 #pragma mark - Requests
@@ -666,17 +712,26 @@ done:
     return status;
 }
 
-static int ReadAndHandleRequest(int readFd, int writeFd) {
+static int ReadAndHandleRequest(int readFd, int writeFd, int *version) {
     iTermMultiServerClientOriginatedMessage request = { 0 };
     if (ReadRequest(readFd, &request)) {
         return -1;
     }
     FDLog(LOG_DEBUG, "Handle request of type %d", (int)request.type);
     iTermMultiServerProtocolLogMessageFromClient(&request);
+    if (!*version && request.type != iTermMultiServerRPCTypeHandshake) {
+        iTermMultiServerClientOriginatedMessageFree(&request);
+        return -1;
+    }
     int result = 0;
     switch (request.type) {
         case iTermMultiServerRPCTypeHandshake:
-            result = HandleHandshake(writeFd, &request.payload.handshake);
+            result = HandleHandshake(writeFd, &request.payload.handshake, version);
+            break;
+        case iTermMultiServerRPCTypeHandoff:
+            if (*version >= iTermMultiServerProtocolVersion3) {
+                HandleHandoff(&request.payload.handoff);
+            }
             break;
         case iTermMultiServerRPCTypeWait:
             result = HandleWait(writeFd, &request.payload.wait);
@@ -743,6 +798,7 @@ done:
 
 // There is a client connected. Respond to requests from it until it disconnects, then return.
 static void SelectLoop(int acceptFd, int writeFd, int readFd) {
+    int version = 0;
     FDLog(LOG_DEBUG, "Begin SelectLoop.");
     while (1) {
         static const int fdCount = 3;
@@ -755,7 +811,7 @@ static void SelectLoop(int acceptFd, int writeFd, int readFd) {
         if (results[2]) {
             // readFd
             FDLog(LOG_DEBUG, "select: have data to read");
-            if (ReadAndHandleRequest(readFd, writeFd)) {
+            if (ReadAndHandleRequest(readFd, writeFd, &version)) {
                 FDLog(LOG_DEBUG, "ReadAndHandleRequest returned failure code.");
                 if (results[0]) {
                     FDLog(LOG_DEBUG, "Client hung up and also have SIGCHLD to deal with. Wait for processes.");
@@ -767,7 +823,7 @@ static void SelectLoop(int acceptFd, int writeFd, int readFd) {
         if (results[0]) {
             // gPipe[0]
             FDLog(LOG_DEBUG, "select: SIGCHLD happened during select");
-            if (WaitForAllProcesses(writeFd)) {
+            if (WaitForAllProcesses(version ? writeFd : -1)) {
                 break;
             }
         }
@@ -799,6 +855,9 @@ static int MakeAndSendPipe(int unixDomainSocketFd) {
     const int encodeRC = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
     if (encodeRC) {
         FDLog(LOG_ERR, "Error encoding hello");
+        iTermClientServerProtocolMessageFree(&obj);
+        close(readPipe);
+        close(writePipe);
         return -1;
     }
 
@@ -820,30 +879,50 @@ static int MakeAndSendPipe(int unixDomainSocketFd) {
     return readPipe;
 }
 
+// Only this loop reads PTY masters. While a client owns the descriptors
+// the connected loop handles control traffic exclusively.
 static int iTermMultiServerAccept(int socketFd) {
-    // incoming unix domain socket connection to get FDs
-    int connectionFd = -1;
-    while (1) {
-        int fds[] = { socketFd, gPipe[0] };
-        int results[2] = { 0, 0 };
-        FDLog(LOG_DEBUG, "iTermMultiServerAccept calling iTermSelect...");
-        iTermSelect(fds, sizeof(fds) / sizeof(*fds), results, 1);
-        FDLog(LOG_DEBUG, "iTermSelect returned.");
-        if (results[1]) {
-            FDLog(LOG_DEBUG, "SIGCHLD pipe became readable while waiting for connection. Calling wait...");
-            WaitForAllProcesses(-1);
-            FDLog(LOG_DEBUG, "Done wait()ing on all children");
+    struct pollfd *fds = calloc((size_t)numberOfChildren + 2, sizeof(*fds));
+    // Even under memory pressure allow the user to recover their tasks.
+    struct pollfd fallback[2];
+    if (!fds) { fds = fallback; }
+    fds[0] = (struct pollfd){ .fd = socketFd, .events = POLLIN };
+    fds[1] = (struct pollfd){ .fd = gPipe[0], .events = POLLIN };
+    int connection = -1;
+    while (connection < 0) {
+        // No launches are possible here, but a SIGCHLD may shrink children.
+        const int count = fds == fallback ? 0 : numberOfChildren;
+        for (int i = 0; i < count; i++) {
+            const iTermMultiServerChild *child = &children[i];
+            fds[i + 2] = (struct pollfd){
+                .fd = iTermDetachedOutputCanRead(&child->output) ? child->masterFd : -1,
+                .events = POLLIN
+            };
         }
-        if (results[0]) {
-            FDLog(LOG_DEBUG, "Socket became readable. Calling accept()...");
-            connectionFd = iTermFileDescriptorServerAccept(socketFd);
-            if (connectionFd != -1) {
-                break;
+        const int ready = poll(fds, count + 2, -1);
+        if (ready < 0) {
+            if (errno == EINTR) { continue; }
+            FDLog(LOG_ERR, "Detached poll failed: %s", strerror(errno));
+            break;
+        }
+        if (fds[0].revents) {
+            connection = iTermFileDescriptorServerAccept(socketFd);
+        }
+        // Stop consuming immediately on acceptance. Any remaining bytes on
+        // the PTY follow the prefix, including a final tail just before EOF.
+        if (connection < 0) {
+            for (int i = 0; i < count; i++) {
+                if (fds[i + 2].revents && fds[i + 2].fd >= 0) {
+                    iTermDetachedOutputDrain(&children[i].output, children[i].masterFd);
+                }
             }
         }
-        FDLog(LOG_DEBUG, "accept() returned %d error=%s", connectionFd, strerror(errno));
+        if (fds[1].revents) {
+            WaitForAllProcesses(-1);
+        }
     }
-    return connectionFd;
+    if (fds != fallback) { free(fds); }
+    return connection;
 }
 
 // Alternates between running the select loop and accepting a new connection.
@@ -879,17 +958,24 @@ static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialRe
         }
         CheckIfBootstrapPortIsDead();
         FDLog(LOG_DEBUG, "Accept returned a valid file descriptor %d", writeFd);
-        readFd = MakeAndSendPipe(writeFd);
         MakeBlocking(writeFd);
+        readFd = MakeAndSendPipe(writeFd);
+        if (readFd < 0) {
+            // The peer may have disappeared between accept and hello.
+            close(writeFd);
+            writeFd = -1;
+            continue;
+        }
         MakeBlocking(readFd);
-    } while (writeFd >= 0 && readFd >= 0);
+    } while (1);
     FDLog(LOG_DEBUG, "Returning from MainLoop because of an error.");
 }
 
 #pragma mark - Bootstrap
 
 static int MakeNonBlocking(int fd) {
-    int flags = fcntl(fd, F_GETFL);
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) { return 1; }
     int rc = 0;
     do {
         rc = fcntl(fd, F_SETFL, flags | O_NONBLOCK);
@@ -898,7 +984,8 @@ static int MakeNonBlocking(int fd) {
 }
 
 static int MakeBlocking(int fd) {
-    int flags = fcntl(fd, F_GETFL);
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) { return 1; }
     int rc = 0;
     do {
         rc = fcntl(fd, F_SETFL, flags & (~O_NONBLOCK));

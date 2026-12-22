@@ -5,6 +5,7 @@
 extern NSString *const kCoprocessStatusChangeNotification;
 
 @class Coprocess;
+@class MultiServerReplay;
 @class PTYTask;
 
 @protocol iTermTask<NSObject>
@@ -17,6 +18,8 @@ extern NSString *const kCoprocessStatusChangeNotification;
 @property (nonatomic, readonly) BOOL hasCoprocess;
 @property (nonatomic, strong) Coprocess *coprocess;
 
+// Installed before registration, consumed on the notifier thread.
+@property (nonatomic, strong) MultiServerReplay *pendingOutput;
 @property (nonatomic, readonly) BOOL wantsRead;
 @property (nonatomic, readonly) BOOL wantsWrite;
 @property (nonatomic, readonly) BOOL writeBufferHasRoom;

@@ -135,7 +135,7 @@ void UnblockTaskNotifier(void) {
 }
 
 - (BOOL)handleReadOnFileDescriptor:(int)fd task:(id<iTermTask>)task fdSet:(fd_set *)fdSet {
-    if (FD_ISSET(fd, fdSet)) {
+    if (FD_ISSET(fd, fdSet) || (task.pendingOutput && task.wantsRead)) {
         PtyTaskDebugLog(@"run/processRead: unlock");
         [tasksLock unlock];
         [task processRead];
@@ -222,6 +222,7 @@ void UnblockTaskNotifier(void) {
     fd_set efds;
     int highfd;
     for (;;) {
+        BOOL replaying = NO;
         @autoreleasepool {
             FD_ZERO(&rfds);
             FD_ZERO(&wfds);
@@ -283,13 +284,19 @@ void UnblockTaskNotifier(void) {
                     if (fd > highfd) {
                         highfd = fd;
                     }
-                    if ([task wantsRead]) {
-                        FD_SET(fd, &rfds);
+                    if (task.pendingOutput) {
+                        // Do not select on a replaying PTY, even for EOF.
+                        // A paused task waits for an explicit wakeup.
+                        replaying |= task.wantsRead;
+                    } else {
+                        if ([task wantsRead]) {
+                            FD_SET(fd, &rfds);
+                        }
+                        if ([task wantsWrite]) {
+                            FD_SET(fd, &wfds);
+                        }
+                        FD_SET(fd, &efds);
                     }
-                    if ([task wantsWrite]) {
-                        FD_SET(fd, &wfds);
-                    }
-                    FD_SET(fd, &efds);
                 }
 
                 @synchronized (task) {
@@ -324,8 +331,10 @@ void UnblockTaskNotifier(void) {
             [tasksLock unlock];
         }
         @autoreleasepool {
-            // Poll...
-            if (select(highfd+1, &rfds, &wfds, &efds, NULL) <= 0) {
+            // Service ready descriptors alongside bounded in-memory replay.
+            struct timeval immediate = { 0, 0 };
+            const int ready = select(highfd+1, &rfds, &wfds, &efds, replaying ? &immediate : NULL);
+            if (ready < 0 || (!ready && !replaying)) {
                 // A task can close its descriptor on the main thread between the
                 // snapshot and select. Rebuild the sets after interruptions or errors.
                 continue;

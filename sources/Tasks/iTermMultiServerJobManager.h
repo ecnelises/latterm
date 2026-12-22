@@ -58,6 +58,8 @@ extern NSString *const iTermMultiServerRestorationKeyChildPID;
 
 @interface iTermMultiServerJobManager : NSObject<iTermJobManager>
 
+- (void)prepareForHandoff;
+
 - (void)asyncPartialAttachToServer:(iTermGeneralServerConnection)serverConnection
                      withProcessID:(NSNumber *)pid
                         completion:(void (^)(id<iTermJobManagerPartialResult> result))completion;

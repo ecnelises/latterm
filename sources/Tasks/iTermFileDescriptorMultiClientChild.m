@@ -6,9 +6,12 @@
 //
 
 #import "iTermFileDescriptorMultiClientChild.h"
+#import "iTermFileDescriptorMultiClient.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @implementation iTermFileDescriptorMultiClientChild {
     iTermThread *_thread;
+    __weak iTermFileDescriptorMultiClient *_client;
     NSMutableArray<iTermCallback<id, iTermResult<NSNumber *> *> *> *_callbacks;
 }
 @synthesize hasTerminated = _hasTerminated;
@@ -17,11 +20,25 @@
 @synthesize terminationStatus = _terminationStatus;
 
 - (instancetype)initWithReport:(iTermMultiServerReportChild *)report
-                        thread:(iTermThread *)thread {
+                        thread:(iTermThread *)thread
+                        client:(iTermFileDescriptorMultiClient *)client
+                        replay:(MultiServerReplay *)replay {
     self = [super init];
     if (self) {
         _thread = thread;
         _pid = report->pid;
+        _client = client;
+        _uniqueId = report->uniqueId;
+        _replay = replay;
+        if (replay) {
+            __weak __typeof(self) weakSelf = self;
+            replay.onCompletion = ^{
+                __strong __typeof(self) child = weakSelf;
+                if (child) {
+                    [child->_client handoffChild:child keepReading:NO];
+                }
+            };
+        }
         _executablePath = [[NSString alloc] initWithUTF8String:report->path];
         NSMutableArray<NSString *> *args = [NSMutableArray array];
         for (int i = 0; i < report->argc; i++) {
@@ -69,6 +86,10 @@
 - (NSString *)description {
     return [NSString stringWithFormat:@"<%@: %p pid=%@ fd=%@>", NSStringFromClass(self.class),
             self, @(self.pid), @(self.fd)];
+}
+
+- (void)prepareForHandoff {
+    [_client handoffChild:self keepReading:YES];
 }
 
 - (void)closeFileDescriptor {

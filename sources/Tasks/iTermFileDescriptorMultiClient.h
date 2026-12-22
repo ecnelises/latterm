@@ -50,6 +50,7 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 
 @property (nonatomic, weak) id<iTermFileDescriptorMultiClientDelegate> delegate;
 @property (nonatomic, readonly) pid_t serverPID;
+@property (atomic, readonly) int protocolVersion;
 
 // YES if this client object forked the server it is talking to, as opposed to attaching to
 // one that was already running. Only meaningful for this client: a server outlives its
@@ -67,6 +68,10 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 // Drop this client's control channel without terminating the daemon's jobs.
 // Release any client-owned PTYs first. Completion arrives via the delegate.
 - (void)disconnect;
+
+// Record the prefix already delivered. A clean quit can also opt in to
+// reading on behalf of this job while no client owns the PTY.
+- (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading;
 
 - (void)launchChildWithExecutablePath:(const char *)path
                                  argv:(char *_Nonnull *_Nonnull)argv

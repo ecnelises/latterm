@@ -10,7 +10,10 @@
 enum {
     iTermMultiServerProtocolVersionRejected = -1,
     iTermMultiServerProtocolVersion1 = 1,
-    iTermMultiServerProtocolVersion2 = 2
+    iTermMultiServerProtocolVersion2 = 2,
+    iTermMultiServerProtocolVersion3 = 3,
+    iTermMultiServerMaximumOutputPerJob = 8 * 1024 * 1024,
+    iTermMultiServerMaximumOutputPerServer = 64 * 1024 * 1024
 };
 
 typedef enum {
@@ -57,6 +60,13 @@ typedef enum {
 
     iTermMultiServerTagTerminationPid,
     iTermMultiServerTagTerminationStatus,
+
+    // Appended to preserve all version 2 tag values.
+    iTermMultiServerTagJobID,
+    iTermMultiServerTagOutputLength,
+    iTermMultiServerTagHandoffPID,
+    iTermMultiServerTagHandoffConsumed,
+    iTermMultiServerTagHandoffKeepReading,
 } iTermMultiServerTagLaunch;
 
 typedef struct {
@@ -194,9 +204,23 @@ typedef struct iTermMultiServerReportChild {
     // iTermMultiServerTagReportChildTTY
     const char *tty;
 
+    // Version 3 only. The control message is followed by exactly
+    // outputLength bytes of raw PTY data before the next length prefix.
+    unsigned long long uniqueId;
+    int outputLength;
+
     // Sent out-of-band
     int fd;
 } iTermMultiServerReportChild;
+
+// Version 3. The client acknowledges bytes after delivery to its task.
+// A deliberate quit also asks the daemon to read after the client leaves.
+typedef struct {
+    pid_t pid;
+    unsigned long long uniqueId;
+    int consumed;
+    int keepReading;
+} iTermMultiServerRequestHandoff;
 
 typedef enum {
     iTermMultiServerRPCTypeHandshake,  // Client-originated, has response
@@ -205,6 +229,7 @@ typedef enum {
     iTermMultiServerRPCTypeReportChild,  // Server-originated, no response.
     iTermMultiServerRPCTypeTermination,  // Server-originated, no response.
     iTermMultiServerRPCTypeHello,  // Server-originated, no response.
+    iTermMultiServerRPCTypeHandoff,  // Client-originated, no response.
 } iTermMultiServerRPCType;
 
 // You should send iTermMultiServerResponseWait after getting this.
@@ -219,6 +244,7 @@ typedef struct {
         iTermMultiServerRequestHandshake handshake;
         iTermMultiServerRequestLaunch launch;
         iTermMultiServerRequestWait wait;
+        iTermMultiServerRequestHandoff handoff;
     } payload;
 } iTermMultiServerClientOriginatedMessage;
 

@@ -11,10 +11,21 @@ import Foundation
     private static let maximumMessageSize = 1024 * 1024
     private var buffer = Data(count: MemoryLayout<Int>.size)
     private var offset = 0
-    private var readingSize = true
+    private enum Phase { case size, message, output }
+    private var phase = Phase.size
+    private let outputBudget: Int
     private var descriptor: Int32 = -1
     private var status = MultiServerReadStatus.pending
     private var response: UnsafeMutablePointer<iTermMultiServerServerOriginatedMessage>?
+    @objc private(set) var replay: MultiServerReplay?
+
+    @objc override convenience init() {
+        self.init(outputBudget: 0)
+    }
+
+    @objc init(outputBudget: Int) {
+        self.outputBudget = outputBudget
+    }
 
     deinit {
         if descriptor >= 0 { close(descriptor) }
@@ -52,7 +63,7 @@ import Foundation
             }
             if count < 0 { return errno == EAGAIN ? .pending : .failed }
             if incoming >= 0 {
-                guard !readingSize, descriptor < 0 else {
+                guard phase == .message, descriptor < 0 else {
                     close(incoming)
                     return .invalid
                 }
@@ -61,19 +72,31 @@ import Foundation
             guard count > 0 else { return .closed }
             offset += count
             if offset < buffer.count { continue }
-            if readingSize {
+            switch phase {
+            case .size:
                 let length = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int.self) }
                 guard (1...Self.maximumMessageSize).contains(length) else { return .invalid }
-                readingSize = false
+                phase = .message
                 buffer = Data(count: length)
                 offset = 0
-                continue
+            case .message:
+                guard decode(), let message = response?.pointee else { return .invalid }
+                guard message.type == iTermMultiServerRPCTypeReportChild else { return .complete }
+                let length = Int(message.payload.reportChild.outputLength)
+                guard length > 0 else { return .complete }
+                guard length <= outputBudget else { return .invalid }
+                phase = .output
+                buffer = Data(count: length)
+                offset = 0
+            case .output:
+                replay = MultiServerReplay(data: buffer)
+                buffer = Data()
+                return .complete
             }
-            return decode()
         }
     }
 
-    private func decode() -> MultiServerReadStatus {
+    private func decode() -> Bool {
         let message = UnsafeMutablePointer<iTermMultiServerServerOriginatedMessage>.allocate(capacity: 1)
         message.initialize(to: .init())
         response = message
@@ -82,6 +105,6 @@ import Foundation
         }
         // The C decoder owns its decoded strings. Release the wire copy now.
         buffer = Data()
-        return result == 0 ? .complete : .invalid
+        return result == 0
     }
 }

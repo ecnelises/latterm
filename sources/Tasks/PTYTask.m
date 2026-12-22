@@ -74,6 +74,8 @@ static void HandleSigChld(int n) {
     BOOL _isTmuxTask;
 }
 
+@synthesize pendingOutput = _pendingOutput;
+
 - (instancetype)init {
     self = [super init];
     if (self) {
@@ -386,6 +388,7 @@ static void HandleSigChld(int n) {
     if (![self.jobManager isKindOfClass:iTermMultiServerJobManager.class]) {
         return;
     }
+    [(iTermMultiServerJobManager *)self.jobManager prepareForHandoff];
     // Drop this process's PTY and ownership of the signal target. The
     // daemon keeps its own descriptor for the next application instance.
     [self closeFileDescriptorAndDeregisterIfPossible];
@@ -407,6 +410,7 @@ static void HandleSigChld(int n) {
 - (void)brokenPipe {
     RLog(@"brokenPipe %@", self);
     @synchronized(self) {
+        if (brokenPipe_) { return; }
         brokenPipe_ = YES;
     }
     [[TaskNotifier sharedInstance] deregisterTask:self];
@@ -428,39 +432,38 @@ static void HandleSigChld(int n) {
 // defines the depth of our queue also determines (in the steady state) how much data can be
 // buffered and it's 1024 bytes * initial semaphore count.
 - (void)processRead {
-    int iterations = 4;
-    int bytesRead = 0;
-
+    enum { iterations = 4 };
     char buffer[MAXRW * iterations];
-    for (int i = 0; i < iterations; ++i) {
-        // Only read up to MAXRW*iterations bytes, then release control
-        ssize_t n = read(self.fd, buffer + bytesRead, MAXRW);
-        if (n < 0) {
-            // There was a read error.
-            if (errno != EAGAIN && errno != EINTR) {
-                // It was a serious error.
-                [self brokenPipe];
-                return;
-            } else {
-                // We could read again in the case of EINTR but it would
-                // complicate the code with little advantage. Just bail out.
-                n = 0;
-            }
-        }
-        bytesRead += n;
-        if (n < MAXRW) {
-            // If we read fewer bytes than expected, return. For some apparently
-            // undocumented reason, read() never returns more than 1024 bytes
-            // (at least on OS 10.6), so that's what MAXRW is set to. If that
-            // ever goes down this'll break.
-            break;
-        }
+    if (_pendingOutput) {
+        // Feed the normal parser, log and coprocess in bounded turns. A
+        // readable live PTY or EOF must never overtake this prefix.
+        if (self.paused) { return; }
+        char *bytes = buffer;
+        const BOOL done = [_pendingOutput deliverInto:bytes capacity:sizeof(buffer) handler:^(int count) {
+            self->hasOutput = YES;
+            [self readTask:bytes length:count];
+        }];
+        if (done) { _pendingOutput = nil; }
+        return;
     }
 
-    hasOutput = YES;
-
-    // Send data to the terminal
-    [self readTask:buffer length:bytesRead];
+    int bytesRead = 0;
+    BOOL ended = NO;
+    for (int i = 0; i < iterations; ++i) {
+        const ssize_t n = read(self.fd, buffer + bytesRead, MAXRW);
+        if (n <= 0) {
+            ended = n == 0 || (errno != EAGAIN && errno != EINTR);
+            break;
+        }
+        bytesRead += n;
+        if (n < MAXRW) { break; }
+    }
+    // EOF may arrive in the same turn as the last full block.
+    if (bytesRead > 0) {
+        hasOutput = YES;
+        [self readTask:buffer length:bytesRead];
+    }
+    if (ended) { [self brokenPipe]; }
 }
 
 - (void)processWrite {

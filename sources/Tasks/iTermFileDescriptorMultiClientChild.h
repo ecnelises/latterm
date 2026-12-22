@@ -13,6 +13,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class MultiServerReplay;
+@class iTermFileDescriptorMultiClient;
+
 @interface iTermFileDescriptorMultiClientChild : NSObject
 // Immutable properties. Can be accessed on any thread.
 @property (atomic, readonly) pid_t pid;
@@ -23,6 +26,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (atomic, readonly) NSString *initialDirectory;
 @property (atomic, readonly) int fd;
 @property (atomic, readonly) NSString *tty;
+@property (nonatomic, readonly) unsigned long long uniqueId;  // Zero on a version 2 daemon.
+@property (nonatomic, readonly, nullable) MultiServerReplay *replay;
 
 // Mutable properties. Must only be accessed on the child's thread.
 @property (nonatomic, readonly) BOOL hasTerminated;
@@ -31,7 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) int terminationStatus;  // only defined if haveWaited is YES
 
 - (instancetype)initWithReport:(iTermMultiServerReportChild *)report
-                        thread:(iTermThread *)thread NS_DESIGNATED_INITIALIZER;
+                        thread:(iTermThread *)thread
+                        client:(iTermFileDescriptorMultiClient *)client
+                        replay:(nullable MultiServerReplay *)replay NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 - (void)addWaitCallback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback;
@@ -43,6 +50,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Must be called on child's thread.
 - (void)didTerminate;
 
+- (void)prepareForHandoff;
 - (void)closeFileDescriptor;
 
 @end

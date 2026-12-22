@@ -100,7 +100,7 @@ import AppKit
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Quit and keep sessions?", comment: "Preserve terminal jobs on quit")
         alert.informativeText = NSLocalizedString(
-            "For this quit only, Latterm will save your windows and scrollback locally and try to reconnect to running jobs on the next launch. Heavy output may pause until then.",
+            "For this quit only, Latterm will save windows and scrollback locally and try to reconnect on the next launch. New job servers buffer output in memory. Jobs may pause when the buffer fills.",
             comment: "Limits of preserving sessions across quit")
         alert.addButton(withTitle: NSLocalizedString("Quit and Keep Sessions", comment: "Confirm leaving jobs on quit"))
         alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel quit"))

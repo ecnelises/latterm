@@ -19,8 +19,11 @@ Terminal-first fork changes:
   when reconnecting to running jobs.
 - Choose Quit and Keep Sessions to reconnect
   eligible jobs next launch without changing
-  your usual quit settings. Heavy output may
-  pause while the app is closed.
+  your usual quit settings.
+- While Latterm is closed, new job servers
+  buffer up to 8 MiB per job in memory,
+  with a shared limit of 64 MiB per server.
+  Output resumes on reconnect if full.
 - Clearing Undo Close at quit no longer ends
   jobs that share a server with closed panes.
 - Open Task Timeline from the Session menu.

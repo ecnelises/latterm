@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface iTermFileDescriptorMultiClientState: iTermSynchronizedState<iTermFileDescriptorMultiClientState *>
 @property (nonatomic) int readFD;
 @property (nonatomic) int writeFD;
+@property (nonatomic, readonly) BOOL hasPendingWrites;
 @property (nonatomic) pid_t serverPID;
 @property (nonatomic, readonly) NSMutableArray<iTermFileDescriptorMultiClientChild *> *children;
 @property (nonatomic, readonly) NSMutableDictionary<NSNumber *, iTermFileDescriptorMultiClientPendingLaunch *> *pendingLaunches;
