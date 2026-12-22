@@ -5,12 +5,8 @@
 
 #import "Coprocess.h"
 #import "DebugLogging.h"
-#import "iTermMalloc.h"
 #import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
-#import "NSWorkspace+iTerm.h"
-#import "PreferencePanel.h"
-#import "PTYTask.h"
 #import "TaskNotifier.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"
@@ -18,28 +14,17 @@
 #import "iTermMonoServerJobManager.h"
 #import "iTermMultiServerJobManager.h"
 #import "iTermOpenDirectory+MainApp.h"
-#import "iTermOrphanServerAdopter.h"
 #import "iTermThreadSafety.h"
 #import "iTermTmuxJobManager.h"
 #import "NSDictionary+iTerm.h"
 
 #import "iTerm2SharedARC-Swift.h"
 #include "iTermFileDescriptorClient.h"
-#include "iTermFileDescriptorServer.h"
-#include "iTermFileDescriptorSocketPath.h"
-#include <dlfcn.h>
-#include <libproc.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <errno.h>
+#include <signal.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <sys/mount.h>
-#include <sys/msg.h>
-#include <sys/select.h>
-#include <sys/time.h>
-#include <sys/user.h>
+#include <termios.h>
 #include <unistd.h>
-#include <util.h>
 
 @interface PTYTask(WinSizeControllerDelegate)<iTermWinSizeControllerDelegate>
 @end
@@ -57,9 +42,7 @@ static void HandleSigChld(int n) {
     NSString* path;
     BOOL hasOutput;
 
-    NSLock *writeLock;  // Protects the buffer and its consumed prefix.
-    NSMutableData *writeBuffer;
-    NSUInteger writeOffset;
+    PTYWriteBuffer *writeBuffer;
 
     Coprocess *coprocess_;  // synchronized (self)
     BOOL brokenPipe_;  // synchronized (self)
@@ -80,8 +63,7 @@ static void HandleSigChld(int n) {
         _jobManagerQueue = dispatch_queue_create(label, DISPATCH_QUEUE_SERIAL);
         _winSizeController = [[iTermWinSizeController alloc] init];
         _winSizeController.delegate = self;
-        writeBuffer = [[NSMutableData alloc] init];
-        writeLock = [[NSLock alloc] init];
+        writeBuffer = [[PTYWriteBuffer alloc] init];
         if ([iTermAdvancedSettingsModel runJobsInServers]) {
             if ([iTermMultiServerJobManager available]) {
                 self.jobManager = [[iTermMultiServerJobManager alloc] initWithQueue:_jobManagerQueue];
@@ -217,11 +199,7 @@ static void HandleSigChld(int n) {
 }
 
 - (BOOL)writeBufferHasRoom {
-    const NSUInteger kMaxWriteBufferSize = 1024 * 10;
-    [writeLock lock];
-    const BOOL hasRoom = writeBuffer.length - writeOffset < kMaxWriteBufferSize;
-    [writeLock unlock];
-    return hasRoom;
+    return writeBuffer.hasRoom;
 }
 
 - (BOOL)hasCoprocess {
@@ -354,9 +332,7 @@ static void HandleSigChld(int n) {
         return;
     }
     assert(!self.jobManager.isReadOnly);
-    [writeLock lock];
     [writeBuffer appendData:data];
-    [writeLock unlock];
     [[TaskNotifier sharedInstance] unblock];
 }
 
@@ -450,32 +426,7 @@ static void HandleSigChld(int n) {
 }
 
 - (void)processWrite {
-    [writeLock lock];
-    const NSUInteger pending = writeBuffer.length - writeOffset;
-    if (pending == 0) {
-        [writeLock unlock];
-        return;
-    }
-
-    // Give other panes a turn after MAXRW bytes, including during large pastes.
-    const uint8_t *bytes = writeBuffer.bytes;
-    const ssize_t written = write(self.fd, bytes + writeOffset, MIN(pending, (NSUInteger)MAXRW));
-    const BOOL failed = written < 0 && errno != EAGAIN && errno != EINTR;
-    if (written > 0) {
-        writeOffset += (NSUInteger)written;
-        const NSUInteger remaining = pending - (NSUInteger)written;
-        // Copy at most one byte for each byte consumed since the last compaction.
-        // Replace large buffers to release their capacity even under continuous input.
-        if (writeOffset >= 64 * 1024 && writeOffset >= remaining) {
-            writeBuffer = [[NSMutableData alloc] initWithBytes:bytes + writeOffset length:remaining];
-            writeOffset = 0;
-        } else if (remaining == 0) {
-            writeBuffer.length = 0;
-            writeOffset = 0;
-        }
-    }
-    [writeLock unlock];
-    if (failed) {
+    if ([writeBuffer writeTo:self.fd] < 0) {
         [self brokenPipe];
     }
 }
@@ -716,9 +667,7 @@ static void HandleSigChld(int n) {
     path = [progpath copy];
     NSString *commandToExec = [progpath stringByStandardizingPath];
 
-    // Register a handler for the child death signal. In response to bug 2903,
-    // wherein select() fails to return despite the file descriptor having EOF
-    // status, the handler unblocks the task notifier.
+    // Wake the notifier to reap children, including paused PTYs.
     signal(SIGCHLD, HandleSigChld);
 
     NSMutableArray<NSString *> *argv = [NSMutableArray array];
@@ -797,19 +746,8 @@ static void HandleSigChld(int n) {
 }
 
 - (BOOL)wantsWrite {
-    if (self.paused) {
-        return NO;
-    }
-    if (self.jobManager.isReadOnly) {
-        return NO;
-    }
-    [writeLock lock];
-    const BOOL wantsWrite = writeBuffer.length > writeOffset;
-    [writeLock unlock];
-    if (!wantsWrite) {
-        return NO;
-    }
-    return self.jobManager.ioAllowed;
+    return !self.paused && !self.jobManager.isReadOnly &&
+        writeBuffer.hasPendingBytes && self.jobManager.ioAllowed;
 }
 
 - (BOOL)hasOutput {

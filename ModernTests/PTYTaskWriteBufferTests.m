@@ -117,6 +117,48 @@
     XCTAssertTrue([result isEqualToData:expected]);
 }
 
+- (void)testMutablePasteIsSnapshottedBeforeItsCallerReusesTheStorage {
+    NSMutableData *source = [NSMutableData dataWithLength:8192];
+    memset(source.mutableBytes, 0x5a, source.length);
+    NSData *original = [source copy];
+    [_task writeTask:source];
+    memset(source.mutableBytes, 0, source.length);
+    source.length = 0;
+    NSMutableData *output = [NSMutableData data];
+    for (int turn = 0; turn < 8; ++turn) {
+        [_task processWrite];
+        [output appendData:[self readAvailableBytes]];
+    }
+    XCTAssertEqualObjects(output, original);
+    XCTAssertFalse(_task.wantsWrite);
+}
+
+- (void)testConcurrentInputPreservesEachAppendAsOneContiguousRecord {
+    const size_t count = 48;
+    const size_t length = 173;
+    dispatch_apply(count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
+        NSMutableData *record = [NSMutableData dataWithLength:length];
+        memset(record.mutableBytes, (int)index, length);
+        [self->_task writeTask:record];
+    });
+    NSMutableData *output = [NSMutableData data];
+    for (size_t turn = 0; turn < (count * length + 1023) / 1024; ++turn) {
+        [_task processWrite];
+        [output appendData:[self readAvailableBytes]];
+    }
+    XCTAssertFalse(_task.wantsWrite);
+    XCTAssertEqual(output.length, count * length);
+    NSMutableIndexSet *records = [NSMutableIndexSet indexSet];
+    const uint8_t *bytes = output.bytes;
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t *record = bytes + i * length;
+        XCTAssertLessThan(record[0], count);
+        [records addIndex:record[0]];
+        XCTAssertEqual(memcmp(record, record + 1, length - 1), 0);
+    }
+    XCTAssertEqual(records.count, count);
+}
+
 - (void)testBackpressureCountsOnlyPendingBytes {
     [_task writeTask:[NSMutableData dataWithLength:11 * 1024]];
     XCTAssertTrue(_task.wantsWrite);
