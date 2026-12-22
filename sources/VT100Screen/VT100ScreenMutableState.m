@@ -71,11 +71,6 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
     BOOL _terminalEnabled;
     VT100Terminal *_terminal;
     BOOL _echoProbeShouldSendPassword;
-    // The executor and its periodic flush both run on the mutation queue.
-    NSInteger _pendingExecutedBytes;
-    NSInteger _pendingExecutedBytesExcludingInBandSignaling;
-    NSInteger _estimatedThroughput;
-    iTermPeriodicScheduler *_executorUpdateScheduler;
     BOOL _screenNeedsUpdate;
     BOOL _alertOnNextMark;
     BOOL _runSideEffectAfterTopJoinFinishes;
@@ -131,10 +126,6 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
         // _openAidStack is owned and initialized by the base class
         // (VT100ScreenState) so the base's openAidStack getter sees it.
         _queue = queue;
-        __weak __typeof(self) weakSelf = self;
-        _executorUpdateScheduler = [[iTermPeriodicScheduler alloc] initWithQueue:queue period:1 / 120.0 block:^{
-            [weakSelf updateExecutor];
-        }];
         _derivativeIntervalTree = [[IntervalTree alloc] init];
         _derivativeSavedIntervalTree = [[IntervalTree alloc] init];
         self.intervalTree =
@@ -224,22 +215,6 @@ static const int64_t VT100ScreenMutableStateSideEffectFlagLineBufferDidDropLines
         block(mainThreadColorMap);
         [unpauser unpause];
     } name:@"mutateColorMap"];
-}
-
-- (void)updateExecutor {
-    [iTermGCD assertMutationQueueSafe];
-    VT100ScreenTokenExecutorUpdate *update = [[VT100ScreenTokenExecutorUpdate alloc]
-        initWithBytesExecuted:_pendingExecutedBytes
-      excludingInBandSignaling:_pendingExecutedBytesExcludingInBandSignaling
-           estimatedThroughput:_estimatedThroughput];
-    _pendingExecutedBytes = 0;
-    _pendingExecutedBytesExcludingInBandSignaling = 0;
-
-    // Not a side-effect since it might join.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        id<VT100ScreenDelegate> delegate = self.sideEffectPerformer.sideEffectPerformingScreenDelegate;
-        [delegate screenExecutorDidUpdate:update];
-    });
 }
 
 - (VT100Terminal *)terminal {
@@ -8155,17 +8130,17 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)tokenExecutorDidExecuteWithLengthTotal:(NSInteger)lengthTotal
                 lengthExcludingInBandSignaling:(NSInteger)lengthExcludingInBandSignaling
-                                    throughput:(NSInteger)throughput
-                                 finishedBurst:(BOOL)finishedBurst {
+                                    throughput:(NSInteger)throughput {
     [iTermGCD assertMutationQueueSafe];
-    _pendingExecutedBytes += lengthTotal;
-    _pendingExecutedBytesExcludingInBandSignaling += lengthExcludingInBandSignaling;
-    _estimatedThroughput = throughput;
-    if (finishedBurst) {
-        [_executorUpdateScheduler markNeedsUpdateWithin:0];
-    } else {
-        [_executorUpdateScheduler markNeedsUpdate];
-    }
+    VT100ScreenTokenExecutorUpdate *update = [[VT100ScreenTokenExecutorUpdate alloc]
+        initWithBytesExecuted:lengthTotal
+      excludingInBandSignaling:lengthExcludingInBandSignaling
+           estimatedThroughput:throughput];
+    // Not a side-effect since it might join.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<VT100ScreenDelegate> delegate = self.sideEffectPerformer.sideEffectPerformingScreenDelegate;
+        [delegate screenExecutorDidUpdate:update];
+    });
 }
 
 - (NSString *)tokenExecutorCursorCoordString {

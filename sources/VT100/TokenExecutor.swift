@@ -25,12 +25,10 @@ protocol TokenExecutorDelegate: AnyObject {
     func tokenExecutorShouldDiscard(token: VT100Token,
                                     highPriority: Bool) -> Bool
 
-    // Called only when tokens are actually executed. `length` gives the number of bytes of input
-    // that were executed.
+    // Byte totals cover completed reads since the previous publication.
     func tokenExecutorDidExecute(lengthTotal: Int,
                                  lengthExcludingInBandSignaling: Int,
-                                 throughput: Int,
-                                 finishedBurst: Bool)
+                                 throughput: Int)
 
     // Remove this eventually
     func tokenExecutorCursorCoordString() -> NSString
@@ -103,7 +101,7 @@ class TokenExecutor: NSObject {
             impl.delegate = delegate
         }
     }
-    let inputGate = PTYInputGate(depth: Int(iTermAdvancedSettingsModel.bufferDepth()))
+    var inputGate: PTYInputGate { impl.inputGate }
     private let impl: TokenExecutorImpl
     private let queue: DispatchQueue
     private static let isTokenExecutorSpecificKey = DispatchSpecificKey<Bool>()
@@ -352,6 +350,7 @@ private final class TokenExecutorImpl {
     private let slownessDetector: SlownessDetector
     private var taskQueue = iTermTaskQueue()
     private var sideEffects = iTermTaskQueue()
+    let inputGate = PTYInputGate(depth: Int(iTermAdvancedSettingsModel.bufferDepth()))
     private let tokenQueue = TwoTierTokenQueue()
     // A timed-out checkpoint can be replaced without losing the pending
     // EOF of the current PTY. If both are ready, let the exit invalidate
@@ -370,6 +369,7 @@ private final class TokenExecutorImpl {
 
     private func checkInputDrained() {
         guard !pendingExits.isEmpty || checkpoint != nil, executingCount == 0, tokenQueue.isEmpty else { return }
+        publishActivity(at: .now(), force: true)
         let exits = pendingExits
         let save = checkpoint
         pendingExits = []
@@ -390,6 +390,8 @@ private final class TokenExecutorImpl {
     // one joined sync per query. See terminalShouldSendReport:.
     private var reportsMaySkipSyncFlag = iTermAtomicInt64Create()
     private var executingCount = 0
+    private var activity = TokenActivity()
+    private var activityWake: DispatchTime?
     private var continuingBurst = false
     private let executingSideEffects = MutableAtomicObject(false)
     private var sideEffectScheduler: PeriodicScheduler! = nil
@@ -745,15 +747,35 @@ private final class TokenExecutorImpl {
             }
         }
         if accumulatedLength.total > 0 || hadTokens {
-            // Publish the tail of a time-sliced stream promptly. Without
-            // this, the first slice can start a new throttle period just
-            // before the final bytes become ready.
-            let finishedBurst = continuingBurst && tokenQueue.isEmpty
+            let now = DispatchTime.now()
+            let drained = tokenQueue.isEmpty && !inputGate.hasPendingInput
+            // A long turn can run through an entire notification period.
+            // As with EOF, do not hold its final slice behind the timer
+            // that published progress for the preceding slice.
+            let finishedBurst = drained && continuingBurst
             if finishedBurst { continuingBurst = false }
-            delegate.tokenExecutorDidExecute(lengthTotal: accumulatedLength.total,
-                                             lengthExcludingInBandSignaling: accumulatedLength.excludingInBandSignaling,
-                                             throughput: throughputEstimator.estimatedThroughput,
-                                             finishedBurst: finishedBurst)
+            activity.record(accumulatedLength, moreInputPending: !drained, at: now)
+            publishActivity(at: now, force: finishedBurst)
+        }
+    }
+
+    // All accounting stays on the executor queue. Extending the quiet
+    // window reuses the pending wake instead of queuing a new timer on
+    // every read. A checkpoint or EOF publishes first, in FIFO order.
+    private func publishActivity(at now: DispatchTime, force: Bool = false) {
+        if let bytes = activity.take(at: now, force: force) {
+            activityWake = nil
+            delegate?.tokenExecutorDidExecute(lengthTotal: bytes.total,
+                                              lengthExcludingInBandSignaling: bytes.excludingInBandSignaling,
+                                              throughput: throughputEstimator.estimatedThroughput)
+            return
+        }
+        guard let deadline = activity.deadline, activityWake == nil else { return }
+        activityWake = deadline
+        queue.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.activityWake == deadline else { return }
+            self.activityWake = nil
+            self.publishActivity(at: .now())
         }
     }
 

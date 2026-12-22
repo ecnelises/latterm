@@ -13,8 +13,9 @@ extension VT100Screen {
     func threadedReadTask(_ buffer: UnsafePointer<CChar>, length: Int32, permit: PTYInputPermit?) {
         let state = mutableState
         guard length > 0, let terminal = state.terminal else { return }
+        let slot = permit ?? state.tokenExecutor.inputGate.reserveForChannel()
         terminal.parser.putStreamData(buffer, length: length)
-        state.enqueue(from: terminal.parser, length: Int(length), injected: false, permit: permit)
+        state.enqueue(from: terminal.parser, length: Int(length), injected: false, permit: slot)
     }
 }
 
@@ -43,11 +44,10 @@ extension VT100ScreenMutableState {
             return
         }
         echoProbe.observe(&vector)
-        let slot = injected ? nil : (permit ?? tokenExecutor.inputGate.reserveForChannel())
         let tokens = TokenArray(vector,
                                 lengthTotal: length,
                                 lengthExcludingInBandSignaling: injected ? length : Int(nonSignalingLength),
-                                permit: slot)
+                                permit: permit)
         tokenExecutor.enqueue(tokens, injected: injected)
     }
 }

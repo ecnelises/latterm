@@ -5,8 +5,10 @@ final class PTYInputGateTests: XCTestCase {
     func testWakeOnlyOnceAfterADeniedRead() throws {
         var wakes = 0
         let gate = PTYInputGate(depth: 2) { wakes += 1 }
+        XCTAssertFalse(gate.hasPendingInput)
         var permits = try [XCTUnwrap(gate.tryReserve()), XCTUnwrap(gate.tryReserve())]
         permits.removeLast()
+        XCTAssertTrue(gate.hasPendingInput)
         XCTAssertEqual(wakes, 0)
         permits.append(try XCTUnwrap(gate.tryReserve()))
         XCTAssertFalse(gate.canRead)
@@ -14,6 +16,7 @@ final class PTYInputGateTests: XCTestCase {
         permits.removeAll()
         XCTAssertEqual(wakes, 1)
         XCTAssertTrue(gate.canRead)
+        XCTAssertFalse(gate.hasPendingInput)
         permits.append(try XCTUnwrap(gate.tryReserve()))
         permits.append(try XCTUnwrap(gate.tryReserve()))
         XCTAssertNil(gate.tryReserve())

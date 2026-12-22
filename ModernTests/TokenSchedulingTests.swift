@@ -13,7 +13,7 @@ final class TokenSchedulingTests: XCTestCase {
         var checks = 0
         var visited = 0
         var bytes = 0
-        var finishedBursts = 0
+        var updates = [Int]()
         var onVisit: (() -> Void)?
 
         override init() {
@@ -30,10 +30,9 @@ final class TokenSchedulingTests: XCTestCase {
             onVisit?()
             return true
         }
-        func tokenExecutorDidExecute(lengthTotal: Int, lengthExcludingInBandSignaling: Int, throughput: Int,
-                                     finishedBurst: Bool) {
+        func tokenExecutorDidExecute(lengthTotal: Int, lengthExcludingInBandSignaling: Int, throughput: Int) {
             bytes += lengthTotal
-            if finishedBurst { finishedBursts += 1 }
+            updates.append(lengthTotal)
         }
         func tokenExecutorCursorCoordString() -> NSString { "" }
         func tokenExecutorSync() {}
@@ -59,6 +58,63 @@ final class TokenSchedulingTests: XCTestCase {
         return TokenArray(vector, lengthTotal: count, lengthExcludingInBandSignaling: count, permit: nil)
     }
 
+    func testActivityPublishesInteractiveBytesImmediatelyAndLimitsContinuousUpdates() {
+        let start = DispatchTime(uptimeNanoseconds: 10_000)
+        var activity = TokenActivity()
+        activity.record(.init(total: 3, excludingInBandSignaling: 1), moreInputPending: false, at: start)
+        let first = activity.take(at: start)
+        XCTAssertEqual(first?.total, 3)
+        XCTAssertEqual(first?.excludingInBandSignaling, 1)
+        let frame = start + TokenActivity.interval
+        for i in 1...8 {
+            let now = start + .milliseconds(i)
+            activity.record(.init(total: 8192, excludingInBandSignaling: i), moreInputPending: false, at: now)
+            XCTAssertNil(activity.take(at: now))
+            XCTAssertEqual(activity.deadline, frame)
+        }
+        let last = activity.take(at: frame)
+        XCTAssertEqual(last?.total, 8 * 8192)
+        XCTAssertEqual(last?.excludingInBandSignaling, 36)
+        XCTAssertNil(activity.take(at: frame, force: true))
+    }
+
+    func testBulkActivityJoinsTailWithoutWaitingAFrame() {
+        let start = DispatchTime(uptimeNanoseconds: 10_000)
+        var activity = TokenActivity()
+        activity.record(.init(total: 16_384, excludingInBandSignaling: 8192), moreInputPending: true, at: start)
+        XCTAssertNil(activity.take(at: start))
+        let tail = start + .microseconds(100)
+        activity.record(.init(total: 23, excludingInBandSignaling: 21), moreInputPending: false, at: tail)
+        let update = activity.take(at: tail)
+        XCTAssertEqual(update?.total, 16_407)
+        XCTAssertEqual(update?.excludingInBandSignaling, 8213)
+        XCTAssertNil(activity.deadline)
+    }
+
+    func testAnIncompleteNextReadCannotStrandTheLastActivityUpdate() {
+        let start = DispatchTime(uptimeNanoseconds: 10_000)
+        var activity = TokenActivity()
+        activity.record(.init(total: 8192, excludingInBandSignaling: 0), moreInputPending: true, at: start)
+        XCTAssertNil(activity.take(at: start))
+        XCTAssertEqual(activity.take(at: start + TokenActivity.quietTime)?.total, 8192)
+    }
+
+    func testContinuousBulkActivityCannotPostponeTheFirstFrameOrLoseAForcedFlush() {
+        let start = DispatchTime(uptimeNanoseconds: 10_000)
+        var activity = TokenActivity()
+        for i in 0...83 {
+            let now = start + .microseconds(i * 100)
+            activity.record(.init(total: 4096, excludingInBandSignaling: 0), moreInputPending: true, at: now)
+            XCTAssertNil(activity.take(at: now))
+        }
+        let frame = start + TokenActivity.interval
+        XCTAssertEqual(activity.take(at: frame)?.total, 84 * 4096)
+        activity.record(.init(total: 12, excludingInBandSignaling: 12), moreInputPending: false, at: frame)
+        XCTAssertNil(activity.take(at: frame))
+        XCTAssertEqual(activity.take(at: frame, force: true)?.total, 12)
+        XCTAssertNil(activity.take(at: frame + TokenActivity.interval))
+    }
+
     func testLargeControlStreamYieldsToAnotherVisiblePaneAndFinishesOnce() {
         let busy = Pane()
         let peer = Pane()
@@ -80,8 +136,8 @@ final class TokenSchedulingTests: XCTestCase {
             XCTAssertEqual(peer.visited, 1)
             XCTAssertEqual(busy.visited, count)
             XCTAssertEqual(busy.bytes, count)
-            XCTAssertEqual(busy.finishedBursts, 1)
-            XCTAssertEqual(peer.finishedBursts, 0)
+            XCTAssertEqual(busy.updates.last, count)
+            XCTAssertEqual(peer.updates, [1])
         }
     }
 
@@ -158,7 +214,7 @@ final class TokenSchedulingTests: XCTestCase {
         let drained = expectation(description: "scheduled reentrantly")
         let extra = controls(2)
         var visits = [Int]()
-        onMutationQueue {
+        onMutationQueue { [pane] in
             pane.onVisit = { [weak pane] in
                 guard let pane, pane.visited == 1 else { return }
                 pane.executor.scheduleHighPriorityTask { [weak pane] in

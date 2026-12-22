@@ -58,6 +58,17 @@ class PerformanceTests: XCTestCase {
         [XCTClockMetric(), XCTCPUMetric(), XCTMemoryMetric()]
     }
 
+    private static func sendReads(_ data: Data, to screen: VT100Screen) {
+        data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: CChar.self)
+            for offset in stride(from: 0, to: bytes.count, by: 16 * 1024) {
+                let length = min(16 * 1024, bytes.count - offset)
+                screen.threadedReadTask(UnsafeMutablePointer(mutating: bytes.baseAddress! + offset),
+                                        length: Int32(length))
+            }
+        }
+    }
+
     // Feed PTY-sized reads to the production parser and token executor. A join
     // alone can interrupt a partially executed batch, so wait until all input
     // bytes have been accounted for before taking the main-thread snapshot.
@@ -76,14 +87,7 @@ class PerformanceTests: XCTestCase {
                 }
             }
             ptyReader.async {
-                data.withUnsafeBytes { raw in
-                    let bytes = raw.bindMemory(to: CChar.self)
-                    for offset in stride(from: 0, to: bytes.count, by: 16 * 1024) {
-                        let length = min(16 * 1024, bytes.count - offset)
-                        screen.threadedReadTask(UnsafeMutablePointer(mutating: bytes.baseAddress! + offset),
-                                                length: Int32(length))
-                    }
-                }
+                Self.sendReads(data, to: screen)
             }
             return drained
         }
@@ -146,6 +150,33 @@ class PerformanceTests: XCTestCase {
     func testPTYPlainTextThroughput() {
         measureOutput(line: String(repeating: "abcdefghij", count: 10), lines: 16_384) { row in
             XCTAssertEqual(row.line[99].code, 106) // j
+        }
+    }
+
+    // The checkpoint waits for execution and a joined snapshot without
+    // waiting for the activity notification consumed by the session UI.
+    func testPTYPlainTextCheckpoint() {
+        let lines = 16_384
+        let row = String(repeating: "abcdefghij", count: 10) + "\r\n"
+        let data = Data(String(repeating: row, count: lines).utf8)
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            let session = self.makeSession()
+            let screen = session.screen
+            let drained = self.expectation(description: "Checkpoint has the last row")
+            self.startMeasuring()
+            self.ptyReader.async {
+                Self.sendReads(data, to: screen)
+                screen.prepareForJobHandoff { ready in
+                    XCTAssertTrue(ready)
+                    drained.fulfill()
+                }
+            }
+            self.wait(for: [drained], timeout: 60)
+            self.stopMeasuring()
+            withExtendedLifetime(session) {
+                XCTAssertEqual(screen.numberOfLines(), Int32(lines + 1))
+                XCTAssertEqual(screen.screenCharArray(forLine: Int32(lines - 1)).line[99].code, 106)
+            }
         }
     }
 

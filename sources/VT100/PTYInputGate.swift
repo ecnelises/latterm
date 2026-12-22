@@ -16,6 +16,7 @@ import Foundation
 /// under the same lock so a concurrent release cannot go unnoticed.
 @objc final class PTYInputGate: NSObject {
     private let condition = NSCondition()
+    private let capacity: Int
     private var available: Int
     private var needsWake = false
     private var channelWaiters = 0
@@ -27,8 +28,17 @@ import Foundation
     }
 
     init(depth: Int, wake: @escaping () -> Void) {
-        available = max(1, depth)
+        capacity = max(1, depth)
+        available = capacity
         self.wake = wake
+    }
+
+    // A permit covers parsing as well as execution. The token queue
+    // alone can look empty while another batch is being parsed.
+    var hasPendingInput: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return available < capacity || channelWaiters > 0
     }
 
     @objc var canRead: Bool {

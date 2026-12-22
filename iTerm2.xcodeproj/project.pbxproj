@@ -2652,6 +2652,7 @@
 		EDD2335A6BDA84CE2B29C285 /* Box.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10731A1F54B9BF72FBAC682 /* Box.swift */; };
 		EE1D21C3C031850DEA86DFBC /* PTYSessionHostCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F353659CA3DE43B41410E7B /* PTYSessionHostCoordinator.swift */; };
 		EE293B4DA9D2204FCFDE6784 /* iTermCursorSlideAnimator.h in Sources */ = {isa = PBXBuildFile; fileRef = 889A9128E944B618CDE75E18 /* iTermCursorSlideAnimator.h */; };
+		EF8B705485600FBB196837F3 /* TokenActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 886C68BFDFBD935E1BBD5E79 /* TokenActivity.swift */; };
 		F2B61BF663AD403768588B20 /* iTermNotifyOnStatusChangeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38C0DAB55C8520927EB4FB0 /* iTermNotifyOnStatusChangeController.swift */; };
 		F52D02B3ECE92670E03FA4CD /* SessionHandoffController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A73E985C70AEE159AAE99142 /* SessionHandoffController.swift */; };
 		F5967DD775678B1E418E8A92 /* iTermOrderEnforcer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0374A46D69C6CEB0DF70E04B /* iTermOrderEnforcer.swift */; };
@@ -3556,6 +3557,7 @@
 		8721B9515977EC8CB513CDAA /* PTYSessionPeerPort.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionPeerPort.swift; sourceTree = "<group>"; };
 		8742065A0564169600CFC3F1 /* Latterm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Latterm.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		877B9444B69DE32D9CF87354 /* NotifyingDictionary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotifyingDictionary.swift; sourceTree = "<group>"; };
+		886C68BFDFBD935E1BBD5E79 /* TokenActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TokenActivity.swift; sourceTree = "<group>"; };
 		889A9128E944B618CDE75E18 /* iTermCursorSlideAnimator.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = iTermCursorSlideAnimator.h; path = sources/Drawing/iTermCursorSlideAnimator.h; sourceTree = SOURCE_ROOT; };
 		89D3137ADD4526A5A2012D83 /* iTermLayoutMutator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermLayoutMutator.swift; sourceTree = "<group>"; };
 		89E48F7F1148F6B2E69F8F8F /* MovePaneController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MovePaneController.swift; sourceTree = "<group>"; };
@@ -9075,6 +9077,7 @@
 				8363B81B060F3C03B5F2A3BA /* iTermRowContentIdentity.h */,
 				8E268EC9D530DAEC6C0CB9C2 /* UserVariableAssignment.swift */,
 				3E9BD41E13B4B789849FC1D4 /* PTYInputGate.swift */,
+				886C68BFDFBD935E1BBD5E79 /* TokenActivity.swift */,
 			);
 			path = VT100;
 			sourceTree = "<group>";
@@ -12927,6 +12930,7 @@
 				F7FD7AE8F69FB154CB6EC42E /* TerminalHyperlink.swift in Sources */,
 				414EC30C08C7B63BF0AD1D09 /* TerminalAttribute.swift in Sources */,
 				ACDAFF85715ED18094D641A9 /* TerminalAttributeArchive.swift in Sources */,
+				EF8B705485600FBB196837F3 /* TokenActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
