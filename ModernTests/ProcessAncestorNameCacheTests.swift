@@ -24,7 +24,7 @@ private final class FakeProcessDataSource: NSObject, ProcessDataSource {
     }
 
     func commandLineArguments(forProcess pid: pid_t,
-                              execName: AutoreleasingUnsafeMutablePointer<NSString>?) -> [String]? {
+                              execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]? {
         return nil
     }
 

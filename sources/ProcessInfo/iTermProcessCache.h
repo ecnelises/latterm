@@ -12,7 +12,6 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @protocol ProcessInfoProvider;
-@class iTermProcessCollection;
 
 // Posted on the main queue when the foreground-job ancestry chain of a tracked
 // root PID changes (including becoming empty when the process is reaped). This
@@ -27,7 +26,6 @@ extern NSString *const iTermProcessCacheForegroundJobAncestorsKey;
 @interface iTermProcessCache : NSObject<ProcessInfoProvider>
 
 + (instancetype)sharedInstance;
-+ (iTermProcessCollection *)newProcessCollection;
 
 @end
 

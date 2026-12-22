@@ -367,11 +367,11 @@ class iTermProcessInfo: NSObject {
     }
 
     lazy var executable: String? = {
-        var execName = NSString()
+        var execName: NSString?
         guard dataSource.commandLineArguments(forProcess: processID, execName: &execName) != nil else {
             return nil
         }
-        return execName as String
+        return execName as String?
     }()
 
     private struct ExpensiveValues {

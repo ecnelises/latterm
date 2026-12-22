@@ -19,7 +19,7 @@ final class ProcessCollectionTests: XCTestCase {
         }
 
         func commandLineArguments(forProcess pid: pid_t,
-                                  execName: AutoreleasingUnsafeMutablePointer<NSString>?) -> [String]? {
+                                  execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]? {
             return ["process-\(pid)"]
         }
 
@@ -151,6 +151,18 @@ final class ProcessCollectionTests: XCTestCase {
         XCTAssertEqual(shell.deepestForegroundJob?.processID, 3)
         XCTAssertEqual(job.name, "process-3")
         XCTAssertEqual(source.nameQueries, [3])
+    }
+
+    func testLocalSnapshotLinksTheCurrentProcessToItsParent() throws {
+        let collection = ProcessCollection.localSnapshot()
+        let current = try XCTUnwrap(collection.info(forProcessID: getpid()))
+        XCTAssertEqual(current.parentProcessID, getppid())
+        if let parent = collection.info(forProcessID: getppid()) {
+            XCTAssertTrue(current.parent === parent)
+        }
+        XCTAssertNotNil(current.name)
+        XCTAssertNotNil(current.executable)
+        XCTAssertNotNil(LocalProcessDataSource.shared.startTime(forProcess: getpid()))
     }
 
     func testRepeatedSnapshotsAgreeWithPerPIDLookupForCurrentProcess() {

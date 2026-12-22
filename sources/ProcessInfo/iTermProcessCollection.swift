@@ -17,6 +17,28 @@ class ProcessCollection: NSObject, ProcessCollectionProvider {
         self.dataSource = dataSource
     }
 
+    // Looking up each parent separately makes the kernel walk the same
+    // process table O(n) times. Every consumer shares the bulk path.
+    @objc static func localSnapshot() -> ProcessCollection {
+        let collection = ProcessCollection(dataSource: LocalProcessDataSource.shared)
+        let ok = iTermLSOF.enumerateProcessTable { pid, parent, name, foreground in
+            guard parent != 0 else { return }
+            collection.addProcess(withProcessID: pid, parentProcessID: parent,
+                                  name: name, isForeground: foreground)
+        }
+        if !ok {
+            DLog("Could not read the process table in bulk")
+            for number in iTermLSOF.allPids() ?? [] {
+                let pid = number.int32Value
+                let parent = iTermLSOF.ppid(forPid: pid)
+                guard parent != 0 else { continue }
+                collection.addProcess(withProcessID: pid, parentProcessID: parent)
+            }
+        }
+        collection.commit()
+        return collection
+    }
+
     @objc var processIDs: [pid_t] {
         return Array(processes.keys)
     }

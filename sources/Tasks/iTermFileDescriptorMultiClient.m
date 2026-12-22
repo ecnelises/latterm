@@ -12,7 +12,6 @@
 #import "iTermFileDescriptorMultiClientState.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermFileDescriptorServer.h"
-#import "iTermProcessCache.h"
 #import "iTermRateLimitedUpdate.h"
 #import "iTermResult.h"
 #import "iTermThreadSafety.h"
@@ -531,7 +530,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (NSString *)serverPathCopyingIfNeeded {
     NSError *error = nil;
     NSString *path = [JobServerInstallation installWithProcessProvider:^id<ProcessCollectionProvider>{
-        return [iTermProcessCache newProcessCollection];
+        return [iTermProcessCollection localSnapshot];
     } error:&error];
     if (path) { return path; }
 

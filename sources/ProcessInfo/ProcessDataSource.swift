@@ -7,6 +7,27 @@
 
 import Foundation
 
+final class LocalProcessDataSource: ProcessDataSource {
+    static let shared = LocalProcessDataSource()
+
+    func nameOfProcess(withPid pid: pid_t, isForeground: UnsafeMutablePointer<ObjCBool>) -> String? {
+        iTermLSOF.nameOfProcess(withPid: pid, isForeground: isForeground)
+    }
+
+    func commandLineArguments(forProcess pid: pid_t,
+                              execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]? {
+        iTermLSOF.commandLineArguments(forProcess: pid, execName: execName)
+    }
+
+    func startTime(forProcess pid: pid_t) -> Date? {
+        iTermLSOF.startTime(forProcess: pid)
+    }
+
+    func ttyRdev(forFileDescriptor fd: Int32, ofProcess pid: pid_t) -> dev_t {
+        iTermLSOF.ttyRdev(forFileDescriptor: fd, ofProcess: pid)
+    }
+}
+
 @objc(iTermProcessDataSource)
 protocol ProcessDataSource: AnyObject {
     @objc(nameOfProcessWithPid:isForeground:)
@@ -15,7 +36,7 @@ protocol ProcessDataSource: AnyObject {
 
     @objc(commandLineArgumentsForProcess:execName:)
     func commandLineArguments(forProcess pid: pid_t,
-                              execName: AutoreleasingUnsafeMutablePointer<NSString>?) -> [String]?
+                              execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]?
 
     @objc(startTimeForProcess:)
     func startTime(forProcess pid: pid_t) -> Date?

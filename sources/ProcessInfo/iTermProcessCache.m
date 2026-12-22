@@ -351,32 +351,6 @@ NSString *const iTermProcessCacheForegroundJobAncestorsKey = @"ancestors";
     });
 }
 
-+ (iTermProcessCollection *)newProcessCollection {
-    iTermProcessCollection *collection = [[iTermProcessCollection alloc] initWithDataSource:[iTermLSOF processDataSource]];
-    // One read of the whole process table supplies each process's parent, name, and
-    // foreground state. Per-pid lookups cost O(n) each in the kernel, which made a
-    // refresh O(n^2) in the number of processes on the system (issue 13182).
-    const BOOL ok = [iTermLSOF enumerateProcessTable:^(pid_t pid, pid_t ppid, NSString *name, BOOL isForeground) {
-        if (!ppid) {
-            return;
-        }
-        [collection addProcessWithProcessID:pid parentProcessID:ppid name:name isForeground:isForeground];
-    }];
-    if (!ok) {
-        DLog(@"Process table snapshot failed; falling back to per-pid lookups");
-        for (NSNumber *pidNumber in [iTermLSOF allPids]) {
-            const pid_t pid = pidNumber.intValue;
-            const pid_t ppid = [iTermLSOF ppidForPid:pid];
-            if (!ppid) {
-                continue;
-            }
-            [collection addProcessWithProcessID:pid parentProcessID:ppid];
-        }
-    }
-    [collection commit];
-    return collection;
-}
-
 // _workQueue. Builds both the raw deepest-foreground-job cache and the
 // tty-attached display-job cache. The proc_pidfdinfo syscalls behind the display
 // job happen here (work queue), with the collection alive for the tree walk, so
@@ -449,7 +423,7 @@ NSString *const iTermProcessCacheForegroundJobAncestorsKey = @"ancestors";
 
     @autoreleasepool {
         // Do expensive stuff
-        iTermProcessCollection *collection = [self.class newProcessCollection];
+        iTermProcessCollection *collection = [iTermProcessCollection localSnapshot];
 
         // Save the tracked PIDs in the cache
         NSDictionary<NSNumber *, iTermProcessInfo *> *cachedDeepestForegroundJob = nil;

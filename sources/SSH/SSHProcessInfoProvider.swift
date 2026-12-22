@@ -339,7 +339,7 @@ fileprivate class SSHProcessDataSource: NSObject, ProcessDataSource {
     }
 
     func commandLineArguments(forProcess pid: pid_t,
-                              execName: AutoreleasingUnsafeMutablePointer<NSString>?) -> [String]? {
+                              execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]? {
         guard let row = self.row(pid: pid) else {
             return nil
         }

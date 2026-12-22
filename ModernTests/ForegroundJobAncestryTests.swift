@@ -47,7 +47,7 @@ final class ForegroundJobAncestryTests: XCTestCase {
         }
 
         func commandLineArguments(forProcess pid: pid_t,
-                                  execName: AutoreleasingUnsafeMutablePointer<NSString>?) -> [String]? {
+                                  execName: AutoreleasingUnsafeMutablePointer<NSString?>?) -> [String]? {
             guard let entry = entries[pid], let argv0 = entry.argv0 else {
                 return nil
             }
