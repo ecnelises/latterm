@@ -41,6 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init NS_UNAVAILABLE;
 
 - (void)attachToProcessID:(pid_t)pid
+                 launchID:(uint64_t)launchID
                  callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)callback;
 
 - (void)launchWithTTYState:(iTermTTYState)ttyState

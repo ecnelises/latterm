@@ -10,11 +10,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-extern NSString *const iTermMultiServerRestorationKeyType;
-extern NSString *const iTermMultiServerRestorationKeyVersion;
-extern NSString *const iTermMultiServerRestorationKeySocket;
-extern NSString *const iTermMultiServerRestorationKeyChildPID;
-
 
 //      ┌────────────────────────────┐     ┌────────────────────────────────┐
 // ┌───>│ iTermMultiServerConnection │  ┌─>│ iTermFileDescriptorMultiClient │
@@ -64,8 +59,6 @@ extern NSString *const iTermMultiServerRestorationKeyChildPID;
                      withProcessID:(NSNumber *)pid
                         completion:(void (^)(id<iTermJobManagerPartialResult> result))completion;
 
-+ (BOOL)getGeneralConnection:(iTermGeneralServerConnection *)generalConnection
-   fromRestorationIdentifier:(NSDictionary *)dict;
 @end
 
 NS_ASSUME_NONNULL_END

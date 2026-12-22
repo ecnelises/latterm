@@ -24,6 +24,8 @@ Terminal-first fork changes:
   buffer up to 8 MiB per job in memory,
   with a shared limit of 64 MiB per server.
   Output resumes on reconnect if full.
+- Check job identity before reconnecting to
+  a reused process ID in new sessions.
 - Clearing Undo Close at quit no longer ends
   jobs that share a server with closed panes.
 - Open Task Timeline from the Session menu.

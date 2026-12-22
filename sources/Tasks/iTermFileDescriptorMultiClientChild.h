@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (atomic, readonly) NSString *initialDirectory;
 @property (atomic, readonly) int fd;
 @property (atomic, readonly) NSString *tty;
-@property (nonatomic, readonly) unsigned long long uniqueId;  // Zero on a version 2 daemon.
+@property (nonatomic, readonly) uint64_t launchID;  // Zero on a version 2 daemon.
 @property (nonatomic, readonly, nullable) MultiServerReplay *replay;
 
 // Mutable properties. Must only be accessed on the child's thread.

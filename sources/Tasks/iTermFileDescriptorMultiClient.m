@@ -1209,14 +1209,14 @@ static void HexDump(NSData *data) {
 }
 
 - (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading {
-    if (!child.uniqueId) { return; }
+    if (!child.launchID) { return; }
     [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
         if (state.writeFD < 0 || ![state.children containsObject:child]) { return; }
         iTermMultiServerClientOriginatedMessage message = {
             .type = iTermMultiServerRPCTypeHandoff,
             .payload.handoff = {
                 .pid = child.pid,
-                .uniqueId = child.uniqueId,
+                .uniqueId = child.launchID,
                 .consumed = (int)child.replay.consumed,
                 .keepReading = keepReading
             }

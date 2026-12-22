@@ -453,12 +453,14 @@ extension iTermSessionRestorationTests {
 
     private final class ReconnectingManager: iTermMultiServerJobManager {
         var socketNumber: Int32?
+        var launchID: UInt64?
         var pid: NSNumber?
         var reply: ((iTermJobManagerPartialResult) -> Void)?
 
         override func asyncPartialAttach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber,
                                          completion: @escaping (iTermJobManagerPartialResult) -> Void) {
             socketNumber = connection.multi.number
+            launchID = connection.multi.launchID
             self.pid = pid
             reply = completion
         }
@@ -584,6 +586,7 @@ extension iTermSessionRestorationTests {
         }, completion: { received = $0 })
         XCTAssertNil(received)
         XCTAssertEqual(manager.socketNumber, 3)
+        XCTAssertEqual(manager.launchID, 0)
         XCTAssertEqual(manager.pid, 314)
         let reply = try XCTUnwrap(manager.reply)
         manager.reply = nil
@@ -609,6 +612,43 @@ extension iTermSessionRestorationTests {
         duplicate.shell = secondTask
         XCTAssertTrue(duplicate.finishAttaching(restored).isEmpty)
         XCTAssertNil(secondTask.received.jobManager)
+    }
+
+    func testLaunchIdentitySurvivesPropertyListAndAttachmentRoundTrip() throws {
+        for nonce in [UInt64(1), 0x8000000000001234, UInt64.max] {
+            let fields = try XCTUnwrap(iTermMultiServerJobManager.restorationIdentifier(socket: 7, pid: 321,
+                                                                                        launchID: nonce))
+            let data = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
+            let record = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            let manager = ReconnectingManager()
+            PTYSession.openJobAttachment(for: record, makeManager: { _ in manager }) { _ in }
+            XCTAssertEqual(manager.socketNumber, 7)
+            XCTAssertEqual(manager.pid, 321)
+            XCTAssertEqual(manager.launchID, nonce)
+            manager.reply = nil
+        }
+    }
+
+    func testDamagedIdentityNeverDowngradesToAPIDOnlyLookup() throws {
+        let identity = try XCTUnwrap(MultiServerJobIdentity(socket: 2, pid: 41, launchID: 77))
+        var fields = identity.restorationIdentifier
+        fields["Launch ID"] = nil
+        XCTAssertNil(MultiServerJobIdentity(restorationIdentifier: fields))
+        for bad in ["0000000000000000", "xyz", "+000000000000001", "ffffffffffffffff0", 77] as [Any] {
+            fields["Launch ID"] = bad
+            XCTAssertNil(MultiServerJobIdentity(restorationIdentifier: fields))
+        }
+        fields = identity.restorationIdentifier
+        fields["Version"] = 1
+        XCTAssertNil(MultiServerJobIdentity(restorationIdentifier: fields))
+        for bad in [true, -1, 0, 1.5, "2", UInt64.max, Int64(Int32.max) + 1] as [Any] {
+            fields = identity.restorationIdentifier
+            fields["Socket"] = bad
+            XCTAssertNil(MultiServerJobIdentity(restorationIdentifier: fields))
+            fields = identity.restorationIdentifier
+            fields["Child PID"] = bad
+            XCTAssertNil(MultiServerJobIdentity(restorationIdentifier: fields))
+        }
     }
 
     func testUnsupportedServerIdentifierCompletesWithoutOpeningAManager() {

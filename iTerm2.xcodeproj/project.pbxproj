@@ -2621,6 +2621,7 @@
 		DB40E22299A62AEE5BD5C9DF /* DynamicProfileFolderMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AC077D7BDE5EAC8D6624B2 /* DynamicProfileFolderMonitor.swift */; };
 		DB42A165C1B25A2BD5FC2BB8 /* iterm2-test-adapter in CopyFiles */ = {isa = PBXBuildFile; fileRef = 91FA576A88BCF13676249576 /* iterm2-test-adapter */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		DB88A796F01B46C5AFC4E203 /* CopyModeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8231AC4FB991474C92EAF237 /* CopyModeHandler.swift */; };
+		DC66C0136CBFA3EF653AEC8D /* MultiServerJobIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00031E7A766540EC2801E759 /* MultiServerJobIdentity.swift */; };
 		DCE63F57A37160221DC5B939 /* iTermScreenshotPreviewOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6718DDCFD2CA382391CDFD /* iTermScreenshotPreviewOverlay.swift */; };
 		DDF0FD65062916F70080EF74 /* iTermApplication.h in Headers */ = {isa = PBXBuildFile; fileRef = DDF0FD63062916F70080EF74 /* iTermApplication.h */; };
 		DDFBD38C13C77955ADB70A19 /* PTYTextView+Profile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778AEE436B64608C3869A0D3 /* PTYTextView+Profile.swift */; };
@@ -2870,6 +2871,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		00031E7A766540EC2801E759 /* MultiServerJobIdentity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultiServerJobIdentity.swift; sourceTree = "<group>"; };
 		0071478CE7978AC6B38C5DF7 /* iTermWorkgroupSessionMode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermWorkgroupSessionMode.swift; sourceTree = "<group>"; };
 		00885D5646181ED6CFE9A2DE /* SetTabStatusTrigger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SetTabStatusTrigger.swift; sourceTree = "<group>"; };
 		026EC52BFC77DDBF88CC27AD /* iTermMultiServerSocketNumbers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermMultiServerSocketNumbers.swift; sourceTree = "<group>"; };
@@ -9153,6 +9155,7 @@
 				7829BFA01980C8341A21A2AC /* MultiServerFrame.swift */,
 				D9B9E3A7BFE98D4C186190DF /* iTermDetachedOutput.c */,
 				1E65BC63E32FEE87F53DF058 /* MultiServerReplay.swift */,
+				00031E7A766540EC2801E759 /* MultiServerJobIdentity.swift */,
 			);
 			path = Tasks;
 			sourceTree = "<group>";
@@ -12897,6 +12900,7 @@
 				F52D02B3ECE92670E03FA4CD /* SessionHandoffController.swift in Sources */,
 				FB0CE4689E4DBE6CCF40859B /* MultiServerFrame.swift in Sources */,
 				7073EB94AD2A8F45EFA3B8B4 /* MultiServerReplay.swift in Sources */,
+				DC66C0136CBFA3EF653AEC8D /* MultiServerJobIdentity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

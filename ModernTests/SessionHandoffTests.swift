@@ -37,7 +37,8 @@ final class SessionHandoffTests: XCTestCase {
     }
 
     private func graph(socket: Int = 1, window: String = "main", duplicates: Bool = false,
-                       background: Bool = true, live: Bool = false) throws -> iTermEncoderGraphRecord {
+                       background: Bool = true, live: Bool = false,
+                       identity: [String: Any]? = nil) throws -> iTermEncoderGraphRecord {
         let encoder = iTermGraphDeltaEncoder(previousRevision: nil)
         let adapter = iTermGraphEncoderAdapter(graphEncoder: encoder)
         adapter.encodeArray(withKey: "windows", identifiers: [window], generation: 1) { window, _, _, _ in
@@ -50,7 +51,8 @@ final class SessionHandoffTests: XCTestCase {
                         return child.encodeDictionary(withKey: TAB_ARRANGEMENT_SESSION, generation: 1) { pane in
                             let encode: (iTermEncoderAdapter) -> Bool = { session in
                                 session.setObject("visible", forKey: SESSION_ARRANGEMENT_GUID)
-                                session.setObject(self.identifier(41, socket: socket), forKey: SESSION_ARRANGEMENT_SERVER_DICT)
+                                session.setObject(identity ?? self.identifier(41, socket: socket),
+                                                  forKey: SESSION_ARRANGEMENT_SERVER_DICT)
                                 return true
                             }
                             if live {
@@ -76,6 +78,16 @@ final class SessionHandoffTests: XCTestCase {
             }
         }
         return try XCTUnwrap(encoder.record)
+    }
+
+    func testCheckpointRequiresTheSameLaunchEvenWhenPIDAndSocketAreReused() throws {
+        let before = try XCTUnwrap(MultiServerJobIdentity(socket: 1, pid: 41, launchID: 17))
+        let after = try XCTUnwrap(MultiServerJobIdentity(socket: 1, pid: 41, launchID: 18))
+        let job = try XCTUnwrap(Job(guid: "visible", identifier: before.restorationIdentifier, window: "main"))
+        let plan = try XCTUnwrap(SessionHandoff([job]))
+        XCTAssertTrue(try plan.matches(graph(background: false, identity: before.restorationIdentifier)))
+        XCTAssertFalse(try plan.matches(graph(background: false, identity: after.restorationIdentifier)))
+        XCTAssertFalse(try plan.matches(graph(background: false)))
     }
 
     func testOnlyCompleteUnambiguousLayoutsMatch() throws {

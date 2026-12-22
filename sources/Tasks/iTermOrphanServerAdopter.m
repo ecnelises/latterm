@@ -230,6 +230,7 @@ static void iTermOrphanServerAdopterFindMultiServers(void (^completion)(NSArray<
             .type = iTermGeneralServerConnectionTypeMulti,
             .multi = {
                 .pid = child.pid,
+                .launchID = child.launchID,
                 .number = number
             }
         };

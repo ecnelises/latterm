@@ -28,7 +28,7 @@
         _thread = thread;
         _pid = report->pid;
         _client = client;
-        _uniqueId = report->uniqueId;
+        _launchID = report->uniqueId;
         _replay = replay;
         if (replay) {
             __weak __typeof(self) weakSelf = self;

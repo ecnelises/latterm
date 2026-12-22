@@ -8,6 +8,7 @@
 #import "iTermMultiServerJobManager.h"
 
 #import "DebugLogging.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermFileDescriptorMultiClient.h"
 #import "iTermMultiServerConnection.h"
@@ -17,15 +18,6 @@
 #import "NSFileManager+iTerm.h"
 #import "NSObject+iTerm.h"
 #import "TaskNotifier.h"
-
-NSString *const iTermMultiServerRestorationKeyType = @"Type";
-NSString *const iTermMultiServerRestorationKeyVersion = @"Version";
-NSString *const iTermMultiServerRestorationKeySocket = @"Socket";
-NSString *const iTermMultiServerRestorationKeyChildPID = @"Child PID";
-
-// Value for iTermMultiServerRestorationKeyType
-static NSString *const iTermMultiServerRestorationType = @"multiserver";
-static const int iTermMultiServerMaximumSupportedRestorationIdentifierVersion = 1;
 
 @interface iTermMultiServerJobManagerPartialAttachment: NSObject<iTermJobManagerPartialResult>
 @property (nonatomic) BOOL shouldRegister;
@@ -82,33 +74,6 @@ static const int iTermMultiServerMaximumSupportedRestorationIdentifierVersion = 
 
 + (BOOL)available {
     return [iTermAdvancedSettingsModel multiserver] && [iTermMultiServerConnection available];
-}
-
-+ (BOOL)getGeneralConnection:(iTermGeneralServerConnection *)generalConnection
-   fromRestorationIdentifier:(NSDictionary *)dict {
-    NSString *type = dict[iTermMultiServerRestorationKeyType];
-    if (![type isEqual:iTermMultiServerRestorationType]) {
-        return NO;
-    }
-
-    NSNumber *version = [NSNumber castFrom:dict[iTermMultiServerRestorationKeyVersion]];
-    if (!version || version.intValue < 0 || version.intValue > iTermMultiServerMaximumSupportedRestorationIdentifierVersion) {
-        return NO;
-    }
-
-    NSNumber *socketNumber = [NSNumber castFrom:dict[iTermMultiServerRestorationKeySocket]];
-    if (!socketNumber || socketNumber.intValue <= 0) {
-        return NO;
-    }
-    NSNumber *childPidNumber = [NSNumber castFrom:dict[iTermMultiServerRestorationKeyChildPID]];
-    if (!childPidNumber || childPidNumber.intValue < 0) {
-        return NO;
-    }
-    memset(generalConnection, 0, sizeof(*generalConnection));
-    generalConnection->type = iTermGeneralServerConnectionTypeMulti;
-    generalConnection->multi.number = socketNumber.intValue;
-    generalConnection->multi.pid = childPidNumber.intValue;
-    return YES;
 }
 
 - (instancetype)initWithQueue:(dispatch_queue_t)queue {
@@ -326,10 +291,9 @@ typedef struct {
             result = nil;
             return;
         }
-        result = @{ iTermMultiServerRestorationKeyType: iTermMultiServerRestorationType,
-                    iTermMultiServerRestorationKeyVersion: @(iTermMultiServerMaximumSupportedRestorationIdentifierVersion),
-                    iTermMultiServerRestorationKeySocket: @(state.conn.socketNumber),
-                    iTermMultiServerRestorationKeyChildPID: @(state.child.pid) };
+        result = [iTermMultiServerJobManager restorationIdentifierWithSocket:state.conn.socketNumber
+                                                                         pid:state.child.pid
+                                                                    launchID:state.child.launchID];
     }];
     return result;
 }
@@ -351,7 +315,7 @@ typedef struct {
 static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
     // Version 3 jobs may have exited while detached. The notifier still
     // has to drain the saved prefix and any final bytes on the master.
-    return child && child.fd >= 0 && (child.uniqueId || !child.hasTerminated);
+    return child && child.fd >= 0 && (child.launchID || !child.hasTerminated);
 }
 
 - (void)attachToServer:(iTermGeneralServerConnection)serverConnection
@@ -471,6 +435,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
                 assert(thePid.integerValue == serverConnection.multi.pid);
             }
             [state.conn attachToProcessID:serverConnection.multi.pid
+                                 launchID:serverConnection.multi.launchID
                                  callback:[self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
                                                                               iTermFileDescriptorMultiClientChild *child) {
                 DLog(@"Attached OK. Set child of %@ to %@", self, child);
@@ -479,7 +444,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
                     [completionCallback invokeWithObject:nil];
                     return;
                 }
-                if (state.child.hasTerminated && !state.child.uniqueId) {
+                if (state.child.hasTerminated && !state.child.launchID) {
                     RLog(@"Found child with pid %@, but it already terminated.", @(serverConnection.multi.pid));
                     const pid_t pid = state.child.pid;
                     [state.conn waitForChild:state.child

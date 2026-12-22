@@ -64,6 +64,7 @@ typedef NS_ENUM(NSUInteger, iTermJobManagerKillingMode) {
 typedef struct {
     pid_t pid;
     int number;
+    uint64_t launchID;  // Zero only for legacy restoration records.
 } iTermFileDescriptorMultiServerProcess;
 
 typedef NS_ENUM(NSUInteger, iTermGeneralServerConnectionType) {

@@ -5,19 +5,16 @@ import AppKit
 struct SessionHandoff: Equatable {
     struct Job: Hashable {
         let guid: String
-        let socket: Int32
-        let pid: pid_t
+        let identity: MultiServerJobIdentity
+        var pid: pid_t { identity.pid }
         let window: String?  // nil for a detached session
 
         init?(guid: String, identifier: Any?, window: String?) {
-            var connection = iTermGeneralServerConnection()
             guard !guid.isEmpty, window?.isEmpty != true,
                   let identifier = identifier as? PTYTab.Arrangement,
-                  iTermMultiServerJobManager.getGeneralConnection(&connection, fromRestorationIdentifier: identifier),
-                  connection.type == .multi, connection.multi.pid > 0 else { return nil }
+                  let identity = MultiServerJobIdentity(restorationIdentifier: identifier) else { return nil }
             self.guid = guid
-            socket = connection.multi.number
-            pid = connection.multi.pid
+            self.identity = identity
             self.window = window
         }
     }

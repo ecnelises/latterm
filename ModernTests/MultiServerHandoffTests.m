@@ -312,7 +312,7 @@
         "read -rt 60 reply && test \"$reply\" = resumed || exit 11; printf '\\033[0mLIVE'; exit 7";
     iTermFileDescriptorMultiClientChild *child = [self launchShell:first directory:self.directory command:command];
     if (!child) { [self disconnect:first]; return nil; }
-    XCTAssertNotEqual(child.uniqueId, 0u);
+    XCTAssertNotEqual(child.launchID, 0u);
     [child prepareForHandoff];
     [child closeFileDescriptor];
     [self disconnect:first];
@@ -386,8 +386,15 @@
 
     HandoffTestClient *last = [[HandoffTestClient alloc] initWithPath:self.socketPath];
     if (![self connect:last launch:NO]) { return; }
-    XCTAssertEqual(self.recovered.uniqueId, unclaimed.uniqueId);
+    XCTAssertEqual(self.recovered.launchID, unclaimed.launchID);
     XCTAssertEqual(self.recovered.pid, unclaimed.pid);
+    MultiServerChildInventory *inventory = [[MultiServerChildInventory alloc] init];
+    [inventory discover:self.recovered];
+    const uint64_t otherLaunch = unclaimed.launchID == 1 ? 2 : 1;
+    XCTAssertNil([inventory claimProcessID:unclaimed.pid launchID:otherLaunch]);
+    XCTAssertEqual(inventory.children.count, 1u);
+    XCTAssertEqual([inventory claimProcessID:unclaimed.pid launchID:unclaimed.launchID], self.recovered);
+    XCTAssertNil([inventory claimProcessID:unclaimed.pid launchID:unclaimed.launchID]);
     XCTAssertGreaterThanOrEqual(self.recovered.replay.length, unclaimed.replay.length);
     [self verifyTaskDelivery:expected client:last live:YES];
 }
@@ -445,7 +452,7 @@
     XCTAssertEqual(first.protocolVersion, iTermMultiServerProtocolVersion2);
     iTermFileDescriptorMultiClientChild *original = [self launchShell:first directory:self.directory closed:NO];
     if (!original) { [self disconnect:first]; return; }
-    XCTAssertEqual(original.uniqueId, 0u);
+    XCTAssertEqual(original.launchID, 0u);
     [original prepareForHandoff];
     [original closeFileDescriptor];
     [self disconnect:first];

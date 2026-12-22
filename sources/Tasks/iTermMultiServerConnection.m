@@ -56,11 +56,11 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 @class iTermMultiServerPerConnectionState;
 @interface iTermMultiServerPerConnectionState: iTermSynchronizedState<iTermMultiServerPerConnectionState *>
 @property (nonatomic, strong) iTermFileDescriptorMultiClient *client;
-@property (nonatomic, strong, readonly) NSMutableArray<iTermFileDescriptorMultiClientChild *> *unattachedChildren;
+@property (nonatomic, strong, readonly) MultiServerChildInventory *inventory;
 @end
 
 @implementation iTermMultiServerPerConnectionState
-@synthesize client = _client, unattachedChildren = _unattachedChildren;
+@synthesize client = _client, inventory = _inventory;
 
 - (iTermFileDescriptorMultiClient *)client {
     [self check];
@@ -72,16 +72,16 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     _client = client;
 }
 
-- (NSMutableArray *)unattachedChildren {
+- (MultiServerChildInventory *)inventory {
     [self check];
-    return _unattachedChildren;
+    return _inventory;
 }
 
 - (instancetype)initWithQueue:(dispatch_queue_t)queue client:(iTermFileDescriptorMultiClient *)client {
     self = [super initWithQueue:queue];
     if (self) {
         _client = client;
-        _unattachedChildren = [NSMutableArray array];
+        _inventory = [[MultiServerChildInventory alloc] init];
     }
     return self;
 }
@@ -417,27 +417,19 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 - (NSArray<iTermFileDescriptorMultiClientChild *> *)unattachedChildren {
     __block NSArray<iTermFileDescriptorMultiClientChild *> *result;
     [_thread dispatchSync:^(iTermMultiServerPerConnectionState * _Nullable state) {
-        result = [state.unattachedChildren copy];
+        result = state.inventory.children;
     }];
     return result;
 }
 
 - (void)attachToProcessID:(pid_t)pid
+                 launchID:(uint64_t)launchID
                  callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)callback {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
-        iTermFileDescriptorMultiClientChild *child =
-        [state.unattachedChildren objectPassingTest:^BOOL(iTermFileDescriptorMultiClientChild *element,
-                                                          NSUInteger index,
-                                                          BOOL *stop) {
-            return element.pid == pid;
-        }];
+        iTermFileDescriptorMultiClientChild *child = [state.inventory claimProcessID:pid launchID:launchID];
         if (!child) {
-            RLog(@"Failed to attach to child with pid %@ - not in unattached children", @(pid));
-            [callback invokeWithObject:nil];
-            return;
+            RLog(@"No unclaimed child matches the saved identity of pid %@", @(pid));
         }
-        RLog(@"Attached to pid %@. Remove unattached child", @(pid));
-        [state.unattachedChildren removeObject:child];
         [callback invokeWithObject:child];
     }];
 }
@@ -492,7 +484,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
                  didDiscoverChild:(iTermFileDescriptorMultiClientChild *)child {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         RLog(@"Discovered child %@. Add to unattached children.", child);
-        [state.unattachedChildren addObject:child];
+        [state.inventory discover:child];
     }];
 }
 

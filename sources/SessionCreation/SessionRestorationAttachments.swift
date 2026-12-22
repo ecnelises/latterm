@@ -48,20 +48,18 @@ extension PTYSession {
     static func openJobAttachment(for identifier: [AnyHashable: Any],
                                   makeManager: (DispatchQueue) -> iTermMultiServerJobManager?,
                                   completion: @escaping (RestorationAttachments) -> Void) {
-        var connection = iTermGeneralServerConnection()
-        guard iTermMultiServerJobManager.getGeneralConnection(&connection, fromRestorationIdentifier: identifier),
-              connection.type == .multi else {
+        guard let identity = MultiServerJobIdentity(restorationIdentifier: identifier) else {
             completion([:])
             return
         }
-        let pid = NSNumber(value: connection.multi.pid)
+        let pid = NSNumber(value: identity.pid)
         let queue = DispatchQueue(label: iTermThread<AnyObject>.uniqueQueueLabel(withName: "com.iterm2.job-manager"))
         guard let manager = makeManager(queue) else {
             completion([:])
             return
         }
         DLog("Requesting partial attachment for pid \(pid)")
-        manager.asyncPartialAttach(toServer: connection, withProcessID: pid) { result in
+        manager.asyncPartialAttach(toServer: identity.connection, withProcessID: pid) { result in
             RLog("Received partial attachment for pid \(pid)")
             completion([identifier as NSDictionary: RestoredJobAttachment(result: result, manager: manager, queue: queue)])
         }
