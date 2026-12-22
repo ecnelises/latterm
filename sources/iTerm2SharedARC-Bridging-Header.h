@@ -301,7 +301,6 @@
 #import "iTermSoundPlayer.h"
 #import "iTermSessionNameController.h"
 #import "iTermLoggingHelper.h"
-#import "Coprocess.h"
 #import "iTermBackgroundDrawingHelper.h"
 #import "iTermBadgeLabel.h"
 #import "iTermEchoProbe.h"

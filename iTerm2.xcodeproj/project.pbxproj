@@ -173,7 +173,6 @@
 		1D9DCC12142D7F970016228A /* ScriptTrigger.h in Headers */ = {isa = PBXBuildFile; fileRef = 1D9DCC10142D7F970016228A /* ScriptTrigger.h */; };
 		1D9DCC16142D7FC10016228A /* AlertTrigger.h in Headers */ = {isa = PBXBuildFile; fileRef = 1D9DCC14142D7FC10016228A /* AlertTrigger.h */; };
 		1D9DDD92142E5AC600275650 /* CoprocessTrigger.h in Headers */ = {isa = PBXBuildFile; fileRef = 1D9DDD90142E5AC600275650 /* CoprocessTrigger.h */; };
-		1D9DDD9C142E5FBB00275650 /* Coprocess.h in Headers */ = {isa = PBXBuildFile; fileRef = 1D9DDD9A142E5FBB00275650 /* Coprocess.h */; };
 		1D9DDE9E142E855D00275650 /* Coprocess.png in Resources */ = {isa = PBXBuildFile; fileRef = 1D9DDE9D142E855D00275650 /* Coprocess.png */; };
 		1D9F6AB8140C9DC4009B5CD4 /* FutureMethods.h in Headers */ = {isa = PBXBuildFile; fileRef = 1D9F6AB6140C9DC4009B5CD4 /* FutureMethods.h */; };
 		1DA02CFB1327612600D7E7DB /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 1DA02CFA1327612600D7E7DB /* bell.png */; };
@@ -581,6 +580,7 @@
 		90176A2D9D4B6624D36EA451 /* iTermRecordingCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFC092192BC4A5358B925B13 /* iTermRecordingCodec.swift */; };
 		912D29CFF1994D9E50295715 /* WorkgroupPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = E14CEFBAD0421B3A960496A9 /* WorkgroupPresets.swift */; };
 		92433D4A77A36F5E641C3355 /* iTermStreamingPNGWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53F95AAE3DD8FBD989F0193C /* iTermStreamingPNGWriter.swift */; };
+		93A948FE092F5F2C423E78F7 /* Coprocess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A76E450910BA020EC6283A5 /* Coprocess.swift */; };
 		9401DC5EE7AA4D8682FB7E26 /* LineBufferSorting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55BEABE7AE784C0DAA30DCEB /* LineBufferSorting.swift */; };
 		94064D636DD951130894101A /* TerminalTabContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C69E9934E1B387672538465 /* TerminalTabContainer.swift */; };
 		94245A3872B343A2B764B9E4 /* ColorPicker in Frameworks */ = {isa = PBXBuildFile; productRef = 523E151CFA614C8AA1E47DBC /* ColorPicker */; };
@@ -1308,7 +1308,6 @@
 		A65B725D1B1A630100F947A7 /* CheckMark@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A65B72591B1A630100F947A7 /* CheckMark@2x.png */; };
 		A65B726D1B23559A00F947A7 /* iTermFileDescriptorSocketPath.h in Headers */ = {isa = PBXBuildFile; fileRef = A65B72691B23559A00F947A7 /* iTermFileDescriptorSocketPath.h */; };
 		A65B72711B248F1800F947A7 /* iTermOrphanServerAdopter.h in Headers */ = {isa = PBXBuildFile; fileRef = A65B726F1B248F1800F947A7 /* iTermOrphanServerAdopter.h */; };
-		A65C242727DD244A00EBF6A2 /* Coprocess.m in Sources */ = {isa = PBXBuildFile; fileRef = 1D9DDD9B142E5FBB00275650 /* Coprocess.m */; };
 		A65D7CB021E1EBCA00E3D81C /* StopStatusIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = A63F34D221E1EB1B000C9D52 /* StopStatusIcon.png */; };
 		A65D7CB121E1EBCA00E3D81C /* StopStatusIcon@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = A63F34D321E1EB1B000C9D52 /* StopStatusIcon@2x.png */; };
 		A65DF4A12849601A00AA29AB /* .zshenv in Resources */ = {isa = PBXBuildFile; fileRef = A65DF4A02849601A00AA29AB /* .zshenv */; };
@@ -3092,8 +3091,6 @@
 		1D9DCC15142D7FC10016228A /* AlertTrigger.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = AlertTrigger.m; sourceTree = "<group>"; tabWidth = 4; };
 		1D9DDD90142E5AC600275650 /* CoprocessTrigger.h */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = CoprocessTrigger.h; sourceTree = "<group>"; tabWidth = 4; };
 		1D9DDD91142E5AC600275650 /* CoprocessTrigger.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = CoprocessTrigger.m; sourceTree = "<group>"; tabWidth = 4; };
-		1D9DDD9A142E5FBB00275650 /* Coprocess.h */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = Coprocess.h; sourceTree = "<group>"; tabWidth = 4; };
-		1D9DDD9B142E5FBB00275650 /* Coprocess.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = Coprocess.m; sourceTree = "<group>"; tabWidth = 4; };
 		1D9DDE9D142E855D00275650 /* Coprocess.png */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = Coprocess.png; path = images/Coprocess.png; sourceTree = "<group>"; };
 		1D9F6AB6140C9DC4009B5CD4 /* FutureMethods.h */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.h; path = FutureMethods.h; sourceTree = "<group>"; tabWidth = 4; };
 		1D9F6AB7140C9DC4009B5CD4 /* FutureMethods.m */ = {isa = PBXFileReference; fileEncoding = 4; indentWidth = 4; lastKnownFileType = sourcecode.c.objc; path = FutureMethods.m; sourceTree = "<group>"; tabWidth = 4; };
@@ -3593,6 +3590,7 @@
 		98B687E379A44A0519EBE992 /* WindowArrangementEncoder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowArrangementEncoder.swift; sourceTree = "<group>"; };
 		98DA05BC2B6C48B5397AF1D8 /* iTermWorkgroupSessionDetailViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermWorkgroupSessionDetailViewController.swift; sourceTree = "<group>"; };
 		9903234BBCA7979D49D8EEAD /* TerminalPaneZoom.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalPaneZoom.swift; sourceTree = "<group>"; };
+		9A76E450910BA020EC6283A5 /* Coprocess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Coprocess.swift; sourceTree = "<group>"; };
 		9B084D285B6C1CDDE2932596 /* ArchiveClippingsBuiltInFunction.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchiveClippingsBuiltInFunction.swift; sourceTree = "<group>"; };
 		9B49B7D23C514B19B491F391 /* TaskQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueue.swift; sourceTree = "<group>"; };
 		9B6C28F8B3BF9399A955C2CA /* WorkgroupMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkgroupMenu.swift; sourceTree = "<group>"; };
@@ -9100,8 +9098,6 @@
 		A6B1500B2F986993006C7417 /* Tasks */ = {
 			isa = PBXGroup;
 			children = (
-				1D9DDD9A142E5FBB00275650 /* Coprocess.h */,
-				1D9DDD9B142E5FBB00275650 /* Coprocess.m */,
 				53E282CC22EA9D98007CBA30 /* iTermClientServerProtocol.h */,
 				53E282CD22EA9D98007CBA30 /* iTermClientServerProtocol.c */,
 				A6E632C623C31BD9008F60F0 /* iTermCLogging.h */,
@@ -9163,6 +9159,7 @@
 				C44DCA3F7A75A645690ADA90 /* PTYProcessLaunch.swift */,
 				1B554DF66BBD384F94EE13DA /* iTermPTYBootstrap.c */,
 				8AFBC375336C27A7638E7852 /* PTYWriteBuffer.swift */,
+				9A76E450910BA020EC6283A5 /* Coprocess.swift */,
 			);
 			path = Tasks;
 			sourceTree = "<group>";
@@ -9936,7 +9933,6 @@
 				A6C537C31939507100A08C18 /* iTermRestorableSession.h in Headers */,
 				A6C7DE5D19A469D6001E5C75 /* NSColor+Scripting.h in Headers */,
 				A68A30F9186D150B007F550F /* TransferrableFile.h in Headers */,
-				1D9DDD9C142E5FBB00275650 /* Coprocess.h in Headers */,
 				1D24C284142EF334006B246F /* SendTextTrigger.h in Headers */,
 				A6E77F8F1A2449EF009B1CB6 /* NSEvent+iTerm.h in Headers */,
 				1D24C2C5142FEACF006B246F /* SmartSelectionController.h in Headers */,
@@ -12334,7 +12330,6 @@
 				A62CD06B27E93F5B00215E92 /* iTermSwiftHelpers.m in Sources */,
 				A6A4868020B6817900493302 /* WindowArrangements.m in Sources */,
 				A6D10E3F27F8CB4E0026DB56 /* CommandExplainer.swift in Sources */,
-				A65C242727DD244A00EBF6A2 /* Coprocess.m in Sources */,
 				A666D5E52219323D00D6184A /* iTermEventTap.m in Sources */,
 				A6CC498E2C08E567003484B2 /* CommandShareMenuProvider.swift in Sources */,
 				A616D78B2EA7F167000C0C18 /* CyclicLog.swift in Sources */,
@@ -12911,6 +12906,7 @@
 				4798B8E90D7A08BA93DCD424 /* ProcessSpawn.swift in Sources */,
 				B8FA9583DCD8C869086D0F2A /* PTYProcessLaunch.swift in Sources */,
 				33AB98CDE1F9DF6F255C91AA /* PTYWriteBuffer.swift in Sources */,
+				93A948FE092F5F2C423E78F7 /* Coprocess.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

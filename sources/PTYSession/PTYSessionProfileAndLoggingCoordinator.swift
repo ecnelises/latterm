@@ -435,12 +435,10 @@ enum PTYSessionTabStatusNotificationPolicy {
 
     @objc(coprocess:didTerminateWithErrorOutput:)
     func coprocess(_ coprocess: Coprocess, didTerminateWithErrorOutput errors: String) {
-        guard let session,
-              let command = coprocess.command,
-              !Coprocess.shouldIgnoreErrors(fromCommand: command) else {
+        let commandCopy = coprocess.command
+        guard let session, !Coprocess.shouldIgnoreErrors(fromCommand: commandCopy) else {
             return
         }
-        let commandCopy = command
         let announcement = iTermAnnouncementViewController.announcement(
             withTitle: "Coprocess “\(commandCopy)” terminated with output on stderr.",
             style: .warning,

@@ -21,6 +21,8 @@ Terminal-first fork changes:
   server while other threads are busy.
 - Finish processing pending terminal output
   before saving with Quit and Keep Sessions.
+- Bound memory used for coprocess errors,
+  even for long lines without a newline.
 - Keep panes responsive when a coprocess
   temporarily has no data to read.
 - Handle PTYs with high file descriptors.

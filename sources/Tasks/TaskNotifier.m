@@ -17,6 +17,10 @@ NSString *const kCoprocessStatusChangeNotification = @"kCoprocessStatusChangeNot
 
 static volatile sig_atomic_t wakeupWriter = -1;
 
+static void HandleSigChld(int signo) {
+    UnblockTaskNotifier();
+}
+
 int TaskNotifierCreateWakeupPipe(void) {
     int fds[2];
     if (pipe(fds) != 0) { return -1; }
@@ -26,6 +30,17 @@ int TaskNotifierCreateWakeupPipe(void) {
             close(fds[1]);
             return -1;
         }
+    }
+    // A restored or tmux-only session can launch a coprocess before
+    // any new PTY is created. Install this once with the notifier.
+    struct sigaction action = { 0 };
+    action.sa_handler = HandleSigChld;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+    if (sigaction(SIGCHLD, &action, NULL) != 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
     }
     wakeupWriter = fds[1];
     return fds[0];

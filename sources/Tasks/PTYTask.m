@@ -3,7 +3,6 @@
 #import "PTYTask.h"
 #import "PTYTask+Private.h"
 
-#import "Coprocess.h"
 #import "DebugLogging.h"
 #import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
@@ -28,14 +27,6 @@
 
 @interface PTYTask(WinSizeControllerDelegate)<iTermWinSizeControllerDelegate>
 @end
-
-static void HandleSigChld(int n) {
-    // This is safe to do because write(2) is listed in the sigaction(2) man page
-    // as allowed in a signal handler. Calling a method is *NOT* safe since something might
-    // be fiddling with the runtime. Calling Objective-C code from SIGCHLD can interrupt
-    // class_addMethod and crash inside the runtime.
-    UnblockTaskNotifier();
-}
 
 @implementation PTYTask {
     int status;
@@ -93,7 +84,7 @@ static void HandleSigChld(int n) {
     [self closeFileDescriptorAndDeregisterIfPossible];
 
     @synchronized (self) {
-        [[self coprocess] mainProcessDidTerminate];
+        [coprocess_ terminate];
     }
 }
 
@@ -184,16 +175,21 @@ static void HandleSigChld(int n) {
     return nil;
 }
 
-// This runs on the task notifier thread
+// The main thread starts and stops filters. The notifier also clears them on EOF.
 - (void)setCoprocess:(Coprocess *)coprocess {
     RLog(@"Set coprocess of %@ to %@", self, coprocess);
     @synchronized (self) {
+        if (coprocess_ == coprocess) {
+            return;
+        }
+        [coprocess_ terminate];
         coprocess_ = coprocess;
         self.hasMuteCoprocess = coprocess_.mute;
     }
     __weak __typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf.delegate taskMuteCoprocessDidChange:self hasMuteCoprocess:self.hasMuteCoprocess];
+        PTYTask *task = weakSelf;
+        [task.delegate taskMuteCoprocessDidChange:task hasMuteCoprocess:task.hasMuteCoprocess];
     });
     [[TaskNotifier sharedInstance] unblock];
 }
@@ -356,6 +352,7 @@ static void HandleSigChld(int n) {
 - (void)stop {
     RLog(@"stop %@", self);
     self.paused = NO;
+    self.coprocess = nil;
     [self.loggingHelper stop];
     [self killWithMode:iTermJobManagerKillingModeRegular];
 
@@ -373,6 +370,7 @@ static void HandleSigChld(int n) {
         brokenPipe_ = YES;
     }
     [[TaskNotifier sharedInstance] deregisterTask:self];
+    self.coprocess = nil;
     [self.delegate threadedTaskBrokenPipe];
 }
 
@@ -432,20 +430,7 @@ static void HandleSigChld(int n) {
 }
 
 - (void)stopCoprocess {
-    pid_t thePid = 0;
-    @synchronized (self) {
-        if (coprocess_.pid > 0) {
-            thePid = coprocess_.pid;
-        }
-        [coprocess_ terminate];
-        coprocess_ = nil;
-        self.hasMuteCoprocess = NO;
-    }
-    [self.delegate taskMuteCoprocessDidChange:self hasMuteCoprocess:self.hasMuteCoprocess];
-
-    if (thePid) {
-        [[TaskNotifier sharedInstance] waitForPid:thePid];
-    }
+    self.coprocess = nil;
     [[TaskNotifier sharedInstance] performSelectorOnMainThread:@selector(notifyCoprocessChange)
                                                     withObject:nil
                                                  waitUntilDone:NO];
@@ -548,14 +533,14 @@ static void HandleSigChld(int n) {
     extern char **environ;
     if (environ != NULL) {
         NSSet<NSString *> *forbiddenKeys = [NSSet setWithArray:@[ @"NSZombieEnabled",
-                                                                  @"MallocStackLogging"]];
+                                                                  @"PrefersMallocStackLoggingLite"]];
         for (int i = 0; environ[i]; i++) {
             NSString *kvp = [NSString stringWithUTF8String:environ[i]];
             NSRange equalsRange = [kvp rangeOfString:@"=" options:NSLiteralSearch];
             if (equalsRange.location != NSNotFound) {
                 NSString *key = [kvp substringToIndex:equalsRange.location];
                 NSString *value = [kvp substringFromIndex:equalsRange.location + 1];
-                if (![forbiddenKeys containsObject:key]) {
+                if (![forbiddenKeys containsObject:key] && ![key hasPrefix:@"MallocStackLogging"]) {
                     result[key] = value;
                 }
             } else {
@@ -667,9 +652,6 @@ static void HandleSigChld(int n) {
     path = [progpath copy];
     NSString *commandToExec = [progpath stringByStandardizingPath];
 
-    // Wake the notifier to reap children, including paused PTYs.
-    signal(SIGCHLD, HandleSigChld);
-
     NSMutableArray<NSString *> *argv = [NSMutableArray array];
     [argv addObject:[progpath stringByStandardizingPath]];
     [argv addObjectsFromArray:args];
@@ -756,8 +738,9 @@ static void HandleSigChld(int n) {
 
 - (void)writeToCoprocess:(NSData *)data {
     @synchronized (self) {
-        [coprocess_.outputBuffer appendData:data];
+        [coprocess_ appendData:data];
     }
+    UnblockTaskNotifier();
 }
 
 // The bytes in data were just read from the fd.
@@ -773,7 +756,7 @@ static void HandleSigChld(int n) {
 
     @synchronized (self) {
         if (coprocess_ && !self.sshIntegrationActive) {
-            [self writeToCoprocess:[NSData dataWithBytes:buffer length:length]];
+            [coprocess_ appendData:[NSData dataWithBytes:buffer length:length]];
         }
     }
 }

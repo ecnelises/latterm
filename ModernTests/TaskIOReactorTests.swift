@@ -8,7 +8,9 @@ final class TaskIOReactorTests: XCTestCase {
         let descriptor: Int32
         let pid: pid_t = -1
         let pidToWaitOn: pid_t = -1
-        var coprocess: Coprocess!
+        var coprocess: Coprocess! {
+            didSet { if oldValue !== coprocess { oldValue?.terminate() } }
+        }
         var hasCoprocess: Bool { coprocess != nil }
         var pendingOutput: MultiServerReplay!
         var hasPendingOutput = false
@@ -136,16 +138,13 @@ final class TaskIOReactorTests: XCTestCase {
         let (input, inputPeer) = try pair()
         let (output, outputPeer) = try pair()
         let task = Job(terminal)
-        let child = Coprocess()
-        child.pid = 0 // No real process or signal target.
-        child.inputFd = input
-        child.outputFd = output
+        let child = Coprocess(pid: 0, command: "fixture", reading: dup(input), writing: dup(output))
         task.coprocess = child
         task.writeBufferHasRoom = false
         loop.register(task)
         let block = Data(repeating: 0x5a, count: 1024)
         send(block, to: inputPeer)
-        child.outputBuffer.append(Data([9, 8]))
+        child.append(Data([9, 8]))
         loop.runOnce(timeout: 0)
         XCTAssertTrue(task.received.isEmpty)
         var bytes: [UInt8] = [0, 0]
@@ -155,14 +154,16 @@ final class TaskIOReactorTests: XCTestCase {
         loop.runOnce(timeout: 0)
         XCTAssertEqual(task.received, block)
         XCTAssertFalse(child.eof)
-        XCTAssertEqual(child.inputBuffer.length, 0)
+        XCTAssertTrue(child.wantsRead)
         // Readiness can disappear between poll and read. This must return
         // immediately even though the peer is still open.
-        XCTAssertEqual(child.read(), 0)
+        XCTAssertNil(child.read())
         XCTAssertFalse(child.eof)
         shutdown(inputPeer, SHUT_WR)
         loop.runOnce(timeout: 0)
         XCTAssertNil(task.coprocess)
+        XCTAssertEqual(child.readFileDescriptor, -1)
+        XCTAssertEqual(child.writeFileDescriptor, -1)
         loop.deregister(task)
     }
 

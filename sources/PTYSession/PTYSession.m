@@ -2,7 +2,6 @@
 #import "PTYSession.h"
 
 #import "CVector.h"
-#import "Coprocess.h"
 #import "FakeWindow.h"
 #import "FutureMethods.h"
 #import "ITAddressBookMgr.h"
@@ -4905,7 +4904,10 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 
     Coprocess *coprocess = [Coprocess launchedCoprocessWithCommand:command
                                                        environment:env];
-    coprocess.delegate = (id<iTermCoprocessDelegate, iTermWeakReference>)[_swiftState.profileAndLoggingCoordinator weakSelf];
+    if (!coprocess) {
+        return;
+    }
+    coprocess.delegate = _swiftState.profileAndLoggingCoordinator;
     coprocess.mute = mute;
     [_shell setCoprocess:coprocess];
     [_textview requestDelegateRedraw];

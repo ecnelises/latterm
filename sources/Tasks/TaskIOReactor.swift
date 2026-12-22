@@ -76,10 +76,10 @@ private struct TaskPollSet {
             defer { objc_sync_exit(task) }
             if let child = task.coprocess {
                 turn.coprocess = child
-                if child.wantToRead(), task.writeBufferHasRoom {
+                if child.wantsRead, task.writeBufferHasRoom {
                     turn.input = monitor(child.readFileDescriptor, Self.read)
                 }
-                if child.wantToWrite() {
+                if child.wantsWrite {
                     turn.output = monitor(child.writeFileDescriptor, Self.write)
                 }
                 if child.eof { immediate = true }
@@ -101,7 +101,7 @@ private struct TaskPollSet {
         return result > 0 || (result == 0 && immediate)
     }
 
-    func deliver(onExit: (pid_t) -> Void) {
+    func deliver(onExit: () -> Void) {
         if let wakeIndex, descriptors[wakeIndex].revents & Self.read != 0 {
             let fd = descriptors[wakeIndex].fd
             withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 256) { bytes in
@@ -135,28 +135,24 @@ private struct TaskPollSet {
         }
     }
 
-    private func deliverCoprocess(_ child: Coprocess, turn: Turn, onExit: (pid_t) -> Void) {
+    private func deliverCoprocess(_ child: Coprocess, turn: Turn, onExit: () -> Void) {
         let task = turn.registration.task
         objc_sync_enter(task)
         defer { objc_sync_exit(task) }
         guard task.coprocess === child else { return }
         if let index = turn.input, !child.eof, descriptors[index].fd == child.readFileDescriptor,
            descriptors[index].revents & (Self.read | Self.end) != 0 {
-            _ = child.read()
-            if let buffer = child.inputBuffer, buffer.length > 0 {
-                task.write(buffer as Data, coprocess: true)
-                buffer.length = 0
+            if let data = child.read() {
+                task.write(data, coprocess: true)
             }
         }
         if let index = turn.output, !child.eof, descriptors[index].fd == child.writeFileDescriptor,
            descriptors[index].revents & (Self.write | Self.end) != 0 {
-            _ = child.write()
+            child.write()
         }
         if child.eof {
-            let pid = child.pid
-            child.terminate()
             task.coprocess = nil
-            onExit(pid)
+            onExit()
         }
     }
 }
@@ -268,7 +264,6 @@ private struct TaskPollSet {
 
     private func deregister(_ task: any iTermTask, ifCurrent registration: TaskRegistration?) {
         let pid = task.pidToWaitOn
-        let coprocess = task.coprocess?.pid ?? -1
         let removed = lock.withLock {
             let index = entries.firstIndex(where: { $0.task === task })
             if let registration {
@@ -276,7 +271,6 @@ private struct TaskPollSet {
             }
             if let index { entries.remove(at: index).invalidate() }
             if pid > 0 { waiting.insert(pid) }
-            if coprocess > 0 { waiting.insert(coprocess) }
             return true
         }
         if removed { signal() }
@@ -340,10 +334,7 @@ private struct TaskPollSet {
         }
         guard pollSet.wait(timeout: timeout) else { return }
         var changed = false
-        pollSet.deliver { pid in
-            waitForProcess(pid)
-            changed = true
-        }
+        pollSet.deliver { changed = true }
         if changed {
             DispatchQueue.main.async { [weak self] in self?.notifyCoprocessChange() }
         }

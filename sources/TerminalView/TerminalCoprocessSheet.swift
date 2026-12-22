@@ -21,7 +21,7 @@ final class TerminalCoprocessSheet: NSObject, NSComboBoxDelegate {
     private var isPresenting = false
 
     var mostRecentlyUsedCommands: () -> [String] = {
-        (Coprocess.mostRecentlyUsedCommands() as? [String]) ?? []
+        Coprocess.mostRecentlyUsedCommands()
     }
     var shouldIgnoreErrors: (String) -> Bool = { command in
         Coprocess.shouldIgnoreErrors(fromCommand: command)

@@ -50,9 +50,13 @@ import Synchronization
     /// permanent error is reported to the caller after releasing the lock.
     @objc(writeTo:)
     func write(to fd: Int32) -> Int {
+        write(to: fd, limit: Self.turnSize)
+    }
+
+    func write(to fd: Int32, limit maximum: Int) -> Int {
         storage.withLock { queue in
             guard queue.pending > 0 else { return 0 }
-            let limit = min(queue.pending, Self.turnSize)
+            let limit = min(queue.pending, maximum)
             let n: Int = queue.bytes.withUnsafeBytes { bytes in
                 guard let base = bytes.baseAddress else { return -1 }
                 let result = Darwin.write(fd, base.advanced(by: queue.offset), limit)
