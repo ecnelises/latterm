@@ -32,22 +32,6 @@
 static BOOL gEnableDoubleWidthCharacterLineCache = NO;
 static BOOL gUseCachingNumberOfLines = NO;
 
-NSString *const kLineBlockRawBufferV1Key = @"Raw Buffer";  // v1 - uses legacy screen_char_t format.
-NSString *const kLineBlockRawBufferV2Key = @"Raw Buffer v2";  // v2 - used 0xf000-0xf003 for DWC_SKIP and friends.
-NSString *const kLineBlockRawBufferV3Key = @"Raw Buffer v3";  // v3 - uses 0x0001-0x0004 for DWC_SKIP and friends
-NSString *const kLineBlockRawBufferV4Key = @"Raw Buffer v4";  // v4 - Like v3 but could be compressed. No longer supported because overhead from compression-related abstractions was too slow.
-NSString *const kLineBlockBufferStartOffsetKey = @"Buffer Start Offset";
-NSString *const kLineBlockStartOffsetKey = @"Start Offset";
-NSString *const kLineBlockFirstEntryKey = @"First Entry";
-NSString *const kLineBlockBufferSizeKey = @"Buffer Size";
-NSString *const kLineBlockCLLKey = @"Cumulative Line Lengths";
-NSString *const kLineBlockIsPartialKey = @"Is Partial";
-NSString *const kLineBlockMetadataKey = @"Metadata";
-NSString *const kLineBlockMayHaveDWCKey = @"May Have Double Width Character";
-NSString *const kLineBlockGuid = @"GUID";
-NSString *const kLineBlockGenerationKey = @"Generation";
-dispatch_queue_t gDeallocQueue;
-
 #ifdef DEBUG_SEARCH
 #define SearchLog(args...) NSLog(args)
 #else
@@ -431,85 +415,45 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
                absoluteBlockNumber:(long long)absoluteBlockNumber
                 fallbackGeneration:(NSNumber *)fallbackGeneration {
     self = [super init];
-    if (self) {
-        _absoluteBlockNumber = absoluteBlockNumber;
-        NSArray *requiredKeys = @[ kLineBlockBufferStartOffsetKey,
-                                   kLineBlockStartOffsetKey,
-                                   kLineBlockFirstEntryKey,
-                                   kLineBlockBufferSizeKey,
-                                   kLineBlockCLLKey,
-                                   kLineBlockMetadataKey,
-                                   kLineBlockIsPartialKey,
-                                   kLineBlockMayHaveDWCKey ];
-        for (NSString *requiredKey in requiredKeys) {
-            if (!dictionary[requiredKey]) {
-                return nil;
-            }
-        }
+    if (!self || ![dictionary isKindOfClass:NSDictionary.class]) { return nil; }
 
-        NSData *data = nil;
-        iTermExternalAttributeIndex *migrationIndex = nil;
-        if (dictionary[kLineBlockRawBufferV4Key]) {
-            data = [LineBlock decodeLegacyCells:dictionary[kLineBlockRawBufferV4Key]
-                                        lengths:dictionary[kLineBlockCLLKey]];
-        } else if (dictionary[kLineBlockRawBufferV3Key]) {
-            data = dictionary[kLineBlockRawBufferV3Key];
-        } else if (dictionary[kLineBlockRawBufferV2Key]) {
-            data = [dictionary[kLineBlockRawBufferV2Key] migrateV2ToV3];
-        } else if (dictionary[kLineBlockRawBufferV1Key]) {
-            data = [dictionary[kLineBlockRawBufferV1Key] migrateV1ToV3:&migrationIndex];
-        }
-        // Restore generation if present (for delta encoding optimization).
-        // If not present, use the fallback (from the wrapper record's generation).
-        // If no fallback, allocate a new one.
-        NSNumber *savedGeneration = dictionary[kLineBlockGenerationKey] ?: fallbackGeneration;
-        if (savedGeneration) {
-            _generation = savedGeneration.integerValue;
-            // Ensure future allocations are higher than restored values.
-            LineBlockSetMinimumGeneration(_generation + 1);
-        } else {
-            _generation = iTermAllocateGeneration();
-        }
-        if (!data || data.length / sizeof(screen_char_t) >= INT_MAX) {
-            return nil;
-        }
-        _characterBuffer = [[iTermCharacterBuffer alloc] initWithData:data];
+    ScrollbackArchive *archive = [[ScrollbackArchive alloc] initWithDictionary:dictionary
+                                                            fallbackGeneration:fallbackGeneration];
+    if (!archive) { return nil; }
+    _absoluteBlockNumber = absoluteBlockNumber;
+    _characterBuffer = [[iTermCharacterBuffer alloc] initWithCells:archive.cells capacity:archive.capacity];
+    _startOffset = archive.offset;
+    _firstEntry = archive.first;
+    _guid = [archive.guid copy];
+    cll_capacity = MAX(1, archive.count);
+    cll_entries = archive.count;
+    cumulative_line_lengths = iTermMalloc(sizeof(int) * cll_capacity);
+    [self commonInit];
 
-        [self setBufferStartOffset:[dictionary[kLineBlockBufferStartOffsetKey] intValue]];
-        _firstEntry = [dictionary[kLineBlockFirstEntryKey] intValue];
-        if (dictionary[kLineBlockGuid]) {
-            _guid = [dictionary[kLineBlockGuid] copy];
-            DLog(@"Restore block %p with guid %@", self, _guid);
-        }
-        NSArray *cllArray = dictionary[kLineBlockCLLKey];
-        cll_capacity = [cllArray count];
-        iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMalloc(sizeof(int) * cll_capacity));
-        [self commonInit];
+    __block BOOL valid = YES;
+    int *lengths = cumulative_line_lengths;
+    [_metadataArray initializeEntries:cll_entries usingBlock:^(LineBlockMetadata *rows) {
+        valid = [archive populateLengths:lengths
+                              usingBlock:^(int i, screen_char_t continuation, NSTimeInterval timestamp,
+                                            BOOL rtl, iTermExternalAttributeIndex *attributes,
+                                            iTermLineAttribute line, iTermBidiDisplayInfo *bidi) {
+            iTermMetadataInit(&rows[i].lineMetadata, timestamp, rtl, attributes, line);
+            rows[i].continuation = continuation;
+            rows[i].bidi_display_info = bidi;
+        }];
+    }];
+    if (!valid) { return nil; }
+    [_metadataArray setFirstIndex:_firstEntry];
+    is_partial = archive.partial;
+    _mayHaveDoubleWidthCharacter = archive.wide;
 
-        NSArray *metadataArray = dictionary[kLineBlockMetadataKey];
-
-        int startOffset = 0;
-        int *mutableCLL = (int *)cumulative_line_lengths;
-        for (int i = 0; i < cll_capacity; i++) {
-            mutableCLL[i] = [cllArray[i] intValue];
-            NSArray *components = metadataArray[i];
-
-            [_metadataArray setEntry:i
-                      fromComponents:components
-                      migrationIndex:migrationIndex
-                         startOffset:startOffset
-                              length:cumulative_line_lengths[i] - startOffset];
-            startOffset = cumulative_line_lengths[i];
-        }
-        [_metadataArray increaseCapacityTo:cll_capacity];
-        [_metadataArray setFirstIndex:_firstEntry];
-        assert(_metadataArray.first == _firstEntry);
-
-        cll_entries = cll_capacity;
-        assert(_metadataArray.numEntries == cll_entries);
-
-        is_partial = [dictionary[kLineBlockIsPartialKey] boolValue];
-        _mayHaveDoubleWidthCharacter = [dictionary[kLineBlockMayHaveDWCKey] boolValue];
+    // Publish restored identities only after every row has been decoded.
+    NSNumber *generation = archive.savedGeneration;
+    if (generation) {
+        _generation = generation.integerValue;
+        LineBlockSetMinimumGeneration(_generation + 1);
+    } else {
+        _generation = iTermAllocateGeneration();
     }
     return self;
 }
@@ -690,7 +634,11 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
             return NO;
         }
     }
-    return [_characterBuffer deepIsEqual:other->_characterBuffer];
+    // Spare capacity and dropped cells are not part of the screen.
+    const int offset = self.bufferStartOffset;
+    const int length = self.rawSpaceUsed - offset;
+    return memcmp(_characterBuffer.pointer + offset, other->_characterBuffer.pointer + offset,
+                  length * sizeof(screen_char_t)) == 0;
 }
 
 - (int)rawSpaceUsed {
@@ -2891,24 +2839,12 @@ crossBlockResultCount:(NSInteger *)crossBlockResultCount {
     return cllArray;
 }
 
-- (NSArray *)metadataArray {
-    NSArray *result = [_metadataArray encodedArray];
-    assert(result != nil);
-    return result;
-}
-
 - (NSDictionary *)dictionary {
-    return @{ kLineBlockRawBufferV3Key: _characterBuffer.data,
-              kLineBlockBufferStartOffsetKey: @(self.bufferStartOffset),
-              kLineBlockStartOffsetKey: @(self.bufferStartOffset),
-              kLineBlockFirstEntryKey: @(_firstEntry),
-              kLineBlockBufferSizeKey: @(_characterBuffer.size),
-              kLineBlockCLLKey: [self cumulativeLineLengthsArray],
-              kLineBlockIsPartialKey: @(is_partial),
-              kLineBlockMetadataKey: [self metadataArray],
-              kLineBlockMayHaveDWCKey: @(_mayHaveDoubleWidthCharacter),
-              kLineBlockGuid: _guid,
-              kLineBlockGenerationKey: @(_generation) };
+    NSData *cells = [_characterBuffer dataFromOffset:self.bufferStartOffset end:self.rawSpaceUsed];
+    return [ScrollbackArchive encodeBlock:self
+                                  cells:cells
+                                lengths:[self cumulativeLineLengthsArray]
+                               metadata:_metadataArray.encodedArray];
 }
 
 - (int)numberOfCharacters {

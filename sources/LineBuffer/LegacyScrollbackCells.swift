@@ -57,11 +57,3 @@ enum LegacyScrollbackCells {
         return result
     }
 }
-
-extension LineBlock {
-    @objc(decodeLegacyCells:lengths:)
-    static func decodeLegacyCells(_ encoded: Any, lengths: Any) -> Data? {
-        guard let data = encoded as? Data, let ends = lengths as? [Int32] else { return nil }
-        return try? LegacyScrollbackCells.decode(data, used: Int(ends.last ?? 0))
-    }
-}

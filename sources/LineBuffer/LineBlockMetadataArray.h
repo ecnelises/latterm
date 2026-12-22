@@ -78,19 +78,6 @@ typedef struct {
 - (instancetype)initWithCapacity:(int)capacity useDWCCache:(BOOL)useDWCCache;
 - (instancetype)init NS_UNAVAILABLE;
 
-// This is used immediately after initialization when restoring state.
-//
-// i: Index of the entry
-// components: Encoded array of values
-// migrationIndex: For migrating old encoded settings. Stores the external attributes for the whole block together. Pass nil if not migrating.
-// startOffset: Index into migrationIndex for this entry
-// length: Length of this entry in migrationIndex.
-- (void)setEntry:(int)i
-  fromComponents:(NSArray *)components
-migrationIndex:(iTermExternalAttributeIndex * _Nullable)migrationIndex
-     startOffset:(int)startOffset
-          length:(int)length;
-
 // Initialize a new array once. Entries are zeroed and owned by this
 // array. The pointer is valid only within the nonescaping initializer.
 - (void)initializeEntries:(int)count usingBlock:(void (^NS_NOESCAPE)(LineBlockMetadata *entries))block;
@@ -115,7 +102,7 @@ migrationIndex:(iTermExternalAttributeIndex * _Nullable)migrationIndex
 
 - (id<iTermExternalAttributeIndexReading> _Nullable)lastExternalAttributeIndex;
 
-// Used to save state for later restoration with setEntry:fromComponents:externalAttributeIndex:
+// The row records read by ScrollbackArchive.
 - (NSArray *)encodedArray;
 
 #pragma mark - Mutation

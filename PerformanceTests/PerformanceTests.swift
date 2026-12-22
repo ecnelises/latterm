@@ -292,6 +292,72 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    // Keep the history partly filled. Unused allocation space is common
+    // in the active block and should cost nothing to serialize or clone.
+    private func makeHistory() -> LineBlock {
+        let block = LineBlock(rawBufferSize: 32_768, absoluteBlockNumber: 0)
+        var continuation = screen_char_t()
+        continuation.code = UInt16(EOL_HARD)
+        var cell = screen_char_t()
+        for row in 0..<1024 {
+            cell.code = UInt16(65 + row % 26)
+            XCTAssertTrue(block.appendLine(&cell, length: 1, partial: false, width: 120,
+                                           metadata: iTermImmutableMetadataDefault(), continuation: continuation))
+        }
+        return block
+    }
+
+    func testPTYRestoreScrollback() {
+        let saved = makeHistory().dictionary()
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            self.startMeasuring()
+            let blocks = (0..<16).compactMap { LineBlock(dictionary: saved, absoluteBlockNumber: Int64($0)) }
+            self.stopMeasuring()
+            XCTAssertEqual(blocks.count, 16)
+            for block in blocks {
+                XCTAssertEqual(block.numRawLines(), 1024)
+                XCTAssertEqual(block.screenCharArray(forRawLine: 1023).line[0].code, 74)
+            }
+        }
+    }
+
+    func testPTYForkScrollback() {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            let source = self.makeHistory()
+            self.startMeasuring()
+            let snapshots = (0..<2048).map { _ in source.cowCopy() }
+            self.stopMeasuring()
+            XCTAssertTrue(snapshots.allSatisfy { $0.numRawLines() == 1024 })
+        }
+    }
+
+    func testPTYMutateScrollbackSnapshots() {
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            let source = self.makeHistory()
+            let snapshots = (0..<64).map { _ in source.cowCopy() }
+            var cell = screen_char_t()
+            var end = screen_char_t()
+            end.code = UInt16(EOL_HARD)
+            let metadata = iTermImmutableMetadataDefault()
+            var appended = 0
+            self.startMeasuring()
+            for (index, block) in snapshots.enumerated() {
+                cell.code = UInt16(33 + index)
+                if block.appendLine(&cell, length: 1, partial: false, width: 120,
+                                    metadata: metadata, continuation: end) {
+                    appended += 1
+                }
+            }
+            self.stopMeasuring()
+            XCTAssertEqual(appended, snapshots.count)
+            XCTAssertEqual(source.numRawLines(), 1024)
+            for (index, block) in snapshots.enumerated() {
+                XCTAssertEqual(block.numRawLines(), 1025)
+                XCTAssertEqual(block.screenCharArray(forRawLine: 1024).line[0].code, UInt16(33 + index))
+            }
+        }
+    }
+
     func testScreenSynchronizationWithUnchangedTerminalModes() {
         measureScreenSynchronization { _ in }
     }

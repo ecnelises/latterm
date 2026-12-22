@@ -30,9 +30,8 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
     if (!dictionary.count) {
         return nil;
     }
-    iTermUniformExternalAttributes *uniform = [[iTermUniformExternalAttributes alloc] initWithDictionary:dictionary];
-    if (uniform) {
-        return uniform;
+    if (dictionary[@"all"]) {
+        return [[iTermUniformExternalAttributes alloc] initWithDictionary:dictionary];
     }
     self = [self init];
     if (self) {
@@ -451,13 +450,14 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 }
 
 - (instancetype)initWithDictionary:(NSDictionary *)dictionary {
-    NSDictionary *value = dictionary[@"all"];
+    NSDictionary *value = [NSDictionary castFrom:dictionary[@"all"]];
     if (!value) {
         return nil;
     }
     self = [super init];
     if (self) {
         _attr = [[iTermExternalAttribute alloc] initWithDictionary:value];
+        if (!_attr) { return nil; }
     }
     return self;
 }

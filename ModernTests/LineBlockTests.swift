@@ -1214,6 +1214,114 @@ class LineBlockTests: XCTestCase {
         XCTAssertNil(legacyBlock(invalidLength))
     }
 
+    func testArchivesIncludeOnlyLiveCellsAndKeepPartialLineOffsets() throws {
+        let block = LineBlock(rawBufferSize: 8192, absoluteBlockNumber: 0)
+        XCTAssertTrue(block.appendLineString(makeLineString("gone"), width: 4))
+        let marker = iTermExternalAttribute(underlineColor: VT100TerminalColorValue(), url: nil,
+                                            blockIDList: "keep", controlCode: nil)
+        XCTAssertTrue(block.appendLineString(makeLineString("abcdefgh", eol: EOL_SOFT,
+                                                           externalAttribute: marker), width: 4))
+        var chars: Int32 = 0
+        XCTAssertEqual(block.dropLines(2, withWidth: 4, chars: &chars), 2)
+        XCTAssertEqual(chars, 8)
+
+        let saved = block.dictionary()
+        let raw = try XCTUnwrap(saved["Raw Buffer v3"] as? Data)
+        let stride = MemoryLayout<screen_char_t>.stride
+        XCTAssertEqual(raw.count, 12 * stride)
+        XCTAssertEqual(raw.prefix(8 * stride), Data(count: 8 * stride))
+
+        let restored = try XCTUnwrap(LineBlock(dictionary: saved, absoluteBlockNumber: 0))
+        XCTAssertEqual(restored.firstEntry, 1)
+        XCTAssertEqual(restored.startOffset(), 8)
+        XCTAssertEqual(restored.rawBufferSize, 8192)
+        XCTAssertTrue(restored.isEqual(block))
+        let row = restored.screenCharArray(forRawLine: 1)
+        XCTAssertEqual(row.stringValue, "efgh")
+        XCTAssertEqual(row.eaIndex?.attribute(at: 0)?.blockIDList, "keep")
+        XCTAssertTrue(restored.appendLineString(makeLineString("ij"), width: 4))
+        XCTAssertEqual(restored.screenCharArray(forRawLine: 1).stringValue, "efghij")
+        XCTAssertEqual(block.screenCharArray(forRawLine: 1).stringValue, "efgh")
+    }
+
+    func testRestoreRejectsBrokenCoordinatesAndMisalignedCells() throws {
+        let block = LineBlock(rawBufferSize: 16, absoluteBlockNumber: 0)
+        XCTAssertTrue(block.appendLineString(makeLineString("abc"), width: 16))
+        XCTAssertTrue(block.appendLineString(makeLineString("def"), width: 16))
+        let saved = block.dictionary()
+        let cells = try XCTUnwrap(saved["Raw Buffer v3"] as? Data)
+        let invalid: [(String, Any)] = [
+            ("First Entry", -1), ("First Entry", 3), ("First Entry", 1),
+            ("Buffer Start Offset", 4), ("Buffer Start Offset", NSNull()),
+            ("Buffer Size", -1), ("Start Offset", "not a number"),
+            ("Cumulative Line Lengths", [4, 3]), ("Cumulative Line Lengths", [3, 2.5]),
+            ("Cumulative Line Lengths", [3, Int.max]), ("Cumulative Line Lengths", [3, 17]),
+            ("Cumulative Line Lengths", [-1, 6]), ("Cumulative Line Lengths", ["a", 6]),
+            ("Is Partial", NSNull()), ("May Have Double Width Character", []),
+            ("GUID", [1]), ("Generation", NSNull()), ("Generation", Int.max),
+            ("Metadata", []), ("Metadata", [[], []]), ("Metadata", NSNull()),
+            ("Raw Buffer v3", cells.dropLast()), ("Raw Buffer v3", "abc")
+        ]
+        for (key, value) in invalid {
+            var copy = saved
+            copy[key] = value
+            XCTAssertNil(LineBlock(dictionary: copy, absoluteBlockNumber: 0), "\(key) = \(value)")
+        }
+        for key in ["Raw Buffer", "Raw Buffer v2", "Raw Buffer v3"] {
+            var copy = saved
+            copy.removeValue(forKey: "Raw Buffer v3")
+            copy[key] = cells
+            let result = try XCTUnwrap(LineBlock(dictionary: copy, absoluteBlockNumber: 0))
+            XCTAssertEqual(result.screenCharArray(forRawLine: 1).stringValue, "def")
+            copy[key] = cells.dropLast()
+            XCTAssertNil(LineBlock(dictionary: copy, absoluteBlockNumber: 0))
+        }
+    }
+
+    func testInvalidRowCannotAdvanceTheGenerationOrRestoreOnlyAPrefix() throws {
+        let block = LineBlock(rawBufferSize: 16, absoluteBlockNumber: 0)
+        XCTAssertTrue(block.appendLineString(makeLineString("a"), width: 16))
+        XCTAssertTrue(block.appendLineString(makeLineString("b"), width: 16))
+        var saved = block.dictionary()
+        let sentinel = block.generation + 1_000_000
+        saved["Generation"] = sentinel
+        let rows = try XCTUnwrap(saved["Metadata"] as? [[Any]])
+        let invalid: [(Int, Any)] = [
+            (0, -1), (1, 256), (2, "green"), (3, NSNull()), (4, 4),
+            (5, Double.nan), (5, "yesterday"), (6, NSNull()), (6, ["all": "link"]),
+            (6, ["all": [String: Any]()]), (7, [1]), (7, "yes"), (8, -1),
+            (8, 4), (8, []), (8, NSNull())
+        ]
+        for (index, value) in invalid {
+            var mutated = rows
+            mutated[1][index] = value
+            saved["Metadata"] = mutated
+            XCTAssertNil(LineBlock(dictionary: saved, absoluteBlockNumber: 0), "\(index) = \(value)")
+        }
+        XCTAssertTrue(block.appendLineString(makeLineString("c"), width: 16))
+        XCTAssertLessThan(block.generation, sentinel)
+    }
+
+    func testRestoreAllowsEmptyRowsAndHistoricalMetadataShapes() throws {
+        let block = LineBlock(rawBufferSize: 32, absoluteBlockNumber: 0)
+        for text in ["", "", "part"] {
+            XCTAssertTrue(block.appendLineString(makeLineString(text), width: 16))
+        }
+        var saved = block.dictionary()
+        let rows = try XCTUnwrap(saved["Metadata"] as? [[Any]])
+        for count in 5...9 {
+            saved["Metadata"] = rows.map { Array($0.prefix(count)) }
+            let restored = try XCTUnwrap(LineBlock(dictionary: saved, absoluteBlockNumber: 0))
+            XCTAssertEqual(restored.numRawLines(), 3)
+            XCTAssertEqual(restored.screenCharArray(forRawLine: 0).length, 0)
+            XCTAssertEqual(restored.screenCharArray(forRawLine: 2).stringValue, "part")
+        }
+        let empty = LineBlock(rawBufferSize: 128, absoluteBlockNumber: 0)
+        let restored = try XCTUnwrap(LineBlock(dictionary: empty.dictionary(), absoluteBlockNumber: 0))
+        XCTAssertTrue(restored.appendLineString(makeLineString("later"), width: 16))
+        XCTAssertEqual(restored.screenCharArray(forRawLine: 0).stringValue, "later")
+    }
+
     func testDictionaryRoundTripPreservesContents() {
         // Append lines, set metadata flags, generate dictionary and new blockWithDictionary:
         // Ensure round-trip equality via isEqual: and rope content.

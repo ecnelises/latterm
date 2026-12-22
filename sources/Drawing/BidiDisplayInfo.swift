@@ -396,37 +396,33 @@ class BidiDisplayInfoObjc: NSObject {
         }
     }
 
-    @objc(initWithDictionary:)
-    init?(_ dictionary: NSDictionary) {
-        guard iTermPreferences.bool(forKey: kPreferenceKeyBidi) else {
-            return nil
-        }
-        guard let lutObj = dictionary[Keys.lut.rawValue],
-              let encodedLUTArray = lutObj as? Array<Any>,
-              let lut = Array<Int32>(efficientlyEncodedForPlist: encodedLUTArray) else {
-            return nil
-        }
-        guard let indexesObj = dictionary[Keys.rtlIndexes.rawValue], let indexesArray = indexesObj as? Array<NSValue> else {
-            return nil
-        }
-        let indexes = IndexSet(ranges: indexesArray.compactMap { Range($0.rangeValue) })
-        let mirroredIndexes: IndexSet =
-            if let obj = dictionary[Keys.mirroredIndexes.rawValue], let arr = obj as? Array<NSValue> {
-                IndexSet(ranges: arr.compactMap { Range($0.rangeValue) })
-            } else {
-                IndexSet()
-            }
-        let paragraphIsRTL: Bool =
-            if let obj = dictionary[Keys.paragraphIsRTL.rawValue],
-               let convertedParagraphIsRTL = obj as? Bool {
-                convertedParagraphIsRTL
-            } else {
-                false
-            }
+    @objc(initWithDictionary:maximumCells:)
+    init?(_ dictionary: NSDictionary?, maximumCells: Int32) {
+        guard let dictionary, iTermPreferences.bool(forKey: kPreferenceKeyBidi),
+              let encoded = dictionary[Keys.lut.rawValue] as? [Any],
+              let lut = [Int32](efficientlyEncodedForPlist: encoded, maximumCells: maximumCells),
+              let indexes = Self.restoreIndexes(dictionary[Keys.rtlIndexes.rawValue], count: lut.count),
+              let mirrored = Self.restoreIndexes(dictionary[Keys.mirroredIndexes.rawValue] ?? [], count: lut.count)
+        else { return nil }
         guts = BidiDisplayInfo(lut: lut,
                                rtlIndexes: indexes,
-                               mirroredIndexes: mirroredIndexes,
-                               paragraphIsRTL: paragraphIsRTL)
+                               mirroredIndexes: mirrored,
+                               paragraphIsRTL: dictionary[Keys.paragraphIsRTL.rawValue] as? Bool ?? false)
+    }
+
+    private static func restoreIndexes(_ value: Any?, count: Int) -> IndexSet? {
+        guard let ranges = value as? [NSValue] else { return nil }
+        let reference = NSValue(range: NSRange())
+        var result = IndexSet()
+        for value in ranges {
+            // NSNumber and many unrelated boxed types are NSValues too.
+            guard strcmp(value.objCType, reference.objCType) == 0 else { return nil }
+            let range = value.rangeValue
+            guard range.location >= 0, range.location <= count,
+                  range.length >= 0, range.length <= count - range.location else { return nil }
+            result.insert(integersIn: range.location..<(range.location + range.length))
+        }
+        return result
     }
 
     @objc(initUnpaddedWithScreenCharArray:)
@@ -683,7 +679,8 @@ fileprivate struct Chunk {
             start = i
             count = 1
             stride = 0
-        } else if let a = value as? [Int32] {
+        } else if let a = value as? [Int32], a.count == 3,
+                  a[1] > 0, a[2] == 1 || a[2] == -1 {
             start = a[0]
             count = a[1]
             stride = a[2]
@@ -721,23 +718,33 @@ fileprivate struct Chunk {
             it_fatalError()
         }
     }
-
-    var decoded: [Int32] {
-        if stride == 0 {
-            return [start]
-        }
-        return (0..<count).map { start + stride * $0 }
-    }
 }
 
 extension Array where Element == Int32 {
-    init?(efficientlyEncodedForPlist array: [Any]) {
-        let chunks = array.compactMap { Chunk($0) }
-        if chunks.count < array.count {
-            // Bad chunk found
-            return nil
+    /// A saved map is a permutation of the displayed columns. Its
+    /// visual-to-logical inverse and subranges both depend on uniqueness.
+    init?(efficientlyEncodedForPlist array: [Any], maximumCells: Int32) {
+        guard maximumCells >= 0, array.count <= maximumCells else { return nil }
+        var chunks = [Chunk]()
+        var count = 0
+        for item in array {
+            guard let chunk = Chunk(item),
+                  chunk.count <= Int(maximumCells) - count else { return nil }
+            chunks.append(chunk)
+            count += Int(chunk.count)
         }
-        self = chunks.flatMap { $0.decoded }
+        var seen = [Bool](repeating: false, count: count)
+        var values = [Int32]()
+        values.reserveCapacity(count)
+        for chunk in chunks {
+            for i in 0..<Int(chunk.count) {
+                let value = Int(chunk.start) + i * Int(chunk.stride)
+                guard value >= 0, value < count, !seen[value] else { return nil }
+                seen[value] = true
+                values.append(Int32(value))
+            }
+        }
+        self = values
     }
 
     func efficientlyEncodedForPlist() -> [Any] {

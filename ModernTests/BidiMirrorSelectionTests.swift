@@ -67,6 +67,30 @@ class BidiMirrorSelectionTests: XCTestCase {
         return BidiDisplayInfoObjc(sca)
     }
 
+    func testStoredBidiMapsValidatePositionsBeforeDecoding() throws {
+        let original = try XCTUnwrap(info("(אבג)"))
+        let data = original.dictionaryValue
+        let restored = try XCTUnwrap(BidiDisplayInfoObjc(data as NSDictionary, maximumCells: original.numberOfCells))
+        for i in 0..<original.numberOfCells {
+            XCTAssertEqual(restored.visualForLogical(i), original.visualForLogical(i))
+            XCTAssertEqual(restored.mirrorsSourceCell(i), original.mirrorsSourceCell(i))
+        }
+
+        func decode(_ changes: [String: Any]) -> BidiDisplayInfoObjc? {
+            let dictionary = data.merging(changes) { _, updated in updated }
+            return BidiDisplayInfoObjc(dictionary as NSDictionary, maximumCells: original.numberOfCells)
+        }
+        XCTAssertNotNil(decode(["lut": [[4, 5, -1]]]))
+        for bad: [Any] in [[0, 0], [-1], [4], [[1]], [[2, -2, -1]], [[0, 2, 0]],
+                           [[0, Int32.max, 1]], [[Int32.max, 2, 1]], [[0, 3, 1], [2, 2, 1]]] {
+            XCTAssertNil(decode(["lut": bad]), "Invalid cell mapping \(bad)")
+        }
+        XCTAssertNil(decode(["rtlIndexes": [NSNumber(value: 1)]]))
+        let beyond = NSValue(range: NSRange(location: 3, length: 3))
+        XCTAssertNil(decode(["mirroredIndexes": [beyond]]))
+        XCTAssertNil(decode(["rtlIndexes": [NSValue(range: NSRange(location: NSNotFound, length: 0))]]))
+    }
+
     func testPureRTLParensAreMirrored() {
         // «(بله)»: parens in pure RTL context must mirror.
         let s = "متن (بله) دیگر"

@@ -7,6 +7,7 @@
 
 #import "iTermCharacterBuffer.h"
 #import "iTermMalloc.h"
+#import "DebugLogging.h"
 
 @implementation iTermCharacterBuffer {
     screen_char_t *_buffer;
@@ -41,8 +42,18 @@
     return _buffer;
 }
 
-- (NSData *)data {
-    return [NSData dataWithBytes:(void *)_buffer length:_size * sizeof(screen_char_t)];
+- (NSData *)dataFromOffset:(int)offset end:(int)end {
+    ITAssertWithMessage(offset >= 0 && end >= offset && end <= _size,
+                        @"Invalid saved range %d..%d in %d cells", offset, end, _size);
+    if (!offset) {
+        return [NSData dataWithBytes:_buffer length:end * sizeof(screen_char_t)];
+    }
+    // Search positions are absolute within a block. Preserve the prefix
+    // coordinates without copying any of the no-longer-visible text.
+    NSMutableData *data = [NSMutableData dataWithLength:end * sizeof(screen_char_t)];
+    memcpy((screen_char_t *)data.mutableBytes + offset, _buffer + offset,
+           (end - offset) * sizeof(screen_char_t));
+    return data;
 }
 
 - (instancetype)initWithSize:(int)size {
@@ -54,9 +65,13 @@
     return self;
 }
 
-- (instancetype)initWithData:(NSData *)data {
-    return [self initWithChars:(screen_char_t *)data.bytes 
-                          size:data.length / sizeof(screen_char_t)];
+- (instancetype)initWithCells:(NSData *)data capacity:(int)capacity {
+    self = [self initWithSize:capacity];
+    if (self && data.length) {
+        ITAssertWithMessage(data.length <= capacity * sizeof(screen_char_t), @"Invalid history size");
+        memcpy(_buffer, data.bytes, data.length);
+    }
+    return self;
 }
 
 // Makes a copy
@@ -76,17 +91,6 @@
 
 - (iTermCharacterBuffer *)clone {
     return [[iTermCharacterBuffer alloc] initWithChars:_buffer size:_size];
-}
-
-- (BOOL)deepIsEqual:(id)object {
-    if (object == self) {
-        return YES;
-    }
-    iTermCharacterBuffer *other = [iTermCharacterBuffer castFrom:object];
-    if (!other) {
-        return NO;
-    }
-    return _size == other->_size && !memcmp(_buffer, other->_buffer, _size * sizeof(screen_char_t));
 }
 
 @end

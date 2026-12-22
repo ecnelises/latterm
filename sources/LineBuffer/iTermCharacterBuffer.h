@@ -16,15 +16,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) int size;
 @property(nonatomic, readonly) screen_char_t *mutablePointer;
 @property(nonatomic, readonly) const screen_char_t *pointer;
-@property(nonatomic, readonly) NSData *data;
 @property(nonatomic, readonly) NSString *shortDescription;
 
 - (instancetype)initWithSize:(int)size;
-- (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithCells:(NSData *)data capacity:(int)capacity;
+- (NSData *)dataFromOffset:(int)offset end:(int)end;
 
 - (void)resize:(int)newSize;
 - (iTermCharacterBuffer *)clone;
-- (BOOL)deepIsEqual:(id)object;
 
 @end
 

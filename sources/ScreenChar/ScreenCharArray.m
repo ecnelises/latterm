@@ -65,7 +65,8 @@ static NSString *const ScreenCharArrayKeyBidiInfo = @"bidi";
                      continuation:_continuation];
         iTermMetadataRelease(metadata);
         _eol = [dictionary[ScreenCharArrayKeyEOL] intValue];
-        _bidiInfo = [[iTermBidiDisplayInfo alloc] initWithDictionary:[NSDictionary castFrom:dictionary[ScreenCharArrayKeyBidiInfo]]];
+        NSDictionary *bidi = [NSDictionary castFrom:dictionary[ScreenCharArrayKeyBidiInfo]];
+        _bidiInfo = [[iTermBidiDisplayInfo alloc] initWithDictionary:bidi maximumCells:self.length];
     }
     return self;
 }
