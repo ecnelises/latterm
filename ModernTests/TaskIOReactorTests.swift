@@ -166,6 +166,163 @@ final class TaskIOReactorTests: XCTestCase {
         loop.deregister(task)
     }
 
+    @MainActor
+    func testPauseRequestedInsideReadWaitsForTurnAndOnlyStopsTargetTasks() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (fd, peer) = try pair()
+        let (otherFD, otherPeer) = try pair()
+        let job = Job(fd)
+        let other = Job(otherFD)
+        job.wantsWrite = true
+        loop.register(job)
+        loop.register(other)
+        let ready = expectation(description: "reader stopped")
+        var pause: TaskNotifier.Pause?
+        var completedTurn = false
+        job.onRead = { [unowned loop, unowned job] in
+            job.onRead = nil
+            pause = loop.pause([ObjectIdentifier(job)]) {
+                XCTAssertTrue(completedTurn)
+                ready.fulfill()
+            }
+        }
+        send(Data([1]), to: peer)
+        send(Data([2]), to: otherPeer)
+        loop.runOnce(timeout: 0)
+        completedTurn = true
+        XCTAssertEqual(job.writeCount, 1)
+        let hold = try XCTUnwrap(pause)
+        XCTAssertNil(loop.pause([ObjectIdentifier(other)]) { XCTFail("Nested pause") })
+        loop.runOnce(timeout: 0)
+        wait(for: [ready], timeout: 5)
+        job.hasPendingOutput = true
+        loop.runOnce(timeout: 0)
+        XCTAssertEqual(job.readCount, 1)
+        XCTAssertEqual(job.writeCount, 1)
+        XCTAssertEqual(other.readCount, 3)
+        hold.resume()
+        XCTAssertFalse(hold.isCurrent)
+        loop.runOnce(timeout: 0)
+        XCTAssertEqual(job.readCount, 2)
+    }
+
+    @MainActor
+    func testCanceledPauseCannotSignalOrReleaseItsReplacement() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (fd, _) = try pair()
+        let job = Job(fd)
+        let target: Set = [ObjectIdentifier(job)]
+        XCTAssertNil(loop.pause(target) { XCTFail("Unregistered job") })
+        loop.register(job)
+        let old = try XCTUnwrap(loop.pause(target) { XCTFail("Canceled") })
+        loop.runOnce(timeout: 0)
+        old.resume()
+        let ready = expectation(description: "new pause")
+        let current = try XCTUnwrap(loop.pause(target) { ready.fulfill() })
+        old.resume()
+        loop.runOnce(timeout: 0)
+        wait(for: [ready], timeout: 5)
+        XCTAssertTrue(current.isCurrent)
+        loop.deregister(job)
+        loop.register(job)
+        XCTAssertFalse(current.isCurrent)
+        current.resume()
+    }
+
+    @MainActor
+    func testCheckpointWaitsForEveryDrainAndFailureRestartsReadsBeforeReporting() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (a, peer) = try pair()
+        let (b, _) = try pair()
+        let jobs = [Job(a), Job(b)]
+        jobs.forEach(loop.register)
+        send(Data([1]), to: peer)
+        var callbacks = [@MainActor (Bool) -> Void]()
+        let draining = expectation(description: "both drains started")
+        draining.expectedFulfillmentCount = 2
+        let inputs = jobs.map { job in
+            SessionHandoffBarrier.Input(task: ObjectIdentifier(job)) { callback in
+                callbacks.append(callback)
+                draining.fulfill()
+            }
+        }
+        let barrier = SessionHandoffBarrier()
+        var results = [Bool]()
+        barrier.start(inputs: inputs, notifier: loop) { result in
+            results.append(result)
+            loop.runOnce(timeout: 0)
+            XCTAssertEqual(jobs[0].readCount, 1)
+        }
+        loop.runOnce(timeout: 0)
+        wait(for: [draining], timeout: 5)
+        guard callbacks.count == 2 else { return XCTFail("Missing drains") }
+        callbacks[0](true)
+        callbacks[0](true)
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(jobs[0].readCount, 0)
+        barrier.expire()
+        callbacks[1](true)
+        XCTAssertEqual(results, [false])
+        XCTAssertFalse(barrier.isCurrent)
+    }
+
+    @MainActor
+    func testSuccessfulDrainKeepsIOStoppedUntilExplicitRelease() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (fd, peer) = try pair()
+        let job = Job(fd)
+        loop.register(job)
+        let barrier = SessionHandoffBarrier()
+        let ready = expectation(description: "input applied")
+        let input = SessionHandoffBarrier.Input(task: ObjectIdentifier(job)) { $0(true) }
+        barrier.start(inputs: [input], notifier: loop) { result in
+            XCTAssertTrue(result)
+            ready.fulfill()
+        }
+        send(Data([1]), to: peer)
+        loop.runOnce(timeout: 0)
+        wait(for: [ready], timeout: 5)
+        barrier.expire()
+        loop.runOnce(timeout: 0)
+        XCTAssertTrue(barrier.isCurrent)
+        XCTAssertEqual(job.readCount, 0)
+        barrier.cancel()
+        loop.runOnce(timeout: 0)
+        XCTAssertEqual(job.readCount, 1)
+    }
+
+    @MainActor
+    func testRejectedCheckpointReleasesReaderBeforeShowingTheAlert() throws {
+        let loop = TaskNotifier(wakeup: -1, signal: {})
+        let (fd, peer) = try pair()
+        let job = Job(fd)
+        loop.register(job)
+        let identity = try XCTUnwrap(MultiServerJobIdentity(socket: 1, pid: 41, launchID: 17))
+        let target = try XCTUnwrap(SessionHandoff([
+            try XCTUnwrap(SessionHandoff.Job(guid: "a", identifier: identity.restorationIdentifier, window: "main"))
+        ]))
+        let input = SessionHandoffBarrier.Input(task: ObjectIdentifier(job)) { $0(true) }
+        let request = SessionHandoffController()
+        let reported = expectation(description: "save failed")
+        request.begin(capture: { target }, confirm: { true }, save: { complete in
+            request.prepare(inputs: [input], notifier: loop) { ready in
+                XCTAssertTrue(ready)
+                loop.runOnce(timeout: 0)
+                XCTAssertEqual(job.readCount, 0)
+                complete(nil)
+            }
+        }, terminate: { XCTFail("Checkpoint rejected") }, report: { failure in
+            XCTAssertEqual(failure, .save)
+            loop.runOnce(timeout: 0)
+            XCTAssertEqual(job.readCount, 1)
+            reported.fulfill()
+        })
+        send(Data([1]), to: peer)
+        loop.runOnce(timeout: 0)
+        wait(for: [reported], timeout: 5)
+        XCTAssertFalse(request.active)
+    }
+
     func testDescriptorAboveSelectLimit() throws {
         let (fd, peer) = try pair()
         let high = fcntl(fd, F_DUPFD_CLOEXEC, 1100)

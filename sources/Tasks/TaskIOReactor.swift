@@ -12,8 +12,10 @@ private final class TaskRegistration {
 
     func invalidate() { valid.store(false, ordering: .releasing) }
 
+    var isValid: Bool { valid.load(ordering: .acquiring) }
+
     func stillOwns(_ fd: Int32) -> Bool {
-        valid.load(ordering: .acquiring) && task.fd == fd
+        isValid && task.fd == fd
     }
 }
 
@@ -172,6 +174,30 @@ private struct TaskPollSet {
         return notifier
     }()
 
+    /// Only the explicit quit checkpoint owns a pause. Deallocation also
+    /// releases it, including when a window closes during an async save.
+    final class Pause {
+        private weak var owner: TaskNotifier?
+        fileprivate let id = UUID()
+
+        fileprivate init(_ owner: TaskNotifier) { self.owner = owner }
+        var isCurrent: Bool { owner?.isCurrent(id) == true }
+        fileprivate var isReleased: Bool { owner == nil }
+        func resume() {
+            owner?.resume(id)
+            owner = nil
+        }
+        deinit { resume() }
+    }
+
+    private struct Suspension {
+        let id: UUID
+        let tasks: Set<ObjectIdentifier>
+        let registrations: [TaskRegistration]
+        var ready: (@MainActor () -> Void)?
+    }
+
+    private var suspension: Suspension?
     private let wakeup: Int32
     private let signal: () -> Void
     private let lock = NSLock()
@@ -182,6 +208,45 @@ private struct TaskPollSet {
     init(wakeup: Int32, signal: @escaping () -> Void) {
         self.wakeup = wakeup
         self.signal = signal
+    }
+
+    /// Stop at the next turn boundary. Any read already in progress,
+    /// including a replay cursor update, finishes before ready runs.
+    /// No changes to the user's own pause or copy-mode state.
+    @MainActor
+    func pause(_ tasks: Set<ObjectIdentifier>, ready: @escaping @MainActor () -> Void) -> Pause? {
+        guard !tasks.isEmpty else { return nil }
+        let pause = Pause(self)
+        let started = lock.withLock {
+            guard suspension == nil else { return false }
+            let matches = entries.filter { tasks.contains(ObjectIdentifier($0.task)) }
+            guard matches.count == tasks.count else { return false }
+            suspension = Suspension(id: pause.id, tasks: tasks, registrations: matches) { [weak pause] in
+                guard pause?.isReleased == false else { return }
+                ready()
+            }
+            return true
+        }
+        guard started else { return nil }
+        signal()
+        return pause
+    }
+
+    private func isCurrent(_ id: UUID) -> Bool {
+        lock.withLock {
+            guard let suspension, suspension.id == id else { return false }
+            return suspension.registrations.allSatisfy(\.isValid)
+        }
+    }
+
+    private func resume(_ id: UUID) {
+        // Release registrations and the callback outside the lock.
+        let previous = lock.withLock { () -> Suspension? in
+            guard let current = suspension, current.id == id else { return nil }
+            suspension = nil
+            return current
+        }
+        if previous != nil { signal() }
     }
 
     @objc(registerTask:)
@@ -240,11 +305,20 @@ private struct TaskPollSet {
     /// The timeout is zero in synchronous descriptor tests. Production waits
     /// for a kernel event unless some task has replay bytes ready to deliver.
     func runOnce(timeout: Int32) {
-        let (registered, pids) = lock.withLock {
+        let (registered, pids, onPause) = lock.withLock {
             let pids = waiting
             if !pids.isEmpty { waiting = [] }
-            return (entries, pids)
+            let ready = suspension?.ready
+            if ready != nil { suspension?.ready = nil }
+            let active: [TaskRegistration]
+            if let suspension {
+                active = entries.filter { !suspension.tasks.contains(ObjectIdentifier($0.task)) }
+            } else {
+                active = entries
+            }
+            return (active, pids, ready)
         }
+        if let onPause { DispatchQueue.main.async { onPause() } }
         for pid in pids {
             var result: pid_t
             repeat {

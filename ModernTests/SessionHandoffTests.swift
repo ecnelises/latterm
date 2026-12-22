@@ -145,6 +145,22 @@ final class SessionHandoffTests: XCTestCase {
         XCTAssertFalse(try target.matches(snapshot()))
     }
 
+    func testDrainPublishesLastOutputAndRejectsIncompleteControlSequences() {
+        let harness = TerminalTestHarness(width: 24, height: 3)
+        func check(_ bytes: [UInt8], ready: Bool) {
+            let result = expectation(description: "checkpoint readiness \(ready)")
+            harness.send(bytes)
+            harness.screen.prepareForJobHandoff { accepted in
+                XCTAssertEqual(accepted, ready)
+                result.fulfill()
+            }
+            wait(for: [result], timeout: 5)
+        }
+        check(Array("before".utf8) + [0x1b, 0x5b], ready: false)
+        check(Array("31mafter".utf8), ready: true)
+        XCTAssertTrue(harness.screen.compactLineDumpWithHistory().contains("beforeafter"))
+    }
+
     func testEmptyOrNonRestorableEndpointsAreRejected() throws {
         XCTAssertNil(SessionHandoff([]))
         XCTAssertNil(Job(guid: "pane", identifier: 27, window: nil))

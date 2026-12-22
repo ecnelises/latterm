@@ -1,5 +1,6 @@
 
 #import "VT100Screen.h"
+#import "VT100Parser.h"
 #import "VT100Screen+Private.h"
 #import "VT100Screen+Search.h"
 #import "VT100ScreenMutableState+RCDataSource.h"
@@ -1678,6 +1679,22 @@ additionalWordCharacters:(NSString *)additionalWordCharacters
 }
 
 // Warning: this is called on PTYTask's thread.
+- (void)prepareForJobHandoff:(void (^)(BOOL))completion {
+    __weak __typeof(self) weakSelf = self;
+    [_mutableState.tokenExecutor whenInputDrained:^{
+        // Publish the last mutations and run queued side effects before
+        // encoding. A partial escape or UTF-8 sequence is not a screen cell
+        // and must not silently disappear from a successful checkpoint.
+        __block BOOL ready = NO;
+        [weakSelf performBlockWithJoinedThreads:^(VT100Terminal *terminal,
+                                                  VT100ScreenMutableState *state,
+                                                  id<VT100ScreenDelegate> delegate) {
+            ready = terminal != nil && terminal.parser.streamLength == 0;
+        }];
+        completion(ready);
+    }];
+}
+
 - (void)threadedReadTask:(char *)buffer length:(int)length {
     [_mutableState threadedReadTask:buffer length:length];
 }

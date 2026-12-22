@@ -20,6 +20,7 @@ import AppKit
     typealias Checkpoint = @MainActor @Sendable (iTermEncoderGraphRecord?) -> Void
 
     private var phase = Phase.idle
+    private var barrier: SessionHandoffBarrier?
 
     @objc var active: Bool {
         if case .idle = phase { return false }
@@ -36,11 +37,24 @@ import AppKit
         begin(capture: Self.capture, confirm: {
             Self.confirmation().runModal() == .alertFirstButtonReturn
         }, save: { completion in
-            NSApp.invalidateRestorableState()
-            state.saveQuitCheckpoint { record in
-                MainActor.assumeIsolated { completion(record) }
+            guard let snapshot = SessionHandoff.snapshot() else { return completion(nil) }
+            let handoff = snapshot.handoff
+            let inputs = snapshot.sessions.map { session in
+                SessionHandoffBarrier.Input(task: ObjectIdentifier(session.shell)) { [weak session] finish in
+                    guard let session else { return finish(false) }
+                    session.screen.prepareForJobHandoff { ready in
+                        MainActor.assumeIsolated { finish(ready) }
+                    }
+                }
             }
-        }, terminate: {
+            self.prepare(inputs: inputs, notifier: .sharedInstance) { ready in
+                guard ready, Self.capture() == handoff else { return completion(nil) }
+                NSApp.invalidateRestorableState()
+                state.saveQuitCheckpoint { record in
+                    MainActor.assumeIsolated { completion(record) }
+                }
+            }
+        }, terminate: { [weak self] in
             NSApp.terminate(self)
         }, report: Self.report)
     }
@@ -79,8 +93,19 @@ import AppKit
         }
     }
 
+    /// Retain the suspension until the delegate has handed the PTYs back
+    /// to the server. Failure releases it before a modal alert can reenter.
+    func prepare(inputs: [SessionHandoffBarrier.Input], notifier: TaskNotifier,
+                 ready: @escaping @MainActor (Bool) -> Void) {
+        let barrier = SessionHandoffBarrier()
+        self.barrier = barrier
+        barrier.start(inputs: inputs, notifier: notifier, completion: ready)
+    }
+
     private func fail(_ failure: Failure, _ report: (Failure) -> Void) {
         phase = .reporting
+        barrier?.cancel()
+        barrier = nil
         report(failure)
         phase = .idle
     }
@@ -91,7 +116,8 @@ import AppKit
     }
 
     func accept(capture: () -> SessionHandoff?, commit: (iTermEncoderGraphRecord) -> Bool) -> Bool {
-        guard case let .terminating(target, record) = phase, capture() == target, commit(record) else { return false }
+        guard case let .terminating(target, record) = phase, capture() == target,
+              barrier?.isCurrent != false, commit(record) else { return false }
         phase = .accepted
         return true
     }
@@ -124,9 +150,69 @@ import AppKit
                 "The running sessions changed. Review them before trying again.", comment: "Interrupted handoff")
         case .save:
             alert.informativeText = NSLocalizedString(
-                "Latterm couldn’t verify the saved state of every running session. Try again after saving finishes.",
+                "Latterm couldn’t verify the saved state of every running session. Resume paused output and try again when the terminal is idle.",
                 comment: "Failed checkpoint")
         }
         alert.runModal()
+    }
+}
+
+/// Waits for the shared reader first, then for each terminal to finish
+/// applying its tokens. Never make the main queue wait on a blocked reader.
+@MainActor
+final class SessionHandoffBarrier {
+    struct Input {
+        let task: ObjectIdentifier
+        let drain: (@escaping @MainActor (Bool) -> Void) -> Void
+    }
+
+    private var pause: TaskNotifier.Pause?
+    private var pending = Set<ObjectIdentifier>()
+    private var completion: (@MainActor (Bool) -> Void)?
+    var isCurrent: Bool { pause?.isCurrent == true }
+
+    func start(inputs: [Input], notifier: TaskNotifier,
+               completion: @escaping @MainActor (Bool) -> Void) {
+        pending = Set(inputs.map(\.task))
+        self.completion = completion
+        guard pending.count == inputs.count,
+              let pause = notifier.pause(pending, ready: { [weak self] in
+                  self?.drain(inputs)
+              }) else { return finish(false) }
+        self.pause = pause
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.expire()
+        }
+    }
+
+    func expire() { finish(false) }
+
+    func cancel() {
+        completion = nil
+        pause?.resume()
+        pause = nil
+    }
+
+    private func drain(_ inputs: [Input]) {
+        guard isCurrent else { return finish(false) }
+        for input in inputs {
+            guard completion != nil else { return }
+            let id = input.task
+            input.drain { [weak self] ready in
+                guard let self, self.pending.remove(id) != nil else { return }
+                if !ready || !self.isCurrent {
+                    self.finish(false)
+                } else if self.pending.isEmpty {
+                    self.finish(true)
+                }
+            }
+        }
+    }
+
+    private func finish(_ ready: Bool) {
+        guard let completion else { return }
+        self.completion = nil
+        if !ready { cancel() }
+        completion(ready)
     }
 }

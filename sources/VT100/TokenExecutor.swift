@@ -204,6 +204,14 @@ class TokenExecutor: NSObject {
     }
 
 
+    /// Called only after the PTY reader has stopped. A normal async
+    /// dispatch alone could overtake a deferred or paused token batch.
+    @objc func whenInputDrained(_ completion: @escaping () -> Void) {
+        queue.async { [weak self] in
+            self?.impl.whenInputDrained(completion)
+        }
+    }
+
     // Call this while a token is being executed to cause it to be re-executed next time execution
     // is scheduled.
     @objc
@@ -355,6 +363,20 @@ private class TokenExecutorImpl {
     private var taskQueue = iTermTaskQueue()
     private var sideEffects = iTermTaskQueue()
     private let tokenQueue = TwoTierTokenQueue()
+    // One outstanding checkpoint per application. A new request replaces
+    // the weak callback left by a timed-out attempt in a paused session.
+    private var inputDrained: (() -> Void)?
+
+    func whenInputDrained(_ completion: @escaping () -> Void) {
+        inputDrained = completion
+        checkInputDrained()
+    }
+
+    private func checkInputDrained() {
+        guard let completion = inputDrained, executingCount == 0, tokenQueue.isEmpty else { return }
+        inputDrained = nil
+        DispatchQueue.main.async { completion() }
+    }
     private var pauseCount = iTermAtomicInt64Create()
     // Nonzero means a report may be sent without first pausing+syncing, because a
     // sync has happened and no state side effect has been scheduled since. It is
@@ -675,6 +697,7 @@ private class TokenExecutorImpl {
         defer {
             executingCount -= 1
             executeHighPriorityTasks()
+            if inputDrained != nil { checkInputDrained() }
             if TokenExecutor.enableTimingStats {
                 Self.mutationTimingStats.recordEnd()
             }

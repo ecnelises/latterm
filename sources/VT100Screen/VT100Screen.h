@@ -279,6 +279,8 @@ typedef NS_ENUM(NSUInteger, VT100ScreenTriggerCheckType) {
 - (void)setEchoProbeDelegate:(id<iTermEchoProbeDelegate>)echoProbeDelegate;
 - (void)resetEchoProbe;
 - (void)threadedReadTask:(char *)buffer length:(int)length;
+// Call on main after pausing PTY reads. Completion also runs on main.
+- (void)prepareForJobHandoff:(void (^)(BOOL ready))completion NS_SWIFT_NAME(prepareForJobHandoff(_:));
 
 - (void)destructivelySetScreenWidth:(int)width
                              height:(int)height

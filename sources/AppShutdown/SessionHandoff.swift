@@ -29,6 +29,12 @@ struct SessionHandoff: Equatable {
 
     @MainActor
     static func current() -> SessionHandoff? {
+        snapshot()?.handoff
+    }
+
+    @MainActor
+    static func snapshot() -> (handoff: SessionHandoff, sessions: [PTYSession])? {
+        var sessions = [PTYSession]()
         var jobs = [Job]()
         for pane in TaskSession.current(identifiedBy: ObjectIdentifier.init) {
             let session = pane.session
@@ -51,8 +57,10 @@ struct SessionHandoff: Equatable {
                   let job = Job(guid: pane.id, identifier: task.sessionRestorationIdentifier, window: window),
                   job.pid == task.pid else { return nil }
             jobs.append(job)
+            sessions.append(session)
         }
-        return SessionHandoff(jobs)
+        guard let handoff = SessionHandoff(jobs) else { return nil }
+        return (handoff, sessions)
     }
 
     /// Walk the same branches as window and background restoration. Do not
