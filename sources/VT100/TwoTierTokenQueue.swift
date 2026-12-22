@@ -5,66 +5,51 @@
 //  Created by George Nachman on 5/11/25.
 //
 
-// This contains either a non-empty list of TokenArrays which are coalescable or exactly one
-// TokenArray which is not coalescable.
-class TokenArrayGroup {
+import Synchronization
+
+/// A single control-bearing read, or a run of text reads that the terminal
+/// can execute together. Keep the run bounded so one very deep PTY queue
+/// cannot become a single uninterruptible gang token.
+struct TokenArrayGroup {
     let arrays: [TokenArray]
-    var isEmpty: Bool {
-        return arrays.isEmpty
+    private let coalesced: Bool
+    private static let byteLimit = 64 * 1024
+
+    fileprivate init?(_ pending: [TokenArray]) {
+        guard let first = pending.first else { return nil }
+        var count = 0
+        var bytes = 0
+        for batch in pending {
+            if count > 0 && bytes + batch.lengthTotal > Self.byteLimit { break }
+            guard batch.canCoalesce(withNext: pending[safe: count + 1]?.peek) else { break }
+            bytes += batch.lengthTotal
+            count += 1
+        }
+        coalesced = count > 0
+        arrays = coalesced ? Array(pending.prefix(count)) : [first]
     }
-    let coalescable: Bool
-    init(_ arrays: [TokenArray], coalescable: Bool) {
-        self.arrays = arrays
-        self.coalescable = coalescable
-    }
-    private var gang: VT100Token {
-        it_assert(coalescable)
+
+    var peek: VT100Token? {
+        guard coalesced else { return arrays[0].peek }
+        var tokens = [VT100Token]()
+        tokens.reserveCapacity(arrays.reduce(0) { $0 + Int($1.numberRemaining) })
+        for batch in arrays { batch.appendRemaining(to: &tokens) }
         let gang = VT100Token()
         gang.type = VT100_GANG
-        gang.subtokens = arrays.flatMap { tokenArray in
-            tokenArray.peekRemaining
-        }
+        gang.subtokens = tokens
         return gang
     }
-    var peek: VT100Token? {
-        if isEmpty {
-            return nil
-        }
-        if coalescable {
-            return gang
-        }
-        it_assert(arrays.count == 1)
-        return arrays[0].peek
-    }
+
     func consume() -> Bool {
-        if coalescable {
-            for array in arrays {
-                array.skipToEnd()
-            }
-            return false
-        }
-        return arrays[0].consume()
+        guard coalesced else { return arrays[0].consume() }
+        for batch in arrays { batch.skipToEnd() }
+        return false
     }
 }
 
-class TwoTierTokenQueue {
-    static let numberOfPriorities = 2
-
-    // Not lazy: this is read and appended to from several threads (the reader
-    // thread adds tokens while the mutation queue executes them), and Swift lazy
-    // initialization is not thread safe. Two threads racing the first access each
-    // built their own queues, and tokens appended to the losing set were silently
-    // lost, so a new session could drop its first output.
-    private let queues: [Queue] = (0..<TwoTierTokenQueue.numberOfPriorities).map { _ in Queue() }
-
-    private var nextQueueAndTokenArray: (Queue, TokenArray, Int)? {
-        for (i, queue) in queues.enumerated() {
-            if let tokenArray = queue.first {
-                return (queue, tokenArray, i)
-            }
-        }
-        return nil
-    }
+final class TwoTierTokenQueue {
+    // Publish both queues before either producer or consumer can use them.
+    private let queues = [Queue(), Queue()]
 
     private var nextQueueAndTokenArrayGroup: (Queue, TokenArrayGroup, Int)? {
         for (i, queue) in queues.enumerated() {
@@ -99,15 +84,13 @@ class TwoTierTokenQueue {
         while let tuple = nextQueueAndTokenArrayGroup {
             let (queue, tokenArrayGroup, priority) = tuple
             let shouldContinue = closure(tokenArrayGroup, priority)
-            for tokenArray in tokenArrayGroup.arrays {
-                if !tokenArray.hasNext {
-                    if gDebugLogging.boolValue {
-                        DLog("Token array fully consumed")
-                    }
-                    executed.total += tokenArray.lengthTotal
-                    executed.excludingInBandSignaling += tokenArray.lengthExcludingInBandSignaling
-                    garbage.append(tokenArray)
-                    queue.removeFirst()
+            let finished = tokenArrayGroup.arrays.prefix { !$0.hasNext }
+            if !finished.isEmpty {
+                queue.removeConsumed(finished)
+                for batch in finished {
+                    executed.total += batch.lengthTotal
+                    executed.excludingInBandSignaling += batch.lengthExcludingInBandSignaling
+                    garbage.append(batch)
                 }
             }
             if !shouldContinue {
@@ -148,75 +131,47 @@ class TwoTierTokenQueue {
     }
 }
 
-fileprivate class Queue: CustomDebugStringConvertible {
-    var debugDescription: String {
-        return arrays.map {
-            "--BEGIN ARRAY--\n" + $0.debugDescription + "\n--END ARRAY--"
-        }.joined(separator: "\n\n")
-    }
-    private let mutex = Mutex()
-    private var arrays = [TokenArray]()
-
-    var first: TokenArray? {
-        mutex.sync {
-            return arrays.first
-        }
-    }
+/// One producer and one consumer may run concurrently. Snapshot under
+/// the lock and inspect tokens outside it. The consumer alone advances
+/// token positions and retires the prefix.
+private final class Queue {
+    private let batches = Synchronization.Mutex([TokenArray]())
+    // Every non-injected token checks for trigger output. Only transitions
+    // into and out of the empty state need a store under the queue lock.
+    private let empty = Synchronization.Atomic(true)
 
     var firstGroup: TokenArrayGroup? {
-        return mutex.sync { () -> TokenArrayGroup? in
-            guard let firstArray = arrays.first else {
-                return nil
-            }
-            let count = arrays.indices.first { index in
-                !arrays[index].canCoalesce(withNext: arrays[safe: index + 1]?.peek)
-            } ?? arrays.count
-            if count == 0 {
-                return TokenArrayGroup([firstArray], coalescable: false)
-            }
-            return TokenArrayGroup(Array(arrays.prefix(count)), coalescable: true)
-        }
+        let pending = batches.withLock { $0 }
+        return TokenArrayGroup(pending)
     }
 
-    func removeFirst() {
-        mutex.sync {
-            guard !arrays.isEmpty else {
-                return
-            }
-            arrays.removeFirst()
-        }
-    }
-
-    func removeFirst(_ n: Int) {
-        mutex.sync {
-            guard !arrays.isEmpty else {
-                return
-            }
-            arrays.removeFirst(n)
+    func removeConsumed(_ consumed: ArraySlice<TokenArray>) {
+        batches.withLock { pending in
+            // Execution can invalidate the terminal reentrantly. Never
+            // remove a new read that replaced the group during that call.
+            guard pending.first === consumed.first, pending.count >= consumed.count else { return }
+            pending.removeFirst(consumed.count)
+            if pending.isEmpty { empty.store(true, ordering: .releasing) }
         }
     }
 
     func removeAll() {
-        mutex.sync {
-            arrays.removeAll()
+        batches.withLock { pending in
+            pending.removeAll()
+            empty.store(true, ordering: .releasing)
         }
     }
 
     func append(_ tokenArray: TokenArray) {
-        mutex.sync {
-            arrays.append(tokenArray)
+        batches.withLock { pending in
+            pending.append(tokenArray)
+            if pending.count == 1 { empty.store(false, ordering: .releasing) }
         }
     }
 
-    var isEmpty: Bool {
-        mutex.sync {
-            return arrays.isEmpty
-        }
-    }
+    var isEmpty: Bool { empty.load(ordering: .acquiring) }
 
     var totalNumberRemaining: Int {
-        mutex.sync {
-            return arrays.map { Int($0.numberRemaining) }.reduce(0, +)
-        }
+        batches.withLock { $0.reduce(0) { $0 + Int($1.numberRemaining) } }
     }
 }

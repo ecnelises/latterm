@@ -8173,12 +8173,17 @@ launchCoprocessWithCommand:(NSString *)command
 
 - (void)tokenExecutorDidExecuteWithLengthTotal:(NSInteger)lengthTotal
                 lengthExcludingInBandSignaling:(NSInteger)lengthExcludingInBandSignaling
-                                    throughput:(NSInteger)throughput {
+                                    throughput:(NSInteger)throughput
+                                 finishedBurst:(BOOL)finishedBurst {
     [iTermGCD assertMutationQueueSafe];
     _pendingExecutedBytes += lengthTotal;
     _pendingExecutedBytesExcludingInBandSignaling += lengthExcludingInBandSignaling;
     _estimatedThroughput = throughput;
-    [_executorUpdateScheduler markNeedsUpdate];
+    if (finishedBurst) {
+        [_executorUpdateScheduler markNeedsUpdateWithin:0];
+    } else {
+        [_executorUpdateScheduler markNeedsUpdate];
+    }
 }
 
 - (NSString *)tokenExecutorCursorCoordString {

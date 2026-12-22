@@ -1,0 +1,169 @@
+import XCTest
+@testable import iTerm2SharedARC
+
+/// Probe the real terminal mutation queue. Counting visits rather than timing
+/// them keeps the fairness checks independent of CPU speed and ASan overhead.
+final class TokenSchedulingTests: XCTestCase {
+    private let queue = iTermGCD.mutationQueue()
+
+    private final class Pane: NSObject, TokenExecutorDelegate {
+        let executor = TokenExecutor(VT100Terminal(), slownessDetector: SlownessDetector(),
+                                     queue: iTermGCD.mutationQueue())
+        var paused = false
+        var checks = 0
+        var visited = 0
+        var bytes = 0
+        var finishedBursts = 0
+        var onVisit: (() -> Void)?
+
+        override init() {
+            super.init()
+            executor.delegate = self
+        }
+
+        func tokenExecutorShouldQueueTokens() -> Bool {
+            checks += 1
+            return paused
+        }
+        func tokenExecutorShouldDiscard(token: VT100Token, highPriority: Bool) -> Bool {
+            visited += 1
+            onVisit?()
+            return true
+        }
+        func tokenExecutorDidExecute(lengthTotal: Int, lengthExcludingInBandSignaling: Int, throughput: Int,
+                                     finishedBurst: Bool) {
+            bytes += lengthTotal
+            if finishedBurst { finishedBursts += 1 }
+        }
+        func tokenExecutorCursorCoordString() -> NSString { "" }
+        func tokenExecutorSync() {}
+        func tokenExecutorHandleSideEffectFlags(_ flags: Int64) {}
+        func tokenExecutorWillExecuteTokens() {}
+    }
+
+    private func controls(_ count: Int) -> TokenArray {
+        var vector = CVector()
+        CVectorCreate(&vector, Int32(count))
+        let token = VT100Token()
+        token.type = VT100CSI_SET_MODIFIERS
+        for _ in 0..<count { CVectorAppendVT100Token(&vector, token) }
+        return TokenArray(vector, lengthTotal: count, lengthExcludingInBandSignaling: count, permit: nil)
+    }
+
+    func testLargeControlStreamYieldsToAnotherVisiblePaneAndFinishesOnce() {
+        let busy = Pane()
+        let peer = Pane()
+        let count = 8_192
+        let stream = controls(count)
+        let drained = expectation(description: "last batch executed")
+        queue.sync {
+            peer.onVisit = {
+                XCTAssertGreaterThan(busy.visited, 0)
+                XCTAssertLessThan(busy.visited, count)
+                XCTAssertEqual(busy.bytes, 0)
+            }
+            busy.executor.enqueue(stream, injected: false)
+            peer.executor.enqueue(controls(1), injected: false)
+            busy.executor.whenInputDrained { drained.fulfill() }
+        }
+        wait(for: [drained], timeout: 10)
+        queue.sync {
+            XCTAssertEqual(peer.visited, 1)
+            XCTAssertEqual(busy.visited, count)
+            XCTAssertEqual(busy.bytes, count)
+            XCTAssertEqual(busy.finishedBursts, 1)
+            XCTAssertEqual(peer.finishedBursts, 0)
+        }
+    }
+
+    func testBlockedBurstPostsOneTurnAndResumesWithoutNewInput() {
+        let pane = Pane()
+        let drained = expectation(description: "resumed pane")
+        queue.sync {
+            pane.paused = true
+            for _ in 0..<40 { pane.executor.enqueue(controls(1), injected: false) }
+            pane.executor.whenInputDrained { drained.fulfill() }
+        }
+        queue.sync {
+            XCTAssertEqual(pane.visited, 0)
+            XCTAssertEqual(pane.checks, 1)
+            pane.paused = false
+            pane.executor.schedule()
+        }
+        wait(for: [drained], timeout: 10)
+        queue.sync {
+            XCTAssertEqual(pane.visited, 40)
+            XCTAssertEqual(pane.bytes, 40)
+        }
+    }
+
+    func testTextCoalescingBoundsEachGangAndAccountsForLargerChannelReads() {
+        let queue = TwoTierTokenQueue()
+        let lengths = [32, 32, 32, 96, 4]
+        for length in lengths {
+            var vector = CVector()
+            CVectorCreate(&vector, 1)
+            let token = VT100Token()
+            token.type = VT100_ASCIISTRING
+            CVectorAppendVT100Token(&vector, token)
+            let array = TokenArray(vector, lengthTotal: length * 1024,
+                                   lengthExcludingInBandSignaling: length, permit: nil)
+            queue.addTokens(array, highPriority: false)
+        }
+        var counts = [Int]()
+        let executed = queue.enumerateTokenArrayGroups { group, _ in
+            counts.append(group.peek?.subtokens?.count ?? 0)
+            XCTAssertFalse(group.consume())
+            return true
+        }
+        XCTAssertEqual(counts, [2, 1, 1, 1])
+        XCTAssertEqual(executed.total, lengths.reduce(0, +) * 1024)
+        XCTAssertEqual(executed.excludingInBandSignaling, lengths.reduce(0, +))
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testHighPriorityWorkArrivingInsideATurnDoesNotNeedAnotherRead() {
+        let pane = Pane()
+        let drained = expectation(description: "scheduled reentrantly")
+        let extra = controls(2)
+        var visits = [Int]()
+        queue.sync {
+            pane.onVisit = { [weak pane] in
+                guard let pane, pane.visited == 1 else { return }
+                pane.executor.scheduleHighPriorityTask { [weak pane] in
+                    guard let pane else { return }
+                    visits.append(pane.visited)
+                    pane.executor.enqueue(extra, injected: true)
+                }
+            }
+            pane.executor.enqueue(controls(3), injected: false)
+            pane.executor.whenInputDrained { drained.fulfill() }
+        }
+        wait(for: [drained], timeout: 10)
+        queue.sync {
+            XCTAssertEqual(visits, [1])
+            XCTAssertEqual(pane.visited, 5)
+            XCTAssertEqual(pane.bytes, 5)
+        }
+    }
+
+    func testReplacingQueueDuringExecutionDoesNotConsumeReplacement() {
+        let tokens = TwoTierTokenQueue()
+        let replacement = controls(2)
+        tokens.addTokens(controls(1), highPriority: false)
+        _ = tokens.enumerateTokenArrayGroups { group, _ in
+            tokens.removeAll()
+            tokens.addTokens(replacement, highPriority: false)
+            XCTAssertFalse(group.consume())
+            return false
+        }
+        XCTAssertFalse(tokens.isEmpty)
+        let executed = tokens.enumerateTokenArrayGroups { group, _ in
+            XCTAssertTrue(group.arrays.first === replacement)
+            while group.consume() {}
+            return true
+        }
+        XCTAssertEqual(executed.total, 2)
+        XCTAssertTrue(tokens.isEmpty)
+    }
+}

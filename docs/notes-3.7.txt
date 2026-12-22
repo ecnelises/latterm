@@ -23,6 +23,8 @@ Terminal-first fork changes:
   before saving with Quit and Keep Sessions.
 - Keep other panes responsive when one pane
   pauses with a full input queue.
+- Let other panes run during long streams of
+  terminal control sequences.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

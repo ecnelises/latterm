@@ -5,7 +5,7 @@
 //  Created by George Nachman on 5/11/25.
 //
 
-class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
+final class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
     var debugDescription: String {
         var descr = [String]()
         for i in 0..<cvector.count {
@@ -74,9 +74,9 @@ class TokenArray: IteratorProtocol, CustomDebugStringConvertible {
         return (CVectorGetObject(&cvector, nextIndex) as! VT100Token)
     }
 
-    var peekRemaining: [VT100Token] {
-        return (nextIndex..<count).map {
-            CVectorGetVT100Token(&cvector, $0)
+    func appendRemaining(to tokens: inout [VT100Token]) {
+        for index in nextIndex..<count {
+            tokens.append(CVectorGetVT100Token(&cvector, index))
         }
     }
 

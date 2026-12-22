@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Synchronization
 
 protocol UnpauserDelegate: AnyObject {
     func unpause()
@@ -28,7 +29,8 @@ protocol TokenExecutorDelegate: AnyObject {
     // that were executed.
     func tokenExecutorDidExecute(lengthTotal: Int,
                                  lengthExcludingInBandSignaling: Int,
-                                 throughput: Int)
+                                 throughput: Int,
+                                 finishedBurst: Bool)
 
     // Remove this eventually
     func tokenExecutorCursorCoordString() -> NSString
@@ -288,7 +290,36 @@ class TokenExecutor: NSObject {
     }
 }
 
-private class TokenExecutorImpl {
+/// All panes mutate their screens on the same serial queue. Check the
+/// clock at group boundaries and periodically inside a control-heavy group.
+/// A single token is indivisible. The count limit also bounds a turn on fast
+/// machines, where another pane might otherwise wait for the entire stream.
+private struct TokenExecutionSlice {
+    private let deadline: DispatchTime
+    private let maximum: DispatchTime
+    private let limit: Int
+    private var executed = 0
+    private(set) var yielded = false
+
+    init(background: Bool) {
+        let now = DispatchTime.now()
+        deadline = now + .milliseconds(background ? 1 : 4)
+        limit = background ? 512 : 2_048
+        // Even the sole busy pane must periodically let non-terminal
+        // work on this queue run, including a main-thread join.
+        maximum = now + .milliseconds(30)
+    }
+
+    mutating func shouldYield(atBoundary: Bool, contended: @autoclosure () -> Bool) -> Bool {
+        executed += 1
+        guard atBoundary || executed % 64 == 0 else { return false }
+        let now = DispatchTime.now()
+        yielded = now >= maximum || ((executed >= limit || now >= deadline) && contended())
+        return yielded
+    }
+}
+
+private final class TokenExecutorImpl {
     static let didUnpauseGloballyNotification = Notification.Name("didUnpauseGloballyNotification")
     private let terminal: VT100Terminal
     private let queue: DispatchQueue
@@ -320,6 +351,7 @@ private class TokenExecutorImpl {
     // one joined sync per query. See terminalShouldSendReport:.
     private var reportsMaySkipSyncFlag = iTermAtomicInt64Create()
     private var executingCount = 0
+    private var continuingBurst = false
     private let executingSideEffects = MutableAtomicObject(false)
     private var sideEffectScheduler: PeriodicScheduler! = nil
     private let throughputEstimator = iTermThroughputEstimator(historyOfDuration: 5.0 / 30.0,
@@ -332,9 +364,16 @@ private class TokenExecutorImpl {
     private(set) var isExecutingToken = false
     weak var delegate: TokenExecutorDelegate?
 
-    // This is used to give visible sessions priority for token processing over those that cannot
-    // be seen. This prevents a very busy non-selected tab from starving a visible one.
-    private static var activeSessionsWithTokens = MutableAtomicObject<Set<ObjectIdentifier>>(Set())
+    private static let pendingTurns = Synchronization.Atomic(0)
+    private let scheduled = Synchronization.Atomic(false)
+
+    /// A continuous producer may already have queued its own next turn.
+    /// Count only other panes when deciding whether to split the stream.
+    private var hasWaitingPeer: Bool {
+        let count = Self.pendingTurns.load(ordering: .relaxed)
+        return count > 1 || (count == 1 && !scheduled.load(ordering: .relaxed))
+    }
+
     private static let foregroundSideEffectPeriod = 1.0 / 30.0
     private static let backgroundSideEffectPeriod = 1.0
     // Urgent side effects are not batched, so they run at the foreground rate no matter
@@ -347,11 +386,7 @@ private class TokenExecutorImpl {
 #endif
             if isBackgroundSession != oldValue {
                 sideEffectScheduler.period = isBackgroundSession ? Self.backgroundSideEffectPeriod : Self.foregroundSideEffectPeriod
-                if isBackgroundSession {
-                    Self.activeSessionsWithTokens.mutableAccess { set in
-                        set.remove(ObjectIdentifier(self))
-                    }
-                } else {
+                if !isBackgroundSession {
                     // Changing the period does not disturb timers already armed at the
                     // old one, so without this a session that becomes visible waits out
                     // whatever remains of a background-sized window before its first
@@ -392,12 +427,6 @@ private class TokenExecutorImpl {
         }
     }
 
-    deinit {
-        Self.activeSessionsWithTokens.mutableAccess { set in
-            set.remove(ObjectIdentifier(self))
-        }
-    }
-
     func pause() -> Unpauser {
 #if DEBUG
         assertQueue()
@@ -421,23 +450,25 @@ private class TokenExecutorImpl {
         assertQueue()
 #endif
         tokenQueue.removeAll()
+        continuingBurst = false
     }
 
     // You can call this on any queue
     func addTokens(_ tokenArray: TokenArray, highPriority: Bool) {
         throughputEstimator.addByteCount(tokenArray.lengthTotal)
         tokenQueue.addTokens(tokenArray, highPriority: highPriority)
-        if !isBackgroundSession {
-            Self.activeSessionsWithTokens.mutableAccess { set in
-                set.insert(ObjectIdentifier(self))
-            }
-        }
     }
 
-    // You can call this on any queue.
+    // Claim the pending turn on any producer queue. Clear the bit *before*
+    // executing so work arriving after the last empty check cannot be lost.
     func schedule() {
+        guard !scheduled.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        Self.pendingTurns.wrappingAdd(1, ordering: .relaxed)
         queue.async { [weak self] in
-            self?.execute()
+            Self.pendingTurns.wrappingSubtract(1, ordering: .relaxed)
+            guard let self else { return }
+            self.scheduled.store(false, ordering: .releasing)
+            self.execute()
         }
     }
 
@@ -567,7 +598,7 @@ private class TokenExecutorImpl {
     }
 
     func assertSynchronousSideEffectsAreSafe() {
-        precondition(sideEffects.count == 0 && !executingSideEffects.value)
+        it_assert(sideEffects.count == 0 && !executingSideEffects.value)
     }
 
     // This can run on the main queue, or else on the mutation queue when joined.
@@ -636,6 +667,7 @@ private class TokenExecutorImpl {
                 DLog("empty queue")
             }
             tokenQueue.removeAll()
+            continuingBurst = false
             return
         }
         let hadTokens = !tokenQueue.isEmpty
@@ -643,6 +675,7 @@ private class TokenExecutorImpl {
         if !delegate.tokenExecutorShouldQueueTokens() {
             slownessDetector.measure(event: PTYSessionSlownessEventExecute) {
                 var first = true
+                var slice = TokenExecutionSlice(background: isBackgroundSession)
                 if gDebugLogging.boolValue {
                     DLog("Will enumerate token arrays")
                 }
@@ -661,27 +694,33 @@ private class TokenExecutorImpl {
                     }
                     return executeTokenGroups(tokenArrayGroup,
                                               priority: priority,
-                                              delegate: delegate)
+                                              delegate: delegate,
+                                              slice: &slice)
                 }
-                if !isBackgroundSession && tokenQueue.isEmpty {
-                    DLog("Active session completely drained")
-                    Self.activeSessionsWithTokens.mutableAccess { set in
-                        set.remove(ObjectIdentifier(self))
-                    }
+                if slice.yielded && !tokenQueue.isEmpty && !isPaused {
+                    continuingBurst = true
+                    schedule()
                 }
                 if gDebugLogging.boolValue { DLog("Finished enumerating token arrays. \(tokenQueue.isEmpty ? "There are no more tokens in the queue" : "The queue is not empty")") }
             }
         }
         if accumulatedLength.total > 0 || hadTokens {
+            // Publish the tail of a time-sliced stream promptly. Without
+            // this, the first slice can start a new throttle period just
+            // before the final bytes become ready.
+            let finishedBurst = continuingBurst && tokenQueue.isEmpty
+            if finishedBurst { continuingBurst = false }
             delegate.tokenExecutorDidExecute(lengthTotal: accumulatedLength.total,
                                              lengthExcludingInBandSignaling: accumulatedLength.excludingInBandSignaling,
-                                             throughput: throughputEstimator.estimatedThroughput)
+                                             throughput: throughputEstimator.estimatedThroughput,
+                                             finishedBurst: finishedBurst)
         }
     }
 
     private func executeTokenGroups(_ group: TokenArrayGroup,
                                     priority: Int,
-                                    delegate: TokenExecutorDelegate) -> Bool {
+                                    delegate: TokenExecutorDelegate,
+                                    slice: inout TokenExecutionSlice) -> Bool {
         if gDebugLogging.boolValue { DLog("Begin for \(delegate)") }
         defer {
             if gDebugLogging.boolValue {
@@ -723,13 +762,7 @@ private class TokenExecutorImpl {
                     }
                 }
             }
-            if isBackgroundSession && !Self.activeSessionsWithTokens.value.isEmpty {
-                // Avoid blocking the active session. If there were multiple mutation threads this
-                // would be unnecessary. Reschedule to resume processing once active sessions drain.
-                DLog("Stop processing early because active session has tokens")
-                queue.async { [weak self] in
-                    self?.execute()
-                }
+            if slice.shouldYield(atBoundary: !vectorHasNext || quitVectorEarly, contended: hasWaitingPeer) {
                 return false
             }
         }
@@ -810,7 +843,7 @@ extension TokenExecutorImpl: UnpauserDelegate {
     // You can call this on any queue.
     func unpause() {
         let newCount = iTermAtomicInt64Add(pauseCount, -1)
-        precondition(newCount >= 0)
+        it_assert(newCount >= 0)
         if newCount == 0 && iTermAtomicInt64Get(TokenExecutor.globalPauseCount) == 0 {
             if gDebugLogging.boolValue { DLog("Unpause") }
             schedule()
