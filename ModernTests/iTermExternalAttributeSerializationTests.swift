@@ -105,6 +105,143 @@ final class iTermExternalAttributeSerializationTests: XCTestCase {
         XCTAssertFalse(snapshot.isEmpty)
     }
 
+    func testEditsMatchADenseLineIncludingHolesAndOverlappingSources() throws {
+        let palette = try ["A", "B", "C"].map { try XCTUnwrap(makeAttribute(blockIDList: $0)) }
+        var seed: UInt64 = 0x5eed
+        func draw(_ limit: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1
+            return Int(seed >> 32) % limit
+        }
+        var cells = [iTermExternalAttribute?](repeating: nil, count: 64)
+        let index = iTermExternalAttributeIndex()
+        for step in 0..<600 {
+            let count = draw(10) + 1
+            let start = draw(cells.count - count + 1)
+            let target = start..<(start + count)
+            let source = draw(cells.count - count + 1)
+            let selection = source..<(source + count)
+            let snapshot = index.copy()
+            let original = cells
+            switch draw(7) {
+            case 0, 1:
+                let value = draw(3) == 0 ? nil : palette[draw(palette.count)]
+                index.setAttributes(value, at: Int32(start), count: Int32(count))
+                cells.replaceSubrange(target, with: repeatElement(value, count: count))
+            case 2:
+                index.copy(from: index, source: Int32(source), destination: Int32(start), count: Int32(count))
+                cells.replaceSubrange(target, with: original[selection])
+            case 3 where cells.count > 30:
+                index.delete(NSRange(target))
+                cells.removeSubrange(target)
+            case 4 where cells.count < 90:
+                index.insert(from: index, sourceRange: NSRange(selection), at: Int32(start))
+                cells.insert(contentsOf: original[selection], at: start)
+            case 5:
+                let sub = index.subAttributes(in: NSRange(selection))
+                sub.copyPrefix(ofLength: Int32(count), to: index, at: Int32(start))
+                for (offset, value) in original[selection].enumerated() where value != nil {
+                    cells[start + offset] = value
+                }
+            default:
+                index.copy(from: index, startOffset: Int32(source))
+                for (offset, value) in original[source...].enumerated() where value != nil {
+                    cells[offset] = value
+                }
+            }
+            let actual = (0..<cells.count).map { index.attribute(at: Int32($0))?.blockIDList }
+            XCTAssertEqual(actual, cells.map { $0?.blockIDList }, "step \(step)")
+            XCTAssertNil(index.attribute(at: Int32(cells.count)))
+            XCTAssertEqual((0..<original.count).map { snapshot.attribute(at: Int32($0))?.blockIDList },
+                           original.map { $0?.blockIDList }, "snapshot at step \(step)")
+            if step.isMultiple(of: 20) {
+                let decoded = try XCTUnwrap(iTermExternalAttributeIndex.fromData(index.data()))
+                XCTAssertTrue(iTermExternalAttributeIndex.externalAttributeIndex(index, isEqualToIndex: decoded))
+                if !index.isEmpty {
+                    let legacy = try XCTUnwrap(iTermExternalAttributeIndex(dictionary: index.dictionaryValue))
+                    XCTAssertEqual(legacy.data(), index.data())
+                }
+            }
+        }
+    }
+
+    func testEqualAdjacentValuesUseOneArchiveRecordAndKeepGaps() throws {
+        let first = try XCTUnwrap(makeAttribute(blockIDList: "one"))
+        let second = try XCTUnwrap(iTermExternalAttribute(dictionary: first.dictionaryValue))
+        let third = try XCTUnwrap(makeAttribute(blockIDList: "two"))
+        let index = iTermExternalAttributeIndex()
+        index.setAttributes(first, at: 2, count: 4)
+        index.setAttributes(third, at: 17, count: 2)
+        index.setAttributes(second, at: 6, count: 9)
+        let encoder = iTermTLVEncoder()
+        encoder.encode(NSRange(location: 2, length: 13))
+        encoder.encodeData(first.data())
+        encoder.encode(NSRange(location: 17, length: 2))
+        encoder.encodeData(third.data())
+        XCTAssertEqual(index.data(), encoder.data)
+        let fromCells = iTermExternalAttributeIndex()
+        fromCells.attributes = index.attributes
+        XCTAssertEqual(fromCells.data(), encoder.data)
+    }
+
+    func testLargeDisjointRunsAndSmallEditsStayBoundedInTheBinaryArchive() throws {
+        let a = try XCTUnwrap(makeAttribute(blockIDList: "A"))
+        let b = try XCTUnwrap(makeAttribute(blockIDList: "B"))
+        let index = iTermExternalAttributeIndex()
+        index.setAttributes(a, at: 0, count: 20_000_000)
+        index.setAttributes(b, at: 30_000_000, count: 20_000_000)
+        let original = index.copy()
+        index.setAttributes(nil, at: 40_000_000, count: 2)
+        index.copy(from: index, source: 10_000_000, destination: 0, count: 35_000_000)
+        XCTAssertLessThan(index.data().count, 1024)
+        let decoded = try XCTUnwrap(iTermExternalAttributeIndex.fromData(index.data()))
+        XCTAssertTrue(iTermExternalAttributeIndex.externalAttributeIndex(index, isEqualToIndex: decoded))
+        XCTAssertEqual(decoded.attribute(at: 9_999_999), a)
+        XCTAssertNil(decoded.attribute(at: 10_000_000))
+        XCTAssertEqual(decoded.attribute(at: 20_000_000), b)
+        XCTAssertNil(decoded.attribute(at: 30_000_001))
+        XCTAssertEqual(decoded.attribute(at: 30_000_002), b)
+        XCTAssertNil(decoded.attribute(at: 40_000_000))
+        XCTAssertEqual(original.attribute(at: 40_000_000), b)
+    }
+
+    func testUnlinkedRecordCannotInheritThePreviousInlineURL() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/log"))
+        let linked = try XCTUnwrap(makeAttribute(url: iTermURL(url: url, identifier: nil, target: nil)))
+        let plain = try XCTUnwrap(makeAttribute(blockIDList: "plain"))
+        let index = iTermExternalAttributeIndex()
+        index.setAttributes(linked, at: 0, count: 4)
+        index.setAttributes(plain, at: 4, count: 4)
+        let restored = try XCTUnwrap(iTermExternalAttributeIndex.fromData(index.data()))
+        XCTAssertEqual(restored.attribute(at: 3)?.url?.url, url)
+        XCTAssertEqual(restored.attribute(at: 4)?.blockIDList, "plain")
+        XCTAssertNil(restored.attribute(at: 4)?.url)
+        XCTAssertNil(restored.attribute(at: 7)?.url)
+    }
+
+    func testUniformBinaryArchiveIsOneRecordAndCannotBeMixedWithBoundedRuns() throws {
+        let value = try XCTUnwrap(makeAttribute(blockIDList: "same"))
+        let uniform = iTermUniformExternalAttributes.withAttribute(value)
+        let bytes = uniform.data()
+        let decoded = try XCTUnwrap(iTermExternalAttributeIndex.fromData(bytes))
+        XCTAssertTrue(decoded is iTermUniformExternalAttributes)
+        XCTAssertEqual(decoded.attribute(at: Int32.max), value)
+        XCTAssertEqual(decoded.data(), bytes)
+        XCTAssertNil(iTermExternalAttributeIndex.fromData(bytes + bytes))
+        let encoder = iTermTLVEncoder()
+        encoder.encode(NSRange(location: Int(Int32.max), length: 4))
+        encoder.encodeData(value.data())
+        XCTAssertNil(iTermExternalAttributeIndex.fromData(encoder.data))
+        let prefix = iTermExternalAttributeIndex()
+        prefix.setAttributes(value, at: 1, count: 3)
+        XCTAssertNil(iTermExternalAttributeIndex.fromData(prefix.data() + bytes))
+        let line = iTermExternalAttributeIndex()
+        line.insert(from: decoded, sourceRange: NSRange(location: 10, length: 4), at: 2)
+        XCTAssertEqual(line.attributes.count, 4)
+        XCTAssertNil(line.attribute(at: 1))
+        XCTAssertEqual(line.attribute(at: 5), value)
+        XCTAssertNil(line.attribute(at: 6))
+    }
+
     func testChangingLineWidthDoesNotMutateSharedAttributes() throws {
         let value = try XCTUnwrap(makeAttribute(blockIDList: "row", controlCode: 65,
                                                 dualFg: makeDualIndexed(3, 4)))

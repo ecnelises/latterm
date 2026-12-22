@@ -18,10 +18,10 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 @implementation iTermExternalAttributeIndex {
     // A grid write usually applies one hyperlink or underline to a bounded
     // run. Keep that case compact through scrollback copies and reflow.
-    // Disjoint edits fall back to the sparse dictionary.
+    // Disjoint edits use a copy-on-write array of bounded Swift runs.
     NSRange _run;
     iTermExternalAttribute *_value;
-    NSMutableDictionary<NSNumber *, iTermExternalAttribute *> *_attributes;
+    TerminalAttributeRuns *_runs;
 }
 
 + (instancetype)withDictionary:(NSDictionary *)dictionary {
@@ -38,18 +38,13 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
     }
     self = [self init];
     if (self) {
-        [dictionary enumerateKeysAndObjectsUsingBlock:^(id  _Nonnull key, id  _Nonnull obj, BOOL * _Nonnull stop) {
-            NSNumber *x = [NSNumber castFrom:key];
-            if (!x) {
-                return;
+        for (NSNumber *key in [self sortedColumns:dictionary]) {
+            NSDictionary *value = [[NSDictionary castFrom:dictionary[key]] dictionaryByRemovingNullValues];
+            if (value) {
+                [self setAttributes:[[iTermExternalAttribute alloc] initWithDictionary:value]
+                                 at:key.intValue count:1];
             }
-            NSDictionary *dict = [[NSDictionary castFrom:obj] dictionaryByRemovingNullValues];
-            if (!dict) {
-                return;
-            }
-            iTermExternalAttribute *attr = [[iTermExternalAttribute alloc] initWithDictionary:dict];
-            [self setAttributes:attr at:x.intValue count:1];
-        }];
+        }
     }
     return self;
 }
@@ -67,79 +62,74 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
             return nil;
         }
         iTermExternalAttribute *attr = [iTermExternalAttribute fromData:data];
-        [eaIndex setAttributes:attr at:range.location count:range.length];
+        if (range.location == 0 && range.length == NSUIntegerMax) {
+            if (!decoder.finished || !eaIndex.isEmpty || !attr) { return nil; }
+            return [iTermUniformExternalAttributes withAttribute:attr];
+        }
+        if (range.location > INT_MAX || range.length > INT_MAX ||
+            NSMaxRange(range) > (NSUInteger)INT_MAX + 1) {
+            return nil;
+        }
+        [eaIndex setAttributes:attr at:(int)range.location count:(int)range.length];
     }
     return eaIndex;
 }
 
-- (NSData *)encodedRange:(NSRange)range {
-    return [NSData dataWithBytes:&range length:sizeof(range)];
-}
-
 - (NSData *)data {
     iTermTLVEncoder *encoder = [[iTermTLVEncoder alloc] init];
-    [self enumerateValuesInRange:NSMakeRange(0, NSUIntegerMax) block:^(NSRange range, iTermExternalAttribute *attr) {
+    [self enumerateValuesInRange:NSMakeRange(0, NSIntegerMax) block:^(NSRange range, iTermExternalAttribute *attr) {
         [encoder encodeRange:range];
         [encoder encodeData:[attr data]];
     }];
     return encoder.data;
 }
 
-// A read of a published index must never mutate its backing storage.
-- (NSMutableDictionary *)expandedRun {
-    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:_run.length];
-    for (NSUInteger x = _run.location; x < NSMaxRange(_run); x++) {
-        result[@(x)] = _value;
-    }
+// Materialize individual cells only for the legacy dictionary API. Never
+// change a published index or its backing representation during a read.
+- (NSDictionary *)expandedAttributesEncoded:(BOOL)encoded {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    [self enumerateValuesInRange:NSMakeRange(0, NSIntegerMax) block:^(NSRange range, iTermExternalAttribute *attr) {
+        id value = encoded ? attr.dictionaryValue : attr;
+        for (NSUInteger x = range.location; x < NSMaxRange(range); x++) {
+            result[@(x)] = value;
+        }
+    }];
     return result;
 }
 
 - (NSDictionary *)attributes {
-    return _attributes ?: (_value ? [self expandedRun] : @{});
+    return [self expandedAttributesEncoded:NO];
 }
 
-- (void)useSparseEntries:(NSMutableDictionary *)entries {
-    _attributes = entries;
-    _value = nil;
-    _run = NSMakeRange(0, 0);
+- (NSArray<NSNumber *> *)sortedColumns:(NSDictionary *)entries {
+    NSMutableArray<NSNumber *> *keys = [NSMutableArray arrayWithCapacity:entries.count];
+    for (id column in entries) {
+        NSNumber *key = [NSNumber castFrom:column];
+        if (key && key.longLongValue >= 0 && key.unsignedLongLongValue <= INT_MAX) {
+            [keys addObject:key];
+        }
+    }
+    [keys sortUsingSelector:@selector(compare:)];
+    return keys;
 }
 
 - (void)setAttributes:(NSDictionary *)attributes {
-    [self useSparseEntries:[attributes mutableCopy]];
-}
-
-- (NSMutableDictionary *)mutableEntries {
-    if (!_attributes) {
-        [self useSparseEntries:[self expandedRun]];
+    _value = nil;
+    _run = NSMakeRange(0, 0);
+    _runs = nil;
+    for (NSNumber *key in [self sortedColumns:attributes]) {
+        [self setAttributes:attributes[key] at:key.intValue count:1];
     }
-    return _attributes;
 }
 
 - (NSDictionary *)dictionaryValue {
-    // Preserve the per-cell format used by existing arrangements.
-    if (_value) {
-        NSDictionary *encoded = _value.dictionaryValue;
-        NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:_run.length];
-        for (NSUInteger i = _run.location; i < NSMaxRange(_run); i++) {
-            result[@(i)] = encoded;
-        }
-        return result;
-    }
-    return [self.attributes mapValuesWithBlock:^id(NSNumber *key, iTermExternalAttribute *attribute) {
-        return attribute.dictionaryValue;
-    }];
+    return [self expandedAttributesEncoded:YES];
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<%@: %p %@>", NSStringFromClass([self class]), self, [self shortDescriptionWithLength:[self largestKey] + 1]];
-}
-
-- (NSUInteger)largestKey {
-    if (_value) { return NSMaxRange(_run) - 1; }
-    NSNumber *key = [_attributes.allKeys maxWithComparator:^(NSNumber *lhs, NSNumber *rhs) {
-        return [lhs compare:rhs];
-    }];
-    return [key unsignedIntegerValue];
+    const NSUInteger end = _value ? NSMaxRange(_run) : _runs.end;
+    return [NSString stringWithFormat:@"<%@: %p %@>", NSStringFromClass([self class]), self,
+            [self shortDescriptionWithLength:(int)MIN(end, INT_MAX)]];
 }
 
 - (NSString *)shortDescriptionWithLength:(int)length {
@@ -156,54 +146,33 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
         if (clipped.length) { block(clipped, _value); }
         return;
     }
-    __block NSNumber *startOfRunKey = nil;
-    __block NSNumber *endOfRunKey = nil;
-    void (^emit)(void) = ^{
-        assert(startOfRunKey);
-        assert(endOfRunKey);
-        assert(self[startOfRunKey.unsignedIntegerValue]);
-        assert(endOfRunKey.unsignedIntegerValue >= startOfRunKey.unsignedIntegerValue);
-        block(NSMakeRange(startOfRunKey.unsignedIntegerValue,
-                          endOfRunKey.unsignedIntegerValue - startOfRunKey.unsignedIntegerValue + 1),
-              self[startOfRunKey.unsignedIntegerValue]);
-    };
-    void (^accumulate)(NSNumber *) = ^(NSNumber *key) {
-        assert(key);
-        if (!startOfRunKey) {
-            // Start of first run.
-            startOfRunKey = key;
-            endOfRunKey = key;
-            return;
-        }
-        if (key.unsignedIntegerValue == endOfRunKey.unsignedIntegerValue + 1 &&
-            [self[startOfRunKey.unsignedIntegerValue] isEqualToExternalAttribute:self[key.unsignedIntegerValue]]) {
-            // Continue current run.
-            endOfRunKey = key;
-            return;
-        }
+    [_runs enumerateRange:range block:block];
+}
 
-        // Run ended. Begin a new run.
-        emit();
-        startOfRunKey = key;
-        endOfRunKey = key;
-    };
-    [self enumerateSortedKeysInRange:range block:^(NSNumber *key) {
-        accumulate(key);
-    }];
-    if (startOfRunKey) {
-        emit();
+- (TerminalAttributeRuns *)storage {
+    return _runs ?: [[TerminalAttributeRuns alloc] initWithRange:_run value:_value];
+}
+
+// Reclaim the inline representation when a split is undone.
+- (void)adoptStorage:(TerminalAttributeRuns *)storage {
+    if (storage.count <= 1) {
+        _run = storage.firstRange;
+        _value = storage.firstValue;
+        _runs = nil;
+    } else {
+        _run = NSMakeRange(0, 0);
+        _value = nil;
+        _runs = storage;
     }
 }
 
-// Subclasses override this.
-- (void)enumerateSortedKeysInRange:(NSRange)range block:(void (^)(NSNumber *key))block {
-    NSArray<NSNumber *> *sortedKeys = [[_attributes allKeys] sortedArrayUsingSelector:@selector(compare:)];
-    [sortedKeys enumerateObjectsUsingBlock:^(NSNumber * _Nonnull key, NSUInteger idx, BOOL * _Nonnull stop) {
-        if (!NSLocationInRange(key.unsignedIntegerValue, range)) {
-            return;
-        }
-        block(key);
-    }];
++ (iTermExternalAttributeIndex *)boundedIndex:(id<iTermExternalAttributeIndexReading>)source {
+    if (!source || [source isKindOfClass:iTermExternalAttributeIndex.class]) {
+        return (iTermExternalAttributeIndex *)source;
+    }
+    iTermExternalAttributeIndex *index = [[iTermExternalAttributeIndex alloc] init];
+    index.attributes = source.attributes;
+    return index;
 }
 
 - (void)copyFrom:(id<iTermExternalAttributeIndexReading>)source
@@ -215,35 +184,30 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
         [self setAttributes:source[loadBase] at:storeBase count:count];
         return;
     }
-    NSMutableDictionary *entries = [self mutableEntries];
-    int start;
-    int end;
-    int stride;
-    if (source == self && storeBase > loadBase) {
-        // Copying to the right within self.
-        start = count - 1;
-        end = -1;
-        stride = -1;
-    } else {
-        // Copying to other object or to the left.
-        start = 0;
-        end = count;
-        stride = 1;
+    if (storeBase < 0 || loadBase < 0) { return; }
+    iTermExternalAttributeIndex *index = [iTermExternalAttributeIndex boundedIndex:source];
+    const NSRange input = NSMakeRange(loadBase, count);
+    if (!index->_runs) {
+        const NSRange clipped = NSIntersectionRange(index->_run, input);
+        if (!clipped.length || clipped.length == (NSUInteger)count) {
+            [self setAttributes:clipped.length ? index->_value : nil at:storeBase count:count];
+            return;
+        }
     }
-    for (int i = start; i != end; i += stride) {
-        entries[@(storeBase + i)] = source[loadBase + i];
-    }
+    TerminalAttributeRuns *storage = self.storage;
+    [storage replaceRange:NSMakeRange(storeBase, count) from:index.storage sourceRange:input];
+    [self adoptStorage:storage];
 }
 
 - (BOOL)isEmpty {
-    return !_value && _attributes.count == 0;
+    return !_value && !_runs;
 }
 
 - (iTermLineAttribute)uniformLineAttribute {
     if (_value) { return _value.lineAttribute; }
     __block iTermLineAttribute result = iTermLineAttributeSingleWidth;
     __block BOOL first = YES;
-    [self enumerateValuesInRange:NSMakeRange(0, NSUIntegerMax)
+    [self enumerateValuesInRange:NSMakeRange(0, NSIntegerMax)
                            block:^(NSRange range, iTermExternalAttribute *attr) {
         if (first) {
             result = attr.lineAttribute;
@@ -258,9 +222,9 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 - (void)mutateAttributesFrom:(int)start
                           to:(int)end
                        block:(iTermExternalAttribute * _Nullable(^)(iTermExternalAttribute * _Nullable))block {
-    NSMutableDictionary *entries = [self mutableEntries];
-    for (int x = start; x <= end; x++) {
-        entries[@(x)] = block(entries[@(x)]);
+    if (start < 0 || end < start) { return; }
+    for (NSInteger x = start; x <= end; x++) {
+        self[x] = block(self[x]);
     }
 }
 
@@ -271,7 +235,7 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 
 - (iTermExternalAttribute *)objectAtIndexedSubscript:(NSInteger)idx {
     if (_value) { return NSLocationInRange(idx, _run) ? _value : nil; }
-    return _attributes[@(idx)];
+    return [_runs valueAtIndex:idx];
 }
 
 - (iTermExternalAttribute *)attributeAtIndex:(int)i {
@@ -281,8 +245,6 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 - (void)setObject:(iTermExternalAttribute * _Nullable)ea atIndexedSubscript:(NSUInteger)i {
     if (i <= INT_MAX) {
         [self setAttributes:ea at:(int)i count:1];
-    } else {
-        [self mutableEntries][@(i)] = ea;
     }
 }
 
@@ -299,7 +261,8 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 }
 
 - (iTermExternalAttributeIndex *)subAttributesInRange:(NSRange)range {
-    return [self subAttributesFromIndex:range.location maximumLength:range.length];
+    if (range.location > INT_MAX) { return [[iTermExternalAttributeIndex alloc] init]; }
+    return [self subAttributesFromIndex:(int)range.location maximumLength:(int)MIN(range.length, INT_MAX)];
 }
 
 - (iTermExternalAttributeIndex *)subAttributesFromIndex:(int)index maximumLength:(int)maxLength {
@@ -313,11 +276,11 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
         }
         return sub;
     }
-    [self.attributes enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, iTermExternalAttribute *obj, BOOL *stop) {
-        const NSInteger x = key.integerValue - index;
-        if (x >= 0 && x < maxLength) {
-            sub[x] = obj;
-        }
+    const NSInteger start = MAX(index, 0);
+    const NSInteger end = (NSInteger)index + maxLength;
+    if (end <= start) { return sub; }
+    [self enumerateValuesInRange:NSMakeRange(start, end - start) block:^(NSRange range, iTermExternalAttribute *value) {
+        [sub setAttributes:value at:(int)((NSInteger)range.location - index) count:(int)range.length];
     }];
     return sub;
 }
@@ -341,54 +304,41 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 }
 
 - (void)deleteRange:(NSRange)range {
-    NSMutableDictionary *updated = [NSMutableDictionary dictionary];
-    [self.attributes enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, iTermExternalAttribute *obj, BOOL *stop) {
-        const int i = key.intValue;
-        if (NSLocationInRange(i, range)) {
-            return;
-        }
-        if (i >= NSMaxRange(range)) {
-            updated[@(i - range.length)] = obj;
-        } else {
-            updated[key] = obj;
-        }
-    }];
-    [self useSparseEntries:updated];
+    if (!range.length || self.isEmpty || range.location > INT_MAX) { return; }
+    range.length = MIN(range.length, (NSUInteger)INT_MAX + 1 - range.location);
+    TerminalAttributeRuns *storage = self.storage;
+    [storage replaceRange:range from:nil sourceRange:NSMakeRange(0, 0)];
+    [self adoptStorage:storage];
 }
 
 - (void)insertFrom:(iTermExternalAttributeIndex *)eaIndex
        sourceRange:(NSRange)sourceRange
            atIndex:(int)destinationIndex {
-    NSMutableDictionary *updated = [NSMutableDictionary dictionary];
-    // Shift items right beginning at range.location
-    [self.attributes enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, iTermExternalAttribute *obj, BOOL *stop) {
-        const int i = key.intValue;
-        if (i >= destinationIndex) {
-            updated[@(i + sourceRange.length)] = obj;
-        } else {
-            updated[@(i)]= obj;
-        }
-    }];
-    // Copy source range over
-    for (int i = 0; i < sourceRange.length; i++) {
-        updated[@(i + destinationIndex)] = eaIndex[sourceRange.location + i];
+    if (!sourceRange.length || sourceRange.length > INT_MAX ||
+        sourceRange.location > INT_MAX || destinationIndex < 0) {
+        return;
     }
-    [self useSparseEntries:updated];
+    TerminalAttributeRuns *source = [eaIndex isKindOfClass:iTermUniformExternalAttributes.class]
+        ? [[TerminalAttributeRuns alloc] initWithRange:sourceRange value:eaIndex[0]]
+        : eaIndex.storage;
+    TerminalAttributeRuns *storage = self.storage;
+    [storage replaceRange:NSMakeRange(destinationIndex, 0) from:source sourceRange:sourceRange];
+    [self adoptStorage:storage];
 }
 
 - (void)copyInto:(iTermExternalAttributeIndex *)destination {
     destination->_run = _run;
     destination->_value = _value;
-    destination->_attributes = [_attributes mutableCopy];
+    destination->_runs = [_runs copy];
 }
 
 - (void)copyFrom:(id<iTermExternalAttributeIndexReading>)source startOffset:(int)startOffset {
-    NSDictionary *entries = source == self ? [source.attributes copy] : source.attributes;
-    [entries enumerateKeysAndObjectsUsingBlock:^(NSNumber * _Nonnull key, iTermExternalAttribute * _Nonnull obj, BOOL * _Nonnull stop) {
-        const int i = key.intValue;
-        if (i >= startOffset) {
-            self[i - startOffset] = obj;
-        }
+    iTermExternalAttributeIndex *index = [iTermExternalAttributeIndex boundedIndex:source];
+    const NSInteger start = MAX(startOffset, 0);
+    const NSInteger length = (NSInteger)INT_MAX + 1 + MIN(startOffset, 0) - start;
+    if (length <= 0) { return; }
+    [index enumerateValuesInRange:NSMakeRange(start, length) block:^(NSRange range, iTermExternalAttribute *value) {
+        [self setAttributes:value at:(int)((NSInteger)range.location - startOffset) count:(int)range.length];
     }];
 }
 
@@ -400,13 +350,12 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
     if (uniform || otherUniform) {
         return uniform && otherUniform && [self[0] isEqualToExternalAttribute:other[0]];
     }
-    if (_value && [other isMemberOfClass:[iTermExternalAttributeIndex class]]) {
-        iTermExternalAttributeIndex *rhs = (iTermExternalAttributeIndex *)other;
-        if (rhs->_value) {
-            return NSEqualRanges(_run, rhs->_run) && [_value isEqualToExternalAttribute:rhs->_value];
-        }
+    iTermExternalAttributeIndex *rhs = [iTermExternalAttributeIndex boundedIndex:other];
+    if (_value || rhs->_value) {
+        return _value && rhs->_value && NSEqualRanges(_run, rhs->_run) &&
+            [_value isEqualToExternalAttribute:rhs->_value];
     }
-    return [self.attributes isEqualToDictionary:other.attributes];
+    return [_runs matches:rhs->_runs];
 }
 
 + (BOOL)externalAttributeIndex:(id<iTermExternalAttributeIndexReading>)lhs
@@ -423,15 +372,16 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
 
 - (void)setAttributes:(iTermExternalAttribute *)attributes at:(int)start count:(int)count {
     if (count <= 0) { return; }
-    if (start >= 0 && _attributes.count == 0) {
+    if (start < 0) { return; }
+    if (!_runs) {
         const NSRange span = NSMakeRange(start, count);
         if (!_value || (span.location <= _run.location && NSMaxRange(span) >= NSMaxRange(_run))) {
-            _attributes = nil;
             _run = attributes ? span : NSMakeRange(0, 0);
             _value = attributes;
             return;
         }
-        if (attributes == _value && NSMaxRange(span) >= _run.location && NSMaxRange(_run) >= span.location) {
+        if (NSMaxRange(span) >= _run.location && NSMaxRange(_run) >= span.location &&
+            (attributes == _value || [attributes isEqualToExternalAttribute:_value])) {
             _run = NSUnionRange(_run, span);
             return;
         }
@@ -445,10 +395,9 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
             }
         }
     }
-    NSMutableDictionary *entries = [self mutableEntries];
-    for (int i = 0; i < count; i++) {
-        entries[@((NSInteger)start + i)] = attributes;
-    }
+    TerminalAttributeRuns *storage = self.storage;
+    [storage setValue:attributes inRange:NSMakeRange(start, count)];
+    [self adoptStorage:storage];
 }
 
 + (iTermExternalAttributeIndex *)concatenationOf:(id<iTermExternalAttributeIndexReading>)lhs
@@ -469,12 +418,9 @@ NSString *const iTermExternalAttributeBlockIDDelimiter = @"\uf8ff";
         }
         return;
     }
-    NSDictionary *entries = destination == self ? [_attributes copy] : _attributes;
-    [entries enumerateKeysAndObjectsUsingBlock:^(NSNumber *key, iTermExternalAttribute *value, BOOL *stop) {
-        const int x = key.intValue;
-        if (x >= 0 && x < length) {
-            destination[index + x] = value;
-        }
+    if (length <= 0) { return; }
+    [_runs enumerateRange:NSMakeRange(0, length) block:^(NSRange range, iTermExternalAttribute *value) {
+        [destination setAttributes:value at:index + (int)range.location count:(int)range.length];
     }];
 }
 
@@ -656,7 +602,9 @@ static BOOL iTermDecodeDarkVariantTrailer(iTermTLVDecoder *decoder, VT100Termina
 
     NSData *urlData = [decoder decodeData];
     iTermURL *url = nil;
-    if (urlData.length || urlCode) {
+    // UINT_MAX means the archive carries links inline. It must never
+    // match a legacy table lookup, even after decoding a linked record.
+    if (urlData.length || (urlCode && urlCode != UINT_MAX)) {
         url = [iTermURL urlWithData:urlData code:urlCode];
     }
 
@@ -1249,10 +1197,15 @@ static NSArray<NSNumber *> *iTermUnderlineColorAsArray(const VT100TerminalColorV
     [self doesNotRecognizeSelector:_cmd];
 }
 
-- (void)enumerateSortedKeysInRange:(NSRange)range block:(void (^)(NSNumber *key))block {
-    for (NSUInteger i = 0; i < range.length; i++) {
-        block(@(range.location + i));
+- (NSData *)data {
+    // The dictionary form uses "all". Its binary equivalent has one unbounded
+    // range, which cannot be enumerated one column at a time.
+    iTermTLVEncoder *encoder = [[iTermTLVEncoder alloc] init];
+    if (_attr) {
+        [encoder encodeRange:NSMakeRange(0, NSUIntegerMax)];
+        [encoder encodeData:_attr.data];
     }
+    return encoder.data;
 }
 
 @end

@@ -212,6 +212,28 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    // File and build links share a row in compiler and CI logs. A second
+    // link exercises separated spans through grid writes and scrollback.
+    func testPTYMultipleLinksPerLine() {
+        let file = "https://example.com/source"
+        let build = "https://example.com/build"
+        let left = String(repeating: "s", count: 38)
+        let right = String(repeating: "b", count: 38)
+        let close = "\u{1b}]8;;\u{7}"
+        let line = "src \u{1b}]8;;\(file)\u{7}\(left)\(close) -> \u{1b}]8;;\(build)\u{7}\(right)\(close) ok"
+        measureOutput(line: line, lines: 4_096) { row in
+            XCTAssertEqual(row.stringValue, "src \(left) -> \(right) ok")
+            XCTAssertNil(row.eaIndex?.attribute(at: 3))
+            XCTAssertEqual(row.eaIndex?.attribute(at: 4)?.url?.url.absoluteString, file)
+            XCTAssertEqual(row.eaIndex?.attribute(at: 41)?.url?.url.absoluteString, file)
+            XCTAssertNil(row.eaIndex?.attribute(at: 42))
+            XCTAssertNil(row.eaIndex?.attribute(at: 45))
+            XCTAssertEqual(row.eaIndex?.attribute(at: 46)?.url?.url.absoluteString, build)
+            XCTAssertEqual(row.eaIndex?.attribute(at: 83)?.url?.url.absoluteString, build)
+            XCTAssertNil(row.eaIndex?.attribute(at: 84))
+        }
+    }
+
     func testPTYMixedUnicodeThroughput() {
         let line = String(repeating: "build 完成 ", count: 8)
         measureOutput(line: line, lines: 4_096) { row in

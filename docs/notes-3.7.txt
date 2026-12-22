@@ -29,6 +29,10 @@ Terminal-first fork changes:
   quitting and match exits by launch ID.
 - Finish the last output before showing exit
   messages, even after leaving copy mode.
+- Store multiple links on a line as compact
+  ranges through edits and scrollback.
+- Prevent restored text from picking up a
+  hyperlink from a previous row or column.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
