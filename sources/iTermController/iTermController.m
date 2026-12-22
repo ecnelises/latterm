@@ -91,6 +91,7 @@ static iTermController *gSharedInstance;
     PseudoTerminal *_frontTerminalWindowController;
     iTermFullScreenWindowManager *_fullScreenWindowManager;
     BOOL _willPowerOff;
+    BOOL _preserveSessionsForThisQuit;
     BOOL _arrangeHorizontallyPendingFullScreenTransitions;
     iTermSetCurrentTerminalHelper *_setCurrentTerminalHelper;
 }
@@ -161,15 +162,20 @@ static iTermController *gSharedInstance;
           [iTermRestorableStateController stateRestorationEnabled]);
 }
 
+- (BOOL)canPreserveSessionsOnQuit {
+    return !_willPowerOff && [iTermAdvancedSettingsModel runJobsInServers] &&
+        [iTermAdvancedSettingsModel restoreWindowContents] && self.willRestoreWindowsAtNextLaunch;
+}
+
+- (void)preserveSessionsForThisQuit {
+    _preserveSessionsForThisQuit = YES;
+}
+
 - (BOOL)shouldLeaveSessionsRunningOnQuit {
-    if (_willPowerOff) {
-        // For issue 4147.
-        return NO;
+    if (_preserveSessionsForThisQuit) {
+        return !_willPowerOff;
     }
-    const BOOL sessionsWillRestore = ([iTermAdvancedSettingsModel runJobsInServers] &&
-                                      [iTermAdvancedSettingsModel restoreWindowContents] &&
-                                      self.willRestoreWindowsAtNextLaunch);
-    return (sessionsWillRestore && ![iTermAdvancedSettingsModel killJobsInServersOnQuit]);
+    return self.canPreserveSessionsOnQuit && ![iTermAdvancedSettingsModel killJobsInServersOnQuit];
 }
 
 - (void)dealloc {
@@ -194,6 +200,12 @@ static iTermController *gSharedInstance;
     if (self.shouldLeaveSessionsRunningOnQuit) {
         // The user has chosen to leave jobs running and window restoration can reconnect them.
         RLog(@"Intentionally leaving sessions running on quit");
+        // A window released below may terminate its panes in dealloc. Hand
+        // their jobs back to the daemon before that teardown can signal them.
+        [self enumerateSessionLookupLocations:^(PTYSession *session, iTermSessionLookupLocation location, BOOL *stop) {
+            PTYSession *owner = session.liveSession ?: session;
+            [owner.shell relinquishMultiserverJobForQuit];
+        }];
     } else {
         RLog(@"Will close all terminal windows to kill jobs: %@", _terminalWindows);
         // Terminate buried sessions

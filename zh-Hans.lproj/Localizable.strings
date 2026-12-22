@@ -7,6 +7,14 @@
 "All sessions will be closed." = "所有会话都会关闭。";
 "All sessions will be closed, including background sessions." = "所有会话都会关闭，包括正在后台运行的会话。";
 "Quit %@?" = "要退出 %@ 吗？";
+"Quit and keep sessions?" = "退出并保留会话吗？";
+"Latterm will save your windows and scrollback locally and try to reconnect to running jobs on the next launch. Jobs with heavy output may pause until then." = "Latterm 会在本机保存窗口和滚动历史，下次启动时尝试重新连接正在运行的任务。输出量大的任务可能会暂停，直到重新打开 Latterm。";
+"Quit and Keep Sessions" = "退出并保留会话";
+"Latterm stayed open" = "Latterm 已取消退出";
+"Allow windows to reopen after quitting in macOS settings. In Latterm, enable session and window content restoration and use the default startup behavior." = "请在 macOS 设置中允许退出后重新打开窗口，并在 Latterm 中启用会话和窗口内容恢复，使用默认启动方式。";
+"Every running session needs a restorable local process. Try again with ordinary terminal windows or move a session to the background instead." = "每个运行中的会话都需要能重新连接的本地进程。请仅保留普通终端窗口后重试，或直接将会话移到后台。";
+"The running sessions changed. Review them before trying again." = "运行中的会话已发生变化，请检查后重试。";
+"Latterm couldn’t verify the saved state of every running session. Try again after saving finishes." = "Latterm 无法确认所有运行中的会话都已保存。请稍后重试。";
 "OK" = "确定";
 "Cancel" = "取消";
 "Yes" = "是";

@@ -199,8 +199,7 @@ typedef struct {
         [result handleObject:
          ^(iTermFileDescriptorMultiClientChild * _Nonnull child) {
             DLog(@"Forked and execed %@ OK. Set child to %@", self, child);
-            state.child = child;
-            self.cachedChild = child;
+            [self replaceChild:child];
             // Happy path
             dispatch_async(dispatch_get_main_queue(), ^{
                 [[iTermProcessCache sharedInstance] registerTrackedPID:child.pid];
@@ -212,8 +211,7 @@ typedef struct {
         } error:
          ^(NSError * _Nonnull error) {
             RLog(@"Fork and exec %@ failed. Set child to nil", self);
-            state.child = nil;
-            self.cachedChild = nil;
+            [self replaceChild:nil];
             assert([error.domain isEqualToString:iTermFileDescriptorMultiClientErrorDomain]);
             const iTermFileDescriptorMultiClientErrorCode code = (iTermFileDescriptorMultiClientErrorCode)error.code;
             switch (code) {
@@ -245,6 +243,14 @@ typedef struct {
                     callback:callback];
 }
 
+// Change signal ownership and the notifier's lock-free descriptor together.
+- (void)replaceChild:(iTermFileDescriptorMultiClientChild *)child {
+    [self.thread dispatchRecursiveSync:^(iTermMultiServerJobManagerState *state) {
+        state.child = child;
+        self.cachedChild = child;
+    }];
+}
+
 - (int)fd {
     iTermFileDescriptorMultiClientChild *c = self.cachedChild;
     return c ? c.fd : -1;
@@ -260,8 +266,7 @@ typedef struct {
         }
         [state.child closeFileDescriptor];
         DLog(@"Set child of %@ to nil", self);
-        state.child = nil;
-        self.cachedChild = nil;
+        [self replaceChild:nil];
         result = YES;
     }];
     return result;
@@ -460,8 +465,7 @@ typedef struct {
                                  callback:[self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
                                                                               iTermFileDescriptorMultiClientChild *child) {
                 DLog(@"Attached OK. Set child of %@ to %@", self, child);
-                state.child = child;
-                self.cachedChild = child;
+                [self replaceChild:child];
                 if (!state.child) {
                     [completionCallback invokeWithObject:nil];
                     return;
@@ -504,22 +508,30 @@ typedef struct {
                                                     callback:callback];
 }
 
-- (void)sendSignal:(int)signo toServer:(BOOL)toServer state:(iTermMultiServerJobManagerState *)state {
-    // Maybe this could be async. Needs testing.
-    if (toServer) {
-        if (state.conn.pid <= 0) {
+// A single daemon can own both Undo Close jobs and jobs that must survive
+// a quit. Never signal the daemon to discard an individual session. The
+// preemptive wait below removes just this child from future handshakes.
++ (void)signalChild:(iTermFileDescriptorMultiClientChild *)child forMode:(iTermJobManagerKillingMode)mode {
+    const pid_t pid = child.pid;
+    if (pid <= 0) {
+        return;
+    }
+    int signal;
+    switch (mode) {
+        case iTermJobManagerKillingModeRegular:
+        case iTermJobManagerKillingModeForceUnrestorable:
+        case iTermJobManagerKillingModeProcessGroup:
+            signal = SIGHUP;
+            break;
+        case iTermJobManagerKillingModeForce:
+            signal = SIGKILL;
+            break;
+        case iTermJobManagerKillingModeBrokenPipe:
             return;
-        }
-        DLog(@"Sending signal to server %@", @(state.conn.pid));
-        kill(state.conn.pid, signo);
-        return;
     }
-    if (state.child.pid <= 0) {
-        return;
-    }
-    [[iTermProcessCache sharedInstance] unregisterTrackedPID:state.child.pid];
-    DLog(@"Send signal %@ to %@\n%@", @(signo), @(state.child.pid), [NSThread callStackSymbols]);
-    killpg(state.child.pid, signo);
+    [[iTermProcessCache sharedInstance] unregisterTrackedPID:pid];
+    DLog(@"Send signal %@ to child group %@", @(signal), @(pid));
+    killpg(pid, signal);
 }
 
 - (void)killWithMode:(iTermJobManagerKillingMode)mode {
@@ -532,36 +544,9 @@ typedef struct {
 // Called on self.queue
 - (void)killWithMode:(iTermJobManagerKillingMode)mode
                state:(iTermMultiServerJobManagerState *)state {
-    switch (mode) {
-        case iTermJobManagerKillingModeRegular:
-            [self sendSignal:SIGHUP toServer:NO state:state];
-            break;
-
-        case iTermJobManagerKillingModeForce:
-            [self sendSignal:SIGKILL toServer:NO state:state];
-            break;
-
-        case iTermJobManagerKillingModeForceUnrestorable:
-            [self sendSignal:SIGKILL toServer:YES state:state];
-            [self sendSignal:SIGHUP toServer:NO state:state];
-            break;
-
-        case iTermJobManagerKillingModeProcessGroup:
-            if (state.child.pid > 0) {
-                [[iTermProcessCache sharedInstance] unregisterTrackedPID:state.child.pid];
-                // Kill a server-owned child.
-                killpg(state.child.pid, SIGHUP);
-            }
-            break;
-
-        case iTermJobManagerKillingModeBrokenPipe:
-            // This is irrelevant for the multiserver. Monoserver needs to ensure the server
-            // dies even when the child is persistent, but multiserver can survive
-            // its children.
-            break;
-    }
+    [iTermMultiServerJobManager signalChild:state.child forMode:mode];
     const pid_t pid = state.child.pid;
-    if (pid) {
+    if (pid > 0) {
         [state.conn waitForChild:state.child
               removePreemptively:YES
                         callback:[self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,

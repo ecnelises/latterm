@@ -122,7 +122,6 @@ static NSString *const kScreenCharRestorableStateKey = @"kScreenCharRestorableSt
 static NSString *const kURLStoreRestorableStateKey = @"kURLStoreRestorableStateKey";
 static NSString *const kHotkeyWindowRestorableState = @"kHotkeyWindowRestorableState";  // deprecated
 static NSString *const kHotkeyWindowsRestorableStates = @"kHotkeyWindowsRestorableState";  // deprecated
-static NSString *const iTermBuriedSessionState = @"iTermBuriedSessionState";
 static NSString *const kPortholeRestorableStateKey = @"kPortholeRestorableStateKey";
 static NSString *const kSessionActivityCounterKey = @"kSessionActivityCounter";  // NSNumber (NSInteger) high-water mark.
 
@@ -263,6 +262,7 @@ static NSAttributedString *iTermStandardAboutPanelCredits(void) {
     iTermFocusFollowsMouseController *_focusFollowsMouseController;
     iTermGlobalScopeController *_globalScopeController;
     iTermRestorableStateController *_restorableStateController;
+    SessionHandoffController *_sessionHandoff;
     iTermUntitledWindowStateMachine *_untitledWindowStateMachine;
     iTermGlobalSearchWindowController *_globalSearchWindowController;
 }
@@ -468,6 +468,10 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
     const SEL action = [menuItem action];
+    if (action == @selector(quitKeepingSessions:)) {
+        return !_disableTermination && !_sessionHandoff.active &&
+            ([iTermController sharedInstance].numberOfTerminals > 0 || SessionQuitPolicy.hasRunningBackgroundSessions);
+    }
     if (action == @selector(checkForLattermUpdates:)) {
         return !LattermUpdates.shared.checking;
     }
@@ -951,6 +955,16 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
     }
 }
 
+- (IBAction)quitKeepingSessions:(id)sender {
+    if (_disableTermination || [self systemIsShuttingDown]) {
+        return;
+    }
+    if (!_sessionHandoff) {
+        _sessionHandoff = [[SessionHandoffController alloc] init];
+    }
+    [_sessionHandoff requestQuitWithState:_restorableStateController];
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSNotification *)theNotification {
     DLog(@"applicationShouldTerminate:");
     if (_disableTermination) {
@@ -963,13 +977,20 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
     const BOOL optionHeldAtQuit = ([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0;
 
     const BOOL shuttingDown = [self systemIsShuttingDown];
-    const BOOL discard = optionHeldAtQuit && !shuttingDown &&
+    const BOOL handoff = _sessionHandoff.active && !shuttingDown;
+    if (handoff) {
+        if (![_sessionHandoff acceptQuitWithState:_restorableStateController]) {
+            return NSTerminateCancel;
+        }
+        [[iTermController sharedInstance] preserveSessionsForThisQuit];
+    }
+    const BOOL discard = !handoff && optionHeldAtQuit && !shuttingDown &&
         [[iTermUserDefaults userDefaults] boolForKey:@"NSQuitAlwaysKeepsWindows"];
     const BOOL automatic = quittingBecauseLastWindowClosed_;
     quittingBecauseLastWindowClosed_ = NO;
     NSString *appName = iTermApplicationDisplayName();
     NSString *message = nil;
-    if (!shuttingDown || ![iTermPreferences boolForKey:kPreferenceKeyNeverBlockSystemShutdown]) {
+    if (!handoff && (!shuttingDown || ![iTermPreferences boolForKey:kPreferenceKeyNeverBlockSystemShutdown])) {
         const BOOL preserving = !discard && [[iTermController sharedInstance] shouldLeaveSessionsRunningOnQuit];
         message = [SessionQuitPolicy confirmationForApp:appName
                                  afterLastWindowClosed:automatic

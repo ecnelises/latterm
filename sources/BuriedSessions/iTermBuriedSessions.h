@@ -12,6 +12,7 @@
 @class iTermRestorableSession;
 
 extern NSString *const iTermSessionBuriedStateChangeTabNotification;
+extern NSString *const iTermBuriedSessionState;
 
 @interface iTermBuriedSessions : NSObject
 @property (nonatomic, strong) NSArray<NSMenu *> *menus;

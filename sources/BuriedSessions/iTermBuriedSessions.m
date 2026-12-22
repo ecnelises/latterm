@@ -23,6 +23,7 @@
 #import "TmuxControllerRegistry.h"
 
 NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBuriedStateChangeTabNotification";
+NSString *const iTermBuriedSessionState = @"iTermBuriedSessionState";
 
 @implementation iTermBuriedSessions {
     DetachedSessionStore *_store;

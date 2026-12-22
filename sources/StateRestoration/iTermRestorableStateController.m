@@ -35,6 +35,9 @@ extern NSString *const iTermApplicationWillTerminate;
     id<iTermRestorableStateRestorer> _restorer;
     iTermRestorableStateDriver *_driver;
     BOOL _ready;
+    NSObject *_checkpoint;
+    iTermEncoderGraphRecord *_publishedCheckpoint;
+    BOOL _deferredSave;
     NSMutableDictionary<NSString *, void (^)(NSWindow *, NSError *)> *_systemCallbacks;
     dispatch_group_t _completionGroup;
 }
@@ -156,8 +159,63 @@ static BOOL gForceDiscardState;
     return !_ready;
 }
 
+- (BOOL)canSaveQuitCheckpoint {
+    return _ready && _driver && !_driver.restoring && !_checkpoint &&
+        [_saver isKindOfClass:iTermRestorableStateSQLite.class] &&
+        [iTermRestorableStateController stateRestorationEnabled];
+}
+
+- (void)saveQuitCheckpoint:(void (^)(iTermEncoderGraphRecord *))completion {
+    assert([NSThread isMainThread]);
+    if (!self.canSaveQuitCheckpoint) {
+        completion(nil);
+        return;
+    }
+    NSObject *token = [NSObject new];
+    _checkpoint = token;
+    _deferredSave = _driver.needsSave;
+    _driver.needsSave = NO;
+    // A delayed completion must never quit the app after a failed attempt.
+    __weak __typeof(self) weakSelf = self;
+    __block BOOL consumed = NO;
+    void (^finish)(iTermEncoderGraphRecord *) = ^(iTermEncoderGraphRecord *record) {
+        __strong __typeof(self) strongSelf = weakSelf;
+        if (consumed || !strongSelf || strongSelf->_checkpoint != token) {
+            return;
+        }
+        // Reporting a failure can enter a nested AppKit event loop.
+        consumed = YES;
+        strongSelf->_publishedCheckpoint = record;
+        completion(record);
+        strongSelf->_publishedCheckpoint = nil;
+        strongSelf->_checkpoint = nil;
+        if (strongSelf->_driver && strongSelf->_deferredSave) {
+            [strongSelf saveRestorableState];
+        }
+    };
+    [(iTermRestorableStateSQLite *)_saver saveCheckpointWithCompletion:finish];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        finish(nil);
+    });
+}
+
+- (BOOL)acceptQuitCheckpoint:(iTermEncoderGraphRecord *)record {
+    assert([NSThread isMainThread]);
+    if (!record || record != _publishedCheckpoint || !_driver || _driver.restoring ||
+        ![iTermRestorableStateController stateRestorationEnabled]) {
+        return NO;
+    }
+    // The ordinary termination observer would otherwise save again.
+    _driver = nil;
+    return YES;
+}
+
 - (void)saveRestorableState {
     assert([NSThread isMainThread]);
+    if (_checkpoint) {
+        _deferredSave = YES;
+        return;
+    }
     if (![iTermRestorableStateController stateRestorationEnabled]) {
         return;
     }
@@ -216,6 +274,10 @@ static BOOL gForceDiscardState;
 // windows have already been closed.
 - (void)applicationWillTerminate:(NSNotification *)notification {
     RLog(@"application will terminate");
+    _checkpoint = nil;
+    if (!_driver) {
+        return;
+    }
     if (![iTermRestorableStateController stateRestorationEnabled]) {
         DLog(@"State restoration disabled. Erase state.");
         [_driver eraseSynchronously:YES];

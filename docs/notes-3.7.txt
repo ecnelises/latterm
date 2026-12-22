@@ -15,6 +15,12 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Choose Quit and Keep Sessions to reconnect
+  eligible jobs next launch. Enable window
+  restoration first. Heavy output may pause
+  while the app is closed.
+- Clearing Undo Close at quit no longer ends
+  jobs that share a server with closed panes.
 - Open Task Timeline from the Session menu.
   Filter recent commands and inspect output
   without bringing background sessions back.

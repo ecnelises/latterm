@@ -382,6 +382,15 @@ static void HandleSigChld(int n) {
     }
 }
 
+- (void)relinquishMultiserverJobForQuit {
+    if (![self.jobManager isKindOfClass:iTermMultiServerJobManager.class]) {
+        return;
+    }
+    // Drop this process's PTY and ownership of the signal target. The
+    // daemon keeps its own descriptor for the next application instance.
+    [self closeFileDescriptorAndDeregisterIfPossible];
+}
+
 - (void)stop {
     RLog(@"stop %@", self);
     self.paused = NO;

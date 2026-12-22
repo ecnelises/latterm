@@ -259,6 +259,30 @@
 #pragma mark - iTermRestorableStateSaver
 
 - (BOOL)saveSynchronously:(BOOL)sync withCompletion:(void (^)(void))completion {
+    return [self saveSynchronously:sync recordCompletion:^(iTermEncoderGraphRecord *record) {
+        completion();
+    }];
+}
+
+- (void)saveCheckpointWithCompletion:(void (^)(iTermEncoderGraphRecord *))completion {
+    assert([NSThread isMainThread]);
+    iTermGraphDatabase *db = _db;
+    if (!db) {
+        completion(nil);
+        return;
+    }
+    // Join the queue behind any in-flight autosave. Waiting here on the
+    // main thread would also block restoration and terminal output.
+    [db.thread dispatchAsync:^(id state) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (db != self->_db || ![self saveSynchronously:NO recordCompletion:completion]) {
+                completion(nil);
+            }
+        });
+    }];
+}
+
+- (BOOL)saveSynchronously:(BOOL)sync recordCompletion:(void (^)(iTermEncoderGraphRecord *))completion {
     DLog(@"saveSynchronously:%@", @(sync));
     assert([NSThread isMainThread]);
 
@@ -308,13 +332,16 @@
         }
     };
 
+    iTermGraphDatabase *db = _db;
     iTermCallback *callback =
     [iTermCallback onThread:[iTermThread main] block:^(iTermMainThreadState *state,
-                                                       id  _Nullable result) {
-        completion();
+                                                       NSNumber *result) {
+        iTermEncoderGraphRecord *record = result.boolValue && self->_db == db ? db.record : nil;
+        iTermEncoderGraphRecord *container = [record childRecordWithKey:@"__array" identifier:@"windows"];
+        completion(container.generation == generation ? record : nil);
     }];
 
-    return [_db updateSynchronously:sync block:update completion:callback];
+    return [db updateSynchronously:sync block:update completion:callback];
 }
 
 @end

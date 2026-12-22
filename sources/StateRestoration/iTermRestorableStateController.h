@@ -42,6 +42,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)saveRestorableState;
 
+@property (nonatomic, readonly) BOOL canSaveQuitCheckpoint;
+// A checkpoint may be accepted only during its completion callback. Doing so
+// commits to immediate termination without overwriting the verified snapshot.
+- (void)saveQuitCheckpoint:(void (^)(iTermEncoderGraphRecord * _Nullable record))completion;
+- (BOOL)acceptQuitCheckpoint:(iTermEncoderGraphRecord *)record;
+
 // Call exactly one of these at startup:
 - (void)restoreWindowsWithCompletion:(void (^)(void))completion;
 - (void)didSkipRestoration;

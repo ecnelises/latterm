@@ -1,6 +1,13 @@
 #import <XCTest/XCTest.h>
 #import "iTermFileDescriptorMultiClient.h"
+#import "iTermMultiServerJobManager.h"
+#import "PTYTask+Private.h"
 #import <sys/stat.h>
+
+@interface iTermMultiServerJobManager (HandoffTests)
++ (void)signalChild:(iTermFileDescriptorMultiClientChild *)child forMode:(iTermJobManagerKillingMode)mode;
+- (void)replaceChild:(iTermFileDescriptorMultiClientChild *)child;
+@end
 
 // Exercise the C/Objective-C client protocol using a private socket and the
 // helper built for the tests. Never install a daemon or open a user's socket.
@@ -16,6 +23,7 @@
 
 @interface MultiServerHandoffTests : XCTestCase<iTermFileDescriptorMultiClientDelegate>
 @property (atomic, strong) iTermFileDescriptorMultiClientChild *recovered;
+@property (atomic) NSUInteger discoveryCount;
 @property (atomic, strong) XCTestExpectation *closed;
 @property (atomic, strong) XCTestExpectation *terminated;
 @end
@@ -24,6 +32,7 @@
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
                 didDiscoverChild:(iTermFileDescriptorMultiClientChild *)child {
+    self.discoveryCount += 1;
     self.recovered = child;
 }
 
@@ -61,11 +70,14 @@
     self.closed = nil;
 }
 
-- (iTermFileDescriptorMultiClientChild *)launchShell:(HandoffTestClient *)client directory:(NSString *)directory {
+- (iTermFileDescriptorMultiClientChild *)launchShell:(HandoffTestClient *)client
+                                          directory:(NSString *)directory
+                                             closed:(BOOL)closed {
     // Both reads have a time limit so a failed test cannot leave a running shell.
-    char *args[] = { "/bin/bash", "--noprofile", "--norc", "-c",
+    char *command = closed ? "echo undo-ready-$$; read -rt 60 discard" :
         "read -rt 60 -u 3 token 3<>gate || exit 10; echo offline-$token-$$; "
-        ": > written; read -rt 60 reply && test \"$reply\" = resumed || exit 11; echo accepted-$$; exit 7", NULL };
+        ": > written; read -rt 60 reply && test \"$reply\" = resumed || exit 11; echo accepted-$$; exit 7";
+    char *args[] = { "/bin/bash", "--noprofile", "--norc", "-c", command, NULL };
     char *env[] = { "PATH=/usr/bin:/bin", "BASH_ENV=/dev/null", "TERM=xterm", NULL };
     iTermTTYState tty = { 0 };
     iTermTTYStateInit(&tty, iTermTTYCellSizeMake(80, 24), iTermTTYPixelSizeMake(640, 480), YES);
@@ -100,6 +112,24 @@
     [self waitForExpectations:@[ read ] timeout:15];
 }
 
+- (void)discardUndoJob:(iTermFileDescriptorMultiClientChild *)job client:(HandoffTestClient *)client {
+    [self readFromChild:job untilMarker:@"undo-ready"];
+    [iTermMultiServerJobManager signalChild:job forMode:iTermJobManagerKillingModeForceUnrestorable];
+    XCTestExpectation *removed = [self expectationWithDescription:@"Only the closed pane is forgotten"];
+    [client waitForChild:job removePreemptively:YES callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
+        [result handleObject:^(id status) {
+            // The daemon may have already reaped the job before the request.
+            XCTAssertNotNil(status);
+        } error:^(NSError *error) {
+            XCTAssertEqualObjects(error.domain, iTermFileDescriptorMultiClientErrorDomain);
+            XCTAssertEqual(error.code, iTermFileDescriptorMultiClientErrorCodePreemptiveWaitResponse);
+        }];
+        [removed fulfill];
+    }]];
+    [self waitForExpectations:@[ removed ] timeout:15];
+    [job closeFileDescriptor];
+}
+
 - (void)testServerKeepsAJobAndUnreadTerminalBytesBetweenClients {
     NSString *pattern = [NSTemporaryDirectory() stringByAppendingPathComponent:@"latterm.XXXXXX"];
     char path[PATH_MAX];
@@ -118,11 +148,32 @@
     if (![self connect:first launch:YES]) { return; }
     XCTAssertTrue(first.didLaunchDaemon);
     const pid_t server = first.serverPID;
-    iTermFileDescriptorMultiClientChild *original = [self launchShell:first directory:directory];
+    iTermFileDescriptorMultiClientChild *original = [self launchShell:first directory:directory closed:NO];
     if (!original) { [self disconnect:first]; return; }
     const pid_t pid = original.pid;
     XCTAssertGreaterThan(pid, 0);
-    [original closeFileDescriptor];
+    iTermFileDescriptorMultiClientChild *closed = [self launchShell:first directory:directory closed:YES];
+    if (closed) {
+        XCTAssertNotEqual(pid, closed.pid);
+        [self discardUndoJob:closed client:first];
+    }
+    @autoreleasepool {
+        dispatch_queue_t queue = dispatch_queue_create("latterm.tests.handoff", DISPATCH_QUEUE_SERIAL);
+        iTermMultiServerJobManager *manager = [[iTermMultiServerJobManager alloc] initWithQueue:queue];
+        [manager replaceChild:original];
+        PTYTask *task = [[PTYTask alloc] init];
+        task.jobManager = manager;
+        XCTAssertEqual(task.pid, pid);
+        XCTAssertEqual(task.fd, original.fd);
+        [task relinquishMultiserverJobForQuit];
+        [task relinquishMultiserverJobForQuit];
+        XCTAssertEqual(task.fd, -1);
+        XCTAssertEqual(task.pid, 0);
+        XCTAssertFalse(task.isSessionRestorationPossible);
+        // Window deallocation can still call stop. This must neither hang up
+        // the original child nor ask the daemon to forget it.
+        [task stop];
+    }
     [self disconnect:first];
 
     // Only after the first client has dropped both connections can the
@@ -139,6 +190,7 @@
     if (![self connect:second launch:NO]) { return; }
     XCTAssertFalse(second.didLaunchDaemon);
     XCTAssertEqual(second.serverPID, server);
+    XCTAssertEqual(self.discoveryCount, 1);
     iTermFileDescriptorMultiClientChild *child = self.recovered;
     XCTAssertNotNil(child);
     if (!child) { [self disconnect:second]; return; }

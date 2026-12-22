@@ -56,7 +56,7 @@ typedef NS_ENUM(NSUInteger, iTermJobManagerForkAndExecStatus) {
 typedef NS_ENUM(NSUInteger, iTermJobManagerKillingMode) {
     iTermJobManagerKillingModeRegular,            // SIGHUP, child only
     iTermJobManagerKillingModeForce,              // SIGKILL, child only
-    iTermJobManagerKillingModeForceUnrestorable,  // SIGKILL to server if available. SIGHUP to child always.
+    iTermJobManagerKillingModeForceUnrestorable,  // SIGHUP the child. Only a dedicated server may be killed.
     iTermJobManagerKillingModeProcessGroup,       // SIGHUP to process group
     iTermJobManagerKillingModeBrokenPipe,         // Removes unix domain socket and file descriptor for it. Ensures server is waitpid()ed on. This does not directly kill the child process.
 };
@@ -206,6 +206,9 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 - (void)writeTask:(NSData*)data;
 
 - (void)stop;
+
+// Only after committing to a quit that leaves server-owned jobs running.
+- (void)relinquishMultiserverJobForQuit;
 
 // Called on any thread
 - (void)brokenPipe;

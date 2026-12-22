@@ -121,6 +121,11 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="1469"/>
+                            <menuItem title="Quit and Keep Sessions…" identifier="Quit and Keep Sessions" id="QtM-Eq-ZY9">
+                                <connections>
+                                    <action selector="quitKeepingSessions:" target="201" id="mKr-Rc-S9x"/>
+                                </connections>
+                            </menuItem>
                             <menuItem title="Quit Latterm" keyEquivalent="q" identifier="Quit iTerm2" id="136">
                                 <connections>
                                     <action selector="terminate:" target="-1" id="532"/>

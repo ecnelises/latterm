@@ -17,14 +17,20 @@ struct TaskSession {
     }
 
     static func current() -> [TaskSession] {
+        current(identifiedBy: \.guid)
+    }
+
+    // Queries expose a GUID once. A handoff must also see different PTYs
+    // that claim the same GUID so it can reject an ambiguous snapshot.
+    static func current<Key: Hashable>(identifiedBy identity: @escaping (PTYSession) -> Key) -> [TaskSession] {
         var result = [TaskSession]()
-        var seen = Set<String>()
+        var seen = Set<Key>()
         // Keep visible indexes first, then detached and windowless peers.
         // A realized peer can be present in several lookup locations.
         iTermController.sharedInstance()?.enumerateSessionLookupLocations { candidate, location, _ in
             guard let candidate else { return }
             let session = candidate.live ?? candidate
-            guard seen.insert(session.guid).inserted else { return }
+            guard seen.insert(identity(session)).inserted else { return }
             result.append(TaskSession(session: session, location: location))
         }
         return result

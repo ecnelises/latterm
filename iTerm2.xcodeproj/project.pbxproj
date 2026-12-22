@@ -2649,6 +2649,7 @@
 		EE1D21C3C031850DEA86DFBC /* PTYSessionHostCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F353659CA3DE43B41410E7B /* PTYSessionHostCoordinator.swift */; };
 		EE293B4DA9D2204FCFDE6784 /* iTermCursorSlideAnimator.h in Sources */ = {isa = PBXBuildFile; fileRef = 889A9128E944B618CDE75E18 /* iTermCursorSlideAnimator.h */; };
 		F2B61BF663AD403768588B20 /* iTermNotifyOnStatusChangeController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F38C0DAB55C8520927EB4FB0 /* iTermNotifyOnStatusChangeController.swift */; };
+		F52D02B3ECE92670E03FA4CD /* SessionHandoffController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A73E985C70AEE159AAE99142 /* SessionHandoffController.swift */; };
 		F5967DD775678B1E418E8A92 /* iTermOrderEnforcer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0374A46D69C6CEB0DF70E04B /* iTermOrderEnforcer.swift */; };
 		F70FE1075866266334E68CB6 /* TerminalSplitTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6C50743C30EF23AE4E4FF7F /* TerminalSplitTree.swift */; };
 		F786FAA8F64FB4ED5B5313B0 /* NSFont+BijectionIdentifiable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FED892A6895889964D8EFBE /* NSFont+BijectionIdentifiable.swift */; };
@@ -2666,6 +2667,7 @@
 		FC58829E571DF07C5902F3EB /* EnterWorkgroupTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = B23866DFB3D15427C93C0849 /* EnterWorkgroupTrigger.swift */; };
 		FCE84CCC829D15BC6ACB98D9 /* ProfilesPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D7D4E2B0E6E724FAA36DA81 /* ProfilesPanel.swift */; };
 		FD3B39C355FA408AFEC386C1 /* TerminalUploadCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B831948EA1BDC1FA65CE9C /* TerminalUploadCoordinator.swift */; };
+		FD95C16A4F22A951FF07CD97 /* SessionHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38CFF51D753E30D68F7965BB /* SessionHandoff.swift */; };
 		B7C41D9E5A308F22C6D14E01 /* TerminalCoprocessSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14E02 /* TerminalCoprocessSheet.swift */; };
 		B7C41D9E5A308F22C6D14F01 /* TerminalWindowSwipeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F02 /* TerminalWindowSwipeCoordinator.swift */; };
 		B7C41D9E5A308F22C6D14F03 /* TerminalWindowToolbeltCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D9E5A308F22C6D14F04 /* TerminalWindowToolbeltCoordinator.swift */; };
@@ -3240,6 +3242,7 @@
 		3777526BD3B935D903B8E030 /* PTYTab+Arrangement.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "PTYTab+Arrangement.swift"; sourceTree = "<group>"; };
 		37E989D59E1FC6B8DAF227C7 /* WorkgroupPeerSegmentedControl.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkgroupPeerSegmentedControl.swift; sourceTree = "<group>"; };
 		37EA686D04D91E04E8E4B966 /* PaneFocusFollowsMouseAppEnvironment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PaneFocusFollowsMouseAppEnvironment.swift; sourceTree = "<group>"; };
+		38CFF51D753E30D68F7965BB /* SessionHandoff.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionHandoff.swift; sourceTree = "<group>"; };
 		3958B5886D15D42E92BF7392 /* WorkgroupRestorationCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkgroupRestorationCoordinator.swift; sourceTree = "<group>"; };
 		397F33B97180E11E81C404C9 /* SessionRestorationAttachments.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionRestorationAttachments.swift; sourceTree = "<group>"; };
 		39A91EF453B797BB100AD508 /* SessionNoteModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionNoteModel.swift; sourceTree = "<group>"; };
@@ -5432,6 +5435,7 @@
 		A72200042EC2000100000001 /* AppSettingsLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppSettingsLayout.swift; sourceTree = "<group>"; };
 		A72300022EC3000100000001 /* TOMLCodec.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TOMLCodec.swift; sourceTree = "<group>"; };
 		A72300042EC3000100000001 /* DeclarativeConfig.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeclarativeConfig.swift; sourceTree = "<group>"; };
+		A73E985C70AEE159AAE99142 /* SessionHandoffController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionHandoffController.swift; sourceTree = "<group>"; };
 		A7D100012EC0000100000001 /* LattermAppIconArtwork.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermAppIconArtwork.swift; sourceTree = "<group>"; };
 		A7D100032EC0000100000001 /* LattermAppIconController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LattermAppIconController.swift; sourceTree = "<group>"; };
 		A7D100052EC0000100000001 /* AppIconPreferencesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppIconPreferencesView.swift; sourceTree = "<group>"; };
@@ -8474,6 +8478,8 @@
 			children = (
 				FFEB8AF5A675BDEAB5D51728 /* PromptOnCloseReason.swift */,
 				7D7752DA1D3ECBBF6E7813CF /* SessionQuitPolicy.swift */,
+				38CFF51D753E30D68F7965BB /* SessionHandoff.swift */,
+				A73E985C70AEE159AAE99142 /* SessionHandoffController.swift */,
 			);
 			path = AppShutdown;
 			sourceTree = "<group>";
@@ -12900,6 +12906,8 @@
 				977AA93DC5D1445B22D739B9 /* TaskTimeline.swift in Sources */,
 				36DD5C4AD5BC13C40A9F0C47 /* TaskTimelinePanel.swift in Sources */,
 				9A367D80692E9F162BFAF9C3 /* SessionQuitPolicy.swift in Sources */,
+				FD95C16A4F22A951FF07CD97 /* SessionHandoff.swift in Sources */,
+				F52D02B3ECE92670E03FA4CD /* SessionHandoffController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
