@@ -1,37 +1,22 @@
 # Session Restoration and Process Reattachment
 
-This document explains how iTerm2 restores windows at launch and reconnects
-restored sessions to the long-running child processes that survived across the
-relaunch. The central mechanism is the *partial attachment*, which talks to the
-multiserver daemon and obtains the surviving children's job managers up front,
-before any session object exists.
+Latterm can restore a pane’s layout and scrollback even when its process
+has exited. To resume a live job, it also needs a connection to the child
+process owned by the multiserver daemon.
 
 ## The problem
 
-When iTerm2 quits and relaunches, the shells and programs it was running can
-survive because they are owned by a separate daemon (the "multiserver"), not by
-the iTerm2 process itself. On the next launch, iTerm2 wants to:
+During startup, Latterm needs to find surviving jobs without holding up
+every pane in a window. It sends a *partial attachment* request for each
+eligible pane before creating the sessions in that window.
 
-1. Recreate the windows, tabs, and split panes from the saved arrangement.
-2. For each restored session, reconnect to its surviving process if it is still
-   alive, or launch a fresh process if it is not.
+The multiserver reports which children survived. The app keeps each reply
+with the job manager and queue used to obtain it. Once a pane exists, its
+`PTYTask` can take over that manager and finish attaching.
 
-Reconnecting requires contacting the daemon to learn which children are still
-alive and to obtain a job manager for each. This has to happen *before* a
-session's `PTYTask` can be created, because the restored session is then married
-to the job manager the daemon handed back. So the daemon contact is necessarily
-a prerequisite of building the sessions, not something done per-session as each
-one is created.
-
-The original implementation did this contact **synchronously**, blocking window
-restoration on it. The problem (per commit `3dd3c5672`, "Implement partial
-attachment"): "we used to block on attaching to the daemon. If the daemon is not
-feeling well, it can take forever." A wedged or unhealthy daemon could hang the
-entire restore. The partial-attachment design moves that contact out in front,
-makes it asynchronous, and bounds it with a timeout: if the children do not come
-back in time, restoration proceeds anyway and the stragglers are adopted as
-orphans (commit `6692315a2`, "Restore children as orphans if it takes too long
-to get them from the daemon").
+Originally, restoration waited synchronously for the daemon. An unhealthy
+daemon could stall startup indefinitely. Commit `3dd3c5672` introduced
+partial attachment, and `6692315a2` added orphan adoption for late replies.
 
 ## The two-phase attach
 
@@ -39,15 +24,13 @@ Attaching a session to a surviving process is split into two halves:
 
 | Phase | When | What it does | Needs a `PTYSession`? |
 |-------|------|--------------|-----------------------|
-| **Partial attach** | Before any session exists | Connect to the daemon, ask whether the child PID is still alive, keep the connection and the answer | No |
+| **Partial attach** | Before creating the window’s sessions | Connect to the daemon, ask whether the child PID is still alive, keep the connection and the answer | No |
 | **Finish attach** | After the session is created | Register the process with the task system and wire up its file descriptors to the new session | Yes |
 
-The split exists because the partial attach can be done *before* a `PTYSession`
-exists, while the finish attach cannot (it needs the session's task to register
-the process and wire up its file descriptors). Doing the daemon contact first,
-asynchronously and under a timeout, means a slow or unhealthy daemon cannot hang
-window restoration: it either completes in time or the children are adopted as
-orphans.
+The window can stop waiting for replies at its deadline. A tab that misses
+the deadline can still contribute jobs to orphan adoption. The deadline
+applies only to the asynchronous batch. See “Synchronous opening and Undo
+Close” for the separate path used by a live session inside a replay.
 
 ### `iTermPartialAttachment`
 
@@ -73,135 +56,81 @@ container holding everything the finish phase will need:
 (images, URLs, ScreenChar arrays). It is purely about process reattachment.
 
 **Key files:** `sources/Tasks/PTYTask.h` (protocol),
-`sources/PTYSession/PTYSession+ARC.m` (implementation and creation),
+`sources/SessionCreation/SessionRestorationAttachments.swift` (creation and completion),
 `sources/Tasks/iTermMultiServerJobManager.m` (`partialResult` implementation,
-`asyncPartialAttachToServer:`, `finishAttaching:task:`).
+`asyncPartialAttachToServer:withProcessID:completion:`, `finishAttaching:task:`).
 
 ## The restoration flow
 
-The window appears on screen **before** its sessions exist. Session objects are
-not created until after the partial-attachment phase resolves, so by the time a
-session exists, the attach-vs-launch decision is already determinate.
+The default SQLite restoration path separates window creation from loading
+its panes. There are two callbacks to distinguish. The first returns a bare
+window to the application delegate. The second completes restoration of the
+database record and lets the driver satisfy the pending AppKit callback.
 
-```
-1. App launches.
+1. Validate the saved tab layouts and session identifiers.
+2. Create the empty window and return it to the application delegate.
+3. Request partial attachments keyed by the saved server identifiers.
+4. Collect complete tabs until the window deadline.
+5. Build the views and sessions using the available replies.
 
-2. bareTerminalWithArrangement:    ← empty window/frame, no tabs/panes/sessions.
-   The window is handed back to AppKit here and becomes visible.
-
-3. openPartialAttachmentsForArrangement:timeout:completion:
-   Walks the arrangement DICTIONARIES only (no UI, no sessions). For each leaf
-   session dict that has a SESSION_ARRANGEMENT_SERVER_DICT, kicks off an async
-   partial attach to the daemon. Collects results into:
-       { serverDict -> iTermPartialAttachment }
-
-4. Wait for the daemon: all partial attaches complete, OR a timeout fires
-   (advanced setting timeoutForDaemonAttachment, default 10 seconds).
-
-5. completion(partialAttachments) -> loadArrangement:...partialAttachments:
-   NOW the real UI and sessions are built, per tab:
-     - tabWithArrangement: -> _recursiveRestoreSplitters: builds the skeleton
-       of splitters and SessionViews (still no PTYSessions).
-     - _recursiveRestoreSessions: -> sessionFromArrangement:...partialAttachments:
-       instantiates each PTYSession into that skeleton and, on the spot, either
-       finishes its partial attachment or launches a fresh process.
-```
-
-### Step 2: the window is created empty
+### Steps 1 and 2. Validate the layout and create an empty window
 
 `+[PseudoTerminal bareTerminalWithArrangement:forceOpeningHotKeyWindow:restoring:]`
-lives up to its name: it builds the window/frame, geometry, and hotkey setup but
-creates **zero** `PTYSession` objects. There are two callers:
+sets up the frame, geometry and hotkey handling. Two paths call it.
 
-- `PseudoTerminalRestorer.swift` - the window-restoration entry point
-  (`restoring:YES`). It builds the bare window and returns it through the
-  restoration `completionHandler`, after which `asyncRestoreState:` drives the
-  async partial-attachment phase. This is the path described here. (How this
-  entry point is reached, and how it relates to Cocoa's own restoration, is
-  covered in "Relationship to macOS state restoration" below.)
-- `+[PseudoTerminal terminalWithArrangement:named:sessions:forceOpeningHotKeyWindow:]`
-  (`restoring:NO`) - the synchronous "open a saved arrangement" path. It calls
-  `loadArrangement:...partialAttachments:nil...` immediately, with no partial
-  attachments (see "The synchronous path" below).
+- During startup, `PseudoTerminalRestorer.swift` validates the arrangement
+  with `TerminalWindowTabRestoration` before creating a window with
+  `restoring:YES`. In `iTermApplicationDelegate.m`, the completion handler for
+  `restorableStateRestoreWithRecord:identifier:completion:` starts
+  `asyncRestoreState:timeout:completion:`.
+- When opening a saved arrangement or undoing a window close,
+  `TerminalWindowRestorationCoordinator.window(arrangement:named:sessions:forceOpeningHotKeyWindow:)`
+  uses `restoring:NO` and passes `partialAttachments:nil` to `loadArrangement`.
 
-### Step 3: partial attachment walks dictionaries only
+### Step 3. Collect daemon replies
 
-`openPartialAttachmentsForArrangement:` recurses through the saved arrangement as
-plain dictionaries. `PTYTab`'s `_recursiveOpenPartialAttachments:` descends
-`VIEW_TYPE_SPLITTER` -> `SUBVIEWS` and, at each leaf, calls
-`+[PTYSession openPartialAttachmentsForArrangement:completion:]`, which extracts
-the server dict, creates an `iTermMultiServerJobManager`, and calls
-`asyncPartialAttachToServer:withProcessID:completion:`. **No view objects, tabs,
-split panes, or sessions are created in this phase** - it produces only the
-`{ serverDict -> iTermPartialAttachment }` dictionary.
+`TerminalWindowTabRestoration` checks the layout and rejects duplicate session
+identifiers before opening jobs. `SessionRestorationAttachments.swift` walks
+the saved dictionaries with `PTYTab.visitSessionLeaves`. Each eligible leaf
+starts a partial attachment through `iTermMultiServerJobManager`. Archives,
+tmux panes, replay wrappers and legacy single-server records skip this phase.
 
-The multiserver connection itself is established lazily here, on demand, via
-`iTermMultiServerConnection.getOrCreatePrimaryConnectionWithCallback:`. The app
-does not block on the daemon at launch; "before the daemon is connected to" is
-the normal starting state of restoration, and this phase is exactly the
-machinery that connects to it while the window is already up.
+### Step 4. Enforce the deadline
 
-### Step 4: the timeout race
+A `RestorationAttachmentBatch` collects replies for each tab. The window gets
+a tab’s results only when all its panes have replied. The window batch finishes
+once, when all tabs are ready or `timeoutForDaemonAttachment` expires
+(default **10 seconds**). If one pane is slow, even the replies already
+collected for its tab remain in the tab batch. When a late tab completes,
+its results go to `iTermOrphanServerAdopter`. Closing the window or replacing
+its pending restoration also redirects unused connections to the adopter.
 
-`-[PseudoTerminal openPartialAttachmentsForArrangement:timeout:completion:]`
-races two things and calls back exactly once (guarded by a `haveNotified` flag):
+### Step 5. Choose the source of each pane
 
-- a `dispatch_group_notify` that fires when **all** tabs' partial attachments
-  return, and
-- a `dispatch_after` set to `iTermAdvancedSettingsModel.timeoutForDaemonAttachment`
-  (default **10 seconds**).
+`PTYTabRestoration` in `PTYTab+Arrangement.swift` pairs the saved panes with
+their views in split order. For each new session,
+`PTYSessionRestoration` makes the following decisions in order.
 
-Whichever wins calls `completion(result)` with whatever partial attachments
-arrived so far. Any results that arrive **after** the timeout are routed to the
-`timeout` block instead, which hands them to
-`iTermOrphanServerAdopter.adoptPartialAttachments:`. Those late arrivals are
-adopted into a new session rather than retrofitted onto the already-restored
-session (see "Orphan adoption" below).
+1. An archive shows saved output. Its nested sessions inherit archive mode.
+   Closing the snapshot skips the short-lived job warning.
+2. A tmux pane belongs to its controller. A replay wrapper restores its live
+   session separately. Neither wrapper launches a local command.
+3. A successful attachment takes over the surviving job. The task reuses the
+   manager and serial queue from the partial reply. Only the `attached` bit
+   confirms success.
+4. A restartable session with relaunch inhibited stays exited.
+5. Otherwise `SessionLaunchOperation` resolves the command and directory.
+   `PTYSessionProcessLaunch.swift` starts logging and launches the job. Only
+   success on the current task permits initial input. A callback from a
+   replaced task cannot complete the replacement’s startup.
 
-### Step 5: sessions are created, then attached or launched
-
-Session creation happens inside the `completion` block, so `sessionFromArrangement:`
-always runs with the partial-attachment dictionary already in hand. After it
-computes `didAttach`:
-
-- **`didAttach == YES`** (the session's `serverDict` was found and
-  `tryToFinishAttachingToMultiserverWithPartialAttachment:` succeeded):
-  `runCommand = NO`, and `startProgram:` is **never called**. The session adopts
-  the surviving daemon child. The finish phase runs
-  `iTermMultiServerJobManager.finishAttaching:task:`, which registers the process
-  and wires up its file descriptors.
-- **`didAttach == NO`** (no entry for this session, e.g. the daemon was too slow
-  and the timeout fired): `runCommand` stays YES and `runCommandBlock(finish)`
-  runs right there, building an `iTermSessionAttachOrLaunchRequest` and calling
-  `[factory attachOrLaunchWithRequest:]`, which lands in
-  `startProgramForRequest:` -> `startProgram:` and launches a fresh process.
-
-There is no third "session exists but is parked waiting for a future attachment"
-state. `PTYSession` does **not** defer `startProgram:`; the deferral is achieved
-by not creating the session until the attach decision can be made synchronously.
-`iTermSessionFactory.handleRealizedRequest:` has exactly three branches, all
-synchronous: attach-to-server, finish-partial-attachment, or
-`startProgramForRequest:`.
-
-**Key files:** `sources/TerminalView/PseudoTerminal.m`
-(`asyncRestoreArrangement:`, `openPartialAttachmentsForArrangement:timeout:completion:`,
-`loadArrangement:`), `sources/TerminalView/PTYTab.m`
-(`_recursiveOpenPartialAttachments:`, `tabWithArrangement:`,
-`_recursiveRestoreSplitters:`, `_recursiveRestoreSessions:`),
-`sources/PTYSession/PTYSession.m` (`sessionFromArrangement:`,
-`tryToFinishAttachingToMultiserverWithPartialAttachment:`),
-`sources/PTYSession/PTYSession+ARC.m`
-(`+openPartialAttachmentsForArrangement:completion:`),
-`sources/AppKit/iTermApplicationDelegate.m` (drives `asyncRestoreState:`),
-`sources/Tasks/iTermOrphanServerAdopter.m` (late arrivals).
+For an ordinary pane, scrollback registered under the session GUID takes
+precedence over embedded contents. An archive uses its own embedded contents.
 
 ## Relationship to macOS state restoration
 
-Everything above is the *session/process* layer. Sitting above it is the
-question of who decides to restore a window in the first place. iTerm2 registers
-with Cocoa's `NSWindowRestoration` machinery but, in its default configuration,
-largely supplants it with its own controller. The OS's role is reduced to a GUID
-handshake.
+With the default settings, AppKit and Latterm use a window GUID to match
+a system restoration request to a window stored in Latterm’s database.
 
 ### Registration and encoding
 
@@ -216,10 +145,10 @@ its restoration class:
 On the encode side, `-[PseudoTerminal window:willEncodeRestorableState:]` runs
 when macOS asks a window to serialize itself. With `storeStateInSqlite` (the
 default) it writes only the window's GUID into the system coder
-(`iTermWindowStateKeyGUID`) and keeps the real arrangement in iTerm2's own
+(`iTermWindowStateKeyGUID`) and keeps the real arrangement in Latterm’s own
 database. Otherwise it stores the full arrangement into the coder under
-`kTerminalWindowStateRestorationWindowArrangementKey` ("ptyarrangement", in
-`iTermWindowImpl.m`'s `encodeRestorableStateWithCoder:`).
+`kTerminalWindowStateRestorationWindowArrangementKey` (`ptyarrangement`) via
+`iTermWindowImpl.m` in `encodeRestorableStateWithCoder:`.
 
 ### Two restoration systems
 
@@ -227,72 +156,39 @@ database. Otherwise it stores the full arrangement into the coder under
   `+[PseudoTerminalRestorer restoreWindowWithIdentifier:state:completionHandler:]`
   for each window it remembers. That forwards internally to
   `...pseudoTerminalState:system:completionHandler:` with `system:YES`.
-- **`iTermRestorableStateController`** - iTerm2's own SQLite-backed controller,
+- **`iTermRestorableStateController`** - Latterm’s own SQLite-backed controller,
   on by default (`useRestorableStateController`). It holds the actual window
   state, including large scrollback via a `largeContentProvider`, and is what
   drives the async partial-attachment flow.
 
 ### How the system path is intercepted
 
-At startup iTerm2 sets `ignoreSystemWindowRestoration` to mirror
-`useRestorableStateController` (`iTermApplicationDelegate.m`). So when macOS calls
-the restorer with `system:YES`, `PseudoTerminalRestorer` does **not** build a
-window. It decodes the window GUID from the coder, parks macOS's
-`completionHandler` in the controller keyed by that GUID
-(`setSystemRestorationCallback:windowIdentifier:`), and returns
-(`PseudoTerminalRestorer.swift`). The system thus never restores a window
-itself; it only hands iTerm2 a callback that must eventually be satisfied.
+At startup Latterm sets `ignoreSystemWindowRestoration` to match
+`useRestorableStateController`. When enabled, the restorer stores AppKit’s
+`system:YES` callback under the window GUID via
+`setSystemRestorationCallback:windowIdentifier:`. If the coder has no GUID,
+the restorer immediately completes that request with a nil window.
 
-### How iTerm2 drives the real restoration
+### Completing the database record and the AppKit callback
 
-iTerm2's controller restores from its database and, per window, calls the same
-restorer with `system:NO` (`iTermApplicationDelegate.m`). The `system:NO` call
-skips the ignore short-circuit and runs the normal machinery: queue a block,
-build a bare window, return it through the `completionHandler` early, then run
-`asyncRestoreState:` for the slow daemon attach. As each window is produced, the
-controller marries it to the parked macOS callback
-(`iTermRestorableStateController.restoreWithSystemCallbacks:`) and invokes that
-callback with the restored window, so the OS considers its restoration satisfied.
-Any parked callbacks with no matching restored window are invoked with `nil`
-(failure) via `invokeRemainingCompletionBlocksAsFailure`, so the OS is never left
-waiting.
+`iTermRestorableStateDriver` requests each saved window. The application
+delegate calls `PseudoTerminalRestorer` with `system:NO`, which bypasses
+the interception above. For an ordinary window the restorer calls the
+delegate’s completion handler as soon as the bare window is ready. During
+a native fullscreen transition it retains the controller and pauses
+`WindowRestorationQueue` until `didEnterLionFullscreen` registers the window
+and resumes the queue.
 
-The net effect: macOS's coder-based restoration is reduced to a GUID handshake.
-The GUID round-trips through the system coder so iTerm2 can match a system
-callback to a window it restores from its own database; everything substantive
-(the arrangement, the contents, the daemon reattachment) comes from iTerm2's
-controller, not the `NSCoder`.
+The delegate completes the database record after `asyncRestoreState`
+finishes. The driver then removes and invokes the matching AppKit callback
+with the restored window so macOS can place it on its Space. The controller
+resolves any unmatched callbacks with a nil window in
+`invokeRemainingCompletionBlocksAsFailure`.
 
-### Why calling the completion block correctly matters
-
-Satisfying the `completionHandler(window, error)` is not just bookkeeping to
-unblock the OS. The window object handed to that block is what macOS uses to
-place the window: it puts it on the **Space** it was restored from and restores
-its **fullscreen** state. If the block is never called, called with `nil`, or
-called with the window before it is in the right state, the OS cannot do that
-placement. So it is important to always call it, with the real restored window.
-
-This is why fullscreen windows are a special case. For a non-fullscreen window
-the restorer calls `completionHandler([term window], nil)` immediately. For a
-window restoring into Lion fullscreen (`togglingLionFullScreen`), it instead
-**defers** the call: it pauses the restoration queue, keeps the window controller alive, and
-installs a `didEnterLionFullscreen` callback that calls
-`completionHandler([theTerm window], nil)` only after the fullscreen transition
-finishes, then resumes draining queued blocks (`PseudoTerminalRestorer.swift`).
-That ordering lets macOS see a window already in its fullscreen state and place
-it on the correct Space.
-
-### Batching and not blocking the OS
-
-`PseudoTerminalRestorer` queues each window-creation block (`WindowRestorationQueue`) and
-drains them with `runQueuedBlocks`, pausing while a fullscreen transition is in
-flight. A post-restoration completion block
-runs only once both the queued window blocks have all run and external
-restoration has finished (`WindowRestorationQueue.deliverCompletions`); that block restores buried sessions and kicks
-off the orphan-server sweep (see "Orphan adoption"). Returning the window through
-the `completionHandler` (early for normal windows, post-transition for fullscreen
-ones) and doing the daemon attach asynchronously afterward is what keeps the slow
-work from blocking the OS's restoration machinery.
+`WindowRestorationQueue.deliverCompletions` waits for both the window queue
+and the database restoration to finish. The post-restoration block restores
+buried sessions and reconstructs ready workgroups before scanning for orphaned
+jobs. This gives workgroup peers a chance to reclaim their processes first.
 
 ### Precedence and opt-outs
 
@@ -312,81 +208,67 @@ Above all of this, the OS-level "Close windows when quitting an app"
 all.
 
 **Key files:** `sources/TerminalView/PseudoTerminalRestorer.swift`
-(`restoreWindowWithIdentifier:...system:completionHandler:`, `WindowRestorationQueue`,
+(`restoreWindowWithIdentifier:pseudoTerminalState:system:completionHandler:`,
+`WindowRestorationQueue`,
 `runQueuedBlocks`, `deliverCompletions`),
 `sources/StateRestoration/iTermRestorableStateController.m`
-(`setSystemRestorationCallback:windowIdentifier:`, `restoreWithSystemCallbacks:`,
+(`setSystemRestorationCallback:windowIdentifier:`,
 `invokeRemainingCompletionBlocksAsFailure`),
+`sources/StateRestoration/iTermRestorableStateDriver.m`
+(`restoreWithSystemCallbacks:ready:completion:`),
 `sources/TerminalView/PseudoTerminal.m` (`setRestorationClass:`,
 `window:willEncodeRestorableState:`), `sources/TerminalView/iTermWindowImpl.m`
 (`encodeRestorableStateWithCoder:`),
 `sources/AppKit/iTermApplicationDelegate.m` (sets `ignoreSystemWindowRestoration`,
 calls the restorer with `system:NO`, sets the post-restoration block).
 
-## The `partialAttachments:nil` path is not daemon reconnection
+## Synchronous opening and Undo Close
 
-`loadArrangement:` can also be called with `partialAttachments:nil`, via
-`+[PseudoTerminal terminalWithArrangement:named:sessions:forceOpeningHotKeyWindow:]`.
-It is tempting to think of this as "the synchronous restore path," but it is
-**not** used for launch-time reconnection to surviving daemon children, and in
-practice it does not marry a session to a preexisting process. Its callers are:
+A missing multiserver entry in a completed batch is final for that restore.
+Even an empty dictionary suppresses a second synchronous attempt. With a nil
+batch, a saved arrangement can try a synchronous connection. Legacy
+single-server records use their saved PID.
 
-- **Undo close window/session** (`iTermApplicationDelegate.m`) - passes the
-  closed window's *revived in-memory* `PTYSession` objects. The processes were
-  terminated when the session closed.
-- **Hotkey windows** (`iTermProfileHotKey.m`).
-- **Loading a saved arrangement** from the menu (`iTermController.m`) - the
-  arrangement was serialized to disk in an earlier run, so any daemon children
-  it references are long gone.
+A replay wrapper in `PTYSession.m` passes `partialAttachments:nil` when
+restoring its embedded live session. Outside archive mode, this can reach
+the synchronous `iTermMultiServerJobManager.attachToServer:withProcessID:task:`.
+Its `dispatch_group_wait` uses `DISPATCH_TIME_FOREVER`, so the window’s
+batch deadline does not bound this wait.
 
-In all of these, the `SESSION_ARRANGEMENT_SERVER_DICT` restoration identifiers do
-not point at live daemon children, so the synchronous
-`tryToAttachToMultiserverWithRestorationIdentifier:` attach fails and the session
-relaunches (or is revived in-memory) instead of reconnecting. Launch-time
-reconnection to a surviving process happens **only** through the partial-
-attachment path; there is no synchronous reconnect path exercised during real
-window restoration. (`-[PseudoTerminal restoreState:]`, which would call
-`loadArrangement:...partialAttachments:nil`, has no callers and is dead.)
+Undo Close takes a separate path. The session pauses I/O and retains its view
+until the profile’s undo timer expires. `SessionCloseHistory` groups the panes
+of a closed tab or window under one menu entry. Each timer removes only its own
+pane. The last expiry removes the menu entry. A shutdown pass takes a snapshot
+of the remaining tasks because stopping them can change the history.
 
-It is worth knowing that the job manager does expose a synchronous attach,
-`attachToServer:withProcessID:task:`, but it merely wraps the same async partial
-attach in a `dispatch_group_wait(..., DISPATCH_TIME_FOREVER)`. That blocking
-behavior is exactly the "if the daemon is not feeling well, it can take forever"
-hazard that the partial-attachment design was introduced to remove, which is why
-the launch path no longer uses it.
-
-Note also the subtle asymmetry within `sessionFromArrangement:`: the synchronous
-attach branch only runs when `partialAttachments` is **entirely nil**. After a
-timeout in the async path the dictionary is non-nil but missing the slow session,
-so that session relaunches a fresh process rather than attempting a synchronous
-attach.
+Reviving cancels the timer and resumes the same task. When the saved split
+tree still matches, the session and view return together. If a pane expired
+or the user changed the splits, surviving unplaced sessions open separately.
+An incomplete undo map never authorizes a fresh launch. An explicit restart
+replaces the task while preserving the stable session identifier.
 
 ## Orphan adoption
 
 A surviving daemon child is *orphaned* when it is not claimed by any restored
 session. Rather than leave such a process running with no window attached to it,
-iTerm2 adopts it into a freshly created session so the user can get back to it.
+Latterm adopts it into a freshly created session so the user can get back to it.
 There are two distinct paths into adoption, both handled by
 `iTermOrphanServerAdopter` and both funneling through the same delegate hooks on
 `iTermApplicationDelegate`.
 
 ### Path 1: late partial attachments (the restore timeout fallback)
 
-This is the tail end of the flow described above. When the per-window restore
-times out, any partial attachments that arrive *after* the deadline are routed
-to the `timeout` block, which calls
-`iTermOrphanServerAdopter.adoptPartialAttachments:`
-(`iTermApplicationDelegate.m`, the `asyncRestoreState:timeout:` call site). Each
-late `iTermPartialAttachment` is opened as a session via
-`orphanServerAdopterOpenSessionForPartialAttachment:inWindow:`. The child is
-real and its connection is already established; it simply missed the window that
-was meant to host it, so it lands in an adopted session instead of its original
-place in the arrangement.
+The window’s timeout handler forwards late tab batches to
+`iTermOrphanServerAdopter.adoptPartialAttachments:`. Each reply goes to
+`orphanServerAdopterOpenSessionForPartialAttachment:inWindow:completion:`.
+The reply can describe a failed lookup. `SessionLaunchOperation` checks
+the `attached` flag before reporting success. Only a child that is still
+running can be registered for I/O.
 
 ### Path 2: the filesystem sweep for fully-orphaned servers
 
 This catches processes whose owning session was never restored at all, for any
-reason: the window was closed without saving, iTerm2 crashed, the arrangement
+reason: the window was closed without saving, Latterm crashed, the arrangement
 did not include the session, or a daemon outlived the app entirely.
 
 At construction, `iTermOrphanServerAdopter` asynchronously scans the filesystem
@@ -399,66 +281,41 @@ for live server sockets:
   `iTermOrphanServerAdopterFindMultiServers` looks in Application Support for
   `iterm2-daemon-*.socket` (plus a transitional legacy glob).
 
-After window restoration finishes, the post-restoration completion block calls
-`openWindowWithOrphansWithCompletion:` (`iTermApplicationDelegate.m`). It waits
-until either all window decodes are done (`numberOfDecodesPending == 0`) or the
-`iTermDidDecodeWindowRestorableStateNotification` fires, so adoption never races
-ahead of normal restoration and steals a child a window was about to claim. It
-then connects to each discovered server and, for multi-servers, adopts the
-connection's **`unattachedChildren`** - exactly the children no restored session
-attached to - via `orphanServerAdopterOpenSessionForConnection:inWindow:`.
+The application delegate starts the sweep only when
+`numberOfDecodesPending == 0`. If any window is still decoding, the delegate
+rechecks this condition on `iTermDidDecodeWindowRestorableStateNotification`.
+The adopter’s `openWindowWithOrphansWithCompletion:` waits for socket discovery
+to finish, then connects to the servers. For each multiserver, it offers the
+connection’s `unattachedChildren` to
+`orphanServerAdopterOpenSessionForConnection:inWindow:completion:`.
 
 ### What an adopted session looks like
 
-Both paths open the process as a **new tab** under a default (`nil`) profile
-through `iTermSessionLauncher` (`makeKey:NO`, `canActivate:NO`, so adoption is
-non-intrusive), and then call `-[PTYSession showOrphanAnnouncement]` to tell the
-user the session was adopted. An adopted session is **not** a restored session:
-it reconnects to the live process but does not recover the arrangement's visual
-state (scrollback contents, name, split-pane geometry), because that state lived
-in the arrangement that timed out or was never saved.
+Both paths request a new tab with the default profile through
+`iTermSessionLauncher` using `makeKey:NO` and `canActivate:NO`. The delegate
+calls `showOrphanAnnouncement` on the session. Adoption can recover a live
+job without its original scrollback, name or split geometry.
 
-The first adopted session creates a window (`iTermController.terminalWithSession:`)
-and every later adoption joins that same `_window`, so all orphans from a launch
-collect into one window rather than scattering.
+The adopter keeps a weak reference to the first session’s window. It reuses
+that window for later adoptions while the window is available.
 
 **Key files:** `sources/Tasks/iTermOrphanServerAdopter.m`
 (`adoptPartialAttachments:`, `openWindowWithOrphansWithCompletion:`,
-`adoptMonoServerOrphanWithPath:`, `enqueueAdoptionsOfMultiServerOrphansWithPath:`,
-`didEstablishMultiserverConnection:`), `sources/AppKit/iTermApplicationDelegate.m`
+`adoptMonoServerOrphanWithPath:completion:`,
+`enqueueAdoptionsOfMultiServerOrphansWithPath:completion:`,
+`didEstablishMultiserverConnection:socketNumber:state:completion:`),
+`sources/AppKit/iTermApplicationDelegate.m`
 (`orphanServerAdopterOpenSessionForConnection:inWindow:completion:`,
 `orphanServerAdopterOpenSessionForPartialAttachment:inWindow:completion:`, and
 the post-restoration completion block that triggers the sweep).
 
-## Is the partial attachment necessary?
+## Verification
 
-For launch-time restoration, yes: reconnecting a restored `PTYSession` to a
-surviving daemon child happens **only** through the partial-attachment path.
-There is no synchronous path that does this during real window restoration (see
-the section above), so this is not merely a faster way of doing something the
-synchronous code also does.
-
-What is genuinely optional is the *asynchronous, timed-out* shape of that path
-rather than the reconnection itself. The job manager still contains a synchronous
-attach that blocks on the daemon with `DISPATCH_TIME_FOREVER`; the old code used
-it, and it would reconnect too - but it hangs window restoration whenever the
-daemon is unhealthy. The partial-attachment design exists to get that
-reconnection without the hang: do the daemon contact up front, asynchronously,
-under a timeout, and fall back to orphan adoption when the children do not arrive
-in time. That motivation is stated directly in commit `3dd3c5672`: blocking on
-the daemon meant that "if the daemon is not feeling well, it can take forever."
-
-So the honest framing is: the daemon contact must precede session creation (a
-structural requirement), and doing it asynchronously under a timeout is what
-keeps a sick daemon from wedging the launch - not a throughput optimization.
-
-## Summary
-
-| Question | Answer |
-|----------|--------|
-| Can a window be restored before the daemon is connected? | Yes, by design. The window appears empty first; the daemon connection happens during the partial-attachment phase. |
-| When are session objects created? | After the partial-attachment phase resolves (or times out), inside `loadArrangement:`. Never at window creation. |
-| Does `PTYSession` defer `startProgram:`? | No. Session creation itself is deferred; once a session exists, it attaches or launches synchronously. |
-| What if the daemon is slower than the timeout? | The affected session relaunches a fresh process; the surviving process is later adopted into a separate orphan window. |
-| Is `iTermPartialAttachment` necessary? | At launch, yes: it is the only path that reconnects a restored session to a surviving daemon child. What is optional is its async/timeout shape, which exists to keep an unhealthy daemon from hanging restoration. The synchronous `partialAttachments:nil` path is not used for launch reconnection and does not bind to a live process. |
-| How does this interact with macOS state restoration? | iTerm2 registers `PseudoTerminalRestorer` as the windows' `NSWindowRestoration` class but, by default, intercepts the system path (`ignoreSystemWindowRestoration`) and parks the OS's callback. Its own SQLite-backed controller restores from its database, builds the windows, and satisfies the parked callbacks. The OS's coder role shrinks to a GUID handshake. |
+- `iTermSessionRestorationTests` exercises the batch deadline, orphan handoff,
+  saved directory and source selection.
+- `TerminalWindowRestorationCoordinatorTests` covers expired panes, malformed
+  layouts, archive windows and stale callbacks.
+- `SessionLaunchOperationTests` checks repeated callbacks and attachment results.
+- `PTYSessionEndActionTests.testUndoKeepsTheLiveJobAndOnlyRestartReplacesIt`
+  launches Bash, verifies an outstanding read survives Undo Close, then checks
+  that an explicit restart replaces the process.
