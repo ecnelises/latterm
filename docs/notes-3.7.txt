@@ -39,6 +39,8 @@ Terminal-first fork changes:
   dark underline colors in saved scrollback.
 - Retain colors and line widths when
   changing links or command markers.
+- Reduce work when scrolling large batches
+  of short lines into history.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

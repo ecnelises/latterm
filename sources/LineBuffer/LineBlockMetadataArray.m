@@ -265,6 +265,17 @@
     }
 }
 
+- (void)initializeEntries:(int)count usingBlock:(void (^NS_NOESCAPE)(LineBlockMetadata *))block {
+    ITAssertWithMessage(_guts->_numEntries == 0 && _guts->_structuralGeneration == 0 &&
+                        count >= 0 && count <= _guts->_capacity,
+                        @"Cannot initialize %d rows in %@", count, self);
+    if (!count) { return; }
+    [self willMutate];
+    _guts->_numEntries = count;
+    _guts->_structuralGeneration += 1;
+    block(_guts->_array);
+}
+
 - (void)setFirstIndex:(int)i {
     [self willMutate];
     ITAssertWithMessage(i <= _guts->_numEntries, @"i=%@ > numEntries=%@", @(i), @(_guts->_numEntries));

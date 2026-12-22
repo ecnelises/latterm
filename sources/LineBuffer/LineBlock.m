@@ -314,50 +314,72 @@ NS_INLINE void iTermLineBlockDidMutateInPlace(__unsafe_unretained LineBlock *lin
     return self;
 }
 
+NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
+    // An empty row occupies one line even at width one.
+    return MAX(0, length - 1) / width;
+}
+
 - (instancetype)initWithItems:(CTVector(iTermAppendItem) *)items
                     fromIndex:(int)startIndex
                         width:(int)width
           absoluteBlockNumber:(long long)absoluteBlockNumber {
     self = [super init];
-    if (self) {
-        _absoluteBlockNumber = absoluteBlockNumber;
-        int size = 0;
-        int lineCount = 1;
-        for (int i = startIndex; i < CTVectorCount(items); i++) {
-            const iTermAppendItem *item = &CTVectorGet(items, i);
-            size += item->length;
-            if (!item->partial) {
-                lineCount++;
-            }
-        }
-        _characterBuffer = [[iTermCharacterBuffer alloc] initWithSize:size];
-        cll_capacity = lineCount;
-        iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMalloc(sizeof(int) * cll_capacity));
-        [self commonInit];
-        screen_char_t *outPtr = _characterBuffer.mutablePointer;
-        cached_numlines_width = -1;
-        int cll = 0;
-        for (int i = startIndex; i < CTVectorCount(items); i++) {
-            const iTermAppendItem *item = &CTVectorGet(items, i);
-            memcpy(outPtr, item->buffer, item->length * sizeof(screen_char_t));
-            outPtr += item->length;
-            cll += item->length;
-            screen_char_t cont = item->continuation;
-            cont.code = item->partial ? EOL_SOFT : EOL_HARD;
-            if (is_partial) {
-                [_metadataArray appendToLastLine:&item->metadata
-                                  originalLength:[self lengthOfLastLine]
-                                additionalLength:item->length
-                                    continuation:cont];
-            } else {
-                cll_entries += 1;
-                [_metadataArray append:item->metadata continuation:cont];
-            }
-            cumulative_line_lengths[cll_entries - 1] = cll;
-            is_partial = item->partial;
-            assert(_metadataArray.numEntries == cll_entries);
-        }
+    if (!self) { return nil; }
+    _absoluteBlockNumber = absoluteBlockNumber;
+    const int end = CTVectorCount(items);
+    ITAssertWithMessage(startIndex >= 0 && startIndex <= end && width > 0,
+                        @"Invalid bulk range %d..%d or width %d", startIndex, end, width);
+    int size = 0;
+    int hardLines = 0;
+    for (int i = startIndex; i < end; i++) {
+        const iTermAppendItem *item = &CTVectorGet(items, i);
+        ITAssertWithMessage(item->length >= 0 && item->length <= INT_MAX - size,
+                            @"Invalid segment length %d after %d cells", item->length, size);
+        size += item->length;
+        hardLines += !item->partial;
     }
+    _characterBuffer = [[iTermCharacterBuffer alloc] initWithSize:size];
+    cll_capacity = hardLines + 1;
+    iTermAssignToConstPointer((void **)&cumulative_line_lengths, iTermMalloc(sizeof(int) * cll_capacity));
+    [self commonInit];
+
+    // Both the grid and the parser supply single-width fragments. A raw
+    // line can cross several fragments, including the final partial row.
+    // Initialize cells, metadata, offsets and the wrap cache together.
+    is_partial = end > startIndex && CTVectorGet(items, end - 1).partial;
+    cll_entries = hardLines + is_partial;
+    screen_char_t *output = _characterBuffer.mutablePointer;
+    int *lengths = cumulative_line_lengths;
+    __block int wrapped = 0;
+    [_metadataArray initializeEntries:cll_entries usingBlock:^(LineBlockMetadata *rows) {
+        int offset = 0;
+        int line = 0;
+        int lineStart = 0;
+        BOOL joining = NO;
+        for (int i = startIndex; i < end; i++) {
+            const iTermAppendItem *item = &CTVectorGet(items, i);
+            LineBlockMetadata *row = &rows[line];
+            if (joining) {
+                iTermMetadataAppend(&row->lineMetadata, offset - lineStart, &item->metadata, item->length);
+            } else {
+                row->lineMetadata = iTermImmutableMetadataMutableCopy(item->metadata);
+            }
+            if (item->length) {
+                memcpy(output + offset, item->buffer, item->length * sizeof(screen_char_t));
+                offset += item->length;
+            }
+            joining = item->partial;
+            if (!joining || i + 1 == end) {
+                row->continuation = item->continuation;
+                row->continuation.code = joining ? EOL_SOFT : EOL_HARD;
+                lengths[line++] = offset;
+                wrapped += LineBlockNumberOfFullLinesFastPath(offset - lineStart, width) + 1;
+                lineStart = offset;
+            }
+        }
+    }];
+    cached_numlines = wrapped;
+    cached_numlines_width = width;
     return self;
 }
 
@@ -804,11 +826,6 @@ NS_INLINE void iTermLineBlockDidMutateInPlace(__unsafe_unretained LineBlock *lin
         }
         prev = cumulative_line_lengths[i];
     }
-}
-
-NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
-    // Need to use max(0) because otherwise we get -1 for length=0 width=1.
-    return MAX(0, length - 1) / width;
 }
 
 - (int)numberOfFullLinesFromOffset:(int)offset

@@ -91,6 +91,10 @@ migrationIndex:(iTermExternalAttributeIndex * _Nullable)migrationIndex
      startOffset:(int)startOffset
           length:(int)length;
 
+// Initialize a new array once. Entries are zeroed and owned by this
+// array. The pointer is valid only within the nonescaping initializer.
+- (void)initializeEntries:(int)count usingBlock:(void (^NS_NOESCAPE)(LineBlockMetadata *entries))block;
+
 // Sets `first`, the index of the first valid item.
 - (void)setFirstIndex:(int)i;
 

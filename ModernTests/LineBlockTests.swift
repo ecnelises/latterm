@@ -1013,6 +1013,59 @@ class LineBlockTests: XCTestCase {
                        "rawLine(2) should return the 5 surviving chars, not start 3 chars too early")
     }
 
+    func testBulkBlockPreservesRawRowsMetadataAndWrapCountsForEveryStartOffset() {
+        let pieces: [(String, Int32)] = [
+            ("skipped", EOL_HARD), ("", EOL_HARD), ("ab", EOL_SOFT), ("cde", EOL_SOFT),
+            ("fghij", EOL_HARD), ("", EOL_HARD), ("12345", EOL_HARD), ("p", EOL_SOFT), ("q", EOL_SOFT)
+        ]
+        let rows = pieces.enumerated().map { index, piece in
+            let md = iTermLineStringMetadata(timestamp: Double(index + 1), rtlFound: ObjCBool(index == 3))
+            let tag = iTermExternalAttribute(dictionary: ["b": String(index)])
+            return makeLineString(piece.0, eol: piece.1, lineStringMetadata: md, externalAttribute: tag)
+                .screenCharArray(bidi: nil)
+        }
+        withExtendedLifetime(rows) {
+            var items = rows.map { iTermAppendItem(buffer: $0.line, length: $0.length,
+                                                   partial: $0.eol == EOL_HARD ? 0 : 1,
+                                                   metadata: $0.metadata, continuation: $0.continuation) }
+            items.withUnsafeMutableBufferPointer { buffer in
+                let count = Int32(buffer.count)
+                var vector = CTVector_iTermAppendItem(capacity: count, elements: buffer.baseAddress, count: count)
+                for start in pieces.indices {
+                    var groups = [[Int]]()
+                    for i in start..<pieces.count {
+                        if i == start || pieces[i - 1].1 == EOL_HARD { groups.append([]) }
+                        groups[groups.count - 1].append(i)
+                    }
+                    for width: Int32 in [1, 2, 3, 5, 10, 11] {
+                        let block = LineBlock(items: &vector, from: Int32(start), width: width, absoluteBlockNumber: 0)
+                        XCTAssertTrue(block.hasCachedNumLines(forWidth: width))
+                        XCTAssertEqual(block.numRawLines(), Int32(groups.count))
+                        XCTAssertTrue(block.hasPartial())
+                        var wrapped: Int32 = 0
+                        for (rowIndex, group) in groups.enumerated() {
+                            let row = block.screenCharArray(forRawLine: Int32(rowIndex))
+                            let text = group.map { pieces[$0].0 }.joined()
+                            let tags = group.flatMap { Array(repeating: String($0), count: pieces[$0].0.count) }
+                            XCTAssertEqual(row.stringValue, text)
+                            XCTAssertEqual(row.eol, pieces[group.last!].1)
+                            XCTAssertEqual(row.metadata.timestamp, Double(group.last! + 1))
+                            XCTAssertEqual(row.metadata.rtlFound.boolValue, group.contains(3))
+                            XCTAssertEqual((0..<row.length).compactMap { row.eaIndex?.attribute(at: $0)?.blockIDList }, tags)
+                            wrapped += 1 + max(0, Int32(text.count) - 1) / width
+                        }
+                        XCTAssertEqual(block.getNumLines(withWrapWidth: width), wrapped)
+                        XCTAssertEqual(block.totallyUncachedNumLines(withWrapWidth: width), wrapped)
+                        let snapshot = block.cowCopy()
+                        var removed: Int32 = 0
+                        XCTAssertEqual(block.dropLines(wrapped, withWidth: width, chars: &removed), wrapped)
+                        XCTAssertEqual(snapshot.getNumLines(withWrapWidth: width), wrapped)
+                    }
+                }
+            }
+        }
+    }
+
     func testBulkAppendKeepsAttributesAtTheirCellOffsets() {
         let parts: [(String, Int32, String?)] = [("first", EOL_HARD, nil),
                                                  ("ab", EOL_SOFT, "start"),
