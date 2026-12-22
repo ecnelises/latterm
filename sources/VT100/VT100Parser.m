@@ -581,30 +581,7 @@ static _Atomic int64_t sOutstandingPreconvertBytes = 0;
 #pragma mark - Shadow SGR Tracking
 
 - (void)applySGRToShadowRendition:(CSIParam *)csi {
-    if (csi->count == 0) {
-        VT100GraphicRenditionInitialize(&_shadowRendition);
-        return;
-    }
-    for (int i = 0; i < csi->count; ++i) {
-        const VT100GraphicRenditionSideEffect sideEffect =
-            VT100GraphicRenditionExecuteSGR(&_shadowRendition, csi, i);
-        switch (sideEffect) {
-            case VT100GraphicRenditionSideEffectReset:
-                VT100GraphicRenditionInitialize(&_shadowRendition);
-                break;
-            case VT100GraphicRenditionSideEffectSkip2:
-            case VT100GraphicRenditionSideEffectSkip2AndUpdateExternalAttributes:
-                i += 2;
-                break;
-            case VT100GraphicRenditionSideEffectSkip4:
-            case VT100GraphicRenditionSideEffectSkip4AndUpdateExternalAttributes:
-                i += 4;
-                break;
-            case VT100GraphicRenditionSideEffectNone:
-            case VT100GraphicRenditionSideEffectUpdateExternalAttributes:
-                break;
-        }
-    }
+    (void)[TerminalRendition apply:csi to:&_shadowRendition];
 }
 
 - (void)applyShadowPushSGR {

@@ -60,6 +60,10 @@ Terminal-first fork changes:
   damaged scrollback archive is discarded.
 - Count wrapped history across trimmed blocks
   and locate search positions faster.
+- Preserve links and inverse colors when
+  triggers restyle terminal text.
+- Keep light and dark color variants when
+  copying formatted text and reporting styles.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

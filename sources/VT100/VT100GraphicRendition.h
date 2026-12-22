@@ -114,28 +114,12 @@ typedef struct {
     ColorMode bgDarkColorMode;
 } VT100GraphicRendition;
 
-typedef NS_ENUM(NSUInteger, VT100GraphicRenditionSideEffect) {
-    VT100GraphicRenditionSideEffectNone,
-    VT100GraphicRenditionSideEffectReset,
-    VT100GraphicRenditionSideEffectUpdateExternalAttributes,
-    VT100GraphicRenditionSideEffectSkip2AndUpdateExternalAttributes,
-    VT100GraphicRenditionSideEffectSkip4AndUpdateExternalAttributes,
-    VT100GraphicRenditionSideEffectSkip2,
-    VT100GraphicRenditionSideEffectSkip4,
-};
-
-// Modify rendition given the CSI parameters at index i. Returns side effects the caller should apply.
-VT100GraphicRenditionSideEffect VT100GraphicRenditionExecuteSGR(VT100GraphicRendition *rendition, CSIParam *csi, int i);
-
 // Creates a default rendition.
 void VT100GraphicRenditionInitialize(VT100GraphicRendition *rendition);
 
 // Parses 24-bit and 256-mode colors like 38:5:99m. See comment in implementation for details.
 // Starts at *index and then updates index if additional parameters were used for janky 38;5;99m style codes.
 VT100TerminalColorValue VT100TerminalColorValueFromCSI(CSIParam *csi, int *index);
-
-// Backwardsly creates a rendition from an existing character.
-VT100GraphicRendition VT100GraphicRenditionFromCharacter(const screen_char_t *c, iTermExternalAttribute *attr);
 
 // Builds an iTermDualModeColor describing what the cell's fg slot will display
 // once the rendition is applied. Honors SGR 7 (reverse): when set, the cell's

@@ -33,7 +33,11 @@
 
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     VT100Token *token = [[VT100Token alloc] init];
-    _context = iTermParserContextMake((unsigned char *)data.bytes, data.length);
+    if (data.length > INT_MAX) {
+        XCTFail(@"CSI test data exceeds the parser’s input limit");
+        return token;
+    }
+    _context = iTermParserContextMake((unsigned char *)data.bytes, (int)data.length);
     [VT100CSIParser decodeFromContext:&_context
          support8BitControlCharacters:NO
                           incidentals:&_incidentals
@@ -560,6 +564,44 @@
     XCTAssert(token.csi->count == 16);
     XCTAssert(iTermParserGetNumberOfCSISubparameters(token.csi, 15) == 1);
     XCTAssert(iTermParserGetCSISubparameter(token.csi, 15, 0) == 5);
+}
+
+- (void)testSubparameterInsertionUsesTheRightParentWithinTheOriginalTokenBudget {
+    CSIParam csi = { 0 };
+    XCTAssertLessThanOrEqual(sizeof(csi), 268u);
+    XCTAssertTrue(iTermParserAddCSIParameter(&csi, 38));
+    XCTAssertTrue(iTermParserAddCSIParameter(&csi, 48));
+    XCTAssertTrue(iTermParserAddCSIParameter(&csi, 4));
+    iTermParserAddCSISubparameter(&csi, 1, 5);
+    iTermParserAddCSISubparameter(&csi, 0, 2);
+    iTermParserAddCSISubparameter(&csi, 2, 3);
+    iTermParserAddCSISubparameter(&csi, 1, 231);
+    iTermParserAddCSISubparameter(&csi, 0, 1);
+    iTermParserAddCSISubparameter(&csi, 0, 60);
+    iTermParserAddCSISubparameter(&csi, 0, 40);
+    iTermParserAddCSISubparameter(&csi, 0, 20);
+    iTermParserAddCSISubparameter(&csi, -1, 42);
+    iTermParserAddCSISubparameter(&csi, 3, 42);
+    XCTAssertEqualObjects(CSIParamDescription(csi), @"38:2:1:60:40:20;48:5:231;4:3");
+    XCTAssertEqual(iTermParserGetCSISubparameter(&csi, 1, 1), 231);
+    XCTAssertEqual(iTermParserGetCSISubparameter(&csi, 3, 0), -1);
+    XCTAssertEqual(iTermParserGetCSISubparameter(&csi, -1, 0), -1);
+}
+
+- (void)testSubparameterCapacityDropsOnlyExcessComponents {
+    CSIParam csi = { 0 };
+    XCTAssertTrue(iTermParserAddCSIParameter(&csi, 58));
+    XCTAssertTrue(iTermParserAddCSIParameter(&csi, 4));
+    iTermParserAddCSISubparameter(&csi, 1, 3);
+    for (int i = 0; i < VT100CSISUBPARAM_MAX + 5; ++i) {
+        iTermParserAddCSISubparameter(&csi, 0, i);
+    }
+    XCTAssertEqual(csi.num_subparameters, VT100CSISUBPARAM_MAX);
+    int components[VT100CSISUBPARAM_MAX];
+    const int count = iTermParserGetAllCSISubparametersForParameter(&csi, 0, components);
+    XCTAssertEqual(count, VT100CSISUBPARAM_MAX - 1);
+    for (int i = 0; i < count; i++) { XCTAssertEqual(components[i], i); }
+    XCTAssertEqual(iTermParserGetCSISubparameter(&csi, 1, 0), 3);
 }
 
 - (void)testGetCSISubparameterByIndex {

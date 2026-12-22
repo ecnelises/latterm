@@ -88,6 +88,157 @@ class VT100GridTests: XCTestCase {
         write(nil, changed: false)
     }
 
+    private func sgr(_ params: [[Int32]]) -> CSIParam {
+        var csi = CSIParam()
+        for row in params {
+            XCTAssertTrue(iTermParserAddCSIParameter(&csi, row[0]))
+            for sub in row.dropFirst() { iTermParserAddCSISubparameter(&csi, csi.count - 1, sub) }
+        }
+        return csi
+    }
+
+    func testRestylingAnInverseCellPreservesDisplayedColors() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(4, 2), delegate: nil))
+        append(strings: ["ab"], toGrid: grid, lineBuffer: LineBuffer())
+        let p = VT100GridCoord(x: 0, y: 0)
+        let row = grid.screenChars(atLineNumber: 0)!
+        grid.setSGR(sgr([[31], [44], [7]]), inRectFrom: p, to: p)
+        XCTAssertEqual(row[0].foregroundColor, 4)
+        XCTAssertEqual(row[0].backgroundColor, 1)
+        grid.setSGR(sgr([[1]]), inRectFrom: p, to: p)
+        XCTAssertEqual(row[0].bold, 1)
+        XCTAssertEqual(row[0].inverse, 1)
+        XCTAssertEqual(row[0].foregroundColor, 4)
+        XCTAssertEqual(row[0].backgroundColor, 1)
+        grid.setSGR(sgr([[27]]), inRectFrom: p, to: p)
+        XCTAssertEqual(row[0].inverse, 0)
+        XCTAssertEqual(row[0].foregroundColor, 1)
+        XCTAssertEqual(row[0].backgroundColor, 4)
+    }
+
+    func testTriggerSGRChangesOnlyPresentationAndKeepsOtherAttributes() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(8, 2), delegate: nil))
+        append(strings: ["abcdef"], toGrid: grid, lineBuffer: LineBuffer())
+        let attrs = try XCTUnwrap(grid.lineInfo(atLineNumber: 0).externalAttributesCreatingIfNeeded(true))
+        let address = try XCTUnwrap(URL(string: "https://example.org/log"))
+        let url = iTermURL(url: address, identifier: "task", target: nil)
+        let attr = iTermExternalAttribute(underlineColor: VT100TerminalColorValue(), url: url,
+                                           blockIDList: "command", controlCode: 9)
+        let initial = try XCTUnwrap(attr.copy(with: .doubleWidth))
+        attrs.setAttributes(initial, at: 0, count: 6)
+        let left = VT100GridCoord(x: 1, y: 0)
+        let right = VT100GridCoord(x: 4, y: 0)
+        let row = grid.screenChars(atLineNumber: 0)!
+        row[3].guarded = 1
+        for params: [[Int32]] in [[[58, 5, 17]], [[0], [4], [31]]] {
+            grid.setSGR(sgr(params), inRectFrom: left, to: right)
+            XCTAssertTrue(attrs.attribute(at: 0) === initial)
+            XCTAssertTrue(attrs.attribute(at: 5) === initial)
+            for x in 1...4 {
+                let value = try XCTUnwrap(attrs.attribute(at: Int32(x)))
+                XCTAssertEqual(value.url, url)
+                XCTAssertEqual(value.controlCodeNumber, 9)
+                XCTAssertEqual(value.blockIDList, "command")
+                XCTAssertEqual(value.lineAttribute, .doubleWidth)
+                XCTAssertEqual(value.hasUnderlineColor, params.count == 1)
+            }
+        }
+        XCTAssertEqual(row[3].guarded, 1)
+        XCTAssertEqual(row[3].underline, 1)
+        XCTAssertEqual(row[3].foregroundColor, 1)
+    }
+
+    func testOrdinaryANSIColorsReplaceDualModeWithoutClearingTheOtherSide() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(4, 2), delegate: nil))
+        append(strings: ["xy"], toGrid: grid, lineBuffer: LineBuffer())
+        let p = VT100GridCoord(x: 0, y: 0)
+        let row = grid.screenChars(atLineNumber: 0)!
+        grid.setSGR(sgr([[38, 13, 19, 203], [48, 13, 20, 204]]), inRectFrom: p, to: p)
+        let attrs = try XCTUnwrap(grid.lineInfo(atLineNumber: 0).externalAttributesCreatingIfNeeded(false))
+        XCTAssertEqual(row[0].foregroundColorMode, ColorModeExternal.rawValue)
+        XCTAssertEqual(row[0].backgroundColorMode, ColorModeExternal.rawValue)
+        grid.setSGR(sgr([[31]]), inRectFrom: p, to: p)
+        XCTAssertEqual(row[0].foregroundColorMode, ColorModeNormal.rawValue)
+        XCTAssertEqual(row[0].foregroundColor, 1)
+        XCTAssertEqual(attrs.attribute(at: 0)?.dualModeForeground.valid.boolValue, false)
+        XCTAssertEqual(attrs.attribute(at: 0)?.dualModeBackground.dark.red, 204)
+        grid.setSGR(sgr([[104]]), inRectFrom: p, to: p)
+        XCTAssertEqual(row[0].backgroundColorMode, ColorModeNormal.rawValue)
+        XCTAssertEqual(row[0].backgroundColor, 12)
+        XCTAssertNil(attrs.attribute(at: 0))
+    }
+
+    func testRestylingClipsToVisibleTextAndPreservesImagePlacementsAndDirection() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(7, 2), delegate: nil))
+        append(strings: ["abcdef", "uvwxyz"], toGrid: grid, lineBuffer: LineBuffer())
+        let first = grid.screenChars(atLineNumber: 0)!
+        let second = grid.screenChars(atLineNumber: 1)!
+        first[0].rtlStatus = .RTL
+        first[1].rtlStatus = .LTR
+        first[2].image = 1
+        first[2].foregroundColor = 33
+        first[2].backgroundColor = 71
+        first[3].image = 1
+        first[3].virtualPlaceholder = 1
+        first[3].foregroundColor = 32
+        let image = first[2]
+        let placeholder = first[3]
+        let eol = second[7]
+        let before = (0..<7).map { first[$0].code }
+        let left = VT100GridCoord(x: -2, y: -1)
+        let right = VT100GridCoord(x: 12, y: 4)
+        grid.setSGR(sgr([[1], [58], [2], [21], [22], [23], [34]]), inRectFrom: left, to: right)
+        XCTAssertEqual(first[0].rtlStatus, .RTL)
+        XCTAssertEqual(first[1].rtlStatus, .LTR)
+        XCTAssertEqual(first[2], image)
+        XCTAssertEqual(first[3], placeholder)
+        XCTAssertEqual(second[7], eol)
+        XCTAssertEqual((0..<7).map { first[$0].code }, before)
+        let attrs = try XCTUnwrap(grid.lineInfo(atLineNumber: 0).externalAttributesCreatingIfNeeded(false))
+        for x in 0..<7 {
+            let color = attrs.attribute(at: Int32(x))?.underlineColor
+            if x == 2 || x == 3 {
+                XCTAssertNil(color)
+            } else {
+                XCTAssertEqual(first[x].bold, 1)
+                XCTAssertEqual(first[x].foregroundColor, 4)
+                XCTAssertEqual(color?.blue, 23)
+            }
+            XCTAssertEqual(second[x].bold, 1)
+        }
+    }
+
+    func testRestylingAcrossOppositeInversionsSplitsAndRejoinsAttributeSpans() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(9, 2), delegate: nil))
+        append(strings: ["abCDefgh"], toGrid: grid, lineBuffer: LineBuffer())
+        let row = grid.screenChars(atLineNumber: 0)!
+        func apply(_ params: [[Int32]], _ range: ClosedRange<Int32>) {
+            grid.setSGR(sgr(params),
+                        inRectFrom: VT100GridCoord(x: range.lowerBound, y: 0),
+                        to: VT100GridCoord(x: range.upperBound, y: 0))
+        }
+        apply([[7]], 2...3)
+        apply([[38, 13, 16, 214], [48, 13, 17, 215]], 1...6)
+        let attrs = try XCTUnwrap(grid.lineInfo(atLineNumber: 0).externalAttributesCreatingIfNeeded(false))
+        for x in 1...6 {
+            let inverse = x == 2 || x == 3
+            XCTAssertEqual(attrs.attribute(at: Int32(x))?.dualModeBackground.dark.red, inverse ? 214 : 215)
+            XCTAssertEqual(row[x].foregroundColor, inverse ? 17 : 16)
+        }
+        apply([[27], [4, 5]], 1...6)
+        for x in 1...6 {
+            XCTAssertEqual(row[x].foregroundColor, 16)
+            XCTAssertEqual(row[x].underlineStyle, .dashed)
+            XCTAssertEqual(attrs.attribute(at: Int32(x))?.dualModeForeground.dark.red, 214)
+        }
+        apply([[0]], 2...5)
+        XCTAssertNil(attrs.attribute(at: 0))
+        XCTAssertNotNil(attrs.attribute(at: 1))
+        for x: Int32 in 2...5 { XCTAssertNil(attrs.attribute(at: x)) }
+        XCTAssertNotNil(attrs.attribute(at: 6))
+        XCTAssertNil(attrs.attribute(at: 7))
+    }
+
     func testAppendLineToLineBuffer() {
         let width = Int32(4)
         let grid = VT100Grid(size: VT100GridSize(width: width, height: 4), delegate: nil)!

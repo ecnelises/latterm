@@ -333,8 +333,8 @@ class VT100ConductorParser: NSObject, VT100DCSParserHook {
         }
         DLog("%terminate \(parts)")
         token.type = SSH_TERMINATE
-        iTermAddCSIParameter(token.csi, pid)
-        iTermAddCSIParameter(token.csi, rc)
+        _ = iTermParserAddCSIParameter(token.csi, pid)
+        _ = iTermParserAddCSIParameter(token.csi, rc)
         return .canReadAgain
     }
 

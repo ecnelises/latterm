@@ -152,7 +152,7 @@ NS_INLINE BOOL iTermParserConsumeInteger(iTermParserContext *context, int *n, BO
 #pragma mark - CSI
 
 #define VT100CSIPARAM_MAX 16  // Maximum number of CSI parameters in VT100Token.csi->p.
-#define VT100CSISUBPARAM_MAX 16  // Maximum number of CSI sub-parameters in VT100Token.csi->p.
+#define VT100CSISUBPARAM_MAX 44  // Total components across all colon-delimited parameters.
 
 typedef struct {
     // Integer parameters. The first |count| elements are valid. -1 means the value is unset; set
@@ -166,118 +166,84 @@ typedef struct {
     // final byte.
     int32_t cmd;
 
-    struct {
-        int parameter_index;
-        int subparameter_index;
-        int value;
-    } subparameters[VT100CSISUBPARAM_MAX];
+    // Subparameters of a given parameter are contiguous. The common path
+    // appends in wire order. A byte per count leaves room for all three
+    // light/dark RGB pairs and their fallbacks without growing a CSI token.
+    uint8_t subparameterCounts[VT100CSIPARAM_MAX];
+    int subparameters[VT100CSISUBPARAM_MAX];
     int num_subparameters;
 } CSIParam;
 
-static inline NSString *CSIParamDescription(CSIParam csi) {
-    NSMutableArray *parameterStrings = [NSMutableArray array];
-
-    for (int i = 0; i < csi.count; i++) {
-        // For an unset parameter, add an empty string.
-        if (csi.p[i] == -1) {
-            [parameterStrings addObject:@""];
-            continue;
-        }
-
-        NSMutableArray<NSString *> *subs = [NSMutableArray array];
-        [subs addObject:[@(csi.p[i]) stringValue]];
-
-        // Make a dictionary from subparameter index to value.
-        NSMutableDictionary<NSNumber *, NSNumber *> *subDict = [NSMutableDictionary dictionary];
-        int maxSubIndex = -1;
-        for (int j = 0; j < csi.num_subparameters; j++) {
-            if (csi.subparameters[j].parameter_index == i) {
-                int subIdx = csi.subparameters[j].subparameter_index;
-                subDict[@(subIdx)] = @(csi.subparameters[j].value);
-                if (subIdx > maxSubIndex) {
-                    maxSubIndex = subIdx;
-                }
-            }
-        }
-
-        // Add subparameters in order to subs
-        if (maxSubIndex >= 0) {
-            for (int subIndex = 0; subIndex <= maxSubIndex; subIndex++) {
-                NSNumber *subValue = subDict[@(subIndex)];
-                if (subValue) {
-                    [subs addObject:[subValue stringValue]];
-                } else {
-                    [subs addObject:@""];
-                }
-            }
-        }
-
-        [parameterStrings addObject:[subs componentsJoinedByString:@":"]];
-    }
-
-    // Join all parameter strings with semicolons.
-    return [parameterStrings componentsJoinedByString:@";"];
+static inline int iTermParserCSIParameterAtIndex(const CSIParam *csi, int index) {
+    return csi->p[index];
 }
 
-// Appends a parameter. Returns whether it was stored: a caller that adds subparameters must not
-// attach them to the preceding parameter when this returns NO.
 static inline BOOL iTermParserAddCSIParameter(CSIParam *csi, int value) {
-    if (csi->count >= VT100CSIPARAM_MAX) {
-        // Avoid exceeding bounds; possibly discard or clamp this value.
+    if ((unsigned)csi->count >= VT100CSIPARAM_MAX) {
         return NO;
     }
     csi->p[csi->count++] = value;
     return YES;
 }
 
-// Returns the number of subparameters for a particular parameter.
-static inline int iTermParserGetNumberOfCSISubparameters(const CSIParam *csi, int parameter_index) {
-    int count = 0;
-    for (int j = 0; j < csi->num_subparameters; j++) {
-        if (csi->subparameters[j].parameter_index == parameter_index) {
-            count++;
-        }
-    }
-    return count;
+static inline int iTermParserGetNumberOfCSISubparameters(const CSIParam *csi, int parameter) {
+    return (unsigned)parameter < VT100CSIPARAM_MAX ? csi->subparameterCounts[parameter] : 0;
 }
 
-// Appends a subparameter for a parameter. Silently fails if there is not enough room.
-static inline void iTermParserAddCSISubparameter(CSIParam *csi, int parameter_index, int value) {
-    int i = csi->num_subparameters;
-    if (i == VT100CSISUBPARAM_MAX) {
+static inline int iTermParserSubparameterOffset(const CSIParam *csi, int parameter) {
+    int offset = 0;
+    for (int i = 0; i < parameter; i++) {
+        offset += csi->subparameterCounts[i];
+    }
+    return offset;
+}
+
+static inline void iTermParserAddCSISubparameter(CSIParam *csi, int parameter, int value) {
+    const int count = csi->num_subparameters;
+    if ((unsigned)count >= VT100CSISUBPARAM_MAX || (unsigned)parameter >= VT100CSIPARAM_MAX ||
+        parameter >= csi->count) {
         return;
     }
-
-    csi->subparameters[i].parameter_index = parameter_index;
-    csi->subparameters[i].subparameter_index = iTermParserGetNumberOfCSISubparameters(csi, parameter_index);
-    csi->subparameters[i].value = value;
-
+    int next = count;
+    if (parameter != csi->count - 1) {
+        // A caller constructing a sequence by hand can revisit a parameter.
+        next = iTermParserSubparameterOffset(csi, parameter + 1);
+        if (next > count) { return; }
+        memmove(csi->subparameters + next + 1, csi->subparameters + next, (count - next) * sizeof(int));
+    }
+    csi->subparameters[next] = value;
+    csi->subparameterCounts[parameter]++;
     csi->num_subparameters++;
 }
 
-// Returns the value of a subparameter for some parameter. Returns -1 if it cannot be found.
-static inline int iTermParserGetCSISubparameter(CSIParam *csi, int parameter_index, int subparameter_index) {
-    int i = 0;
-    for (int j = 0; j < csi->num_subparameters; j++) {
-        if (csi->subparameters[j].parameter_index == parameter_index) {
-            if (i == subparameter_index) {
-                return csi->subparameters[j].value;
-            }
-            i++;
-        }
-    }
-    return -1;
+// Returns -1 for a missing component.
+static inline int iTermParserGetCSISubparameter(const CSIParam *csi, int parameter, int subparameter) {
+    if (subparameter < 0 || subparameter >= iTermParserGetNumberOfCSISubparameters(csi, parameter)) { return -1; }
+    const int index = iTermParserSubparameterOffset(csi, parameter) + subparameter;
+    return index < VT100CSISUBPARAM_MAX ? csi->subparameters[index] : -1;
 }
 
-// Fills arrayToFill with subparameters for the given parameter index. Returns the number of subs.
-static inline int iTermParserGetAllCSISubparametersForParameter(CSIParam *csi, int parameter_index, int arrayToFill[VT100CSISUBPARAM_MAX]) {
-    int i = 0;
-    for (int j = 0; j < csi->num_subparameters; j++) {
-        if (csi->subparameters[j].parameter_index == parameter_index) {
-            arrayToFill[i++] = csi->subparameters[j].value;
+static inline int iTermParserGetAllCSISubparametersForParameter(const CSIParam *csi, int parameter,
+                                                               int arrayToFill[VT100CSISUBPARAM_MAX]) {
+    const int count = iTermParserGetNumberOfCSISubparameters(csi, parameter);
+    if (!count) { return 0; }
+    const int offset = iTermParserSubparameterOffset(csi, parameter);
+    if (offset + count > VT100CSISUBPARAM_MAX) { return 0; }
+    memcpy(arrayToFill, csi->subparameters + offset, count * sizeof(int));
+    return count;
+}
+
+static inline NSString *CSIParamDescription(CSIParam csi) {
+    NSMutableString *result = [NSMutableString string];
+    for (int i = 0; i < csi.count; i++) {
+        if (i) { [result appendString:@";"]; }
+        if (csi.p[i] >= 0) { [result appendFormat:@"%d", csi.p[i]]; }
+        const int count = iTermParserGetNumberOfCSISubparameters(&csi, i);
+        for (int j = 0; j < count; j++) {
+            [result appendFormat:@":%d", iTermParserGetCSISubparameter(&csi, i, j)];
         }
     }
-    return i;
+    return result;
 }
 
 // If the n'th parameter has a negative (default) value, replace it with |value|.
@@ -287,14 +253,4 @@ static inline int iTermParserGetAllCSISubparametersForParameter(CSIParam *csi, i
 NS_INLINE void iTermParserSetCSIParameterIfDefault(CSIParam *csiParam, int n, int value) {
     csiParam->p[n] = csiParam->p[n] < 0 ? value : csiParam->p[n];
     csiParam->count = MAX(csiParam->count, n + 1);
-}
-
-NS_INLINE BOOL iTermAddCSIParameter(CSIParam *csiParam, int value) {
-    int index = csiParam->count;
-    if (csiParam->count + 1 >= VT100CSIPARAM_MAX) {
-        return NO;
-    }
-    csiParam->p[index] = value;
-    csiParam->count += 1;
-    return YES;
 }

@@ -22,7 +22,7 @@ struct TerminalAttributeValue: Hashable {
 @objc(iTermExternalAttribute) public final class iTermExternalAttribute: NSObject, NSCopying {
     let value: TerminalAttributeValue
 
-    fileprivate init(_ value: TerminalAttributeValue) {
+    init(_ value: TerminalAttributeValue) {
         self.value = value
     }
 

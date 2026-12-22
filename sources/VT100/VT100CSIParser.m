@@ -96,6 +96,8 @@ static BOOL AdvanceAndEatControlChars(iTermParserContext *context,
 static void CSIParamInitialize(CSIParam *param) {
     param->cmd = INCOMPLETE_CSI_CMD;
     param->count = 0;
+    param->num_subparameters = 0;
+    memset(param->subparameterCounts, 0, sizeof(param->subparameterCounts));
 
     for (int i = 0; i < VT100CSIPARAM_MAX; ++i ) {
         param->p[i] = -1;

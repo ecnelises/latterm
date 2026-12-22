@@ -220,6 +220,48 @@ class PerformanceTests: XCTestCase {
         }
     }
 
+    func testPTYTrueColorThroughput() {
+        let run = "\u{1b}[38;2;11;27;93;48:5:234;1mfile\u{1b}[0m "
+        measureOutput(line: String(repeating: run, count: 16), lines: 1_024) { row in
+            XCTAssertEqual(row.line[0].fgBlue, 93)
+            XCTAssertEqual(row.line[0].backgroundColor, 234)
+            XCTAssertEqual(row.line[0].bold, 1)
+            XCTAssertEqual(row.line[4].bold, 0)
+        }
+    }
+
+    // Change a colored underline on existing text, including the external
+    // attribute index. An unchanged neighbor must retain its original style.
+    func testPTYRestyleGrid() throws {
+        let grid = try XCTUnwrap(VT100Grid(size: VT100GridSizeMake(120, 50), delegate: nil))
+        let start = VT100GridCoord(x: 1, y: 0)
+        let end = VT100GridCoord(x: 118, y: 49)
+        func style(_ value: Int32) -> CSIParam {
+            var csi = CSIParam()
+            for code: Int32 in [4, 58, 5, value, 1] {
+                XCTAssertTrue(iTermParserAddCSIParameter(&csi, code))
+            }
+            return csi
+        }
+        let first = style(17)
+        let second = style(29)
+        grid.setSGR(first, inRectFrom: start, to: end)
+        measure(metrics: pipelineMetrics, options: sampleOptions) {
+            self.startMeasuring()
+            for _ in 0..<4 {
+                grid.setSGR(second, inRectFrom: start, to: end)
+                grid.setSGR(first, inRectFrom: start, to: end)
+            }
+            self.stopMeasuring()
+            let row = grid.screenChars(atLineNumber: 49)!
+            XCTAssertEqual(row[118].bold, 1)
+            XCTAssertEqual(row[119].bold, 0)
+            let attrs = grid.lineInfo(atLineNumber: 49).externalAttributesCreatingIfNeeded(false)
+            XCTAssertEqual(attrs?.attribute(at: 118)?.underlineColor.red, 17)
+            XCTAssertNil(attrs?.attribute(at: 119))
+        }
+    }
+
     func testPTYHyperlinkedScrollbackThroughput() {
         let url = "https://example.com/"
         measureOutput(line: String(repeating: "abcdefghij", count: 10), lines: 16_384,
