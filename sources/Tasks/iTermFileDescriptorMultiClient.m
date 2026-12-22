@@ -12,14 +12,11 @@
 #import "iTermFileDescriptorMultiClientState.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermFileDescriptorServer.h"
-#import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
 #import "iTermRateLimitedUpdate.h"
 #import "iTermResult.h"
 #import "iTermThreadSafety.h"
-#import "iTermWarning.h"
 #import "NSArray+iTerm.h"
-#import "NSFileManager+iTerm.h"
 #import "NSObject+iTerm.h"
 
 #include <syslog.h>
@@ -528,37 +525,14 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     [self handshakeWithState:state callback:callback];
 }
 
-- (NSArray<NSString *> *)serverFolders {
-    NSString *appSupport = [[NSFileManager defaultManager] applicationSupportDirectory];
-    NSMutableArray<NSString *> *result = [NSMutableArray array];
-    if (appSupport) {
-        [result addObject:appSupport];
-    }
+- (NSString *)serverPathCopyingIfNeeded {
+    NSError *error = nil;
+    NSString *path = [JobServerInstallation installWithProcessProvider:^id<ProcessCollectionProvider>{
+        return [iTermProcessCache newProcessCollection];
+    } error:&error];
+    if (path) { return path; }
 
-    NSString *dotDir = [[NSFileManager defaultManager] homeDirectoryDotDir];
-    if (dotDir) {
-        [result addObject:dotDir];
-    }
-
-    return result;
-}
-
-- (NSString *)serverPath {
-    NSString *filename = iTermServerName.name;
-
-    for (NSString *folder in [self serverFolders]) {
-        NSString *path = [folder stringByAppendingPathComponent:filename];
-        if ([[NSFileManager defaultManager] isExecutableFileAtPath:path] ||
-            [[NSFileManager defaultManager] directoryIsWritable:folder]) {
-            return path;
-        }
-    }
-
-    return nil;
-}
-
-- (void)showError:(NSError *)error message:(NSString *)message badURL:(NSURL *)url {
-    DLog(@"message: %@ error: %@ url: %@", message, error, url);
+    RLog(@"Could not install the job server: %@", error);
     dispatch_async(dispatch_get_main_queue(), ^{
         static iTermRateLimitedUpdate *rateLimit;
         static dispatch_once_t onceToken;
@@ -570,124 +544,11 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             DLog(@"Called");
             NSAlert *alert = [[NSAlert alloc] init];
             alert.messageText = @"Problem Starting Latterm Daemon";
-            alert.informativeText = message;
+            alert.informativeText = error.localizedDescription ?: @"The job server could not be installed.";
             [alert runModal];
         }];
     });
-}
-
-- (NSString *)pathToServerInBundle {
-    return [[NSBundle bundleForClass:self.class] pathForAuxiliaryExecutable:@"iTermServer"];
-}
-
-- (BOOL)shouldCopyServerTo:(NSString *)desiredPath {
-    DLog(@"%@", desiredPath);
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    if (![fileManager fileExistsAtPath:desiredPath]) {
-        DLog(@"File doesn't exist");
-        return YES;
-    }
-
-    NSError *error = nil;
-    NSDictionary<NSFileAttributeKey, id> *attributes = [fileManager attributesOfItemAtPath:desiredPath error:&error];
-    if (!attributes) {
-        DLog(@"%@", error);
-        return YES;
-    }
-
-    const long long existingFileSize = [attributes fileSize];
-
-    NSString *pathToServerInBundle = [self pathToServerInBundle];
-    attributes = [fileManager attributesOfItemAtPath:pathToServerInBundle error:&error];
-    if (!attributes) {
-        DLog(@"%@", error);
-        return YES;
-    }
-
-    const long long bundleFileSize = [attributes fileSize];
-    DLog(@"Existing size=%@ bundle size=%@", @(existingFileSize), @(bundleFileSize));
-
-    return existingFileSize != bundleFileSize;
-}
-
-// Copy iTermServer to a safe location where Autoupdate won't delete it. See issue 9022 for
-// wild speculation on why this is important.
-- (NSString *)serverPathCopyingIfNeeded {
-    NSString *desiredPath = [self serverPath];
-    if (!desiredPath) {
-        [self showError:nil
-                message:[NSString stringWithFormat:@"Neither ~/Library/Application Support/iTerm2 nor ~/.iterm2 are writable directories. This prevents the session restoration server from running. Please correct the problem and restart Latterm."]
-                 badURL:nil];
-        return nil;
-    }
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-
-    // Does the server already exist where we need it to be?
-    if ([self shouldCopyServerTo:desiredPath]) {
-        [self deleteDisusedServerBinaries];
-        [fileManager removeItemAtPath:desiredPath error:nil];
-
-        NSString *sourcePath = [self pathToServerInBundle];
-
-        // Check if the source file exists in the bundle
-        if (!sourcePath || ![fileManager fileExistsAtPath:sourcePath]) {
-            dispatch_sync(dispatch_get_main_queue(), ^{
-                NSAlert *alert = [[NSAlert alloc] init];
-                alert.messageText = @"Required File Missing";
-                alert.informativeText = @"The iTermServer executable is missing from the application bundle. This indicates Latterm is corrupted or incomplete. Please reinstall Latterm.";
-                alert.alertStyle = NSAlertStyleCritical;
-                [alert addButtonWithTitle:@"Quit"];
-                [alert runModal];
-
-                // Terminate the application
-                [[NSApplication sharedApplication] terminate:nil];
-            });
-            return nil;
-        }
-
-        NSError *error = nil;
-        [fileManager copyItemAtPath:sourcePath
-                             toPath:desiredPath
-                              error:&error];
-        if (error) {
-            [self showError:error
-                    message:[NSString stringWithFormat:@"Could not copy %@ to %@: %@", sourcePath, desiredPath, error.localizedDescription]
-                     badURL:[NSURL fileURLWithPath:desiredPath]];
-            return nil;
-        }
-    }
-
-    // Is it executable?
-    {
-        NSError *error = nil;
-        NSDictionary *attributes = [fileManager attributesOfItemAtPath:desiredPath error:&error];
-        if (error) {
-            [self showError:error
-                    message:[NSString stringWithFormat:@"Could not check permissions on %@", desiredPath]
-                     badURL:[NSURL fileURLWithPath:desiredPath]];
-            return nil;
-        }
-        NSNumber *permissions = attributes[NSFilePosixPermissions];
-        if ((permissions.intValue & 0700) == 0700) {
-            return desiredPath;
-        }
-    }
-
-    // Make it executable.
-    {
-        NSError *error = nil;
-        [[NSFileManager defaultManager] setAttributes:@{ NSFilePosixPermissions: @(0700) }
-                                         ofItemAtPath:desiredPath
-                                                error:&error];
-        if (error) {
-            [self showError:error
-                    message:[NSString stringWithFormat:@"Could not set 0700 permissions on %@", desiredPath]
-                     badURL:[NSURL fileURLWithPath:desiredPath]];
-            return nil;
-        }
-    }
-
-    return desiredPath;
+    return nil;
 }
 
 - (BOOL)usePosixSpawnForChildren {
@@ -757,13 +618,6 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }
 
     return YES;
-}
-
-#pragma mark - Janitorial
-
-- (void)deleteDisusedServerBinaries {
-    [iTermServerDeleter deleteDisusedServersIn:[self serverFolders]
-                                      provider:[iTermProcessCache newProcessCollection]];
 }
 
 #pragma mark - Tear Down

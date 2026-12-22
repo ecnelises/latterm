@@ -180,7 +180,7 @@ class LocalFileChecker: FileChecker, FileCheckerDataSource {
         if path.hasPrefix("~") {
             return (path as NSString).expandingTildeInPath
         }
-        return workingDirectory.appendingPathComponent(path)
+        return workingDirectory.appending(pathComponent: path)
     }
 
     // Max amount of time in seconds a file can be in the pending state without making progress.

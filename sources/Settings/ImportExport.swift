@@ -274,9 +274,9 @@ private struct Eraser {
         guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else {
             return
         }
-        let path = (NSHomeDirectory() as NSString)
-            .appendingPathComponent("Library/Saved Application State")
-            .appendingPathComponent("\(bundleID).savedState")
+        let path = NSHomeDirectory()
+            .appending(pathComponent: "Library/Saved Application State")
+            .appending(pathComponent: "\(bundleID).savedState")
         action.remove(atPath: path)
     }
 
@@ -332,7 +332,7 @@ private struct ImportExportConfig {
             guard let relativePath else {
                 return URL(fileURLWithPath: base)
             }
-            let fullPath = base.appendingPathComponent(relativePath)
+            let fullPath = base.appending(pathComponent: relativePath)
             return URL(fileURLWithPath: fullPath)
         }
     }
@@ -669,9 +669,9 @@ private struct UserDefaultsImporterExporter {
         // the existing file alone). Remove the file directly so the next
         // launch definitely sees no preferences regardless of which path
         // cfprefsd takes.
-        let plistPath = (NSHomeDirectory() as NSString)
-            .appendingPathComponent("Library/Preferences")
-            .appendingPathComponent("\(suiteName).plist")
+        let plistPath = NSHomeDirectory()
+            .appending(pathComponent: "Library/Preferences")
+            .appending(pathComponent: "\(suiteName).plist")
         action.remove(atPath: plistPath)
     }
 }

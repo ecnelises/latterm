@@ -99,7 +99,7 @@ class ConductorFileTransfer: TransferrableFile {
             throw ConductorFileTransferError("Unable to find Downloads folder")
         }
         let tempFileName = ".iTerm2.\(UUID().uuidString)"
-        return downloads.appendingPathComponent(tempFileName)
+        return downloads.appending(pathComponent: tempFileName)
     }
 
     final class ConductorFileTransferError: NSObject, LocalizedError {

@@ -800,7 +800,7 @@ static int iTermMultiServerAccept(int socketFd) {
 }
 
 // Serve the active client, then wait for a new connection.
-static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialReadFd) {
+static int MainLoop(int acceptFd, int initialWriteFd, int initialReadFd) {
     FDLog(LOG_DEBUG, "Entering main loop.");
     assert(acceptFd >= 0);
     assert(acceptFd != initialWriteFd);
@@ -820,7 +820,7 @@ static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialRe
         if (GetNumberOfReportableChildren() == 0) {
             // Not attached and no children? Quit rather than leave a useless daemon running.
             FDLog(LOG_DEBUG, "Exiting because no reportable children remain. %d terminating.", numberOfChildren);
-            return;
+            return 0;
         }
 
         // You get here after the connection is lost. Accept.
@@ -843,6 +843,7 @@ static void MainLoop(char *path, int acceptFd, int initialWriteFd, int initialRe
         MakeBlocking(readFd);
     } while (1);
     FDLog(LOG_DEBUG, "Returning from MainLoop because of an error.");
+    return 1;
 }
 
 #pragma mark - Bootstrap
@@ -1017,12 +1018,10 @@ int iTermFileDescriptorMultiServerRun(char *path) {
     if (rc) {
         FDLog(LOG_ERR, "Initialize failed with code %d", rc);
     } else {
-        MainLoop(path,
-                 iTermMultiServerFileDescriptorAcceptSocket,
-                 iTermMultiServerFileDescriptorInitialWrite,
-                 iTermMultiServerFileDescriptorInitialRead);
-        // MainLoop never returns, except by dying on a signal.
+        rc = MainLoop(iTermMultiServerFileDescriptorAcceptSocket,
+                      iTermMultiServerFileDescriptorInitialWrite,
+                      iTermMultiServerFileDescriptorInitialRead);
     }
     CleanUp();
-    return 1;
+    return rc;
 }

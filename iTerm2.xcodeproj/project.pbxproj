@@ -1949,7 +1949,7 @@
 		A6B540FA224838A100D3AD14 /* NSColor+PSM.h in Headers */ = {isa = PBXBuildFile; fileRef = A6B540F8224838A100D3AD14 /* NSColor+PSM.h */; };
 		A6B540FB224838A100D3AD14 /* NSColor+PSM.m in Sources */ = {isa = PBXBuildFile; fileRef = A6B540F9224838A100D3AD14 /* NSColor+PSM.m */; };
 		A6B60CAB245E33C200DBD6A7 /* PSMCachedTitle.h in Headers */ = {isa = PBXBuildFile; fileRef = A6B60CA9245E33C200DBD6A7 /* PSMCachedTitle.h */; };
-		A6B6178C287CC16C008A0C54 /* iTermServerDeleter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6178A287CC001008A0C54 /* iTermServerDeleter.swift */; };
+		A6B6178C287CC16C008A0C54 /* JobServerInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6178A287CC001008A0C54 /* JobServerInstallation.swift */; };
 		A6B6C8A02F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6C89F2F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift */; };
 		A6B6C8A22F392BEB006AB7BE /* iTermActivePaneBorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6C8A12F392BEB006AB7BE /* iTermActivePaneBorderView.swift */; };
 		A6B6C9402F3BD942006AB7BE /* iTermTmuxClientTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B6C93F2F3BD942006AB7BE /* iTermTmuxClientTracker.swift */; };
@@ -4919,7 +4919,7 @@
 		A6B540F8224838A100D3AD14 /* NSColor+PSM.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSColor+PSM.h"; sourceTree = "<group>"; };
 		A6B540F9224838A100D3AD14 /* NSColor+PSM.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "NSColor+PSM.m"; sourceTree = "<group>"; };
 		A6B60CA9245E33C200DBD6A7 /* PSMCachedTitle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PSMCachedTitle.h; sourceTree = "<group>"; };
-		A6B6178A287CC001008A0C54 /* iTermServerDeleter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermServerDeleter.swift; sourceTree = "<group>"; };
+		A6B6178A287CC001008A0C54 /* JobServerInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobServerInstallation.swift; sourceTree = "<group>"; };
 		A6B61BA627BF2C71007B66F2 /* iTermSelectionExtraction.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermSelectionExtraction.h; sourceTree = "<group>"; };
 		A6B6C89F2F392BE3006AB7BE /* iTermWindowCornerRadiusDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermWindowCornerRadiusDetector.swift; sourceTree = "<group>"; };
 		A6B6C8A12F392BEB006AB7BE /* iTermActivePaneBorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iTermActivePaneBorderView.swift; sourceTree = "<group>"; };
@@ -9125,7 +9125,7 @@
 				53E282D122EAA02F007CBA30 /* iTermMultiServerProtocol.c */,
 				A65B726F1B248F1800F947A7 /* iTermOrphanServerAdopter.h */,
 				A65B72701B248F1800F947A7 /* iTermOrphanServerAdopter.m */,
-				A6B6178A287CC001008A0C54 /* iTermServerDeleter.swift */,
+				A6B6178A287CC001008A0C54 /* JobServerInstallation.swift */,
 				A6E74ADD2383AA1D0089004A /* iTermTTYState.h */,
 				A6E74ADE2383AA1D0089004A /* iTermTTYState.c */,
 				A6F6AF9C2F989BD300F9F8F3 /* iTermWorkingDirectoryProvider.h */,
@@ -12005,7 +12005,7 @@
 				A671AC6026D95C0400B23C95 /* HTMLEncoding.swift in Sources */,
 				A60E045B26DD556900DD162B /* NSDate+iTerm.m in Sources */,
 				A65B3792295CB769008EEBF3 /* PTYTabView.m in Sources */,
-				A6B6178C287CC16C008A0C54 /* iTermServerDeleter.swift in Sources */,
+				A6B6178C287CC16C008A0C54 /* JobServerInstallation.swift in Sources */,
 				A6B6C8A22F392BEB006AB7BE /* iTermActivePaneBorderView.swift in Sources */,
 				A6A9838D27E5B3E5003319D1 /* iTermApplication.m in Sources */,
 				A63493E923E945BA0047C31B /* iTermGlobalScopeController.m in Sources */,
