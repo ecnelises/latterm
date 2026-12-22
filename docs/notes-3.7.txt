@@ -34,6 +34,8 @@ Terminal-first fork changes:
 - Reconnect saved jobs without blocking the UI.
   Slow panes no longer displace ready jobs in
   other splits of the same tab.
+- Finish saving a workspace before starting
+  another save from its completion handler.
 - Check for updates from the Latterm menu.
   Automatic daily checks are opt-in.
 - Follow command status with latterm watch.

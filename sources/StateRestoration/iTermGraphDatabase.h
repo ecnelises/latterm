@@ -30,7 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 
 // Returns NO if the completion block will never be called. Otherwise it will be called after the
-// method returns (guaranteed!).
+// method returns (guaranteed!). Its NSNumber is YES only after a successful save has been published.
 - (BOOL)updateSynchronously:(BOOL)sync
                       block:(void (^ NS_NOESCAPE)(iTermGraphEncoder * _Nonnull))block
                  completion:(nullable iTermCallback *)completion;

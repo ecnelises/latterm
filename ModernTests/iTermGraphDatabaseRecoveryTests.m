@@ -3,7 +3,7 @@
 //  ModernTests
 //
 //  Drives iTermGraphDatabase through a real save → fail → recovery cycle to
-//  exercise the recovery path in trySaveEncoder:state:completion:.
+//  exercise the recovery path in trySaveEncoder:state:.
 //
 
 #import <XCTest/XCTest.h>
@@ -13,6 +13,7 @@
 #import "iTermGraphEncoder.h"
 #import "iTermEncoderGraphRecord.h"
 #import "iTermDatabase.h"
+#import "iTermThreadSafety.h"
 
 #pragma mark - Failure-injection wrapper
 
@@ -75,6 +76,41 @@
                                               error:nil];
     _url = nil;
     [super tearDown];
+}
+
+- (void)testCompletionSeesCommittedRecordAndCanBeginNextSave {
+    XCTestExpectation *finished = [self expectationWithDescription:@"Both updates committed"];
+    iTermCallback *second = [iTermThread.main newCallbackWithBlock:^(id state, NSNumber *ok) {
+        XCTAssertTrue(ok.boolValue);
+        XCTAssertEqualObjects(self->_gdb.record.pod[@"revision"], @"second");
+        [finished fulfill];
+    }];
+    iTermCallback *first = [iTermThread.main newCallbackWithBlock:^(id state, NSNumber *ok) {
+        XCTAssertTrue(ok.boolValue);
+        XCTAssertEqualObjects(self->_gdb.record.pod[@"revision"], @"first");
+        XCTAssertTrue([self->_gdb updateSynchronously:NO block:^(iTermGraphEncoder *encoder) {
+            [encoder encodeString:@"second" forKey:@"revision"];
+        } completion:second]);
+    }];
+    XCTAssertTrue([_gdb updateSynchronously:NO block:^(iTermGraphEncoder *encoder) {
+        [encoder encodeString:@"first" forKey:@"revision"];
+    } completion:first]);
+    [self waitForExpectations:@[finished] timeout:10];
+}
+
+- (void)testInvalidationDuringEncodingCompletesOnceWithFailure {
+    XCTestExpectation *finished = [self expectationWithDescription:@"Invalidated save acknowledged"];
+    finished.assertForOverFulfill = YES;
+    iTermCallback *callback = [iTermThread.main newCallbackWithBlock:^(id state, NSNumber *ok) {
+        XCTAssertEqualObjects(ok, @NO);
+        [finished fulfill];
+    }];
+    XCTAssertTrue([_gdb updateSynchronously:NO block:^(iTermGraphEncoder *encoder) {
+        [encoder encodeString:@"discarded" forKey:@"revision"];
+        [self->_gdb invalidateSynchronously:YES];
+    } completion:callback]);
+    [self waitForExpectations:@[finished] timeout:10];
+    XCTAssertNil(_gdb.record.pod[@"revision"]);
 }
 
 // Walks the graph rooted at `record` and collects the path of every record

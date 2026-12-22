@@ -168,16 +168,14 @@
                self.record.key, self.record.identifier, self.record.rowid, self.record);
     iTermGraphDeltaEncoder *encoder = [[iTermGraphDeltaEncoder alloc] initWithPreviousRevision:self.record];
     block(encoder);
-    __weak __typeof(self) weakSelf = self;
 
-    iTermCyclicLog *log = _log;
+    // Once accepted, every update owes exactly one completion, including
+    // updates invalidated during encoding. Publish the new baseline and
+    // release the busy flag before callers can enqueue their next save.
     void (^perform)(iTermGraphDatabaseState *) = ^(iTermGraphDatabaseState *state) {
-        DLogCyclic(log, @"Perform weakSelf=%@", weakSelf);
-        if (!self->_invalid) {
-            [weakSelf trySaveEncoder:encoder state:state completion:completion];
-        }
-        DLogCyclic(log, @"endUpdate");
-        [weakSelf endUpdate];
+        const BOOL saved = !self->_invalid && [self trySaveEncoder:encoder state:state];
+        [self endUpdate];
+        [completion invokeWithObject:@(saved)];
     };
     if (sync) {
         DLogCyclic(_log, @"dispatch sync");
@@ -234,10 +232,7 @@
 }
 
 // This will mutate encoder.record.
-// NOTE: It is critical that the completion block not be called synchronously.
-- (void)trySaveEncoder:(iTermGraphDeltaEncoder *)originalEncoder
-                 state:(iTermGraphDatabaseState *)state
-            completion:(nullable iTermCallback *)completion {
+- (BOOL)trySaveEncoder:(iTermGraphDeltaEncoder *)originalEncoder state:(iTermGraphDatabaseState *)state {
     DLogCyclic(_log, @"trySaveEncoder");
     iTermGraphDeltaEncoder *encoder = originalEncoder;
     BOOL ok = YES;
@@ -245,19 +240,19 @@
         if (!state.db) {
             ok = NO;
             DLogCyclic(_log, @"I have no db");
-            return;
+            return ok;
         }
         if ([self save:encoder state:state]) {
             _recoveryCount = 0;
             DLogCyclic(_log, @"Save succeeded");
-            return;
+            return ok;
         }
 
         DLogCyclic(_log, @"save failed: %@ with recovery count %@", state.db.lastError, @(_recoveryCount));
         if (_recoveryCount >= 3) {
             DLogCyclic(_log, @"Not attempting recovery.");
             ok = NO;
-            return;
+            return ok;
         }
         _recoveryCount += 1;
         DLogCyclic(_log, @"Starting recovery attempt %@. originalEncoder.record rowid=%@ ptr=%p",
@@ -292,7 +287,6 @@
         [_log fatalError];
         ok = NO;
     } @finally {
-        [completion invokeWithObject:@(ok)];
         if (ok) {
             // If we were able to save, then use this record as the new baseline. Note that we
             // very carefully take it from encoder, not originalEncoder, because regardless of
@@ -315,6 +309,7 @@
         }
 #endif
     }
+    return ok;
 }
 
 - (void)assertRecordIntegrity:(iTermEncoderGraphRecord *)record {
