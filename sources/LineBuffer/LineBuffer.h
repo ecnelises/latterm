@@ -204,15 +204,18 @@ enum { LineBufferDefaultBlockSize = 8 * 1024 };
 
 - (long long)numberOfDroppedBlocks;
 
-// Returns a dictionary with the contents of the line buffer. If it is more than 10k lines @ 80 columns
-// then it is truncated. The data is a weak reference and will be invalid if the line buffer is
-// changed.
-//- (NSDictionary *)dictionary;
+// Keep complete blocks until maxLines rows at 80 columns have been
+// covered. NSIntegerMax encodes an already bounded or unlimited snapshot.
 - (void)encode:(id<iTermEncoderAdapter> _Nonnull)encoder maxLines:(NSInteger)maxLines;
 
 // Make a copy of the last |minLines| at width |width|. May copy more than |minLines| for speed.
 // Makes a copy-on-write instance so this is fairly cheap to do.
 - (LineBuffer * _Nonnull)copyWithMinimumLines:(int)minLines atWidth:(int)width;
+
+// Automatic restoration bounds the same snapshot in current rows and
+// 80-column rows before saving the grid or rebasing annotations.
+- (LineBuffer * _Nonnull)copyWithMinimumLines:(int)minLines atWidth:(int)width limitAt80Columns:(NSInteger)limit;
+- (void)encode:(id<iTermEncoderAdapter> _Nonnull)encoder maxLines:(NSInteger)maxLines truncated:(BOOL)truncated;
 
 - (int)numberOfWrappedLinesWithWidth:(int)width;
 - (int)numberOfWrappedLinesWithWidth:(int)width upToAbsoluteBlockNumber:(long long)absBlock;

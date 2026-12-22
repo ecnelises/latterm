@@ -54,6 +54,8 @@ Terminal-first fork changes:
 - Find overlapping multiline matches across
   scrollback blocks in either direction.
 - Speed up searches of terminal history.
+- Keep all scrollback in full exports and
+  retain cursor positions in shorter saves.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

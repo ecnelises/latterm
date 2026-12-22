@@ -893,20 +893,19 @@ const screen_char_t *VT100ScreenReadRow(int index,
                                                      encoder:(id<iTermEncoderAdapter>)encoder
                                               intervalOffset:(long long *)intervalOffsetPtr
                                                    unlimited:(BOOL)unlimited {
-    // We want 10k lines of history at 80 cols, and fewer for small widths, to keep the size
-    // reasonable.
-    const int maxLines80 = [iTermAdvancedSettingsModel maxHistoryLinesToRestore];
-    const int effectiveWidth = self.width ?: 80;
-    const int maxArea = maxLines80 * (includeGrid ? 80 : effectiveWidth);
-    const int maxLines = MAX(1000, maxArea / effectiveWidth);
-
-    // Make a copy of the last blocks of the line buffer; enough to contain at least |maxLines|.
+    // Bound automatic restoration once, before positioning intervals
+    // and appending the visible grid. User archives keep all history.
+    const int effectiveWidth = MAX(1, self.width ?: 80);
     LineBuffer *temp;
     if (unlimited) {
         temp = [self.linebuffer copy];
     } else {
-        temp = [self.linebuffer copyWithMinimumLines:maxLines
-                                             atWidth:effectiveWidth];
+        const int limit = MAX(1, [iTermAdvancedSettingsModel maxHistoryLinesToRestore]);
+        const long long area = (long long)limit * (includeGrid ? 80 : effectiveWidth);
+        const int rows = (int)MIN(INT_MAX, MAX(MIN(1000, limit), area / effectiveWidth));
+        temp = [self.linebuffer copyWithMinimumLines:rows
+                                            atWidth:effectiveWidth
+                                   limitAt80Columns:limit];
     }
 
     // Offset for intervals so 0 is the first char in the provided contents.
@@ -925,7 +924,7 @@ const screen_char_t *VT100ScreenReadRow(int index,
         [self.currentGrid appendLines:numLines toLineBuffer:temp];
     }
     [temp commitLastBlock];
-    [temp encode:encoder maxLines:maxLines80];
+    [temp encode:encoder maxLines:NSIntegerMax truncated:linesDroppedForBrevity > 0];
     *intervalOffsetPtr = intervalOffset;
     return linesDroppedForBrevity;
 }

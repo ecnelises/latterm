@@ -35,7 +35,6 @@
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermLineBlockArray.h"
 #import "iTermMalloc.h"
-#import "iTermOrderedDictionary.h"
 #import "LineBlock.h"
 #import "LineBufferSorting.h"
 #import "NSArray+iTerm.h"
@@ -1221,7 +1220,7 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
 - (BOOL)getCursorInLastLineWithWidth:(int)width atX:(int *)x {
     [self removeTrailingEmptyBlocks];
     int total_raw_lines = TotalNumberOfRawLines(self);
-    if (cursor_rawline == total_raw_lines-1) {
+    if (total_raw_lines > 0 && cursor_rawline == total_raw_lines - 1) {
         // The cursor is on the last line in the buffer.
         LineBlock* block = _lineBlocks.lastBlock;
         int last_line_length = [block lengthOfRawLine:([block numEntries]-1)];
@@ -1703,60 +1702,25 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
     return _lineBlocks.count + num_dropped_blocks;
 }
 
-// Returns whether we truncated lines.
-- (BOOL)encodeBlocks:(id<iTermEncoderAdapter>)encoder
-            maxLines:(NSInteger)maxLines {
-    __block BOOL truncated = NO;
-    __block NSInteger numLines = 0;
-
-    iTermOrderedDictionary<NSString *, LineBlock *> *index =
-    [iTermOrderedDictionary byMappingEnumerator:_lineBlocks.blocks.reverseObjectEnumerator
-                                          block:^id _Nonnull(NSUInteger index,
-                                                             LineBlock *_Nonnull block) {
-        DLog(@"Maybe encode block %p with guid %@", block, block.stringUniqueIdentifier);
-        return block.stringUniqueIdentifier;
-    }];
-    [encoder encodeArrayWithKey:kLineBufferBlocksKey
-                    identifiers:index.keys
-                     generation:iTermGenerationAlwaysEncode
-                        options:iTermGraphEncoderArrayOptionsReverse
-                          block:^BOOL(id<iTermEncoderAdapter> _Nonnull encoder,
-                                      NSInteger i,
-                                      NSString * _Nonnull identifier,
-                                      BOOL *stop) {
-        LineBlock *block = index[identifier];
-        DLog(@"Encode %@ with identifier %@ and generation %@", block, identifier, @(block.generation));
-        return [encoder encodeDictionaryWithKey:kLineBufferBlockWrapperKey
-                                     generation:block.generation
-                                          block:^BOOL(id<iTermEncoderAdapter>  _Nonnull encoder) {
-            assert(!truncated);
-            DLog(@"Really encode block %p with guid %@", block, block.stringUniqueIdentifier);
-            [encoder mergeDictionary:block.dictionary];
-            // This caps the amount of data at a reasonable but arbitrary size.
-            numLines += [block getNumLinesWithWrapWidth:80];
-            if (numLines >= maxLines) {
-                truncated = YES;
-                *stop = YES;
-            }
-            return YES;
-        }];
-    }];
-
-    return truncated;
+- (void)encode:(id<iTermEncoderAdapter>)encoder maxLines:(NSInteger)maxLines {
+    [self encode:encoder maxLines:maxLines truncated:NO];
 }
 
-- (void)encode:(id<iTermEncoderAdapter>)encoder maxLines:(NSInteger)maxLines {
-    const BOOL truncated = [self encodeBlocks:encoder maxLines:maxLines];
-
+- (void)encode:(id<iTermEncoderAdapter>)encoder maxLines:(NSInteger)maxLines truncated:(BOOL)truncated {
+    ScrollbackSlice *slice = [[ScrollbackSlice alloc] initWithBlocks:_lineBlocks
+                                                       minimumLines:maxLines
+                                                              width:80
+                                                   limitAt80Columns:NSIntegerMax];
+    [slice encodeBlocks:_lineBlocks using:encoder];
     [encoder mergeDictionary:
      @{ kLineBufferVersionKey: @(kLineBufferVersion),
-        kLineBufferTruncatedKey: @(truncated),
+        kLineBufferTruncatedKey: @(truncated || slice.firstBlock > 0),
         kLineBufferBlockSizeKey: @(block_size),
         kLineBufferCursorXKey: @(cursor_x),
-        kLineBufferCursorRawlineKey: @(cursor_rawline),
+        kLineBufferCursorRawlineKey: @([slice adjustedCursorRow:cursor_rawline]),
         kLineBufferMaxLinesKey: @(max_lines),
-        kLineBufferNumDroppedBlocksKey: @(num_dropped_blocks),
-        kLineBufferDroppedCharsKey: @(droppedChars),
+        kLineBufferNumDroppedBlocksKey: @(num_dropped_blocks + (long long)slice.firstBlock),
+        kLineBufferDroppedCharsKey: @(droppedChars + slice.omittedCells),
         kLineBufferMayHaveDWCKey: @(_mayHaveDoubleWidthCharacter) }];
 }
 
@@ -1771,56 +1735,40 @@ NS_INLINE int TotalNumberOfRawLines(LineBuffer *self) {
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    LineBuffer *theCopy = [[LineBuffer alloc] initWithBlockSize:block_size];
-    theCopy->_lineBlocks = [_lineBlocks copy];
-    theCopy->_lineBlocks.delegate = theCopy;
-    theCopy->cursor_x = cursor_x;
-    theCopy->cursor_rawline = cursor_rawline;
-    theCopy->max_lines = max_lines;
-    theCopy->num_dropped_blocks = num_dropped_blocks;
-    theCopy->num_wrapped_lines_cache = num_wrapped_lines_cache;
-    theCopy->num_wrapped_lines_width = num_wrapped_lines_width;
-    theCopy->droppedChars = droppedChars;
-    theCopy->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
-    theCopy->_maintainBidiInfo = _maintainBidiInfo;
-    [theCopy sanityCheck];
-
-    return theCopy;
-}
-
-- (int)numBlocksAtEndToGetMinimumLines:(int)minLines width:(int)width {
-    int numBlocks = 0;
-    int lines = 0;
-    for (LineBlock *block in _lineBlocks.blocks.reverseObjectEnumerator) {
-        lines += [block getNumLinesWithWrapWidth:width];
-        ++numBlocks;
-        if (lines > minLines) {
-            break;
-        }
-    }
-    return numBlocks;
+    return [[LineBuffer alloc] initFromBuffer:self slice:nil];
 }
 
 - (LineBuffer *)copyWithMinimumLines:(int)minLines atWidth:(int)width {
-    // Calculate how many blocks to keep.
-    const int numBlocks = [self numBlocksAtEndToGetMinimumLines:minLines width:width];
-    const int totalBlocks = _lineBlocks.count;
-    const int numDroppedBlocks = totalBlocks - numBlocks;
+    return [self copyWithMinimumLines:minLines atWidth:width limitAt80Columns:NSIntegerMax];
+}
 
-    // Make a copy of the whole thing (cheap)
-    LineBuffer *theCopy = [self copy];
-    theCopy->_deferSanityCheck++;
+- (LineBuffer *)copyWithMinimumLines:(int)minLines atWidth:(int)width limitAt80Columns:(NSInteger)limit {
+    ScrollbackSlice *slice = [[ScrollbackSlice alloc] initWithBlocks:_lineBlocks
+                                                       minimumLines:minLines
+                                                              width:width
+                                                   limitAt80Columns:limit];
+    return [[LineBuffer alloc] initFromBuffer:self slice:slice];
+}
 
-    // Remove the blocks we don't need.
-    [theCopy->_lineBlocks removeFirstBlocks:numDroppedBlocks];
+- (instancetype)initFromBuffer:(LineBuffer *)source slice:(ScrollbackSlice *)slice {
+    self = [super init];
+    if (!self) { return nil; }
 
-    // Update stats and nuke cache.
-    theCopy->num_dropped_blocks += numDroppedBlocks;
-    theCopy->num_wrapped_lines_width = -1;
-    theCopy->droppedChars += [_lineBlocks liveCellCountInRangeOfBlocks:NSMakeRange(0, numDroppedBlocks)];
-    theCopy->_deferSanityCheck--;
-
-    return theCopy;
+    const NSUInteger start = slice.firstBlock;
+    _lineBlocks = [source->_lineBlocks copyStartingAtIndex:start];
+    _lineBlocks.delegate = self;
+    block_size = source->block_size;
+    cursor_x = source->cursor_x;
+    cursor_rawline = slice ? [slice adjustedCursorRow:source->cursor_rawline] : source->cursor_rawline;
+    max_lines = source->max_lines;
+    num_dropped_blocks = source->num_dropped_blocks + (long long)start;
+    droppedChars = source->droppedChars + slice.omittedCells;
+    _mayHaveDoubleWidthCharacter = source->_mayHaveDoubleWidthCharacter;
+    _maintainBidiInfo = source->_maintainBidiInfo;
+    num_wrapped_lines_width = start == 0 ? source->num_wrapped_lines_width : -1;
+    num_wrapped_lines_cache = source->num_wrapped_lines_cache;
+    [self sanityCheck];
+    return self;
 }
 
 - (int)numberOfWrappedLinesWithWidth:(int)width {

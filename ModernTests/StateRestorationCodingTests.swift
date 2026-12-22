@@ -118,6 +118,26 @@ final class GraphDeltaArrayTests: XCTestCase {
         }
     }
 
+    func testHistoryBudgetCountsUnchangedBlocksAcrossGraphRevisions() throws {
+        let buffer = LineBuffer()
+        for (i, text) in ["first", "second", "third", "fourth"].enumerated() {
+            if i > 0 { buffer.forceSeal() }
+            buffer.append(screenCharArrayWithDefaultStyle(text, eol: EOL_HARD), width: 80)
+        }
+        let initial = iTermGraphDeltaEncoder(previousRevision: nil)
+        buffer.encode(iTermGraphEncoderAdapter(graphEncoder: initial), maxLines: 4)
+        assignRowIDs(initial)
+        let delta = iTermGraphDeltaEncoder(previousRevision: initial.record)
+        buffer.encode(iTermGraphEncoderAdapter(graphEncoder: delta), maxLines: 2)
+        let state = try XCTUnwrap(delta.record?.propertyListValue as? [AnyHashable: Any])
+        XCTAssertEqual((state["Blocks"] as? NSArray)?.count, 2)
+        XCTAssertEqual(state["Dropped Chars"] as? Int64, 11)
+        XCTAssertEqual(state["Num Dropped Blocks"] as? Int64, 2)
+        let result = try XCTUnwrap(LineBuffer(dictionary: state, maintainBidiInfo: true))
+        XCTAssertEqual(result.allScreenCharArrays.map(\.stringValue), ["third", "fourth"])
+        XCTAssertEqual(result.lastPosition().absolutePosition, buffer.lastPosition().absolutePosition)
+    }
+
     func testUnchangedArrayGenerationSkipsElementEncoding() {
         let initial = iTermGraphDeltaEncoder(previousRevision: nil)
         encodeArray(initial,

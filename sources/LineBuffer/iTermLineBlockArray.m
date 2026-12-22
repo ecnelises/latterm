@@ -152,10 +152,7 @@ typedef struct {
 
 @end
 
-static NSUInteger iTermLineBlockArrayNextUniqueID;
-
 @implementation iTermLineBlockArray {
-    NSUInteger _uid;
     NSMutableArray<LineBlock *> *_blocks;
     BOOL _mayHaveDoubleWidthCharacter;
     iTermLineBlockCacheCollection *_numLinesCaches;
@@ -173,9 +170,6 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        @synchronized ([iTermLineBlockArray class]) {
-            _uid = iTermLineBlockArrayNextUniqueID++;
-        }
         _blocks = [NSMutableArray array];
         _numLinesCaches = [[iTermLineBlockCacheCollection alloc] init];
         _lastHeadGeneration = [self generationOf:nil];
@@ -473,20 +467,17 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
 }
 
 - (NSInteger)numberOfRawLines {
-    if (_rawLinesCache) {
-        [self updateCacheIfNeeded];
-        const NSInteger result = _rawLinesCache.sumOfAllValues;
-        return result;
-    } else {
-        return [self slow_numberOfRawLines];
-    }
+    return [self rawLineCountInRangeOfBlocks:NSMakeRange(0, _blocks.count)];
 }
 
-- (NSInteger)slow_numberOfRawLines {
+- (NSInteger)rawLineCountInRangeOfBlocks:(NSRange)range {
+    if (_rawLinesCache) {
+        [self updateCacheIfNeeded];
+        return [_rawLinesCache sumOfValuesInRange:range];
+    }
     NSInteger sum = 0;
-    for (LineBlock *block in _blocks) {
-        int n = [block numRawLines];
-        sum += n;
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+        sum += _blocks[i].numRawLines;
     }
     return sum;
 }
@@ -792,12 +783,6 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
     [_delegate lineBlockArrayDidChange:self];
 }
 
-- (void)removeFirstBlocks:(NSInteger)count {
-    for (NSInteger i = 0; i < count; i++) {
-        [self removeFirstBlock];
-    }
-}
-
 - (void)removeLastBlock {
     [self updateCacheIfNeeded];
     [_blocks.lastObject invalidate];
@@ -902,23 +887,31 @@ static NSUInteger iTermLineBlockArrayNextUniqueID;
 #pragma mark - NSCopying
 
 - (id)copyWithZone:(NSZone *)zone {
-    iTermLineBlockArray *theCopy = [[self.class alloc] init];
-    theCopy->_blocks = [NSMutableArray array];
-    for (LineBlock *block in _blocks) {
-        LineBlock *copiedBlock = [block cowCopy];
-        [theCopy->_blocks addObject:copiedBlock];
-    }
-    theCopy->_numLinesCaches = [_numLinesCaches copy];
-    theCopy->_liveCellCache = [_liveCellCache copy];
-    theCopy->_rawLinesCache = [_rawLinesCache copy];
-    theCopy->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
-    theCopy->_head = theCopy->_blocks.firstObject;
-    theCopy->_lastHeadGeneration = _lastHeadGeneration;
-    theCopy->_tail = theCopy->_blocks.lastObject;
-    theCopy->_lastTailGeneration = _lastTailGeneration;
-    theCopy->_resizing = _resizing;
+    return [self copyStartingAtIndex:0];
+}
 
-    return theCopy;
+- (instancetype)copyStartingAtIndex:(NSUInteger)index {
+    iTermLineBlockArray *snapshot = [[self.class alloc] init];
+    for (NSUInteger i = index; i < _blocks.count; i++) {
+        [snapshot->_blocks addObject:[_blocks[i] cowCopy]];
+    }
+    snapshot->_mayHaveDoubleWidthCharacter = _mayHaveDoubleWidthCharacter;
+    snapshot->_head = snapshot->_blocks.firstObject;
+    snapshot->_tail = snapshot->_blocks.lastObject;
+    if (index == 0) {
+        snapshot->_numLinesCaches = [_numLinesCaches copy];
+        snapshot->_liveCellCache = [_liveCellCache copy];
+        snapshot->_rawLinesCache = [_rawLinesCache copy];
+        snapshot->_lastHeadGeneration = _lastHeadGeneration;
+        snapshot->_lastTailGeneration = _lastTailGeneration;
+    } else {
+        // Full-history prefix sums have different origins. A short
+        // snapshot builds its own sums only if a reader needs them.
+        snapshot->_lastHeadGeneration = [self generationOf:snapshot->_head];
+        snapshot->_lastTailGeneration = [self generationOf:snapshot->_tail];
+    }
+    snapshot.resizing = _resizing;
+    return snapshot;
 }
 
 @end

@@ -2000,6 +2000,10 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     return cllArray;
 }
 
+- (void)encodeContentsIn:(id<iTermEncoderAdapter>)encoder {
+    [encoder mergeDictionary:self.dictionary];
+}
+
 - (NSDictionary *)dictionary {
     NSData *cells = [_storage dataFromOffset:self.bufferStartOffset end:self.rawSpaceUsed];
     return [ScrollbackArchive encodeBlock:self

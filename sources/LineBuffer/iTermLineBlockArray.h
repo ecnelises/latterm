@@ -39,7 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
   mayHaveDoubleWidthCharacter:(BOOL)mayHaveDoubleWidthCharacter;
 - (void)addBlock:(LineBlock *)object;
 - (void)removeFirstBlock;
-- (void)removeFirstBlocks:(NSInteger)count;
+- (instancetype)copyStartingAtIndex:(NSUInteger)index;
 - (void)removeLastBlock;
 - (void)setAllBlocksMayHaveDoubleWidthCharacters;
 - (NSInteger)indexOfBlockContainingLineNumber:(int)lineNumber width:(int)width remainder:(out nonnull int *)remainderPtr;
@@ -60,6 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
                                         iTermImmutableMetadata metadata,
                                         BOOL *stop))block;
 - (NSInteger)numberOfRawLines;
+- (NSInteger)rawLineCountInRangeOfBlocks:(NSRange)range NS_SWIFT_NAME(rawLineCount(in:));
 // Linear history positions count retained cells only. A returned
 // remainder is an offset in the original storage of its block.
 - (NSInteger)liveCellCount;

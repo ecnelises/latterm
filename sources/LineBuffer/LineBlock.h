@@ -284,6 +284,8 @@ int OffsetOfWrappedLine(const screen_char_t * _Nonnull p, int n, int length, int
 
 // Returns a snapshot of the live history and its line coordinates.
 - (NSDictionary *)dictionary;
+// Merge the property list directly, without bridging every saved row to Swift.
+- (void)encodeContentsIn:(id<iTermEncoderAdapter>)encoder NS_SWIFT_NAME(encodeContents(in:));
 
 // Number of empty lines at the end of the block.
 - (int)numberOfTrailingEmptyLines;

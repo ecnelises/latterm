@@ -255,6 +255,79 @@ final class ScrollbackHistoryTests: XCTestCase {
         }
     }
 
+    func testTruncationAccountsForEveryOmittedBlockAndCell() throws {
+        let buffer = history(["abc", "defg", "h", "ij"])
+        buffer.forceSeal()
+        buffer.setCursor(2)
+        buffer.append(screenCharArrayWithDefaultStyle("klm", eol: EOL_HARD), width: 80)
+        let limited = archive(buffer, maxLines: 2)
+        XCTAssertEqual(limited["Truncated"] as? Bool, true)
+        let restored = try restore(limited)
+        XCTAssertEqual(texts(restored), ["ij", "klm"])
+        XCTAssertEqual(restored.numberOfDroppedBlocks(), 3)
+        XCTAssertEqual(restored.firstPosition().absolutePosition, 8)
+        XCTAssertEqual(restored.lastPosition().absolutePosition, buffer.lastPosition().absolutePosition)
+        var x: Int32 = 0
+        XCTAssertTrue(restored.getCursorInLastLine(withWidth: 80, atX: &x))
+        XCTAssertEqual(x, 2)
+        XCTAssertEqual(archive(buffer, maxLines: 5)["Truncated"] as? Bool, false)
+        XCTAssertEqual(texts(buffer), ["abc", "defg", "h", "ij", "klm"])
+        let suffix = try XCTUnwrap(buffer.copy(withMinimumLines: 2, atWidth: 80))
+        XCTAssertEqual(texts(suffix), ["ij", "klm"])
+        XCTAssertTrue(suffix.getCursorInLastLine(withWidth: 80, atX: &x))
+        XCTAssertEqual(x, 2)
+    }
+
+    func testArchivePreservesHistoryBeyondTheAutomaticRestoreLimit() throws {
+        let limit = Int(iTermAdvancedSettingsModel.maxHistoryLinesToRestore())
+        try XCTSkipUnless((1...100_000).contains(limit), "Use the standard bounded restoration setting")
+        let screen = VT100Screen()
+        let session = FakeSession()
+        session.screen = screen
+        screen.delegate = session
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        let total = limit + 1
+        screen.performBlock(joinedThreads: { _, state, _ in
+            screen.destructivelySetScreenWidth(80, height: 5, mutableState: state)
+            let buffer = state.linebuffer
+            buffer.append(screenCharArrayWithDefaultStyle("first", eol: EOL_HARD), width: 80)
+            buffer.forceSeal()
+            let row = screenCharArrayWithDefaultStyle("z", eol: EOL_HARD)
+            for _ in 0..<limit { buffer.append(row, width: 80) }
+            var offset: Int64 = 1
+            let dropped = state.numberOfLinesDroppedWhenEncodingContents(includingGrid: false, encoder: encoder,
+                                                                          intervalOffset: &offset, unlimited: true)
+            XCTAssertEqual(dropped, 0)
+            XCTAssertEqual(offset, 0)
+        })
+        let state = try XCTUnwrap(encoder.mutableDictionary as? [AnyHashable: Any])
+        XCTAssertEqual(state["Truncated"] as? Bool, false)
+        let restored = try restore(state)
+        XCTAssertEqual(restored.numLines(withWidth: 80), Int32(total))
+        XCTAssertEqual(restored.testOnlyBlock(at: 0).screenCharArray(forRawLine: 0).stringValue, "first")
+    }
+
+    func testBoundedSnapshotForksOnlyRetainedBlocksAndHonorsBothWrapWidths() {
+        let row = String(repeating: "x", count: 120)
+        for width: Int32 in [40, 160] {
+            let source = history(["older", "newer", row, row])
+            _ = source.numLines(withWidth: width)
+            let end = source.lastPosition().absolutePosition
+            let prefix = source.testOnlyBlock(at: 0)
+            XCTAssertFalse(prefix.hasBeenCopied)
+            let snapshot = source.copy(withMinimumLines: 4, atWidth: width, limitAt80Columns: 4)
+            XCTAssertFalse(prefix.hasBeenCopied)
+            XCTAssertTrue(source.testOnlyBlock(at: 2).hasBeenCopied)
+            XCTAssertEqual(texts(snapshot), [row, row])
+            XCTAssertEqual(snapshot.firstPosition().absolutePosition, 10)
+            XCTAssertEqual(snapshot.lastPosition().absolutePosition, end)
+            XCTAssertEqual(snapshot.numLines(withWidth: width), width == 40 ? 6 : 2)
+            snapshot.append(screenCharArrayWithDefaultStyle("last", eol: EOL_HARD), width: width)
+            XCTAssertEqual(texts(source), ["older", "newer", row, row])
+            XCTAssertEqual(texts(snapshot), [row, row, "last"])
+        }
+    }
+
     func testAbsoluteBlockNumbersSurviveLongRunningSessions() throws {
         var state = archive(history(["first", "needle"]))
         let origin = Int64(Int32.max) + 9
