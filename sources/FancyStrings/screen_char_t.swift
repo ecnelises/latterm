@@ -43,6 +43,14 @@ extension iTermDualModeColor: Hashable {
     }
 }
 
+extension screen_char_t: Equatable {
+    public static func == (lhs: screen_char_t, rhs: screen_char_t) -> Bool {
+        var ltemp = lhs
+        var rtemp = rhs
+        return memcmp(&ltemp, &rtemp, MemoryLayout<screen_char_t>.size) == 0
+    }
+}
+
 extension screen_char_t {
     var underlineStyle: VT100UnderlineStyle {
         get {

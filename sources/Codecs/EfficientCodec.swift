@@ -5,101 +5,67 @@
 //  Created by George Nachman on 5/3/25.
 //
 
+import Foundation
+
+struct EfficientDecoderError: LocalizedError {
+    let errorDescription: String?
+
+    init(_ reason: String = "An error occurred while decoding an object") {
+        errorDescription = reason
+    }
+}
+
+// These are the plain, native-layout scalars in the historical codec.
+// screen_char_t is a C struct with bit fields, imported without a
+// BitwiseCopyable conformance.
+protocol EfficientScalar {}
+extension Int: EfficientScalar {}
+extension Int32: EfficientScalar {}
+extension UInt8: EfficientScalar {}
+extension UInt16: EfficientScalar {}
+extension screen_char_t: EfficientScalar {}
+
 struct EfficientDecoder {
     private let data: Data
     private var offset = 0
 
     var bytesRemaining: Int { data.count - offset }
+    var finished: Bool { bytesRemaining == 0 }
 
     init(_ data: Data) {
         self.data = data
     }
 
-    var finished: Bool {
-        return offset >= data.count
-    }
-
-    mutating func getScalar<T: DefaultInitializable>() throws -> T {
+    mutating func getScalar<T: EfficientScalar>() throws -> T {
         let size = MemoryLayout<T>.size
-        guard offset + size <= data.count else {
-            throw EfficientDecoderError()
-        }
-        var result = T()
-        withUnsafeMutableBytes(of: &result) { destBuffer in
-            data.withUnsafeBytes { rawBuffer in
-                let src = rawBuffer.baseAddress!
-                    .advanced(by: offset)
-                destBuffer.baseAddress!
-                    .copyMemory(from: src,
-                                byteCount: size)
-            }
-        }
-        offset += size
-        return result
+        guard size <= bytesRemaining else { throw EfficientDecoderError() }
+        defer { offset += size }
+        return data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: T.self) }
     }
 
-    mutating func getArray<T: DefaultInitializable>() throws -> [T] {
-        let count: Int32 = try getScalar()
-        let lengthInBytes = Int(count) * MemoryLayout<T>.stride
-        if offset < 0 {
-            throw EfficientDecoderError()
-        }
-        if offset + lengthInBytes > data.count {
-            throw EfficientDecoderError()
-        }
-        defer {
-            offset += lengthInBytes
-        }
-        var result = Array<T>(repeating: T(), count: Int(count))
-        result.withUnsafeMutableBufferPointer { buffer in
-            data.copyBytes(to: buffer, from: offset..<(offset + lengthInBytes))
-        }
-        return result
+    mutating func getBytes(count: Int) throws -> Data {
+        guard count >= 0, count <= bytesRemaining else { throw EfficientDecoderError() }
+        let start = data.startIndex + offset
+        offset += count
+        return data.subdata(in: start..<(start + count))
     }
 
     mutating func getData() throws -> Data {
         let length: Int32 = try getScalar()
-        defer {
-            offset += Int(length)
-        }
-        let end = offset + Int(length)
-        if end > data.count {
-            throw EfficientDecoderError()
-        }
-        return data.subdata(in: offset..<end)
+        return try getBytes(count: Int(length))
     }
 
     mutating func getRawBytes() throws -> Data {
-        if offset >= data.count {
-            throw EfficientDecoderError()
-        }
-        defer {
-            offset = data.count
-        }
-        return data.subdata(in: offset..<data.count)
+        guard !finished else { throw EfficientDecoderError() }
+        return try getBytes(count: bytesRemaining)
     }
 }
 
 struct EfficientEncoder {
     private(set) var data = Data()
 
-    mutating func putScalar<T>(_ value: T) {
-        var temp = value
-        withUnsafeBytes(of: &temp) { pointer in
-            data.append(Data(pointer))
-        }
-    }
-
-    mutating func putScalar(_ value: Data) {
-        putScalar(value.count)
-        self.data.append(value)
-    }
-
-    mutating func putArray<T>(_ value: inout [T]) {
-        putScalar(Int32(value.count))
-        value.withUnsafeBufferPointer { temp in
-            data.append(temp)
-        }
+    mutating func putScalar<T: EfficientScalar>(_ value: T) {
+        withUnsafeBytes(of: value) { data.append(contentsOf: $0) }
     }
 
     mutating func putData(_ data: Data) {
@@ -109,20 +75,6 @@ struct EfficientEncoder {
 
     mutating func putRawBytes(_ data: Data) {
         self.data.append(data)
-    }
-
-    mutating func putByteArray<T>(_ value: inout [T]) {
-        putScalar(Int32(value.count))
-        value.withUnsafeBufferPointer { temp in
-            data.append(temp)
-        }
-    }
-
-    mutating func putByteArray<T>(_ value: inout ArraySlice<T>) {
-        putScalar(Int32(value.count))
-        value.withUnsafeBufferPointer { temp in
-            data.append(temp)
-        }
     }
 }
 
@@ -163,10 +115,9 @@ struct EfficientTLVDecoder<Tag: TLVTag> {
 
     mutating func next() throws -> EncodedBlob? {
         while !decoder.finished {
-            guard let tag = Tag(rawValue: try decoder.getScalar()) else {
-                continue
-            }
+            let rawTag: Int32 = try decoder.getScalar()
             let data = try decoder.getData()
+            guard let tag = Tag(rawValue: rawTag) else { continue }
             return EncodedBlob(tag: tag, decoder: EfficientDecoder(data))
         }
         return nil
@@ -274,12 +225,6 @@ extension UInt16: EfficientDecodable {
     }
 }
 
-extension Bool: DefaultInitializable {
-    init() {
-        self = false
-    }
-}
-
 extension EfficientEncoder {
     func tlvEncoder<Tag: TLVTag>() -> EfficientTLVEncoder<Tag> {
         return EfficientTLVEncoder<Tag>()
@@ -298,22 +243,6 @@ extension screen_char_t: EfficientDecodable {
     }
 }
 
-
-extension Data {
-    func dumpTLV() {
-        var decoder = EfficientDecoder(self)
-        do {
-            while !decoder.finished {
-                let tag: Int32 = try decoder.getScalar()
-                let data = try decoder.getData()
-                print("tag \(tag)")
-                print("\(data.count) bytes: " + data.stringOrHex + "\n")
-            }
-        } catch {
-            print(error.localizedDescription)
-        }
-    }
-}
 
 extension Dictionary: EfficientDecodable & EfficientEncodable
 where Key: EfficientDecodable & EfficientEncodable, Value: EfficientDecodable & EfficientEncodable {

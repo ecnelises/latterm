@@ -38,6 +38,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+enum { LineBufferDefaultBlockSize = 8 * 1024 };
+
 @class LineBlock;
 @class LineBuffer;
 @class iTermBidiDisplayInfo;

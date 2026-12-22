@@ -15,7 +15,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LineBlock(SwiftInterop)
 
 - (void)initializeClients;
-- (NSData * _Nullable)decompressedDataFromV4Data:(NSData *)v4data;
 - (void)sanityCheckBidiDisplayInfoForRawLine:(int)i;
 - (void)reallyReloadBidiInfo;
 // YES if any raw line has RTL content or a non-nil bidi info, i.e. reloadBidiInfo

@@ -1669,7 +1669,6 @@
 		A692666D210A364900A980C7 /* PTYTextViewDataSource.m in Sources */ = {isa = PBXBuildFile; fileRef = A692666B210A341000A980C7 /* PTYTextViewDataSource.m */; };
 		A693395C1851A61D00EBEA20 /* VT100ScreenMark.h in Headers */ = {isa = PBXBuildFile; fileRef = A693395A1851A61D00EBEA20 /* VT100ScreenMark.h */; };
 		A693C0BD29D0B15900AED4E4 /* DeadlineMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693C0BC29D0B15900AED4E4 /* DeadlineMonitor.swift */; };
-		A693C0BF29D0B1F100AED4E4 /* MemoryAddressHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A693C0BE29D0B1F100AED4E4 /* MemoryAddressHelper.swift */; };
 		A69553892DD1AA7F002E694D /* TokenArray.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69553882DD1AA7B002E694D /* TokenArray.swift */; };
 		A695CA7F213DAA8500486440 /* NSHost+iTerm.h in Headers */ = {isa = PBXBuildFile; fileRef = A695CA7D213DAA8500486440 /* NSHost+iTerm.h */; };
 		A695CA80213DAA8500486440 /* NSHost+iTerm.m in Sources */ = {isa = PBXBuildFile; fileRef = A695CA7E213DAA8500486440 /* NSHost+iTerm.m */; };
@@ -2258,7 +2257,6 @@
 		A6E2A6252B90148400EC6070 /* AtomicHelpers.m in Sources */ = {isa = PBXBuildFile; fileRef = A6E2A6232B90148400EC6070 /* AtomicHelpers.m */; };
 		A6E2A6302B9108FE00EC6070 /* TokenExecutorHelpers.h in Headers */ = {isa = PBXBuildFile; fileRef = A6E2A62E2B9108FE00EC6070 /* TokenExecutorHelpers.h */; };
 		A6E2A6362B91090A00EC6070 /* TokenExecutorHelpers.m in Sources */ = {isa = PBXBuildFile; fileRef = A6E2A62F2B9108FE00EC6070 /* TokenExecutorHelpers.m */; };
-		A6E2A63D2B9140EE00EC6070 /* CompressibleCharacterBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E2A63C2B9140ED00EC6070 /* CompressibleCharacterBuffer.swift */; };
 		A6E2A6402B91413700EC6070 /* LineBlock+SwiftInterop.h in Headers */ = {isa = PBXBuildFile; fileRef = A6E2A63E2B91413700EC6070 /* LineBlock+SwiftInterop.h */; };
 		A6E2A6412B91413700EC6070 /* LineBlock+SwiftInterop.m in Sources */ = {isa = PBXBuildFile; fileRef = A6E2A63F2B91413700EC6070 /* LineBlock+SwiftInterop.m */; };
 		A6E2B49329F99550002737AD /* CommandParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E2B49229F9954F002737AD /* CommandParser.swift */; };
@@ -2610,6 +2608,7 @@
 		CC1EDD90C29B2AFC43831C81 /* VT100StringConversionConfig.h in Sources */ = {isa = PBXBuildFile; fileRef = 6F87CB3CBFBF0D0E8781513C /* VT100StringConversionConfig.h */; };
 		CCBFF5C9FA0B931ADA3F66F6 /* iTermRemoteDataFileSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ACD26966C02B9319DD9A9EF /* iTermRemoteDataFileSync.swift */; };
 		CD2E8590B507B08EBD3313A3 /* iTermCompactProxyIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6CB27B6647329ACD05CE222 /* iTermCompactProxyIconView.swift */; };
+		CEA363B4D6CE50C5209263EB /* LegacyScrollbackCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65FA6534148EB42D8C9AF499 /* LegacyScrollbackCells.swift */; };
 		CEA709151DB0F9C2A3B3452A /* PTYSessionArrangementState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FECE07E5A639F2C0D4FBB2A4 /* PTYSessionArrangementState.swift */; };
 		CF138846630690AA6A7BCFD5 /* iTermGitClient.m in Sources */ = {isa = PBXBuildFile; fileRef = A687B66925AD6FF600E0A658 /* iTermGitClient.m */; };
 		CF5E039E0FBB6FF17D1CD936 /* CommandOutputPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6CEC5D220EE2FB0C26850F0 /* CommandOutputPanel.swift */; };
@@ -3481,6 +3480,7 @@
 		6373295DEB74E8DFC995A362 /* iTermAdapterSettingsRevealHelper.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermAdapterSettingsRevealHelper.swift; sourceTree = "<group>"; };
 		643FCD24EFB96CA07A1E0DA7 /* iTermAdditionalHotKeyObjectValue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermAdditionalHotKeyObjectValue.swift; sourceTree = "<group>"; };
 		6518C4017AD4275634FA34AA /* iTermRightGutterPanelRegistry.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = iTermRightGutterPanelRegistry.h; sourceTree = "<group>"; };
+		65FA6534148EB42D8C9AF499 /* LegacyScrollbackCells.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LegacyScrollbackCells.swift; sourceTree = "<group>"; };
 		661E5805B84C416AC63454AC /* iTermKeyCodeZeroCharacters.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermKeyCodeZeroCharacters.swift; sourceTree = "<group>"; };
 		669407D849E8D4A8B5E8EA86 /* SettingsProfilesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsProfilesView.swift; sourceTree = "<group>"; };
 		669A7368A85279F81ADA8C9D /* TmuxPaneKeyMode.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TmuxPaneKeyMode.swift; sourceTree = "<group>"; };
@@ -4665,7 +4665,6 @@
 		A6936B471D2D756200521B04 /* iTermWindowOcclusionChangeMonitor.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = iTermWindowOcclusionChangeMonitor.h; sourceTree = "<group>"; };
 		A6936B481D2D756200521B04 /* iTermWindowOcclusionChangeMonitor.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = iTermWindowOcclusionChangeMonitor.m; sourceTree = "<group>"; };
 		A693C0BC29D0B15900AED4E4 /* DeadlineMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeadlineMonitor.swift; sourceTree = "<group>"; };
-		A693C0BE29D0B1F100AED4E4 /* MemoryAddressHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryAddressHelper.swift; sourceTree = "<group>"; };
 		A69553882DD1AA7B002E694D /* TokenArray.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenArray.swift; sourceTree = "<group>"; };
 		A695CA7D213DAA8500486440 /* NSHost+iTerm.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "NSHost+iTerm.h"; sourceTree = "<group>"; };
 		A695CA7E213DAA8500486440 /* NSHost+iTerm.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "NSHost+iTerm.m"; sourceTree = "<group>"; };
@@ -5126,7 +5125,6 @@
 		A6E2A6232B90148400EC6070 /* AtomicHelpers.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AtomicHelpers.m; sourceTree = "<group>"; };
 		A6E2A62E2B9108FE00EC6070 /* TokenExecutorHelpers.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TokenExecutorHelpers.h; sourceTree = "<group>"; };
 		A6E2A62F2B9108FE00EC6070 /* TokenExecutorHelpers.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TokenExecutorHelpers.m; sourceTree = "<group>"; };
-		A6E2A63C2B9140ED00EC6070 /* CompressibleCharacterBuffer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CompressibleCharacterBuffer.swift; sourceTree = "<group>"; };
 		A6E2A63E2B91413700EC6070 /* LineBlock+SwiftInterop.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LineBlock+SwiftInterop.h"; sourceTree = "<group>"; };
 		A6E2A63F2B91413700EC6070 /* LineBlock+SwiftInterop.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "LineBlock+SwiftInterop.m"; sourceTree = "<group>"; };
 		A6E2B49229F9954F002737AD /* CommandParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandParser.swift; sourceTree = "<group>"; };
@@ -5768,7 +5766,6 @@
 				A62A77A22F987449007CAA0B /* Common */,
 				A62A78E72F988242007CAA0B /* CompletionsUI */,
 				A6CD8B502F98411E003EA0C1 /* Composer */,
-				A6B150012F985C53006C7417 /* CompressibleBuffers */,
 				A6CD8B582F98466D003EA0C1 /* ContentAnalysis */,
 				A672CC8E2F9849BD00EAC0FB /* ContextMenu */,
 				A672CC8F2F9849DF00EAC0FB /* CopyMode */,
@@ -7980,6 +7977,7 @@
 				1D78B55D183EE1C000014D49 /* LineBufferPosition.m */,
 				A682273F2805E573005DF0B4 /* LineBufferSorting.h */,
 				55BEABE7AE784C0DAA30DCEB /* LineBufferSorting.swift */,
+				65FA6534148EB42D8C9AF499 /* LegacyScrollbackCells.swift */,
 			);
 			path = LineBuffer;
 			sourceTree = "<group>";
@@ -8797,15 +8795,6 @@
 				A68752482EE61314002EDFCB /* ArchivesMenuBuilder.swift */,
 			);
 			path = MainMenu;
-			sourceTree = "<group>";
-		};
-		A6B150012F985C53006C7417 /* CompressibleBuffers */ = {
-			isa = PBXGroup;
-			children = (
-				A693C0BE29D0B1F100AED4E4 /* MemoryAddressHelper.swift */,
-				A6E2A63C2B9140ED00EC6070 /* CompressibleCharacterBuffer.swift */,
-			);
-			path = CompressibleBuffers;
 			sourceTree = "<group>";
 		};
 		A6B150022F985CA2006C7417 /* FileTypes */ = {
@@ -12403,7 +12392,6 @@
 				A6352253238CA23100FED5BC /* iTermOpenQuicklyItem.m in Sources */,
 				A667C24D27725341006B4DEF /* VT100ScreenConfiguration.m in Sources */,
 				A61A859D24F0F2CC00B03880 /* PseudoTerminal+WindowStyle.m in Sources */,
-				A6E2A63D2B9140EE00EC6070 /* CompressibleCharacterBuffer.swift in Sources */,
 				A682274628078434005DF0B4 /* PTYTextView.swift in Sources */,
 				A605A1D72EB187D00072ED7E /* NSView+iTerm.swift in Sources */,
 				A66A1EE02B6EB7F10083FC3B /* AppSwitchingPreventionDetector.swift in Sources */,
@@ -12589,7 +12577,6 @@
 				A695CA80213DAA8500486440 /* NSHost+iTerm.m in Sources */,
 				A621F10C26F650DF001DD3A6 /* ScreenCharArray.m in Sources */,
 				A6A7235E2DB7364700A8115D /* iTermLegacyMutableString.swift in Sources */,
-				A693C0BF29D0B1F100AED4E4 /* MemoryAddressHelper.swift in Sources */,
 				A6F7D4EE2E0532B40065D09C /* Database.swift in Sources */,
 				84914ABAD880FC4B174DFAF5 /* iTermTouchIDHelper.swift in Sources */,
 				7531FA92945C4C5ABAB8F390 /* iTermEventTriggerEvaluator.swift in Sources */,
@@ -12931,6 +12918,7 @@
 				414EC30C08C7B63BF0AD1D09 /* TerminalAttribute.swift in Sources */,
 				ACDAFF85715ED18094D641A9 /* TerminalAttributeArchive.swift in Sources */,
 				EF8B705485600FBB196837F3 /* TokenActivity.swift in Sources */,
+				CEA363B4D6CE50C5209263EB /* LegacyScrollbackCells.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1124,6 +1124,96 @@ class LineBlockTests: XCTestCase {
 
     // MARK: - Serialization
 
+    // Write the native-word layout produced by the old v4 encoder. Its
+    // allocation size, retained backing capacity and saved prefix can differ.
+    private func legacyCells(_ kind: UInt8, size: Int = 16, capacity: Int = 24,
+                             codes: [UInt16] = [65, 66, 67]) -> Data {
+        var encoded = Data()
+        func put<T>(_ value: T) {
+            withUnsafeBytes(of: value) { encoded.append(contentsOf: $0) }
+        }
+        put(size)
+        put(kind)
+        switch kind {
+        case 1:
+            put(capacity)
+            put(Int32(codes.count))
+            for code in codes {
+                var cell = screen_char_t()
+                cell.code = code
+                put(cell)
+            }
+        case 2:
+            put(codes.count)
+            put(2) // two runs
+            var style = screen_char_t()
+            for (i, range) in [codes.prefix(1), codes.dropFirst()].enumerated() {
+                style.bold = UInt32(i)
+                put(style)
+                put(Int32(range.count))
+                for code in range { put(code) }
+            }
+        default:
+            break
+        }
+        return encoded
+    }
+
+    private func legacyBlock(_ data: Data, empty: Bool = false) -> LineBlock? {
+        let source = LineBlock(rawBufferSize: 16, absoluteBlockNumber: 0)
+        if !empty {
+            XCTAssertTrue(source.appendLineString(makeLineString("ABC"), width: 16))
+        }
+        var dictionary = source.dictionary()
+        dictionary.removeValue(forKey: "Raw Buffer v3")
+        dictionary["Raw Buffer v4"] = data
+        return LineBlock(dictionary: dictionary, absoluteBlockNumber: 41)
+    }
+
+    func testV4RestoreRetainsRunsAndPadsShortBackingStores() throws {
+        let empty = try XCTUnwrap(legacyBlock(legacyCells(0), empty: true))
+        XCTAssertEqual(empty.rawBufferSize, 16)
+        for kind: UInt8 in [1, 2] {
+            let block = try XCTUnwrap(legacyBlock(legacyCells(kind)))
+            XCTAssertEqual(block.rawBufferSize, 16)
+            let row = block.screenCharArray(forRawLine: 0)
+            XCTAssertEqual(row.stringValue, "ABC")
+            XCTAssertEqual(row.line[0].bold, 0)
+            XCTAssertEqual(row.line[1].bold, kind == 2 ? 1 : 0)
+            XCTAssertEqual(row.line[2].bold, row.line[1].bold)
+            XCTAssertTrue(block.appendLineString(makeLineString("xyz"), width: 16))
+            let next = try XCTUnwrap(LineBlock(dictionary: block.dictionary(), absoluteBlockNumber: 42))
+            XCTAssertEqual(next.screenCharArray(forRawLine: 1).stringValue, "xyz")
+        }
+    }
+
+    func testV4RestoreRejectsIncompleteOrInconsistentCells() {
+        for kind: UInt8 in [1, 2] {
+            let bytes = legacyCells(kind)
+            for length in 0..<bytes.count {
+                XCTAssertNil(legacyBlock(bytes.prefix(length)), "Kind \(kind), length \(length)")
+            }
+            XCTAssertNil(legacyBlock(bytes + Data([0])))
+            XCTAssertNil(legacyBlock(legacyCells(kind, size: -1)))
+            XCTAssertNil(legacyBlock(legacyCells(kind, size: 2)))
+            XCTAssertNil(legacyBlock(legacyCells(kind, size: Int.max)))
+            XCTAssertNil(legacyBlock(legacyCells(kind, codes: [65, 66])))
+        }
+        XCTAssertNil(legacyBlock(legacyCells(0)))
+        XCTAssertNil(legacyBlock(legacyCells(1, capacity: 2)))
+        XCTAssertNil(legacyBlock(legacyCells(3)))
+        let prefix = MemoryLayout<Int>.size + 1
+        var invalidRun = legacyCells(2)
+        withUnsafeBytes(of: Int(-1)) { invalidRun.replaceSubrange(prefix..<(prefix + $0.count), with: $0) }
+        XCTAssertNil(legacyBlock(invalidRun))
+        var invalidLength = legacyCells(1)
+        let lengthOffset = prefix + MemoryLayout<Int>.size
+        withUnsafeBytes(of: Int32(-1)) { bytes in
+            invalidLength.replaceSubrange(lengthOffset..<(lengthOffset + bytes.count), with: bytes)
+        }
+        XCTAssertNil(legacyBlock(invalidLength))
+    }
+
     func testDictionaryRoundTripPreservesContents() {
         // Append lines, set metadata flags, generate dictionary and new blockWithDictionary:
         // Ensure round-trip equality via isEqual: and rope content.

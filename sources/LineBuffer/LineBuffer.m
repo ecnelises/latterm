@@ -144,8 +144,7 @@ static const int kLineBufferVersion = 1;
     // because of the linear search through a block for the start of a wrapped line. This is
     // in the middle. Ideally, the number of blocks would equal the number of wrapped lines per
     // block, and this should be in that neighborhood for typical uses.
-    const int BLOCK_SIZE = 1024 * 8;
-    return [self initWithBlockSize:BLOCK_SIZE];
+    return [self initWithBlockSize:LineBufferDefaultBlockSize];
 }
 
 - (void)commonInit {

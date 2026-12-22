@@ -24,6 +24,7 @@
 #import "NSObject+iTerm.h"
 #import "NSString+CommonAdditions.h"
 #import "iTermAdvancedSettingsModel.h"
+#import "iTerm2SharedARC-Swift.h"
 
 #import <pthread.h>
 #import <stdatomic.h>
@@ -449,7 +450,8 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
         NSData *data = nil;
         iTermExternalAttributeIndex *migrationIndex = nil;
         if (dictionary[kLineBlockRawBufferV4Key]) {
-            data = [self decompressedDataFromV4Data:dictionary[kLineBlockRawBufferV4Key]];
+            data = [LineBlock decodeLegacyCells:dictionary[kLineBlockRawBufferV4Key]
+                                        lengths:dictionary[kLineBlockCLLKey]];
         } else if (dictionary[kLineBlockRawBufferV3Key]) {
             data = dictionary[kLineBlockRawBufferV3Key];
         } else if (dictionary[kLineBlockRawBufferV2Key]) {

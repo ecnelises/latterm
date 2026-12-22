@@ -43,6 +43,8 @@ Terminal-first fork changes:
   of short lines into history.
 - Report the last burst of terminal output
   without waiting for the next refresh.
+- Restore older compressed history and skip
+  unknown fields without losing later data.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
