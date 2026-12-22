@@ -33,6 +33,8 @@ Terminal-first fork changes:
   ranges through edits and scrollback.
 - Prevent restored text from picking up a
   hyperlink from a previous row or column.
+- Keep link identifiers and targets distinct
+  across sessions and restored lines.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

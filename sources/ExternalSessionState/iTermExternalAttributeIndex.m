@@ -7,7 +7,6 @@
 
 #import "iTermExternalAttributeIndex.h"
 #import "iTerm2SharedARC-Swift.h"
-#import "iTermURLStore.h"
 #import "NSArray+iTerm.h"
 #import "NSDictionary+iTerm.h"
 #import "NSMutableData+iTerm.h"
@@ -473,17 +472,6 @@ static BOOL iTermDualModeColorEquals(const iTermDualModeColor *a,
 
 @implementation iTermExternalAttribute
 
-static BOOL iTermControlCodeAttributeEqualsNumber(const iTermControlCodeAttribute *attr,
-                                                  NSNumber *number) {
-    if (!number && !attr->valid) {
-        return YES;
-    }
-    if (number && attr->valid && number.intValue == attr->code) {
-        return YES;
-    }
-    return NO;
-}
-
 + (iTermExternalAttribute *)attributeHavingUnderlineColor:(BOOL)hasUnderlineColor
                                            underlineColor:(VT100TerminalColorValue)underlineColor
                                                       url:(iTermURL * _Nullable)url
@@ -494,18 +482,6 @@ static BOOL iTermControlCodeAttributeEqualsNumber(const iTermControlCodeAttribut
     if (!hasUnderlineColor && !url && blockIDList == nil && !code &&
         !dualFg.valid && !dualBg.valid) {
         return nil;
-    }
-    static iTermExternalAttribute *last;
-    if (last &&
-        last.hasUnderlineColor == hasUnderlineColor &&
-        iTermTerminalColorValueEquals(&last->_underlineColor, &underlineColor) &&
-        [NSObject object:last.url isEqualToObject:url] &&
-        [NSObject object:last.blockIDList isEqualToObject:blockIDList] &&
-        iTermControlCodeAttributeEqualsNumber(&last->_controlCode, code) &&
-        iTermDualModeColorEquals(&last->_dualModeForeground, &dualFg) &&
-        iTermDualModeColorEquals(&last->_dualModeBackground, &dualBg)) {
-        // Since this class is immutable, there's a nice optimization in reusing the last one created.
-        return last;
     }
     iTermExternalAttribute *result;
     if (hasUnderlineColor) {
@@ -518,7 +494,6 @@ static BOOL iTermControlCodeAttributeEqualsNumber(const iTermControlCodeAttribut
     }
     result.dualModeForeground = dualFg;
     result.dualModeBackground = dualBg;
-    last = result;
     return result;
 }
 
@@ -1313,110 +1288,6 @@ static NSArray<NSNumber *> *iTermUnderlineColorAsArray(const VT100TerminalColorV
     // The deprecation of URL codes means that they won't survive downgrading.
 
     return legacyData;
-}
-
-@end
-
-@implementation iTermURL
-
-+ (instancetype _Nullable)urlWithData:(NSData * _Nullable)data code:(int)code {
-    return [[self alloc] initWithData:data code:code];
-}
-
-- (instancetype)initWithData:(NSData *)data code:(int)code {
-    if (!data.length && code == 0) {
-        return nil;
-    }
-
-    static NSData *lastData;
-    static int lastCode;
-    static iTermURL *lastURL;
-
-    self = [super init];
-    if (self) {
-        if (data) {
-            if (lastURL != nil && [NSObject object:data isEqualToObject:lastData]) {
-                return lastURL;
-            }
-            iTermTLVDecoder *decoder = [[iTermTLVDecoder alloc] initWithData:data];
-            NSData *urlData = [decoder decodeData];
-            if (!urlData) {
-                return nil;
-            }
-            NSString *urlString = [[NSString alloc] initWithData:urlData encoding:NSUTF8StringEncoding];
-            if (!urlString) {
-                return nil;
-            }
-            _url = [NSURL URLWithString:urlString];
-            if (!_url) {
-                return nil;
-            }
-
-            NSData *idData = [decoder decodeData];
-            if (idData.length > 0) {
-                _identifier = [[NSString alloc] initWithData:idData encoding:NSUTF8StringEncoding];
-            }
-
-            NSData *targetData = [decoder decodeData];
-            if (targetData.length > 0) {
-                _target = [[NSString alloc] initWithData:targetData encoding:NSUTF8StringEncoding];
-            }
-        } else {
-            if (code == lastCode && lastURL != nil) {
-                return lastURL;
-            }
-            _url = [[iTermURLStore sharedInstance] urlForCode:code];
-            if (!_url) {
-                return nil;
-            }
-            _identifier = [[iTermURLStore sharedInstance] paramWithKey:@"id" forCode:code];
-            _target = [[iTermURLStore sharedInstance] paramWithKey:@"target" forCode:code];
-        }
-    }
-
-    lastData = [data copy];
-    lastCode = code;
-    lastURL = self;
-    
-    return self;
-}
-
-+ (instancetype)urlWithURL:(NSURL *)url
-                identifier:(NSString * _Nullable)identifier
-                    target:(NSString * _Nullable)target {
-    return [[iTermURL alloc] initWithURL:url identifier:identifier target:target];
-}
-
-- (instancetype)initWithURL:(NSURL *)url
-                 identifier:(NSString *)identifier
-                     target:(NSString * _Nullable)target {
-    static iTermURL *lastObject;
-
-    if (lastObject != nil &&
-        [lastObject.url isEqual:url] &&
-        [NSObject object:identifier isEqualToObject:lastObject.identifier] &&
-        [NSObject object:target isEqualToObject:lastObject.target]) {
-        return lastObject;
-    }
-
-    self = [super init];
-    if (self) {
-        _url = url;
-        _identifier = [identifier copy];
-        _target = [target copy];
-    }
-
-    lastObject = self;
-
-    return self;
-}
-
-- (NSData *)data {
-    iTermTLVEncoder *encoder = [[iTermTLVEncoder alloc] init];
-    [encoder encodeData:[_url.absoluteString dataUsingEncoding:NSUTF8StringEncoding]];
-    [encoder encodeData:[_identifier dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data]];
-    [encoder encodeData:[_target dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data]];
-    return [encoder data];
 }
 
 @end
