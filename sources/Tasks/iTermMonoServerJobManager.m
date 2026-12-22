@@ -16,6 +16,7 @@
 #import "NSWorkspace+iTerm.h"
 #import "PTYTask+MRR.h"
 #import "TaskNotifier.h"
+#import "iTerm2SharedARC-Swift.h"
 
 #import <Foundation/Foundation.h>
 

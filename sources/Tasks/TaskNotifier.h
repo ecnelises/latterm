@@ -1,4 +1,4 @@
-// This implements a select loop that runs in a special thread.
+// Task contract and signal-safe wakeup for the Swift I/O loop.
 
 #import <Foundation/Foundation.h>
 
@@ -20,6 +20,7 @@ extern NSString *const kCoprocessStatusChangeNotification;
 
 // Installed before registration, consumed on the notifier thread.
 @property (nonatomic, strong) MultiServerReplay *pendingOutput;
+@property (nonatomic, readonly) BOOL hasPendingOutput;
 @property (nonatomic, readonly) BOOL wantsRead;
 @property (nonatomic, readonly) BOOL wantsWrite;
 @property (nonatomic, readonly) BOOL writeBufferHasRoom;
@@ -35,24 +36,6 @@ extern NSString *const kCoprocessStatusChangeNotification;
 
 @end
 
-@interface TaskNotifier : NSObject
-
-+ (instancetype)sharedInstance;
-- (instancetype)init NS_UNAVAILABLE;
-
-- (void)registerTask:(id<iTermTask>)task;
-- (void)deregisterTask:(id<iTermTask>)task;
-
-- (void)unblock;
-- (void)run;
-
-- (void)waitForPid:(pid_t)pid;
-
-- (void)notifyCoprocessChange;
-
-- (void)lock;
-- (void)unlock;
-
+// Installed once by the notifier. Only the write side is used by SIGCHLD.
+int TaskNotifierCreateWakeupPipe(void);
 void UnblockTaskNotifier(void);
-
-@end

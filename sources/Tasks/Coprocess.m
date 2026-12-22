@@ -247,30 +247,21 @@ static NSString *const iTermCoprocessCommandsToIgnoreErrorOutputPrefsKey = @"NoS
     if (self.pid < 0) {
         return -1;
     }
-    int rc = 0;
-    int fd = [self readFileDescriptor];
-    while (inputBuffer_.length < kMaxInputBufferSize) {
-        char buffer[1024];
-        int n = read(fd, buffer, sizeof(buffer));
-        if (n == 0) {
-            rc = 0;
-            eof_ = YES;
-            break;
-        } else if (n < 0) {
-            if (errno != EAGAIN && errno != EINTR) {
-                eof_ = YES;
-                rc = n;
-                break;
-            }
-        } else {
-            rc += n;
-            [inputBuffer_ appendBytes:buffer length:n];
-        }
-        if (n < sizeof(buffer)) {
-            break;
-        }
+    if (inputBuffer_.length >= kMaxInputBufferSize) {
+        return 0;
     }
-    return rc;
+    char buffer[kMaxInputBufferSize];
+    const size_t room = sizeof(buffer) - inputBuffer_.length;
+    const ssize_t n = read(self.readFileDescriptor, buffer, room);
+    if (n > 0) {
+        [inputBuffer_ appendBytes:buffer length:(NSUInteger)n];
+    } else if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+        // The descriptor may no longer be ready. Yield to the other panes.
+        return 0;
+    } else {
+        eof_ = YES;
+    }
+    return (int)n;
 }
 
 - (BOOL)wantToRead

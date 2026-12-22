@@ -815,6 +815,10 @@ static void HandleSigChld(int n) {
 
 #pragma mark I/O
 
+- (BOOL)hasPendingOutput {
+    return _pendingOutput != nil;
+}
+
 - (BOOL)wantsRead {
     if (self.paused) {
         return NO;

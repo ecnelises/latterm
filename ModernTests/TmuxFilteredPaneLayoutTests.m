@@ -16,6 +16,7 @@
 #import "PTYTab.h"
 #import "SessionView.h"
 #import "TaskNotifier.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "TmuxController.h"
 #import "TmuxControllerRegistry.h"
 #import "TmuxGateway.h"

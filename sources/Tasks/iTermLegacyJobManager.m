@@ -12,6 +12,7 @@
 #import "NSArray+iTerm.h"
 #import "PTYTask+MRR.h"
 #import "TaskNotifier.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @interface iTermLegacyJobManager()
 @property (atomic) pid_t childPid;
