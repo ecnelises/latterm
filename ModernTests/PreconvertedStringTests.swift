@@ -20,6 +20,10 @@ final class PreconvertedStringTests: XCTestCase {
         }
         var vector = CVector()
         CVectorCreate(&vector, 100)
+        defer {
+            CVectorReleaseObjects(&vector)
+            CVectorDestroy(&vector)
+        }
         _ = p.addParsedTokens(to: &vector)
         var tokens = [VT100Token]()
         for i in 0..<CVectorCount(&vector) {

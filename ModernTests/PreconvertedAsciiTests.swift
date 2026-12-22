@@ -20,6 +20,10 @@ final class PreconvertedAsciiTests: XCTestCase {
         }
         var vector = CVector()
         CVectorCreate(&vector, 100)
+        defer {
+            CVectorReleaseObjects(&vector)
+            CVectorDestroy(&vector)
+        }
         _ = p.addParsedTokens(to: &vector)
         var tokens = [VT100Token]()
         for i in 0..<CVectorCount(&vector) {
@@ -344,6 +348,46 @@ final class PreconvertedAsciiTests: XCTestCase {
     }
 
     // MARK: - Test 13: Push/pop SGR with ASCII
+
+    func testSelectiveSGRStackLeavesUnselectedPreconvertedAttributesAlone() throws {
+        let parser = makeParser()
+        parser.update(defaultConfig())
+        let sequence = "\u{1b}[1;31;44m\u{1b}[30#{\u{1b}[22;32;43;3m\u{1b}[#}Hello"
+        let tokens = parse(Array(sequence.utf8), parser: parser)
+        let token = try XCTUnwrap(asciiTokens(tokens).first)
+        let chars = try XCTUnwrap(token.asciiData.pointee.screenChars)
+        let cell = try XCTUnwrap(chars.pointee.buffer)[0]
+        XCTAssertEqual(cell.foregroundColor, 1)
+        XCTAssertEqual(cell.backgroundColor, 3)
+        XCTAssertEqual(cell.bold, 0)
+        XCTAssertEqual(cell.italic, 1)
+    }
+
+    func testRestoredParserSeedsCurrentCursorAndSelectiveStackBeforeNewInput() throws {
+        let original = VT100Terminal()
+        let initial = "\u{1b}[1;32m\u{1b}7\u{1b}[31m\u{1b}[30#{\u{1b}[22;34;43m"
+        for token in parse(Array(initial.utf8)) { original.execute(token) }
+        let restored = VT100Terminal()
+        restored.setStateFrom(original.stateDictionary)
+        let parser = try XCTUnwrap(restored.parser)
+        parser.update(defaultConfig())
+        // Parse all three runs before executing any of them.
+        let tokens = parse(Array("blue\u{1b}[#}red\u{1b}8green".utf8), parser: parser)
+        let strings = asciiTokens(tokens)
+        XCTAssertEqual(strings.count, 3)
+        let expected: [(fg: UInt32, bg: UInt32, bold: UInt32)] = [(4, 3, 0), (1, 3, 0), (2, 0, 1)]
+        for (token, colors) in zip(strings, expected) {
+            let chars = try XCTUnwrap(token.asciiData.pointee.screenChars)
+            let cell = try XCTUnwrap(chars.pointee.buffer)[0]
+            XCTAssertEqual(cell.foregroundColor, colors.fg)
+            XCTAssertEqual(cell.backgroundColor, colors.bg)
+            XCTAssertEqual(cell.bold, colors.bold)
+        }
+        XCTAssertEqual(restored.graphicRendition.fgColorCode, 4)
+        for token in tokens where token.type != VT100_ASCIISTRING { restored.execute(token) }
+        XCTAssertEqual(restored.graphicRendition.fgColorCode, 2)
+        XCTAssertTrue(restored.graphicRendition.bold.boolValue)
+    }
 
     func testPushPopSGRASCII() {
         // XTPUSHSGR, set red, XTPOPSGR, then ASCII. Should have default rendition.

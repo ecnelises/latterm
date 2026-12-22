@@ -178,6 +178,7 @@ class TerminalTestHarness {
                 let token = CVectorGetObject(&vector, i) as! VT100Token
                 terminal.execute(token)
             }
+            CVectorReleaseObjects(&vector)
             CVectorDestroy(&vector)
         })
     }

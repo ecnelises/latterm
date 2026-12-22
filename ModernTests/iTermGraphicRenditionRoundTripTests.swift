@@ -15,6 +15,117 @@ import XCTest
 
 final class iTermGraphicRenditionRoundTripTests: XCTestCase {
 
+    private func feed(_ input: String, to terminal: VT100Terminal) {
+        let parser = terminal.parser!
+        parser.encoding = String.Encoding.utf8.rawValue
+        let bytes = Array(input.utf8)
+        bytes.withUnsafeBufferPointer { parser.putStreamData($0.baseAddress, length: Int32($0.count)) }
+        var tokens = CVector()
+        CVectorCreate(&tokens, 16)
+        defer {
+            CVectorReleaseObjects(&tokens)
+            CVectorDestroy(&tokens)
+        }
+        _ = parser.addParsedTokens(to: &tokens)
+        for i in 0..<CVectorCount(&tokens) {
+            let token = CVectorGetObject(&tokens, i) as! VT100Token
+            terminal.execute(token)
+        }
+    }
+
+    func testRestoreSingleFrameAndItsDualModeAttributes() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[1;38:13:11:100;48:13:12:101;7;4:3;58:13:2:91m", to: terminal)
+        feed("\u{1b}[#{\u{1b}[0;32m", to: terminal)
+        let snapshot = try XCTUnwrap(terminal.stateDictionary)
+        let restored = VT100Terminal()
+        restored.setStateFrom(snapshot)
+        XCTAssertEqual((restored.stateDictionary?["SGR Stack"] as? [Any])?.count, 1)
+        feed("\u{1b}[#}", to: restored)
+        let r = restored.graphicRendition
+        XCTAssertTrue(r.bold.boolValue)
+        XCTAssertTrue(r.reversed.boolValue)
+        XCTAssertTrue(r.underline.boolValue)
+        XCTAssertEqual(r.underlineStyle, .curly)
+        XCTAssertEqual(r.underlineColor.redDark, 91)
+        XCTAssertEqual(r.foreground.redDark, 100)
+        XCTAssertEqual(r.background.redDark, 101)
+        let attrs = try XCTUnwrap(restored.externalAttributes)
+        XCTAssertEqual(attrs.dualModeForeground.dark.red, 101)
+        XCTAssertEqual(attrs.dualModeBackground.dark.red, 100)
+        XCTAssertEqual(attrs.underlineColor.redDark, 91)
+        XCTAssertEqual((restored.stateDictionary?["SGR Stack"] as? [Any])?.count, 0)
+    }
+
+    func testSelectivePopKeepsNewBackgroundAndRebuildsColorMetadata() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[1;38:13:11:100;44m\u{1b}[30#{\u{1b}[22;32;48:13:13:102;3m\u{1b}[#}", to: terminal)
+        let r = terminal.graphicRendition
+        XCTAssertFalse(r.bold.boolValue)
+        XCTAssertTrue(r.italic.boolValue)
+        XCTAssertEqual(r.foreground.red, 11)
+        XCTAssertTrue(r.foreground.hasDarkVariant.boolValue)
+        XCTAssertEqual(r.background.red, 13)
+        let attrs = try XCTUnwrap(terminal.externalAttributes)
+        XCTAssertEqual(attrs.dualModeForeground.dark.red, 100)
+        XCTAssertEqual(attrs.dualModeBackground.dark.red, 102)
+    }
+
+    func testCursorAndTerminalRestoreRepublishExternalColors() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[38:13:12:91;58:13:8:99;4m\u{1b}7\u{1b}[0m\u{1b}8", to: terminal)
+        XCTAssertEqual(terminal.graphicRendition.foreground.redDark, 91)
+        XCTAssertEqual(terminal.externalAttributes?.dualModeForeground.dark.red, 91)
+        XCTAssertEqual(terminal.externalAttributes?.underlineColor.redDark, 99)
+        let second = VT100Terminal()
+        second.setStateFrom(terminal.stateDictionary)
+        XCTAssertEqual(second.externalAttributes?.dualModeForeground.dark.red, 91)
+        XCTAssertEqual(second.externalAttributes?.underlineColor.redDark, 99)
+    }
+
+    func testMalformedStackKeepsTheValidPrefixAndNeverReusesOldFrames() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[32m\u{1b}[#{\u{1b}[31m\u{1b}[#{\u{1b}[0m", to: terminal)
+        var state = try XCTUnwrap(terminal.stateDictionary)
+        var frames = try XCTUnwrap(state["SGR Stack"] as? [[String: Any]])
+        XCTAssertEqual(frames.count, 2)
+        frames[1]["elements"] = Array(repeating: 30, count: Int(VT100CSIPARAM_MAX) + 1)
+        state["SGR Stack"] = frames
+        terminal.setStateFrom(state)
+        XCTAssertEqual((terminal.stateDictionary?["SGR Stack"] as? [Any])?.count, 1)
+        feed("\u{1b}[#}", to: terminal)
+        XCTAssertEqual(terminal.graphicRendition.fgColorCode, 2)
+        state["SGR Stack"] = Array(repeating: frames[0], count: 11)
+        terminal.setStateFrom(state)
+        XCTAssertEqual((terminal.stateDictionary?["SGR Stack"] as? [Any])?.count, 10)
+        state["SGR Stack"] = []
+        terminal.setStateFrom(state)
+        XCTAssertEqual((terminal.stateDictionary?["SGR Stack"] as? [Any])?.count, 0)
+        feed("\u{1b}[#}", to: terminal)
+        XCTAssertEqual(terminal.graphicRendition.fgColorMode, ColorModeAlternate)
+    }
+
+    func testSoftResetClearsStaleDarkVariantsAndTheSavedStyleStack() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[2;3;38:13:2:145;48:13:7:123;58:13:5:66;4m\u{1b}[#{\u{1b}[!p\u{1b}[#}", to: terminal)
+        XCTAssertEqual(terminal.graphicRendition.sgrCodes, ["0"])
+        XCTAssertNil(terminal.externalAttributes)
+    }
+
+    func testSettingAndRestoringMessageColorsClearsOnlyActiveOverrides() throws {
+        let terminal = VT100Terminal()
+        feed("\u{1b}[38:13:2:145;48:13:7:123m", to: terminal)
+        let saved = terminal.graphicRendition
+        let original = try XCTUnwrap(terminal.externalAttributes)
+        terminal.setForegroundColor(5, alternateSemantics: false)
+        XCTAssertFalse(terminal.graphicRendition.hasDualModeFg.boolValue)
+        XCTAssertEqual(terminal.externalAttributes?.dualModeBackground.dark.red, 123)
+        terminal.setBackgroundColor(4, alternateSemantics: false)
+        XCTAssertNil(terminal.externalAttributes)
+        terminal.graphicRendition = saved
+        XCTAssertEqual(terminal.externalAttributes, original)
+    }
+
     private func roundTrip(_ rendition: VT100GraphicRendition) -> VT100GraphicRendition {
         guard let dict = VT100Terminal.dictionary(for: rendition) else {
             XCTFail("expected dict"); return VT100GraphicRendition()

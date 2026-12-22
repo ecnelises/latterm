@@ -325,7 +325,6 @@ extension VT100ScreenMutableState {
         let saved = terminal.graphicRendition
         defer {
             terminal.graphicRendition = saved
-            terminal.updateDefaultChar()
             currentGrid.defaultChar = terminal.defaultChar
         }
         if let foreground {

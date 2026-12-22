@@ -6653,8 +6653,8 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
         temp.fgColorCode = ALTSEM_SYSTEM_MESSAGE;
         temp.bgColorMode = ColorModeAlternate;
         temp.bgColorCode = ALTSEM_SYSTEM_MESSAGE;
+        temp.hasDualModeFg = temp.hasDualModeBg = NO;
         self.terminal.graphicRendition = temp;
-        [self.terminal updateDefaultChar];
         self.currentGrid.defaultChar = self.terminal.defaultChar;
 
         [self eraseLineBeforeCursor:YES afterCursor:YES decProtect:NO];
@@ -6664,7 +6664,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
         self.currentGrid.preferredCursorPosition = self.currentGrid.cursor;
 
         self.terminal.graphicRendition = saved;
-        [self.terminal updateDefaultChar];
         self.currentGrid.defaultChar = self.terminal.defaultChar;
     }
 

@@ -24,48 +24,6 @@
 #include <curses.h>
 #include <term.h>
 
-NSString *const kGraphicRenditionBoldKey = @"Bold";
-NSString *const kGraphicRenditionBlinkKey = @"Blink";
-NSString *const kGraphicRenditionInvisibleKey = @"Invisible";
-NSString *const kGraphicRenditionUnderlineKey = @"Underline";
-NSString *const kGraphicRenditionStrikethroughKey = @"Strikethrough";
-NSString *const kGraphicRenditionUnderlineStyle = @"Underline Style";
-NSString *const kGraphicRenditionReversedKey = @"Reversed";
-NSString *const kGraphicRenditionFaintKey = @"Faint";
-NSString *const kGraphicRenditionItalicKey = @"Italic";
-NSString *const kGraphicRenditionForegroundColorCodeKey = @"FG Color/Red";
-NSString *const kGraphicRenditionForegroundGreenKey = @"FG Green";
-NSString *const kGraphicRenditionForegroundBlueKey = @"FG Blue";
-NSString *const kGraphicRenditionForegroundModeKey = @"FG Mode";
-NSString *const kGraphicRenditionBackgroundColorCodeKey = @"BG Color/Red";
-NSString *const kGraphicRenditionBackgroundGreenKey = @"BG Green";
-NSString *const kGraphicRenditionBackgroundBlueKey = @"BG Blue";
-NSString *const kGraphicRenditionBackgroundModeKey = @"BG Mode";
-
-NSString *const kGraphicRenditionHasUnderlineColorKey = @"Has underline color";
-NSString *const kGraphicRenditionUnderlineColorCodeKey = @"Underline Color/Red";
-NSString *const kGraphicRenditionUnderlineGreenKey = @"Underline Green";
-NSString *const kGraphicRenditionUnderlineBlueKey = @"Underline Blue";
-NSString *const kGraphicRenditionUnderlineModeKey = @"Underline Mode";
-
-// Dual-mode (light/dark) fg/bg/underline keys. Append-only — older state
-// files lacking these keys decode as single-color (boolValue / intValue on
-// nil yields NO / 0).
-static NSString *const kGraphicRenditionHasDualModeFgKey = @"Has Dual Mode FG";
-static NSString *const kGraphicRenditionFgDarkColorCodeKey = @"FG Dark/Red";
-static NSString *const kGraphicRenditionFgDarkGreenKey = @"FG Dark Green";
-static NSString *const kGraphicRenditionFgDarkBlueKey = @"FG Dark Blue";
-static NSString *const kGraphicRenditionFgDarkModeKey = @"FG Dark Mode";
-static NSString *const kGraphicRenditionHasDualModeBgKey = @"Has Dual Mode BG";
-static NSString *const kGraphicRenditionBgDarkColorCodeKey = @"BG Dark/Red";
-static NSString *const kGraphicRenditionBgDarkGreenKey = @"BG Dark Green";
-static NSString *const kGraphicRenditionBgDarkBlueKey = @"BG Dark Blue";
-static NSString *const kGraphicRenditionBgDarkModeKey = @"BG Dark Mode";
-static NSString *const kGraphicRenditionHasDarkUnderlineKey = @"Has Dark Underline";
-static NSString *const kGraphicRenditionUnderlineDarkRedKey = @"Underline Dark/Red";
-static NSString *const kGraphicRenditionUnderlineDarkGreenKey = @"Underline Dark Green";
-static NSString *const kGraphicRenditionUnderlineDarkBlueKey = @"Underline Dark Blue";
-
 NSString *const kSavedCursorPositionKey = @"Position";
 NSString *const kSavedCursorCharsetKey = @"Charset";
 NSString *const kSavedCursorLineDrawingArrayKey = @"Line Drawing Flags";
@@ -133,8 +91,6 @@ NSString *const kTerminalStateBlockIDList = @"Block ID";
 NSString *const kTerminalStateLiteralMode = @"Literal Mode";
 NSString *const kTerminalStateVTLevel = @"VT Level";
 
-static const size_t VT100TerminalMaxSGRStackEntries = 10;
-
 typedef NS_ENUM(NSUInteger, VT100TerminalCopyMode) {
     VT100TerminalCopyModeNone,
     VT100TerminalCopyModeMonolithic,
@@ -172,26 +128,6 @@ typedef struct {
     BOOL invalid;
 } VT100SavedCursor;
 
-typedef enum {
-    VT100SGRStackAttributeBold = 1,
-    VT100SGRStackAttributeFaint = 2,
-    VT100SGRStackAttributeItalicized = 3,
-    VT100SGRStackAttributeUnderlined = 4,
-    VT100SGRStackAttributeBlink = 5,
-    VT100SGRStackAttributeInverse = 7,
-    VT100SGRStackAttributeInvisible = 8,
-    VT100SGRStackAttributeStrikethrough = 9,
-    VT100SGRStackAttributeDoubleUnderline = 21,
-    VT100SGRStackAttributeForegroundColor = 30,
-    VT100SGRStackAttributeBackgroundColor = 31,
-} VT100SGRStackAttribute;
-
-typedef struct {
-    VT100GraphicRendition graphicRendition;
-    VT100SGRStackAttribute elements[VT100CSIPARAM_MAX];
-    int numElements;
-} VT100TerminalSGRStackEntry;
-
 @interface VT100Terminal()
 @property (nonatomic, strong, readwrite) NSMutableArray<NSNumber *> *sendModifiers;
 @property (nonatomic, readwrite) VT100TerminalKeyReportingFlags keyReportingFlags;
@@ -217,8 +153,7 @@ typedef struct {
     NSMutableArray<NSNumber *> *_mainKeyReportingModeStack;
     NSMutableArray<NSNumber *> *_alternateKeyReportingModeStack;
     VT100SavedColors *_savedColors;
-    VT100TerminalSGRStackEntry _sgrStack[VT100TerminalMaxSGRStackEntries];
-    int _sgrStackSize;
+    TerminalRenditionStack *_sgrStack;
     BOOL _isScreenLike;
     BOOL _receivingMultipartFile;
 
@@ -244,6 +179,7 @@ static const int kMaxScreenRows = 4096;
         _output = [[VT100Output alloc] init];
         _encoding = _canonicalEncoding = NSASCIIStringEncoding;
         _parser = [[VT100Parser alloc] init];
+        _sgrStack = [[TerminalRenditionStack alloc] init];
         _parser.encoding = _encoding;
 
         _wraparoundMode = YES;
@@ -325,27 +261,39 @@ static const int kMaxScreenRows = 4096;
     _answerBackString = [s copy];
 }
 
-- (void)setForeground24BitColor:(NSColor *)color {
+- (void)setGraphicRendition:(VT100GraphicRendition)rendition {
     self.dirty = YES;
-    graphicRendition_.fgColorCode = color.redComponent * 255.0;
-    graphicRendition_.fgGreen = color.greenComponent * 255.0;
-    graphicRendition_.fgBlue = color.blueComponent * 255.0;
-    graphicRendition_.fgColorMode = ColorMode24bit;
+    graphicRendition_ = rendition;
+    [self updateExternalAttributes];
     [self updateDefaultChar];
+}
+
+- (void)setForeground24BitColor:(NSColor *)color {
+    VT100GraphicRendition rendition = graphicRendition_;
+    rendition.fgColorCode = color.redComponent * 255.0;
+    rendition.fgGreen = color.greenComponent * 255.0;
+    rendition.fgBlue = color.blueComponent * 255.0;
+    rendition.fgColorMode = ColorMode24bit;
+    rendition.hasDualModeFg = NO;
+    self.graphicRendition = rendition;
 }
 
 - (void)setForegroundColor:(int)fgColorCode alternateSemantics:(BOOL)altsem {
-    self.dirty = YES;
-    graphicRendition_.fgColorCode = fgColorCode;
-    graphicRendition_.fgColorMode = (altsem ? ColorModeAlternate : ColorModeNormal);
-    [self updateDefaultChar];
+    VT100GraphicRendition rendition = graphicRendition_;
+    rendition.fgColorCode = fgColorCode;
+    rendition.fgGreen = rendition.fgBlue = 0;
+    rendition.fgColorMode = altsem ? ColorModeAlternate : ColorModeNormal;
+    rendition.hasDualModeFg = NO;
+    self.graphicRendition = rendition;
 }
 
 - (void)setBackgroundColor:(int)bgColorCode alternateSemantics:(BOOL)altsem {
-    self.dirty = YES;
-    graphicRendition_.bgColorCode = bgColorCode;
-    graphicRendition_.bgColorMode = (altsem ? ColorModeAlternate : ColorModeNormal);
-    [self updateDefaultChar];
+    VT100GraphicRendition rendition = graphicRendition_;
+    rendition.bgColorCode = bgColorCode;
+    rendition.bgGreen = rendition.bgBlue = 0;
+    rendition.bgColorMode = altsem ? ColorModeAlternate : ColorModeNormal;
+    rendition.hasDualModeBg = NO;
+    self.graphicRendition = rendition;
 }
 
 - (void)setSoftAlternateScreenMode:(BOOL)softAlternateScreenMode {
@@ -403,6 +351,7 @@ static const int kMaxScreenRows = 4096;
     self.sendReceiveMode = NO;
     self.bracketedPasteMode = NO;
     self.charset = 0;
+    [_sgrStack reset];
     [self resetGraphicRendition];
     self.mouseMode = MOUSE_REPORTING_NONE;
     self.mouseFormat = MOUSE_FORMAT_XTERM;
@@ -1071,10 +1020,9 @@ static const int kMaxScreenRows = 4096;
 }
 
 - (void)resetGraphicRendition {
-    self.dirty = YES;
-    memset(&graphicRendition_, 0, sizeof(graphicRendition_));
-    [self updateExternalAttributes];
-    [self updateDefaultChar];
+    VT100GraphicRendition rendition;
+    VT100GraphicRenditionInitialize(&rendition);
+    self.graphicRendition = rendition;
 }
 
 // TODO: Respect DECSACE
@@ -1630,8 +1578,7 @@ static const int kMaxScreenRows = 4096;
         [_delegate terminalSetCharset:i toLineDrawingMode:savedCursor->lineDrawing[i]];
     }
 
-    graphicRendition_ = savedCursor->graphicRendition;
-    [self updateDefaultChar];
+    self.graphicRendition = savedCursor->graphicRendition;
 
     self.originMode = savedCursor->origin;
     self.protectedMode = savedCursor->protectedMode;
@@ -1664,17 +1611,6 @@ static const int kMaxScreenRows = 4096;
 
     // Turn off origin mode
     self.originMode = NO;
-
-    // Reset colors
-    graphicRendition_.fgColorCode = 0;
-    graphicRendition_.fgGreen = 0;
-    graphicRendition_.fgBlue = 0;
-    graphicRendition_.fgColorMode = 0;
-
-    graphicRendition_.bgColorCode = 0;
-    graphicRendition_.bgGreen = 0;
-    graphicRendition_.bgBlue = 0;
-    graphicRendition_.bgColorMode = 0;
 
     // Reset character-sets to initial state
     self.charset = 0;
@@ -1713,37 +1649,15 @@ static const int kMaxScreenRows = 4096;
     // Reset SRM
     self.sendReceiveMode = NO;
 
-    // Reset INVERSE
-    graphicRendition_.reversed = NO;
-
-    // Reset BOLD
-    graphicRendition_.bold = NO;
-
-    // Reset BLINK
-    graphicRendition_.blink = NO;
-
-    // Reset INVISIBLE
-    graphicRendition_.invisible = NO;
-
-    // Reset UNDERLINE & STRIKETHROUGH
-    graphicRendition_.underline = NO;
-    graphicRendition_.strikethrough = NO;
-    graphicRendition_.underlineStyle = VT100UnderlineStyleSingle;
+    [_sgrStack reset];
+    [self resetGraphicRendition];
 
     self.url = nil;
     self.urlParams = nil;
     _currentURL = nil;
     self.currentBlockIDList = nil;
 
-    // (Not supported: Reset INVISIBLE)
-
-    // Save screen flags
-    // Save fg, bg colors
-    // Save charset flags
-    // Save current charset
     [self saveCursor];
-
-    [self updateDefaultChar];
 
     // Reset saved cursor position to 1,1.
     VT100SavedCursor *savedCursor = [self savedCursor];
@@ -5076,128 +4990,16 @@ typedef NS_ENUM(int, iTermDECRPMSetting)  {
 }
 
 - (void)executePushSGR:(VT100Token *)token {
-    if (_sgrStackSize == VT100TerminalMaxSGRStackEntries) {
-        return;
+    if ([_sgrStack push:graphicRendition_ parameters:token.csi]) {
+        self.dirty = YES;
     }
-    self.dirty = YES;
-    _sgrStack[_sgrStackSize].graphicRendition = self.graphicRendition;
-    int j = 0;
-    if (token.csi->count == 0) {
-        const int values[] = {
-            VT100SGRStackAttributeBold,
-            VT100SGRStackAttributeFaint,
-            VT100SGRStackAttributeItalicized,
-            VT100SGRStackAttributeUnderlined,
-            VT100SGRStackAttributeBlink,
-            VT100SGRStackAttributeInverse,
-            VT100SGRStackAttributeInvisible,
-            VT100SGRStackAttributeStrikethrough,
-            VT100SGRStackAttributeDoubleUnderline,
-            VT100SGRStackAttributeForegroundColor,
-            VT100SGRStackAttributeBackgroundColor,
-        };
-        for (int i = 0; i < sizeof(values) / sizeof(*values); i++) {
-            _sgrStack[_sgrStackSize].elements[j++] = values[i];
-        }
-    } else {
-        for (int i = 0; i < token.csi->count; i++) {
-            const int attr = token.csi->p[i];
-            _sgrStack[_sgrStackSize].elements[j++] = attr;
-        }
-    }
-    _sgrStack[_sgrStackSize].numElements = j;
-    _sgrStackSize += 1;
 }
 
 - (void)executePopSGR {
-    if (_sgrStackSize == 0) {
-        return;
+    VT100GraphicRendition rendition = graphicRendition_;
+    if ([_sgrStack popInto:&rendition]) {
+        self.graphicRendition = rendition;
     }
-    self.dirty = YES;
-    _sgrStackSize -= 1;
-    VT100TerminalSGRStackEntry entry = _sgrStack[_sgrStackSize];
-
-    VT100Token *token = [VT100Token token];
-    token->type = VT100CSI_SGR;
-    token.string = nil;
-
-    VT100UnderlineStyle desiredUnderlineStyle = 0;
-    int wantUnderline = -1;  // -1: no opinion, 0: no, 1: yes
-
-    for (int i = 0; i < entry.numElements; i++) {
-        switch (entry.elements[i]) {
-            case VT100SGRStackAttributeBold:
-                graphicRendition_.bold = entry.graphicRendition.bold;
-                break;
-
-            case VT100SGRStackAttributeFaint:
-                graphicRendition_.faint = entry.graphicRendition.faint;
-                break;
-
-            case VT100SGRStackAttributeItalicized:
-                graphicRendition_.italic = entry.graphicRendition.italic;
-                break;
-
-            case VT100SGRStackAttributeUnderlined:
-                if (entry.graphicRendition.underline && (entry.graphicRendition.underlineStyle == VT100UnderlineStyleSingle ||
-                                                         entry.graphicRendition.underlineStyle == VT100UnderlineStyleCurly ||
-                                                         entry.graphicRendition.underlineStyle == VT100UnderlineStyleDouble ||
-                                                         entry.graphicRendition.underlineStyle == VT100UnderlineStyleDotted ||
-                                                         entry.graphicRendition.underlineStyle == VT100UnderlineStyleDashed)) {
-                    wantUnderline = 1;
-                    desiredUnderlineStyle = entry.graphicRendition.underlineStyle;
-                } else if (!entry.graphicRendition.underline) {
-                    wantUnderline = 0;
-                }
-                break;
-
-            case VT100SGRStackAttributeBlink:
-                graphicRendition_.blink = entry.graphicRendition.blink;
-                break;
-
-            case VT100SGRStackAttributeInverse:
-                graphicRendition_.reversed = entry.graphicRendition.reversed;
-                break;
-
-            case VT100SGRStackAttributeInvisible:
-                graphicRendition_.invisible = entry.graphicRendition.invisible;
-                break;
-
-            case VT100SGRStackAttributeStrikethrough:
-                graphicRendition_.strikethrough = entry.graphicRendition.strikethrough;
-                break;
-
-            case VT100SGRStackAttributeDoubleUnderline:
-                if (entry.graphicRendition.underline && entry.graphicRendition.underlineStyle == VT100UnderlineStyleDouble) {
-                    wantUnderline = 1;
-                    desiredUnderlineStyle = entry.graphicRendition.underlineStyle;
-                } else if (!entry.graphicRendition.underline) {
-                    wantUnderline = 0;
-                }
-                break;
-
-            case VT100SGRStackAttributeForegroundColor:
-                graphicRendition_.fgColorMode = entry.graphicRendition.fgColorMode;
-                graphicRendition_.fgColorCode = entry.graphicRendition.fgColorCode;
-                graphicRendition_.fgGreen = entry.graphicRendition.fgGreen;
-                graphicRendition_.fgBlue = entry.graphicRendition.fgBlue;
-                break;
-
-            case VT100SGRStackAttributeBackgroundColor:
-                graphicRendition_.bgColorMode = entry.graphicRendition.bgColorMode;
-                graphicRendition_.bgColorCode = entry.graphicRendition.bgColorCode;
-                graphicRendition_.bgGreen = entry.graphicRendition.bgGreen;
-                graphicRendition_.bgBlue = entry.graphicRendition.bgBlue;
-                break;
-        }
-        if (wantUnderline != -1) {
-            graphicRendition_.underline = !!wantUnderline;
-            if (wantUnderline) {
-                graphicRendition_.underlineStyle = desiredUnderlineStyle;
-            }
-        }
-    }
-    [self updateDefaultChar];
 }
 
 - (void)executeDECSCPP:(int)param {
@@ -5515,109 +5317,11 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
 }
 
 + (NSDictionary *)dictionaryForGraphicRendition:(VT100GraphicRendition)graphicRendition {
-    NSMutableDictionary *dict = [@{
-        kGraphicRenditionBoldKey: @(graphicRendition.bold),
-        kGraphicRenditionBlinkKey: @(graphicRendition.blink),
-        kGraphicRenditionInvisibleKey: @(graphicRendition.invisible),
-        kGraphicRenditionUnderlineKey: @(graphicRendition.underline),
-        kGraphicRenditionStrikethroughKey: @(graphicRendition.strikethrough),
-        kGraphicRenditionUnderlineStyle: @(graphicRendition.underlineStyle),
-        kGraphicRenditionReversedKey: @(graphicRendition.reversed),
-        kGraphicRenditionFaintKey: @(graphicRendition.faint),
-        kGraphicRenditionItalicKey: @(graphicRendition.italic),
-        kGraphicRenditionForegroundColorCodeKey: @(graphicRendition.fgColorCode),
-        kGraphicRenditionForegroundGreenKey: @(graphicRendition.fgGreen),
-        kGraphicRenditionForegroundBlueKey: @(graphicRendition.fgBlue),
-        kGraphicRenditionForegroundModeKey: @(graphicRendition.fgColorMode),
-        kGraphicRenditionBackgroundColorCodeKey: @(graphicRendition.bgColorCode),
-        kGraphicRenditionBackgroundGreenKey: @(graphicRendition.bgGreen),
-        kGraphicRenditionBackgroundBlueKey: @(graphicRendition.bgBlue),
-        kGraphicRenditionBackgroundModeKey: @(graphicRendition.bgColorMode),
-        kGraphicRenditionHasUnderlineColorKey: @(graphicRendition.hasUnderlineColor),
-        kGraphicRenditionUnderlineColorCodeKey: @(graphicRendition.underlineColor.red),
-        kGraphicRenditionUnderlineGreenKey: @(graphicRendition.underlineColor.green),
-        kGraphicRenditionUnderlineBlueKey: @(graphicRendition.underlineColor.blue),
-        kGraphicRenditionUnderlineModeKey: @(graphicRendition.underlineColor.mode),
-    } mutableCopy];
-    // Dual-mode fields are written only when set. Single-color renditions
-    // produce a dict with the same shape older iTerm2 wrote.
-    if (graphicRendition.hasDualModeFg) {
-        dict[kGraphicRenditionHasDualModeFgKey] = @YES;
-        dict[kGraphicRenditionFgDarkColorCodeKey] = @(graphicRendition.fgDarkColorCode);
-        dict[kGraphicRenditionFgDarkGreenKey] = @(graphicRendition.fgDarkGreen);
-        dict[kGraphicRenditionFgDarkBlueKey] = @(graphicRendition.fgDarkBlue);
-        dict[kGraphicRenditionFgDarkModeKey] = @(graphicRendition.fgDarkColorMode);
-    }
-    if (graphicRendition.hasDualModeBg) {
-        dict[kGraphicRenditionHasDualModeBgKey] = @YES;
-        dict[kGraphicRenditionBgDarkColorCodeKey] = @(graphicRendition.bgDarkColorCode);
-        dict[kGraphicRenditionBgDarkGreenKey] = @(graphicRendition.bgDarkGreen);
-        dict[kGraphicRenditionBgDarkBlueKey] = @(graphicRendition.bgDarkBlue);
-        dict[kGraphicRenditionBgDarkModeKey] = @(graphicRendition.bgDarkColorMode);
-    }
-    if (graphicRendition.hasUnderlineColor && graphicRendition.underlineColor.hasDarkVariant) {
-        dict[kGraphicRenditionHasDarkUnderlineKey] = @YES;
-        dict[kGraphicRenditionUnderlineDarkRedKey] = @(graphicRendition.underlineColor.redDark);
-        dict[kGraphicRenditionUnderlineDarkGreenKey] = @(graphicRendition.underlineColor.greenDark);
-        dict[kGraphicRenditionUnderlineDarkBlueKey] = @(graphicRendition.underlineColor.blueDark);
-    }
-    return dict;
+    return [TerminalRendition archiveRendition:graphicRendition];
 }
 
 + (VT100GraphicRendition)graphicRenditionFromDictionary:(NSDictionary *)dict {
-    VT100GraphicRendition graphicRendition = { 0 };
-    graphicRendition.bold = [dict[kGraphicRenditionBoldKey] boolValue];
-    graphicRendition.blink = [dict[kGraphicRenditionBlinkKey] boolValue];
-    graphicRendition.invisible = [dict[kGraphicRenditionInvisibleKey] boolValue];
-    graphicRendition.underline = [dict[kGraphicRenditionUnderlineKey] boolValue];
-    graphicRendition.strikethrough = [dict[kGraphicRenditionStrikethroughKey] boolValue];
-    graphicRendition.underlineStyle = [dict[kGraphicRenditionUnderlineStyle] unsignedIntegerValue];
-    graphicRendition.reversed = [dict[kGraphicRenditionReversedKey] boolValue];
-    graphicRendition.faint = [dict[kGraphicRenditionFaintKey] boolValue];
-    graphicRendition.italic = [dict[kGraphicRenditionItalicKey] boolValue];
-
-    graphicRendition.fgColorCode = [dict[kGraphicRenditionForegroundColorCodeKey] intValue];
-    graphicRendition.fgGreen = [dict[kGraphicRenditionForegroundGreenKey] intValue];
-    graphicRendition.fgBlue = [dict[kGraphicRenditionForegroundBlueKey] intValue];
-    graphicRendition.fgColorMode = [dict[kGraphicRenditionForegroundModeKey] intValue];
-
-    graphicRendition.bgColorCode = [dict[kGraphicRenditionBackgroundColorCodeKey] intValue];
-    graphicRendition.bgGreen = [dict[kGraphicRenditionBackgroundGreenKey] intValue];
-    graphicRendition.bgBlue = [dict[kGraphicRenditionBackgroundBlueKey] intValue];
-    graphicRendition.bgColorMode = [dict[kGraphicRenditionBackgroundModeKey] intValue];
-
-    graphicRendition.hasUnderlineColor = [dict[kGraphicRenditionHasUnderlineColorKey] boolValue];
-    graphicRendition.underlineColor.red = [dict[kGraphicRenditionUnderlineColorCodeKey] intValue];
-    graphicRendition.underlineColor.green = [dict[kGraphicRenditionUnderlineGreenKey] intValue];
-    graphicRendition.underlineColor.blue = [dict[kGraphicRenditionUnderlineBlueKey] intValue];
-    graphicRendition.underlineColor.mode = [dict[kGraphicRenditionUnderlineModeKey] intValue];
-
-    // Dual-mode fields. Missing keys (older state files) default to NO/0
-    // via boolValue/intValue on nil, so a single-color rendition is fully
-    // restored without phantom dark variants.
-    if ([dict[kGraphicRenditionHasDualModeFgKey] boolValue]) {
-        graphicRendition.hasDualModeFg = YES;
-        graphicRendition.fgDarkColorCode = [dict[kGraphicRenditionFgDarkColorCodeKey] intValue];
-        graphicRendition.fgDarkGreen = [dict[kGraphicRenditionFgDarkGreenKey] intValue];
-        graphicRendition.fgDarkBlue = [dict[kGraphicRenditionFgDarkBlueKey] intValue];
-        graphicRendition.fgDarkColorMode = [dict[kGraphicRenditionFgDarkModeKey] intValue];
-    }
-    if ([dict[kGraphicRenditionHasDualModeBgKey] boolValue]) {
-        graphicRendition.hasDualModeBg = YES;
-        graphicRendition.bgDarkColorCode = [dict[kGraphicRenditionBgDarkColorCodeKey] intValue];
-        graphicRendition.bgDarkGreen = [dict[kGraphicRenditionBgDarkGreenKey] intValue];
-        graphicRendition.bgDarkBlue = [dict[kGraphicRenditionBgDarkBlueKey] intValue];
-        graphicRendition.bgDarkColorMode = [dict[kGraphicRenditionBgDarkModeKey] intValue];
-    }
-    if (graphicRendition.hasUnderlineColor &&
-        [dict[kGraphicRenditionHasDarkUnderlineKey] boolValue]) {
-        graphicRendition.underlineColor.hasDarkVariant = YES;
-        graphicRendition.underlineColor.redDark = [dict[kGraphicRenditionUnderlineDarkRedKey] intValue];
-        graphicRendition.underlineColor.greenDark = [dict[kGraphicRenditionUnderlineDarkGreenKey] intValue];
-        graphicRendition.underlineColor.blueDark = [dict[kGraphicRenditionUnderlineDarkBlueKey] intValue];
-    }
-
-    return graphicRendition;
+    return [TerminalRendition renditionFromArchive:[NSDictionary castFrom:dict]];
 }
 
 - (NSDictionary *)dictionaryForSavedCursor:(VT100SavedCursor)savedCursor {
@@ -5681,7 +5385,7 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
            kTerminalStateReportKeyUp: @(self.reportKeyUp),
            kTerminalStateMetaSendsEscape: @(self.metaSendsEscape),
            kTerminalStateAlternateScrollMode: @(self.alternateScrollMode),
-           kTerminalStateSGRStack: [self sgrStack],
+           kTerminalStateSGRStack: _sgrStack.archive,
            kTerminalStateDECSACE: @(_decsaceRectangleMode),
            kTerminalStateSendModifiers: _sendModifiers ?: @[],
            kTerminalStateKeyReportingFlags: @(_keyReportingFlags),
@@ -5751,7 +5455,7 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
     self.reportKeyUp = [dict[kTerminalStateReportKeyUp] boolValue];
     self.metaSendsEscape = [dict[kTerminalStateMetaSendsEscape] boolValue];
     self.alternateScrollMode = [dict[kTerminalStateAlternateScrollMode] boolValue];
-    [self setSGRStack:dict[kTerminalStateSGRStack]];
+    [_sgrStack restoreFromArchive:dict[kTerminalStateSGRStack]];
     _decsaceRectangleMode = [dict[kTerminalStateDECSACE] boolValue];
     self.sendResizeNotifications = [dict[kTerminalStateResizeNotifications] boolValue];
     self.sendUnsolicitedDarkModeDSR = [dict[kTerminalStateSendUnsolicitedDarkModeDSRNotifications] boolValue];
@@ -5807,8 +5511,7 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
 
     self.bracketedPasteMode = [dict[kTerminalStateBracketedPasteModeKey] boolValue];
     numLock_ = [dict[kTerminalStateNumLockKey] boolValue];
-    graphicRendition_ = [VT100Terminal graphicRenditionFromDictionary:dict[kTerminalStateGraphicRenditionKey]];
-    [self updateDefaultChar];
+    self.graphicRendition = [VT100Terminal graphicRenditionFromDictionary:dict[kTerminalStateGraphicRenditionKey]];
     mainSavedCursor_ = [self savedCursorFromDictionary:dict[kTerminalStateMainSavedCursorKey]];
     altSavedCursor_ = [self savedCursorFromDictionary:dict[kTerminalStateAltSavedCursorKey]];
     self.allowColumnMode = [dict[kTerminalStateAllowColumnModeKey] boolValue];
@@ -5820,6 +5523,12 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
     if (dict[kTerminalStateUnicodeVersionStack]) {
         [_unicodeVersionStack addObjectsFromArray:dict[kTerminalStateUnicodeVersionStack]];
     }
+    const VT100SavedCursor *saved = [self savedCursor];
+    [_parser restoreRendition:graphicRendition_
+                protectedMode:_protectedMode != VT100TerminalProtectedModeNone
+               savedRendition:saved->graphicRendition
+           savedProtectedMode:saved->protectedMode != VT100TerminalProtectedModeNone
+                        stack:_sgrStack];
 }
 
 - (NSString *)stringBeforeNewline:(NSString *)title {
@@ -5854,65 +5563,6 @@ static iTermPromise<NSNumber *> *VT100TerminalPromiseOfDECRPMSettingFromBoolean(
     } else {
         return unsafeTitle;
     }
-}
-
-- (NSArray<NSDictionary *> *)sgrStack {
-    NSMutableArray *result = [NSMutableArray array];
-    for (int i = 0; i < _sgrStackSize; i++) {
-        NSMutableArray<NSNumber *> *elements = [NSMutableArray array];
-        for (int j = 0; j < _sgrStack[i].numElements; j++) {
-            [elements addObject:@(_sgrStack[i].elements[j])];
-        }
-        [result addObject:@{ @"state": [VT100Terminal dictionaryForGraphicRendition:_sgrStack[i].graphicRendition],
-                             @"elements": elements }];
-    }
-    return result;
-}
-
-- (void)setSGRStack:(id)obj {
-    self.dirty = YES;
-    NSArray *array = [NSArray castFrom:obj];
-    if (!array) {
-        _sgrStackSize = 0;
-        return;
-    }
-    [array enumerateObjectsUsingBlock:^(id  _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        if (idx >= VT100TerminalMaxSGRStackEntries) {
-            *stop = YES;
-            return;
-        }
-        NSDictionary *dict = [NSDictionary castFrom:obj];
-        if (!dict) {
-            *stop = YES;
-            return;
-        }
-        NSDictionary *state = [NSDictionary castFrom:dict[@"state"]];
-        if (!state) {
-            *stop = YES;
-            return;
-        }
-        self->_sgrStack[idx].graphicRendition = [VT100Terminal graphicRenditionFromDictionary:state];
-        NSArray *elements = [NSArray castFrom:dict[@"elements"]];
-        if (!elements) {
-            *stop = YES;
-            return;
-        }
-        if (elements.count > VT100CSIPARAM_MAX) {
-            *stop = YES;
-            return;
-        }
-        if ([elements anyWithBlock:^BOOL(id anObject) {
-            return ![anObject isKindOfClass:[NSNumber class]];
-        }]) {
-            *stop = YES;
-            return;
-        }
-        [elements enumerateObjectsUsingBlock:^(NSNumber *_Nonnull n, NSUInteger j, BOOL * _Nonnull stop) {
-            _sgrStack[idx].elements[j] = n.intValue;
-        }];
-        _sgrStack[idx].numElements = elements.count;
-        _sgrStackSize = idx;
-    }];
 }
 
 @end

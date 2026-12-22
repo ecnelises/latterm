@@ -21,7 +21,6 @@
 
 #include <stdatomic.h>
 
-static const size_t VT100ParserMaxSGRStackEntries = 10;
 static const NSInteger kMinPreconvertStringLength = 4;
 static _Atomic int64_t sOutstandingPreconvertBytes = 0;
 
@@ -55,8 +54,7 @@ static _Atomic int64_t sOutstandingPreconvertBytes = 0;
     BOOL _savedShadowProtectedMode;
 
     // Shadow SGR stack for XTPUSHSGR/XTPOPSGR.
-    VT100GraphicRendition _shadowSGRStack[VT100ParserMaxSGRStackEntries];
-    int _shadowSGRStackSize;
+    TerminalRenditionStack *_shadowSGRStack;
 }
 
 - (instancetype)init {
@@ -67,6 +65,7 @@ static _Atomic int64_t sOutstandingPreconvertBytes = 0;
         _controlParser = [[VT100ControlParser alloc] init];
         _sshParsers = [[NSMutableDictionary alloc] init];
         _mainSSHParserPID = -1;
+        _shadowSGRStack = [[TerminalRenditionStack alloc] init];
         [self resetShadowState];
     }
     return self;
@@ -575,36 +574,30 @@ static _Atomic int64_t sOutstandingPreconvertBytes = 0;
     VT100GraphicRenditionInitialize(&_savedShadowRendition);
     _shadowProtectedMode = NO;
     _savedShadowProtectedMode = NO;
-    _shadowSGRStackSize = 0;
+    [_shadowSGRStack reset];
 }
 
 #pragma mark - Shadow SGR Tracking
 
-- (void)applySGRToShadowRendition:(CSIParam *)csi {
-    (void)[TerminalRendition apply:csi to:&_shadowRendition];
-}
-
-- (void)applyShadowPushSGR {
-    if (_shadowSGRStackSize >= VT100ParserMaxSGRStackEntries) {
-        return;
+- (void)restoreRendition:(VT100GraphicRendition)rendition
+           protectedMode:(BOOL)protectedMode
+          savedRendition:(VT100GraphicRendition)savedRendition
+      savedProtectedMode:(BOOL)savedProtectedMode
+                   stack:(TerminalRenditionStack *)stack {
+    @synchronized (self) {
+        _shadowRendition = rendition;
+        _shadowProtectedMode = protectedMode;
+        _savedShadowRendition = savedRendition;
+        _savedShadowProtectedMode = savedProtectedMode;
+        [_shadowSGRStack replaceWith:stack];
     }
-    _shadowSGRStack[_shadowSGRStackSize] = _shadowRendition;
-    _shadowSGRStackSize += 1;
-}
-
-- (void)applyShadowPopSGR {
-    if (_shadowSGRStackSize == 0) {
-        return;
-    }
-    _shadowSGRStackSize -= 1;
-    _shadowRendition = _shadowSGRStack[_shadowSGRStackSize];
 }
 
 - (void)updateShadowStateForToken:(VT100Token *)token {
     switch (token->type) {
         case VT100CSI_SGR:
             if (token.csi) {
-                [self applySGRToShadowRendition:token.csi];
+                (void)[TerminalRendition apply:token.csi to:&_shadowRendition];
             }
             break;
         case VT100CSI_RIS:
@@ -613,10 +606,10 @@ static _Atomic int64_t sOutstandingPreconvertBytes = 0;
             [self resetShadowState];
             break;
         case XTERMCC_XTPUSHSGR:
-            [self applyShadowPushSGR];
+            (void)[_shadowSGRStack push:_shadowRendition parameters:token.csi];
             break;
         case XTERMCC_XTPOPSGR:
-            [self applyShadowPopSGR];
+            (void)[_shadowSGRStack popInto:&_shadowRendition];
             break;
         case VT100CSI_DECSC:
             _savedShadowRendition = _shadowRendition;

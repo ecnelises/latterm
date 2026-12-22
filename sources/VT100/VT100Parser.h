@@ -11,6 +11,7 @@
 #import "VT100Token.h"
 
 @class VT100TmuxParser;
+@class TerminalRenditionStack;
 
 @interface VT100Parser : NSObject
 
@@ -43,6 +44,13 @@
 
 // Reset but preserve SSH state.
 - (void)resetExceptSSH;
+
+// Seed preconversion from the restored state before consuming more PTY output.
+- (void)restoreRendition:(VT100GraphicRendition)rendition
+           protectedMode:(BOOL)protectedMode
+          savedRendition:(VT100GraphicRendition)savedRendition
+      savedProtectedMode:(BOOL)savedProtectedMode
+                   stack:(TerminalRenditionStack *)stack;
 
 // Push config from mutation thread for pre-converting non-ASCII strings.
 // Thread-safe: called from mutation thread, read from parser thread.
