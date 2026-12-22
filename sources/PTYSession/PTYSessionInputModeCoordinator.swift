@@ -607,13 +607,13 @@ enum PTYSessionPasteboardPolicy {
         guard let session else { return }
         session.textview?.removeContentNavigationShortcutsAndSearchResults(session.modeHandler.clearSelectionsOnExit)
         session.screen.performBlock(joinedThreads: { _, mutableState, _ in
-            mutableState.shortcutNavigationMode = false
+            mutableState.tokenExecutor.setInputPaused(false, for: .shortcutNavigation)
         })
     }
 
     @objc func shortcutNavigationDidBegin() {
         session?.screen.performBlock(joinedThreads: { _, mutableState, _ in
-            mutableState.shortcutNavigationMode = true
+            mutableState.tokenExecutor.setInputPaused(true, for: .shortcutNavigation)
         })
     }
 
@@ -635,13 +635,10 @@ enum PTYSessionPasteboardPolicy {
             if session.textview?.selection.live == true {
                 session.textview?.selection.endLive()
             }
-            session.screen.mutateAsynchronously { _, mutableState, _ in
-                mutableState.scheduleTokenExecution()
-            }
         }
         session.composerManager.temporarilyHidden = enabled
         session.screen.performBlock(joinedThreads: { _, mutableState, _ in
-            mutableState.copyMode = enabled
+            mutableState.tokenExecutor.setInputPaused(enabled, for: .copyMode)
         })
     }
 

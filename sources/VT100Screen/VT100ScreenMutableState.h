@@ -432,11 +432,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 
 #pragma mark - Token Execution
 
-// Factors that could cause tokens to queue instead of execute.
-@property (nonatomic) BOOL taskPaused;
-@property (nonatomic) BOOL copyMode;
-@property (nonatomic) BOOL shortcutNavigationMode;
-
 // Factors that cause tokens to be discarded.
 @property (nonatomic) BOOL isTmuxGateway;
 @property (nonatomic) BOOL hasMuteCoprocess;
@@ -504,8 +499,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 // willRemove hook. Safe to call unconditionally — it's a no-op when
 // nothing's stale.
 - (void)pruneAidRegistry;
-
-- (void)scheduleTokenExecution;
 
 // This will be true while there's a request for a report that hasn't been responded to yet.
 @property (atomic, readonly) BOOL sendingIsBlocked;

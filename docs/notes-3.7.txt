@@ -27,6 +27,8 @@ Terminal-first fork changes:
   terminal control sequences.
 - Confirm saved jobs with the server before
   quitting and match exits by launch ID.
+- Finish the last output before showing exit
+  messages, even after leaving copy mode.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

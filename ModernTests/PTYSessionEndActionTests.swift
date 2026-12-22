@@ -17,6 +17,7 @@ import XCTest
 final class PTYSessionEndActionTests: XCTestCase {
     private final class RecordingTask: PTYTask {
         var kills = [iTermJobManagerKillingMode]()
+        var onKill: (() -> Void)?
         var writes = [Data]()
         var commands = [String]()
         var reply: ((Bool) -> Void)?
@@ -30,6 +31,7 @@ final class PTYSessionEndActionTests: XCTestCase {
 
         override func kill(with mode: iTermJobManagerKillingMode) {
             kills.append(mode)
+            onKill?()
         }
 
         override func write(_ data: Data!) {
@@ -166,6 +168,63 @@ final class PTYSessionEndActionTests: XCTestCase {
         XCTAssertTrue(empty.arguments.isEmpty)
     }
 
+    func testThreadedEOFWaitsForTheLastBytesAcrossOverlappingInputPauses() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        session.profile = [KEY_GUID: ProfileModel.freshGuid()!, KEY_SEND_SESSION_ENDED_ALERT: false]
+        session.endAction = .close
+        let task = try XCTUnwrap(RecordingTask())
+        session.shell = task
+        let driver = try XCTUnwrap(task.delegate as? PTYSessionLifecycle)
+        let screen = try XCTUnwrap(session.screen)
+        // Synthetic sessions have no window to publish their display state.
+        let display = SpyingScreenDelegate()
+        display.screen = screen
+        screen.delegate = display
+        task.onKill = {
+            XCTAssertTrue(screen.compactLineDumpWithHistory().contains("last line"))
+        }
+        screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalEnabled = true
+            state.terminal?.termType = "xterm"
+            screen.destructivelySetScreenWidth(80, height: 6, mutableState: state)
+            state.tokenExecutor.setInputPaused(true, for: .copyMode)
+            state.tokenExecutor.setInputPaused(true, for: .shortcutNavigation)
+        })
+        driver.taskDidChangePaused(task, paused: true)
+        var final = Array("last line".utf8).map { CChar(bitPattern: $0) }
+        let permit = try XCTUnwrap(driver.taskInputGate?.tryReserve())
+        final.withUnsafeMutableBufferPointer { bytes in
+            driver.threadedReadTask(bytes.baseAddress, length: Int32(bytes.count), permit: permit)
+        }
+        driver.threadedTaskBrokenPipe()
+        let drained = expectation(description: "EOF and checkpoint both delivered")
+        screen.prepareForJobHandoff { _ in
+            XCTAssertTrue(session.exited)
+            XCTAssertEqual(task.kills, [.brokenPipe])
+            let snapshot = screen.compactLineDumpWithHistory()
+            screen.performBlock(joinedThreads: { _, state, _ in
+                let text = state.compactLineDumpWithHistoryAndContinuationMarksAndLineNumbers()
+                XCTAssertTrue(text.contains("last line"), text)
+                XCTAssertTrue(snapshot.contains("last line"), snapshot)
+            })
+            drained.fulfill()
+        }
+
+        func checkStillPaused() {
+            let turn = expectation(description: "mutation and main queues advanced")
+            iTermGCD.mutationQueue().async { DispatchQueue.main.async { turn.fulfill() } }
+            wait(for: [turn], timeout: 5)
+            XCTAssertFalse(session.exited)
+            XCTAssertTrue(task.kills.isEmpty)
+        }
+        checkStillPaused()
+        driver.taskDidChangePaused(task, paused: false)
+        screen.performBlock(joinedThreads: { _, state, _ in state.tokenExecutor.setInputPaused(false, for: .copyMode) })
+        checkStillPaused()
+        screen.performBlock(joinedThreads: { _, state, _ in state.tokenExecutor.setInputPaused(false, for: .shortcutNavigation) })
+        withExtendedLifetime(display) { wait(for: [drained], timeout: 10) }
+    }
+
     func testExitCleanupRunsOnlyOncePerTask() throws {
         let session = try XCTUnwrap(PTYSession(synthetic: true))
         session.profile = [KEY_GUID: ProfileModel.freshGuid()!, KEY_SEND_SESSION_ENDED_ALERT: false]
@@ -221,7 +280,7 @@ final class PTYSessionEndActionTests: XCTestCase {
         XCTAssertFalse(replacement.execDidFail)
         XCTAssertFalse(replacement.restarting)
         let drained = expectation(description: "All queued exit callbacks delivered")
-        DispatchQueue.main.async { drained.fulfill() }
+        session.screen.prepareForJobHandoff { _ in drained.fulfill() }
         wait(for: [drained], timeout: 5)
         XCTAssertFalse(session.exited)
         XCTAssertFalse(session.shell === oldTask)
@@ -235,7 +294,7 @@ final class PTYSessionEndActionTests: XCTestCase {
             session.shell.delegate?.taskDidChangePaused(session.shell, paused: value)
             session.shell.delegate?.taskMuteCoprocessDidChange(session.shell, hasMuteCoprocess: value)
             session.screen.performBlock(joinedThreads: { _, state, _ in
-                XCTAssertEqual(state.taskPaused, value)
+                XCTAssertEqual(state.tokenExecutor.inputPauses.contains(.task), value)
                 XCTAssertEqual(state.hasMuteCoprocess, value)
             })
         }

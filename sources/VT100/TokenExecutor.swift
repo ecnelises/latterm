@@ -154,11 +154,37 @@ class TokenExecutor: NSObject {
         impl.schedule()
     }
 
+    enum InputPause {
+        case task, copyMode, shortcutNavigation
+    }
+
+    private(set) var inputPauses = Set<InputPause>()
+    @objc var inputSuspended: Bool { !inputPauses.isEmpty }
+
+    /// These holds overlap. Resume exactly once, when the last owner lets
+    /// go, even if the PTY is already full or has reached EOF.
+    func setInputPaused(_ paused: Bool, for reason: InputPause) {
+#if DEBUG
+        iTermGCD.assertMutationQueueSafe()
+#endif
+        if paused {
+            inputPauses.insert(reason)
+        } else if inputPauses.remove(reason) != nil && inputPauses.isEmpty {
+            impl.schedule()
+        }
+    }
+
+    func whenPTYClosed(_ completion: @escaping () -> Void) {
+        queue.async { [weak self] in
+            self?.impl.whenInputDrained(ending: true, completion)
+        }
+    }
+
     /// Called only after the PTY reader has stopped. A normal async
     /// dispatch alone could overtake a deferred or paused token batch.
     @objc func whenInputDrained(_ completion: @escaping () -> Void) {
         queue.async { [weak self] in
-            self?.impl.whenInputDrained(completion)
+            self?.impl.whenInputDrained(ending: false, completion)
         }
     }
 
@@ -327,20 +353,33 @@ private final class TokenExecutorImpl {
     private var taskQueue = iTermTaskQueue()
     private var sideEffects = iTermTaskQueue()
     private let tokenQueue = TwoTierTokenQueue()
-    // One outstanding checkpoint per application. A new request replaces
-    // the weak callback left by a timed-out attempt in a paused session.
-    private var inputDrained: (() -> Void)?
+    // A timed-out checkpoint can be replaced without losing the pending
+    // EOF of the current PTY. If both are ready, let the exit invalidate
+    // stale checkpoint identities before the application saves its panes.
+    private var checkpoint: (() -> Void)?
+    private var pendingExits = [() -> Void]()
 
-    func whenInputDrained(_ completion: @escaping () -> Void) {
-        inputDrained = completion
+    func whenInputDrained(ending: Bool, _ completion: @escaping () -> Void) {
+        if ending {
+            pendingExits.append(completion)
+        } else {
+            checkpoint = completion
+        }
         checkInputDrained()
     }
 
     private func checkInputDrained() {
-        guard let completion = inputDrained, executingCount == 0, tokenQueue.isEmpty else { return }
-        inputDrained = nil
-        DispatchQueue.main.async { completion() }
+        guard !pendingExits.isEmpty || checkpoint != nil, executingCount == 0, tokenQueue.isEmpty else { return }
+        let exits = pendingExits
+        let save = checkpoint
+        pendingExits = []
+        checkpoint = nil
+        DispatchQueue.main.async {
+            for exit in exits { exit() }
+            save?()
+        }
     }
+
     private var pauseCount = iTermAtomicInt64Create()
     // Nonzero means a report may be sent without first pausing+syncing, because a
     // sync has happened and no state side effect has been scheduled since. It is
@@ -451,6 +490,7 @@ private final class TokenExecutorImpl {
 #endif
         tokenQueue.removeAll()
         continuingBurst = false
+        checkInputDrained()
     }
 
     // You can call this on any queue
@@ -655,7 +695,7 @@ private final class TokenExecutorImpl {
         defer {
             executingCount -= 1
             executeHighPriorityTasks()
-            if inputDrained != nil { checkInputDrained() }
+            checkInputDrained()
             if TokenExecutor.enableTimingStats {
                 Self.mutationTimingStats.recordEnd()
             }

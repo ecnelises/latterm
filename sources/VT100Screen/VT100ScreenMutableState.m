@@ -5942,12 +5942,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 }
 
 
-#pragma mark - Token Execution
-
-- (void)scheduleTokenExecution {
-    [_tokenExecutor schedule];
-}
-
 #pragma mark - Triggers
 
 - (void)evaluateTriggers:(void (^ NS_NOESCAPE)(PTYTriggerEvaluator *triggerEvaluator))block {
@@ -8127,19 +8121,7 @@ launchCoprocessWithCommand:(NSString *)command
     self.primaryGrid.currentDate = now;
     self.altGrid.currentDate = now;
 
-    if (!self.terminalEnabled) {
-        return YES;
-    }
-    if (self.taskPaused) {
-        return YES;
-    }
-    if (self.copyMode) {
-        return YES;
-    }
-    if (self.shortcutNavigationMode) {
-        return YES;
-    }
-    return NO;
+    return !self.terminalEnabled || _tokenExecutor.inputSuspended;
 }
 
 - (BOOL)tokenExecutorShouldDiscardToken:(VT100Token *)token

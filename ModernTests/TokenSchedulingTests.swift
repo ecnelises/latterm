@@ -41,6 +41,15 @@ final class TokenSchedulingTests: XCTestCase {
         func tokenExecutorWillExecuteTokens() {}
     }
 
+    private func onMutationQueue(_ body: @escaping () -> Void) {
+        let completed = expectation(description: "mutation turn")
+        queue.async {
+            body()
+            completed.fulfill()
+        }
+        wait(for: [completed], timeout: 10)
+    }
+
     private func controls(_ count: Int) -> TokenArray {
         var vector = CVector()
         CVectorCreate(&vector, Int32(count))
@@ -56,18 +65,18 @@ final class TokenSchedulingTests: XCTestCase {
         let count = 8_192
         let stream = controls(count)
         let drained = expectation(description: "last batch executed")
-        queue.sync {
+        onMutationQueue {
             peer.onVisit = {
                 XCTAssertGreaterThan(busy.visited, 0)
                 XCTAssertLessThan(busy.visited, count)
                 XCTAssertEqual(busy.bytes, 0)
             }
             busy.executor.enqueue(stream, injected: false)
-            peer.executor.enqueue(controls(1), injected: false)
+            peer.executor.enqueue(self.controls(1), injected: false)
             busy.executor.whenInputDrained { drained.fulfill() }
         }
         wait(for: [drained], timeout: 10)
-        queue.sync {
+        onMutationQueue {
             XCTAssertEqual(peer.visited, 1)
             XCTAssertEqual(busy.visited, count)
             XCTAssertEqual(busy.bytes, count)
@@ -79,22 +88,44 @@ final class TokenSchedulingTests: XCTestCase {
     func testBlockedBurstPostsOneTurnAndResumesWithoutNewInput() {
         let pane = Pane()
         let drained = expectation(description: "resumed pane")
-        queue.sync {
+        onMutationQueue {
             pane.paused = true
-            for _ in 0..<40 { pane.executor.enqueue(controls(1), injected: false) }
+            for _ in 0..<40 { pane.executor.enqueue(self.controls(1), injected: false) }
             pane.executor.whenInputDrained { drained.fulfill() }
         }
-        queue.sync {
+        onMutationQueue {
             XCTAssertEqual(pane.visited, 0)
             XCTAssertEqual(pane.checks, 1)
             pane.paused = false
             pane.executor.schedule()
         }
         wait(for: [drained], timeout: 10)
-        queue.sync {
+        onMutationQueue {
             XCTAssertEqual(pane.visited, 40)
             XCTAssertEqual(pane.bytes, 40)
         }
+    }
+
+    func testReplacingATimedOutCheckpointKeepsExitCallbacksInOrder() {
+        let pane = Pane()
+        let drained = expectation(description: "checkpoint after both task exits")
+        var seen = [String]()
+        onMutationQueue {
+            pane.paused = true
+            pane.executor.enqueue(self.controls(2), injected: false)
+            pane.executor.whenPTYClosed { seen.append("previous") }
+            pane.executor.whenInputDrained { XCTFail("Superseded checkpoint") }
+            pane.executor.whenPTYClosed { seen.append("current") }
+            pane.executor.whenInputDrained {
+                XCTAssertEqual(seen, ["previous", "current"])
+                drained.fulfill()
+            }
+        }
+        onMutationQueue {
+            pane.paused = false
+            pane.executor.schedule()
+        }
+        withExtendedLifetime(pane) { wait(for: [drained], timeout: 10) }
     }
 
     func testTextCoalescingBoundsEachGangAndAccountsForLargerChannelReads() {
@@ -127,7 +158,7 @@ final class TokenSchedulingTests: XCTestCase {
         let drained = expectation(description: "scheduled reentrantly")
         let extra = controls(2)
         var visits = [Int]()
-        queue.sync {
+        onMutationQueue {
             pane.onVisit = { [weak pane] in
                 guard let pane, pane.visited == 1 else { return }
                 pane.executor.scheduleHighPriorityTask { [weak pane] in
@@ -136,11 +167,11 @@ final class TokenSchedulingTests: XCTestCase {
                     pane.executor.enqueue(extra, injected: true)
                 }
             }
-            pane.executor.enqueue(controls(3), injected: false)
+            pane.executor.enqueue(self.controls(3), injected: false)
             pane.executor.whenInputDrained { drained.fulfill() }
         }
         wait(for: [drained], timeout: 10)
-        queue.sync {
+        onMutationQueue {
             XCTAssertEqual(visits, [1])
             XCTAssertEqual(pane.visited, 5)
             XCTAssertEqual(pane.bytes, 5)

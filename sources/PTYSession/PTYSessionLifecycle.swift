@@ -48,7 +48,15 @@ import AppKit
         screen.threadedReadTask(buffer, length: length, permit: permit)
     }
 
-    func threadedTaskBrokenPipe() { deferExit() }
+    func threadedTaskBrokenPipe() {
+        screen.mutableState.tokenExecutor.whenPTYClosed { [weak self] in
+            guard let self, let session = self.activeSession, !session.exited else { return }
+            // Publish the final screen and its side effects before logging
+            // stops, exit observers run, or a replacement job takes over.
+            self.screen.performBlock(joinedThreads: { _, _, _ in })
+            self.finish(error: nil)
+        }
+    }
     func taskDiedImmediately() { deferExit() }
     func taskDiedWithError(_ error: String!) { deferExit(error) }
 
@@ -70,7 +78,9 @@ import AppKit
 
     func taskDidChangePaused(_ task: PTYTask!, paused: Bool) {
         guard task === self.task, activeSession != nil else { return }
-        screen.performBlock(joinedThreads: { _, state, _ in state.taskPaused = paused })
+        screen.performBlock(joinedThreads: { _, state, _ in
+            state.tokenExecutor.setInputPaused(paused, for: .task)
+        })
     }
 
     func taskMuteCoprocessDidChange(_ task: PTYTask!, hasMuteCoprocess: Bool) {
