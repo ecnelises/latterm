@@ -11,264 +11,175 @@
 #import "iTermMalloc.h"
 #import "DebugLogging.h"
 
-// This is a shareable reference count.
-// It is used to implement copy-on-write.
-// After initialization its count is 1.
-@interface CopyOnWriteRefCount: NSObject
-
-- (CopyOnWriteRefCount *)increment;
-- (CopyOnWriteRefCount *)decrement;
-
-// If the count less than 2, this does nothing.
-// Otherwise, decrement the count and while the lock is still held invoke closure().
-// To implement copy on write, `closure` should copy the underlying data and
-// allocate a new reference count for its owning object. Other instances will
-// retain a pointer to this reference count and the original data.
-- (void)ifPluralDecrementThen:(void (^NS_NOESCAPE)(void))closure;
-@end
-
-@implementation CopyOnWriteRefCount {
-    os_unfair_lock _lock;
-    int _count;  // guarded by _lock
+// ARC owns the two cache references. The C metadata separately retains
+// its external attributes and must release them before the slot is reused.
+static inline void ClearRow(LineBlockMetadata *row) {
+    iTermMetadataRelease(row->lineMetadata);
+    *row = (LineBlockMetadata){ 0 };
 }
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _lock = OS_UNFAIR_LOCK_INIT;
-        _count = 1;
-    }
-    return self;
+static inline void InvalidateLayout(LineBlockMetadata *row) {
+    row->number_of_wrapped_lines = 0;
+    row->width_for_number_of_wrapped_lines = 0;
+    row->doubleWidthCharacters = nil;
+    row->bidi_display_info = nil;
 }
 
-- (CopyOnWriteRefCount *)increment {
-    os_unfair_lock_lock(&_lock);
-    _count += 1;
-    os_unfair_lock_unlock(&_lock);
-    return self;
-}
-
-- (CopyOnWriteRefCount *)decrement {
-    os_unfair_lock_lock(&_lock);
-    _count -= 1;
-    os_unfair_lock_unlock(&_lock);
-    return self;
-}
-
-- (void)ifPluralDecrementThen:(void (^NS_NOESCAPE)(void))closure {
-    os_unfair_lock_lock(&_lock);
-    if (_count > 1) {
-        _count -= 1;
-        closure();
-    }
-    os_unfair_lock_unlock(&_lock);
-}
-
-@end
-
-// The underlying data for LineBlockMetadataArray.
-// This has no logic except for how to copy and free memory.
-@interface LineBlockMetadataArrayGuts: NSObject {
-    // Members are public for performance.
+@interface LineBlockMetadataStorage () {
 @public
     LineBlockMetadata *_array;
-    int _numEntries;  // Inclusive of _first.
+    int _numEntries;
     int _first;
-    int _firstCheck;
-    BOOL _useDWCCache;
     int _capacity;
-    // Bumped by every operation that creates or destroys entries (append,
-    // removeFirst, removeLast, reset, restore-time setEntry). NOT bumped by
-    // in-place modification of an existing entry, by capacity growth, or by
-    // the copy-on-write split (the copy preserves logical structure).
-    // Outstanding iTermLineBlockMetadataProviders capture this and assert it
-    // is unchanged at resolution time, so an index cannot silently alias a
-    // different logical entry after removeLast/append reuses it.
+    // A provider may survive a storage split or capacity change, but
+    // must never resolve a row reused after a structural edit.
     int64_t _structuralGeneration;
 }
-
-- (instancetype)copy;
-
+- (instancetype)initWithCapacity:(int)capacity;
 @end
 
-@implementation LineBlockMetadataArrayGuts
+@implementation LineBlockMetadataStorage
 
-- (instancetype)copy {
-    LineBlockMetadataArrayGuts *copy = [[LineBlockMetadataArrayGuts alloc] init];
-    copy->_array = (LineBlockMetadata *)iTermCalloc(sizeof(LineBlockMetadata), _capacity);
+- (instancetype)initWithCapacity:(int)capacity {
+    self = [super init];
+    if (self) {
+        ITAssertWithMessage(capacity >= 0, @"Negative row capacity %d", capacity);
+        _array = (LineBlockMetadata *)iTermCalloc(sizeof(LineBlockMetadata), capacity);
+        _capacity = capacity;
+    }
+    return self;
+}
+
+- (instancetype)duplicate {
+    LineBlockMetadataStorage *copy = [[LineBlockMetadataStorage alloc] initWithCapacity:_capacity];
     copy->_numEntries = _numEntries;
     copy->_first = _first;
-    copy->_useDWCCache = _useDWCCache;
-    copy->_capacity = _capacity;
-    // The split preserves logical structure, so providers created before it
-    // remain valid afterwards.
     copy->_structuralGeneration = _structuralGeneration;
-
-    for (int i = 0; i < _numEntries; i++) {
-        const LineBlockMetadata *value = &_array[i];
-        LineBlockMetadata *destination = &copy->_array[i];
-
-        iTermExternalAttributeIndex *index = iTermMetadataGetExternalAttributesIndex(value->lineMetadata);
-        iTermExternalAttributeIndex *indexCopy = [index copy];
-        iTermMetadataInit(&destination->lineMetadata,
-                          value->lineMetadata.timestamp,
-                          value->lineMetadata.rtlFound,
-                          indexCopy,
-                          value->lineMetadata.lineAttribute);
-
-        destination->continuation = value->continuation;
-        destination->number_of_wrapped_lines = 0;
-        destination->width_for_number_of_wrapped_lines = 0;
-        if (_useDWCCache) {
-            destination->doubleWidthCharacters = nil;
-        }
-        destination->bidi_display_info = value->bidi_display_info;
+    for (int i = _first; i < _numEntries; i++) {
+        const LineBlockMetadata *source = &_array[i];
+        LineBlockMetadata *row = &copy->_array[i];
+        row->lineMetadata = iTermMetadataCopy(source->lineMetadata);
+        row->continuation = source->continuation;
+        row->bidi_display_info = source->bidi_display_info;
     }
-
     return copy;
 }
 
 - (void)dealloc {
-    for (int i = 0; i < _numEntries; i++) {
-        _array[i].doubleWidthCharacters = nil;
-        _array[i].bidi_display_info = nil;
-        iTermMetadataRelease(_array[i].lineMetadata);
+    for (int i = _first; i < _numEntries; i++) {
+        ClearRow(&_array[i]);
     }
     free(_array);
 }
 
 @end
 
-// This is a CoW "proxy" for LineBlockMetadataArrayGuts.
-// It has the logic for manipulating the guts and managing reference counts.
 @implementation LineBlockMetadataArray {
-    LineBlockMetadataArrayGuts *_guts;
-    CopyOnWriteRefCount *_ref;
+    LineBlockMetadataStorage *_rows;
+    // Only allocated by cowCopy. Exclusive appends need no locking.
+    ScrollbackRowSnapshot *_snapshot;
 }
 
-- (instancetype)initWithCapacity:(int)capacity useDWCCache:(BOOL)useDWCCache {
-    ITAssertWithMessage(capacity >= 0, @"Initial capacity is negative: %@", @(capacity));
+- (instancetype)initWithCapacity:(int)capacity {
+    return [self initWithRows:[[LineBlockMetadataStorage alloc] initWithCapacity:capacity]];
+}
 
+- (instancetype)initWithRows:(LineBlockMetadataStorage *)rows {
     self = [super init];
     if (self) {
-        _ref = [[CopyOnWriteRefCount alloc] init];
-        _guts = [[LineBlockMetadataArrayGuts alloc] init];
-        _guts->_useDWCCache = useDWCCache;
-        _guts->_array = (LineBlockMetadata *)iTermCalloc(sizeof(LineBlockMetadata), capacity);
-        _guts->_capacity = capacity;
+        _rows = rows;
     }
     return self;
-}
-
-- (instancetype)initWithGuts:(LineBlockMetadataArrayGuts *)guts ref:(CopyOnWriteRefCount *)ref {
-    self = [super init];
-    if (self) {
-        _ref = ref;
-        [ref increment];
-        _guts = guts;
-    }
-    return self;
-}
-
-- (void)dealloc {
-    [_ref decrement];
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat:@"<%@: %p guts=%p first=%d>", NSStringFromClass([self class]), self, _guts, _guts->_first];
-}
-
-- (BOOL)useDWCCache {
-    return _guts->_useDWCCache;
+    return [NSString stringWithFormat:@"<%@: %p rows=%p first=%d>", self.class, self, _rows, _rows->_first];
 }
 
 - (int)capacity {
-    return _guts->_capacity;
+    return _rows->_capacity;
 }
 
 - (int)numEntries {
-    return _guts->_numEntries;
+    return _rows->_numEntries;
 }
 
 - (int)first {
-    return _guts->_first;
+    return _rows->_first;
 }
 
 - (void)initializeEntries:(int)count usingBlock:(void (^NS_NOESCAPE)(LineBlockMetadata *))block {
-    ITAssertWithMessage(_guts->_numEntries == 0 && _guts->_structuralGeneration == 0 &&
-                        count >= 0 && count <= _guts->_capacity,
+    ITAssertWithMessage(_rows->_numEntries == 0 && _rows->_structuralGeneration == 0 &&
+                        count >= 0 && count <= _rows->_capacity,
                         @"Cannot initialize %d rows in %@", count, self);
     if (!count) { return; }
     [self willMutate];
-    _guts->_numEntries = count;
-    _guts->_structuralGeneration += 1;
-    block(_guts->_array);
+    _rows->_numEntries = count;
+    _rows->_structuralGeneration += 1;
+    block(_rows->_array);
 }
 
 - (void)setFirstIndex:(int)i {
-    [self willMutate];
-    ITAssertWithMessage(i <= _guts->_numEntries, @"i=%@ > numEntries=%@", @(i), @(_guts->_numEntries));
-    ITAssertWithMessage(i <= _guts->_capacity, @"i=%@ > capacity=%@", @(i), @(_guts->_capacity));
-
-    _guts->_first = i;
-    _guts->_structuralGeneration += 1;
+    ITAssertWithMessage(i >= _rows->_first && i <= _rows->_numEntries, @"Invalid first row %d", i);
+    [self removeFirst:i - _rows->_first];
 }
 
 - (LineBlockMetadataArray *)cowCopy {
-    return [[LineBlockMetadataArray alloc] initWithGuts:_guts ref:_ref];
+    if (!_snapshot) {
+        _snapshot = [[ScrollbackRowSnapshot alloc] initWithRows:_rows];
+    }
+    LineBlockMetadataArray *copy = [[LineBlockMetadataArray alloc] initWithRows:_rows];
+    copy->_snapshot = [_snapshot fork];
+    return copy;
 }
 
 - (void)willMutate {
-    [_ref ifPluralDecrementThen:^{
-        _guts = [_guts copy];
-        // The single-thread-mutation limitation described in the header exists
-        // because _ref itself is not atomic. Reading ref during this
-        // assignment is a data race.
-        _ref = [[CopyOnWriteRefCount alloc] init];
-    }];
+    if (!_snapshot) { return; }
+    _rows = [_snapshot rowsForWriting];
+    _snapshot = nil;
 }
 
 - (const LineBlockMetadata *)metadataAtIndex:(int)i {
-    ITAssertWithMessage(i >= 0 && i < _guts->_numEntries, @"i=%@ < 0 || i < numEntries=%@", @(i), @(_guts->_numEntries));
-    return &_guts->_array[i];
+    ITAssertWithMessage(i >= 0 && i < _rows->_numEntries, @"i=%@ < 0 || i < numEntries=%@", @(i), @(_rows->_numEntries));
+    return &_rows->_array[i];
 }
 
 - (iTermImmutableMetadata)immutableLineMetadataAtIndex:(int)i {
-    iTermMetadataRetainAutorelease(_guts->_array[i].lineMetadata);
-    return iTermMetadataMakeImmutable(_guts->_array[i].lineMetadata);
+    iTermMetadataRetainAutorelease(_rows->_array[i].lineMetadata);
+    return iTermMetadataMakeImmutable(_rows->_array[i].lineMetadata);
 }
 
 - (screen_char_t)lastContinuation {
-    ITAssertWithMessage(_guts->_numEntries > 0, @"numEntries=%@ <= 0", @(_guts->_numEntries));
-    return _guts->_array[_guts->_numEntries - 1].continuation;
+    ITAssertWithMessage(_rows->_numEntries > 0, @"numEntries=%@ <= 0", @(_rows->_numEntries));
+    return _rows->_array[_rows->_numEntries - 1].continuation;
 }
 
 - (id<iTermExternalAttributeIndexReading>)lastExternalAttributeIndex {
-    if (_guts->_numEntries == 0) {
+    if (_rows->_numEntries == 0) {
         return nil;
     }
-    return iTermMetadataGetExternalAttributesIndex(_guts->_array[_guts->_numEntries - 1].lineMetadata);
+    return iTermMetadataGetExternalAttributesIndex(_rows->_array[_rows->_numEntries - 1].lineMetadata);
 }
 
 - (NSArray *)encodedArray {
-    NSMutableArray *metadataArray = [NSMutableArray array];
-    for (int i = 0; i < _guts->_numEntries; i++) {
+    NSMutableArray *metadataArray = [NSMutableArray arrayWithCapacity:_rows->_numEntries];
+    for (int i = 0; i < _rows->_numEntries; i++) {
         // The array is defined as base objects followed by any number of metadata objects (none of
         // which may be arrays). Optionally, it may be followed by an empty array followed by a
         // dictionary containing bidi display info. The empty array is used as a delimiter for the
         // end of metadata objets.
-        NSArray *baseObjects = @[ @(_guts->_array[i].continuation.code),
-                                  @(_guts->_array[i].continuation.backgroundColor),
-                                  @(_guts->_array[i].continuation.bgGreen),
-                                  @(_guts->_array[i].continuation.bgBlue),
-                                  @(_guts->_array[i].continuation.backgroundColorMode) ];
-        NSArray *metadataObjects = iTermMetadataEncodeToArray(_guts->_array[i].lineMetadata);
+        NSArray *baseObjects = @[ @(_rows->_array[i].continuation.code),
+                                  @(_rows->_array[i].continuation.backgroundColor),
+                                  @(_rows->_array[i].continuation.bgGreen),
+                                  @(_rows->_array[i].continuation.bgBlue),
+                                  @(_rows->_array[i].continuation.backgroundColorMode) ];
+        NSArray *metadataObjects = iTermMetadataEncodeToArray(_rows->_array[i].lineMetadata);
 
         NSMutableArray *combined = [baseObjects mutableCopy];
         [combined addObjectsFromArray:metadataObjects];
-        if (_guts->_array[i].bidi_display_info != nil) {
+        if (_rows->_array[i].bidi_display_info != nil) {
             [combined addObject:@[]];
-            [combined addObject:_guts->_array[i].bidi_display_info.dictionaryValue];
+            [combined addObject:_rows->_array[i].bidi_display_info.dictionaryValue];
         }
         [metadataArray addObject:combined];
     }
@@ -277,76 +188,37 @@
 
 #pragma mark - Mutation
 
-- (void)setEntry:(int)i value:(const LineBlockMetadata *)value {
-    [self willMutate];
-    // Replaces the logical entry at i, so outstanding providers for it must
-    // not survive.
-    _guts->_structuralGeneration += 1;
-    LineBlockMetadata *destination = (LineBlockMetadata *)&_guts->_array[i];
-
-    iTermExternalAttributeIndex *index = iTermMetadataGetExternalAttributesIndex(value->lineMetadata);
-    iTermExternalAttributeIndex *indexCopy = [index copy];
-    iTermMetadataInit(&destination->lineMetadata,
-                      value->lineMetadata.timestamp,
-                      value->lineMetadata.rtlFound,
-                      indexCopy,
-                      value->lineMetadata.lineAttribute);
-
-    destination->continuation = value->continuation;
-    destination->number_of_wrapped_lines = 0;
-    destination->width_for_number_of_wrapped_lines = 0;
-    if (_guts->_useDWCCache) {
-        destination->doubleWidthCharacters = nil;
-    }
-    destination->bidi_display_info = value->bidi_display_info;
-}
-
 - (void)append:(iTermImmutableMetadata)lineMetadata continuation:(screen_char_t)continuation {
+    ITAssertWithMessage(_rows->_numEntries < _rows->_capacity, @"Row capacity exceeded");
     [self willMutate];
-    ITAssertWithMessage(_guts->_capacity > 0, @"capacity=%@ <= 0", @(_guts->_capacity));
-    ITAssertWithMessage(_guts->_numEntries < _guts->_capacity, @"numEntries=%@ >= capacity=%@", @(_guts->_numEntries), @(_guts->_capacity));
-    _guts->_structuralGeneration += 1;
-
-    iTermMetadataAutorelease(_guts->_array[_guts->_numEntries].lineMetadata);
-    _guts->_array[_guts->_numEntries].lineMetadata = iTermImmutableMetadataMutableCopy(lineMetadata);
-    _guts->_array[_guts->_numEntries].continuation = continuation;
-    _guts->_array[_guts->_numEntries].number_of_wrapped_lines = 0;
-
-    _guts->_numEntries += 1;
+    LineBlockMetadata *row = &_rows->_array[_rows->_numEntries++];
+    row->lineMetadata = iTermImmutableMetadataMutableCopy(lineMetadata);
+    row->continuation = continuation;
+    _rows->_structuralGeneration++;
 }
 
-- (const iTermMetadata *)appendToLastLine:(const iTermImmutableMetadata *)metadataToAppend
-                           originalLength:(int)originalLength
-                         additionalLength:(int)additionalLength 
-                             continuation:(screen_char_t)continuation {
+- (void)appendToLastLine:(const iTermImmutableMetadata *)metadataToAppend
+          originalLength:(int)originalLength
+        additionalLength:(int)additionalLength
+            continuation:(screen_char_t)continuation {
+    ITAssertWithMessage(_rows->_numEntries > _rows->_first, @"No live row to extend");
     [self willMutate];
-    ITAssertWithMessage(_guts->_numEntries > 0, @"numEntries=%@ <= 0", @(_guts->_numEntries));
-    ITAssertWithMessage(_guts->_numEntries > _guts->_first, @"numEntries=%@ <= first=%@", @(_guts->_numEntries), @(_guts->_first));
-
-    iTermMetadataAppend(&_guts->_array[_guts->_numEntries - 1].lineMetadata,
-                        originalLength,
-                        metadataToAppend,
-                        additionalLength);
-    _guts->_array[_guts->_numEntries - 1].continuation = continuation;
-    _guts->_array[_guts->_numEntries - 1].number_of_wrapped_lines = 0;
-    if (_guts->_useDWCCache) {
-        // TODO: Would be nice to add on to the index set instead of deleting it.
-        _guts->_array[_guts->_numEntries - 1].doubleWidthCharacters = nil;
-    }
-    _guts->_array[_guts->_numEntries - 1].bidi_display_info = nil;
-    return &_guts->_array[_guts->_numEntries - 1].lineMetadata;
+    LineBlockMetadata *row = &_rows->_array[_rows->_numEntries - 1];
+    iTermMetadataAppend(&row->lineMetadata, originalLength, metadataToAppend, additionalLength);
+    row->continuation = continuation;
+    InvalidateLayout(row);
 }
 
 - (void)increaseCapacityTo:(int)newCapacity {
-    if (newCapacity <= _guts->_capacity) {
+    if (newCapacity <= _rows->_capacity) {
         return;
     }
     [self willMutate];
-    const int formerCapacity = _guts->_capacity;
-    _guts->_capacity = newCapacity;
-    _guts->_array = (LineBlockMetadata *)iTermZeroingRealloc((void *)_guts->_array,
+    const int formerCapacity = _rows->_capacity;
+    _rows->_capacity = newCapacity;
+    _rows->_array = (LineBlockMetadata *)iTermZeroingRealloc((void *)_rows->_array,
                                                          formerCapacity,
-                                                      _guts->_capacity,
+                                                      _rows->_capacity,
                                                          sizeof(LineBlockMetadata));
 }
 
@@ -354,88 +226,62 @@
     return (iTermLineBlockMetadataProvider){
         ._array = self,
         ._index = i,
-        ._generation = _guts->_structuralGeneration
+        ._generation = _rows->_structuralGeneration
     };
 }
 
 - (LineBlockMetadata *)providerEntryAtIndex:(int)index generation:(int64_t)generation {
-    ITAssertWithMessage(generation == _guts->_structuralGeneration,
+    ITAssertWithMessage(generation == _rows->_structuralGeneration,
                         @"Metadata provider outlived a structural mutation: generation=%@ current=%@ index=%@",
-                        @(generation), @(_guts->_structuralGeneration), @(index));
-    ITAssertWithMessage(index >= 0 && index < _guts->_numEntries,
+                        @(generation), @(_rows->_structuralGeneration), @(index));
+    ITAssertWithMessage(index >= _rows->_first && index < _rows->_numEntries,
                         @"Metadata provider index %@ out of bounds (numEntries=%@)",
-                        @(index), @(_guts->_numEntries));
-    return &_guts->_array[index];
+                        @(index), @(_rows->_numEntries));
+    return &_rows->_array[index];
 }
 
 - (void)removeLast {
+    ITAssertWithMessage(_rows->_numEntries > _rows->_first, @"No live row to remove");
     [self willMutate];
-    ITAssertWithMessage(_guts->_numEntries > 0, @"numEntries=%@ <= 0", @(_guts->_numEntries));
-    _guts->_numEntries -= 1;
-    _guts->_structuralGeneration += 1;
-    _guts->_array[_guts->_numEntries].number_of_wrapped_lines = 0;
-    LineBlockMetadata *removed = &_guts->_array[_guts->_numEntries];
-    removed->doubleWidthCharacters = nil;
-    removed->bidi_display_info = nil;
-    iTermMetadataSetExternalAttributes(&removed->lineMetadata, nil);
+    _rows->_numEntries--;
+    _rows->_structuralGeneration++;
+    ClearRow(&_rows->_array[_rows->_numEntries]);
 }
 
 - (void)eraseLastLineCache {
-    if (_guts->_numEntries == 0) {
-        return;
-    }
+    if (_rows->_numEntries == _rows->_first) { return; }
     [self willMutate];
-    _guts->_array[_guts->_numEntries - 1].number_of_wrapped_lines = 0;
-    if (_guts->_useDWCCache) {
-        _guts->_array[_guts->_numEntries - 1].doubleWidthCharacters = nil;
-    }
-    _guts->_array[_guts->_numEntries - 1].bidi_display_info = nil;
-}
-
-- (void)eraseFirstLineCache {
-    [self willMutate];
-    if (_guts->_numEntries > _guts->_first) {
-        LineBlockMetadata *first = &_guts->_array[_guts->_first];
-        first->width_for_number_of_wrapped_lines = 0;
-        first->number_of_wrapped_lines = 0;
-        first->doubleWidthCharacters = nil;
-    }
+    InvalidateLayout(&_rows->_array[_rows->_numEntries - 1]);
 }
 
 - (void)trimPrefixOfFirstLine:(int)count {
-    [self eraseFirstLineCache];
-    if (count > 0) {
-        LineBlockMetadata *first = &_guts->_array[_guts->_first];
-        first->bidi_display_info = nil;
-        iTermMetadata *metadata = &first->lineMetadata;
-        iTermExternalAttributeIndex *attributes = iTermMetadataGetExternalAttributesIndex(*metadata);
-        if (attributes) {
-            iTermMetadataSetExternalAttributes(metadata, [attributes subAttributesFromIndex:count]);
-        }
+    if (count <= 0 || _rows->_numEntries == _rows->_first) { return; }
+    [self willMutate];
+    LineBlockMetadata *first = &_rows->_array[_rows->_first];
+    InvalidateLayout(first);
+    iTermMetadata *metadata = &first->lineMetadata;
+    iTermExternalAttributeIndex *attributes = iTermMetadataGetExternalAttributesIndex(*metadata);
+    if (attributes) {
+        iTermMetadataSetExternalAttributes(metadata, [attributes subAttributesFromIndex:count]);
     }
 }
 
 - (void)setLastExternalAttributeIndex:(iTermExternalAttributeIndex *)eaIndex {
     [self willMutate];
-    ITAssertWithMessage(_guts->_numEntries > 0, @"numEntries=%@ <= 0", @(_guts->_numEntries));
-    ITAssertWithMessage(_guts->_numEntries > _guts->_first, @"numEntries=%@ <= first=%@", @(_guts->_numEntries), @(_guts->_first));
+    ITAssertWithMessage(_rows->_numEntries > 0, @"numEntries=%@ <= 0", @(_rows->_numEntries));
+    ITAssertWithMessage(_rows->_numEntries > _rows->_first, @"numEntries=%@ <= first=%@", @(_rows->_numEntries), @(_rows->_first));
 
-    iTermMetadataSetExternalAttributes(&_guts->_array[_guts->_numEntries - 1].lineMetadata,
+    iTermMetadataSetExternalAttributes(&_rows->_array[_rows->_numEntries - 1].lineMetadata,
                                        eaIndex);
 
-}
-
-- (void)setRTLFound:(BOOL)rtlFound atIndex:(NSInteger)index {
-    [self willMutate];
-    _guts->_array[index].lineMetadata.rtlFound = rtlFound;
 }
 
 - (void)setBidiInfo:(iTermBidiDisplayInfo *)bidiInfo
              atLine:(int)index
            rtlFound:(BOOL)rtlFound {
     [self willMutate];
-    _guts->_array[index].lineMetadata.rtlFound = rtlFound;
-    _guts->_array[index].bidi_display_info = bidiInfo;
+    _rows->_array[index].lineMetadata.rtlFound = rtlFound;
+    _rows->_array[index].bidi_display_info = bidiInfo;
 }
 
 - (void)removeFirst {
@@ -443,37 +289,34 @@
 }
 
 - (void)removeFirst:(int)n {
+    if (n == 0) { return; }
+    ITAssertWithMessage(n > 0 && n <= _rows->_numEntries - _rows->_first,
+                        @"Invalid leading row count %d", n);
     [self willMutate];
-    if (n > 0) {
-        _guts->_structuralGeneration += 1;
+    const int end = _rows->_first + n;
+    for (int i = _rows->_first; i < end; i++) {
+        ClearRow(&_rows->_array[i]);
     }
-    for (int i = 0; i < n; i++) {
-        const int first = _guts->_first;
-        ITAssertWithMessage(_guts->_numEntries >= first, @"numEntries=%@ < first=%@", @(_guts->_numEntries), @(first));
-        // This is just paranoia. The entry is no longer used after this point.
-        _guts->_array[first].width_for_number_of_wrapped_lines = 0;
-        _guts->_array[first].number_of_wrapped_lines = 0;
-        if (_guts->_useDWCCache) {
-            _guts->_array[first].doubleWidthCharacters = nil;
-        }
-        _guts->_array[first].bidi_display_info = nil;
-        iTermMetadataSetExternalAttributes(&_guts->_array[first].lineMetadata, nil);
-        _guts->_first += 1;
-        ITAssertWithMessage(_guts->_first <= _guts->_numEntries,
-                            @"first=%@ > numEntries=%@", @(_guts->_first), @(_guts->_numEntries));
-    }
+    _rows->_first = end;
+    _rows->_structuralGeneration++;
 }
 
 - (void)reset {
-    [self willMutate];
-    _guts->_structuralGeneration += 1;
-    for (int i = 0; i < _guts->_numEntries; i++) {
-        iTermMetadataSetExternalAttributes(&_guts->_array[i].lineMetadata, nil);
-        _guts->_array[i].doubleWidthCharacters = nil;
-        _guts->_array[i].bidi_display_info = nil;
+    if (_snapshot) {
+        // No old entry survives. Leave shared attributes with their readers
+        // instead of copying every row just to release it immediately.
+        const int64_t generation = _rows->_structuralGeneration;
+        _rows = [[LineBlockMetadataStorage alloc] initWithCapacity:_rows->_capacity];
+        _rows->_structuralGeneration = generation + 1;
+        _snapshot = nil;
+        return;
     }
-    _guts->_numEntries = 0;
-    _guts->_first = 0;
+    for (int i = _rows->_first; i < _rows->_numEntries; i++) {
+        ClearRow(&_rows->_array[i]);
+    }
+    _rows->_numEntries = 0;
+    _rows->_first = 0;
+    _rows->_structuralGeneration++;
 }
 
 @end

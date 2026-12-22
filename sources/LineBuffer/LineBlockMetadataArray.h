@@ -55,14 +55,15 @@ typedef struct {
 } iTermLineBlockMetadataProvider;
 
 
-// Stores an array of `LineBlockMetadata`. Offers copy-on-write. This is maybe
-// more like a dequeue because it also tracks number of items at the head of
-// the list that are invalid.
-@interface LineBlockMetadataArray: NSObject
+// Row storage stays opaque to Swift. Only the snapshot handle needs
+// to duplicate it, and only when two arrays still share these rows.
+@interface LineBlockMetadataStorage: NSObject
+- (instancetype)duplicate;
+@end
 
-// Keep a cache of double-width characters? This used to be experimental but
-// it's been on by default for a long time.
-@property (nonatomic, readonly) BOOL useDWCCache;
+// Each array is confined to its owning block’s queue. Independent
+// snapshots may be read and mutated concurrently.
+@interface LineBlockMetadataArray: NSObject
 
 // Number of entries that could be stored.
 @property (nonatomic, readonly) int capacity;
@@ -75,7 +76,7 @@ typedef struct {
 
 #pragma mark - Initialization
 
-- (instancetype)initWithCapacity:(int)capacity useDWCCache:(BOOL)useDWCCache;
+- (instancetype)initWithCapacity:(int)capacity;
 - (instancetype)init NS_UNAVAILABLE;
 
 // Initialize a new array once. Entries are zeroed and owned by this
@@ -107,12 +108,8 @@ typedef struct {
 
 #pragma mark - Mutation
 
-// Force a deep copy.
-// You must manually call this before performing any mutation method. It
-// ensures copy-on-write is performed.
-// This assumes that willMutate is only ever called on a single thread
-// for a particular instance of LineBlockMetadataArray. It can be called
-// concurrently for different instances that share underlying data.
+// Resolve a private writable view before giving out an interior
+// mutable pointer. Array mutation methods already do this.
 - (void)willMutate;
 
 // Grows the space allocated for the array. You must manually call this before appending.
@@ -127,10 +124,10 @@ typedef struct {
 
 // Appends to the last entry already in the array.
 // numEntries > first
-- (const iTermMetadata *)appendToLastLine:(const iTermImmutableMetadata *)metadataToAppend
-                           originalLength:(int)originalLength
-                         additionalLength:(int)additionalLength
-                             continuation:(screen_char_t)continuation;
+- (void)appendToLastLine:(const iTermImmutableMetadata *)metadataToAppend
+          originalLength:(int)originalLength
+        additionalLength:(int)additionalLength
+            continuation:(screen_char_t)continuation;
 
 - (void)setBidiInfo:(iTermBidiDisplayInfo * _Nullable)bidiInfo
              atLine:(int)line
@@ -142,9 +139,7 @@ typedef struct {
 
 // Replace the external attributes in the last entry.
 // numEntries > first
-- (void)setLastExternalAttributeIndex:(iTermExternalAttributeIndex *)eaIndex;
-
-- (void)setRTLFound:(BOOL)rtlFound atIndex:(NSInteger)index;
+- (void)setLastExternalAttributeIndex:(nullable iTermExternalAttributeIndex *)eaIndex;
 
 // Remove the first entry (by incrementing the `first` pointer and freeing
 // associated memory).
@@ -157,11 +152,8 @@ typedef struct {
 // memory).
 - (void)removeLast;
 
-// Remove cache values in the first entry.
+// Remove cache values in the last entry.
 - (void)eraseLastLineCache;
-
-// Remove cache values in the first entry.
-- (void)eraseFirstLineCache;
 
 // Rebase the remaining cells' metadata after a partial scrollback trim.
 - (void)trimPrefixOfFirstLine:(int)count;

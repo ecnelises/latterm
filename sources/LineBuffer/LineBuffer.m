@@ -58,23 +58,10 @@ static NSString *const kLineBufferBlockWrapperKey = @"Block Wrapper";
 
 static const int kLineBufferVersion = 1;
 
-// The way in which LineBuffer objects are shared is kinda complicated. Each LineBuffer is meant
-// to be used by one dispatch queue. Each LineBuffer has its own private LineBlockArray. Each
-// LineBlockArray has its own unique LineBlock objects. LineBlocks have pointers to CharacterBuffer
-// objects, which *are* shared across dispatch queues. This is done to avoid copying big chunks of
-// memory when making a copy. LineBlocks use a copy-on-write scheme for CharacterBuffers. Here is
-// an object graph where the second block was modified in one of the line buffers after copying.
-//
-// [LineBuffer]               .----[clients: [Index 0]]------------.          [LineBuffer]
-//      |                    |                                     |               |
-//      V                    |    .----------owner---------------, |               V
-// [LineBlockArray]          |    V                              | V          [LineBlockArray]
-// [Index 0       ] --> [LineBlock] --> [CharacterBuffer] <-- [LineBlock] <-- [Index 0       ]
-// [Index 1       ] --> [LineBlock]                           [LineBlock] <-- [Index 1       ]
-//                           |                                     |
-//                           V                                     V
-//                    [CharacterBuffer]                     [CharacterBuffer]
-//
+// Each queue has its own LineBuffer, block array and LineBlock handles.
+// Snapshots independently share two allocations until their first write.
+// Cells and line ends move together. Metadata can detach on its own so
+// caching a layout for a different width never copies the cells.
 
 @interface LineBuffer()<iTermLineBlockArrayDelegate>
 @end
@@ -123,9 +110,6 @@ static const int kLineBufferVersion = 1;
 // Append a block
 - (LineBlock *)_addBlockOfSize:(int)size {
     self.dirty = YES;
-    // Immediately shrink it so that it can compress down to the smallest
-    // possible size. The compression code has no way of knowing how big these
-    // buffers are.
     [_lineBlocks.lastBlock shrinkToFit];
     [self commitLastBlock];
     return [_lineBlocks addBlockOfSize:size

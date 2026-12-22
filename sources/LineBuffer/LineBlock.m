@@ -363,8 +363,7 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
     _bidiValidForMutationCounter = -1;  // Never computed; force the first reload.
     cumulative_line_lengths = _storage.lineEnds;
     if (!_metadataArray) {
-        _metadataArray = [[LineBlockMetadataArray alloc] initWithCapacity:cll_capacity
-                                                              useDWCCache:gEnableDoubleWidthCharacterLineCache];
+        _metadataArray = [[LineBlockMetadataArray alloc] initWithCapacity:cll_capacity];
     }
     static _Atomic(unsigned int) nextIndex = 0;
     _index = atomic_fetch_add_explicit(&nextIndex, 1, memory_order_relaxed);
@@ -468,12 +467,6 @@ NS_INLINE int LineBlockNumberOfFullLinesFastPath(int length, int width) {
             self,
             @(_absoluteBlockNumber),
             ScreenCharArrayToStringDebug(_storage.pointer + _startOffset, MIN(40, self.nonDroppedSpaceUsed))];
-}
-
-- (void)setBufferStartOffset:(ptrdiff_t)offset {
-    _startOffset = offset;
-    // The cached numlines and cached width are no longer valid.
-    [_metadataArray eraseFirstLineCache];
 }
 
 - (int)bufferStartOffset {
@@ -797,7 +790,6 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
     //
     // This can happen in practice if the now-empty line being appended formerly had some stuff
     // but that stuff was erased and the EOL_SOFT was left behind.
-    BOOL didFindRTL = NO;
     const BOOL extending = is_partial && (partial || length > 0);
     if (extending) {
         const int last = cll_entries - 1;
@@ -811,16 +803,14 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
             cached_numlines += newnum - oldnum;
         }
         cumulative_line_lengths[cll_entries - 1] = required;
-        const iTermMetadata *amendedMetadata = [_metadataArray appendToLastLine:&lineMetadata
-                                                                 originalLength:originalLength
-                                                               additionalLength:length
-                                                                   continuation:continuation];
-        didFindRTL = amendedMetadata->rtlFound;
+        [_metadataArray appendToLastLine:&lineMetadata
+                          originalLength:originalLength
+                        additionalLength:length
+                            continuation:continuation];
 #ifdef TEST_LINEBUFFER_SANITY
         [self checkAndResetCachedNumlines:@"appendLine partial case" width:width];
 #endif
     } else {
-        didFindRTL = lineMetadata.rtlFound;
         [self _appendCumulativeLineLength:required
                                  metadata:lineMetadata
                              continuation:continuation];
@@ -837,23 +827,8 @@ static int iTermLineBlockNumberOfFullLinesImpl(const screen_char_t *buffer,
 #endif
     }
     is_partial = partial;
-    if (didFindRTL) {
-        [self didFindRTLInLine:cll_entries - 1];
-    }
     iTermLineBlockDidChange(self, extending && partial ? LineBlockEditExtend : LineBlockEditRewrite);
     return YES;
-}
-
-- (void)didFindRTLInLine:(int)line {
-    const LineBlockMetadata *existing = [_metadataArray metadataAtIndex:line];
-    if (!existing->lineMetadata.rtlFound) {
-        [_metadataArray setRTLFound:YES atIndex:line];
-    }
-}
-
-// Only used by tests
-- (LineBlockMutableMetadata)internalMetadataForLine:(int)line {
-    return iTermLineBlockMetadataProvideGetMutable([_metadataArray metadataProviderAtIndex:line]);
 }
 
 - (int)offsetOfStartOfLineIncludingOffset:(int)offset {
@@ -1473,26 +1448,18 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
 }
 
 - (void)removeLastRawLine {
+    if (cll_entries == _firstEntry) { return; }
+    iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
+    cll_entries--;
     if (cll_entries == _firstEntry) {
-        return;
-    }
-
-    [_metadataArray willMutate];
-
-    cll_entries -= 1;
-    [_metadataArray removeLast];
-
-    is_partial = NO;
-    if (cll_entries == _firstEntry) {
-        // Popped the last line. Reset everything.
-        [self setBufferStartOffset:0];
+        _startOffset = 0;
         _firstEntry = 0;
         cll_entries = 0;
         [_metadataArray reset];
+    } else {
+        [_metadataArray removeLast];
     }
-    assert(_metadataArray.first == _firstEntry);
-    assert(_metadataArray.numEntries == cll_entries);
-
+    is_partial = NO;
     cached_numlines_width = -1;
     iTermLineBlockDidChange(self, LineBlockEditRewrite);
 }
@@ -1506,7 +1473,6 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
         // There is no last line to pop.
         return NO;
     }
-    iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
     int start;
     if (cll_entries == _firstEntry + 1) {
         start = 0;
@@ -1523,6 +1489,7 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
         // Only a split changes the stored line end. Popping an entire
         // row can narrow this block’s view of the existing allocation.
         [self ensureUniqueStorage];
+        iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
         // The last raw line is longer than width. So get the last part of it after wrapping.
         // If the width is four and the last line is "0123456789" then return "89". It would
         // wrap as: 0123/4567/89. If there are double-width characters, this ensures they are
@@ -1569,20 +1536,8 @@ int OffsetOfWrappedLine(const screen_char_t* p, int n, int length, int width, BO
         if (metadataPtr) {
             *metadataPtr = [_metadataArray immutableLineMetadataAtIndex:cll_entries - 1];
         }
-        [_metadataArray removeLast];
-        --cll_entries;
-        assert(_metadataArray.numEntries == cll_entries);
-        is_partial = NO;
-    }
-
-    if (cll_entries == _firstEntry) {
-        // Popped the last line. Reset everything.
-        [self setBufferStartOffset:0];
-        _firstEntry = 0;
-        cll_entries = 0;
-        [_metadataArray reset];
-        assert(_metadataArray.first == _firstEntry);
-        assert(_metadataArray.numEntries == cll_entries);
+        [self removeLastRawLine];
+        return YES;
     }
     // refresh cache
     cached_numlines_width = -1;
@@ -1813,7 +1768,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
             } else {
                 cached_numlines -= orig_n;
             }
-            [self setBufferStartOffset:bufferStartOffset + prev + offset];
+            _startOffset = bufferStartOffset + prev + offset;
 
             _firstEntry = i;
             [_metadataArray removeFirst:_firstEntry - _metadataArray.first];
@@ -1840,7 +1795,7 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     cached_numlines_width = -1;
     cll_entries = 0;
     is_partial = NO;
-    [self setBufferStartOffset:0];
+    _startOffset = 0;
     _firstEntry = 0;
     iTermLineBlockDidChange(self, LineBlockEditRewrite);
     assert(_metadataArray.first == _firstEntry);
@@ -1868,7 +1823,6 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
         _bidiValidForMutationCounter = _mutationCounter;
         return;
     }
-    [_metadataArray willMutate];
     // reallyReloadBidiInfo rewrites rtlStatus into _storage in place.
     [self ensureUniqueStorage];
     [self reallyReloadBidiInfo];
@@ -1918,18 +1872,14 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     const int removedFromSurvivor = other->_firstEntry < cll_entries
         ? other.bufferStartOffset - [self offsetOfRawLine:other->_firstEntry]
         : 0;
-    [_metadataArray willMutate];
 
     DLog(@"start_offset %@ -> %@", @(self.bufferStartOffset), @(other.bufferStartOffset));
-    [self setBufferStartOffset:other.bufferStartOffset];
+    _startOffset = other.bufferStartOffset;
+    iTermNumFullLinesCacheClear(&_numberOfFullLinesCache);
     cached_numlines_width = -1;
 
-    while (_firstEntry < other->_firstEntry && _firstEntry < cll_capacity) {
-        DLog(@"Drop entry");
-        [_metadataArray removeFirst];
-        _firstEntry += 1;
-        assert(_metadataArray.first == _firstEntry);
-    }
+    [_metadataArray removeFirst:other->_firstEntry - _firstEntry];
+    _firstEntry = other->_firstEntry;
     if (_firstEntry < cll_entries) {
         // Force number_of_wrapped_lines to be recomputed for the first line in this block since it
         // may have experienced a partial drop (the first raw line was shorted by removing some from
@@ -1997,7 +1947,6 @@ firstSurvivorPartialOffset:(int *)firstSurvivorPartialOffset {
     // - rtlFound (OR with progenitor's flag)
     // - externalAttributes (extract slice for appended range)
     // - continuation (use progenitor's current continuation)
-    [_metadataArray willMutate];
     const LineBlockMetadata *progenitorMeta = [progenitor->_metadataArray metadataAtIndex:progenitor->_firstEntry];
 
     // Create metadata for the appended portion by extracting from progenitor

@@ -111,20 +111,90 @@ final class ScrollbackSnapshotTests: XCTestCase {
         XCTAssertEqual(deep.screenCharArray(forRawLine: 0).stringValue, "abc")
     }
 
-    func testRemovingMetadataReleasesAttributesWithAndWithoutWidthCaching() {
-        for cache in [false, true] {
-            let rows = LineBlockMetadataArray(capacity: 1, useDWCCache: cache)
-            weak var released: iTermExternalAttributeIndex?
-            autoreleasepool {
-                rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
-                let index = iTermExternalAttributeIndex()
-                released = index
-                rows.setLast(index)
-                XCTAssertTrue(rows.lastExternalAttributeIndex() === index)
-                rows.removeLast()
+    func testRemovingMetadataReleasesAttributes() {
+        let rows = LineBlockMetadataArray(capacity: 1)
+        weak var released: iTermExternalAttributeIndex?
+        autoreleasepool {
+            rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
+            let index = iTermExternalAttributeIndex()
+            released = index
+            rows.setLast(index)
+            XCTAssertTrue(rows.lastExternalAttributeIndex() === index)
+            rows.removeLast()
+        }
+        XCTAssertNil(released)
+        XCTAssertEqual(rows.numEntries, 0)
+    }
+
+    func testResetPreservesReaderAndDoesNotReuseOldMetadata() {
+        let rows = LineBlockMetadataArray(capacity: 3)
+        var continuation = screen_char_t()
+        for code in UInt16(1)...3 {
+            continuation.code = code
+            rows.append(iTermImmutableMetadataDefault(), continuation: continuation)
+        }
+        rows.removeFirst()
+        let index = iTermExternalAttributeIndex()
+        rows.setLast(index)
+        let frozen = rows.cowCopy()
+        rows.reset()
+        XCTAssertEqual(rows.numEntries, 0)
+        XCTAssertEqual(rows.first, 0)
+        XCTAssertEqual(rows.capacity, 3)
+        rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
+        XCTAssertEqual(rows.lastContinuation().code, 0)
+        XCTAssertNil(rows.lastExternalAttributeIndex())
+        XCTAssertEqual(frozen.numEntries, 3)
+        XCTAssertEqual(frozen.first, 1)
+        XCTAssertEqual(frozen.lastContinuation().code, 3)
+        XCTAssertTrue(frozen.lastExternalAttributeIndex() === index)
+    }
+
+    func testMetadataSplitsOnlyWhileAnotherReaderIsAlive() {
+        let rows = LineBlockMetadataArray(capacity: 1)
+        rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
+        let index = iTermExternalAttributeIndex()
+        rows.setLast(index)
+        autoreleasepool {
+            let snapshot = rows.cowCopy()
+            XCTAssertTrue(snapshot.lastExternalAttributeIndex() === index)
+        }
+        rows.willMutate()
+        XCTAssertTrue(rows.lastExternalAttributeIndex() === index)
+        let other = rows.cowCopy()
+        rows.willMutate()
+        XCTAssertFalse(rows.lastExternalAttributeIndex() === index)
+        XCTAssertTrue(other.lastExternalAttributeIndex() === index)
+    }
+
+    func testConcurrentlyEditingAttributeRangesLeavesTheReaderUntouched() {
+        let rows = LineBlockMetadataArray(capacity: 1)
+        rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
+        let index = iTermExternalAttributeIndex()
+        func tag(_ name: String) -> iTermExternalAttribute? {
+            iTermExternalAttribute(underlineColor: VT100TerminalColorValue(), url: nil,
+                                   blockIDList: name, controlCode: nil)
+        }
+        index.setAttributes(tag("head"), at: 0, count: 32)
+        index.setAttributes(tag("tail"), at: 48, count: 16)
+        rows.setLast(index)
+        let readers = (0..<32).map { _ in rows.cowCopy() }
+        DispatchQueue.concurrentPerform(iterations: readers.count) { i in
+            let fork = readers[i]
+            fork.willMutate()
+            guard let privateIndex = fork.lastExternalAttributeIndex() as? iTermExternalAttributeIndex else {
+                XCTFail("Missing attributes")
+                return
             }
-            XCTAssertNil(released, "Width caching \(cache)")
-            XCTAssertEqual(rows.numEntries, 0)
+            privateIndex.setAttributes(tag(String(i)), at: Int32(i), count: 1)
+        }
+        for (i, fork) in readers.enumerated() {
+            let attrs = fork.lastExternalAttributeIndex() as? iTermExternalAttributeIndex
+            XCTAssertEqual(attrs?.attribute(at: Int32(i))?.blockIDList, String(i))
+            XCTAssertEqual(attrs?.attribute(at: Int32((i + 1) % 32))?.blockIDList, "head")
+            XCTAssertNil(attrs?.attribute(at: 32))
+            XCTAssertEqual(attrs?.attribute(at: 48)?.blockIDList, "tail")
+            XCTAssertEqual(index.attribute(at: Int32(i))?.blockIDList, "head")
         }
     }
 

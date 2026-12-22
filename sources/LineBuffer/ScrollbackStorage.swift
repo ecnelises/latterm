@@ -115,3 +115,38 @@ final class ScrollbackStorage: NSObject {
         return data as NSData
     }
 }
+
+/// A row can hold strong Objective-C references inside a C struct, so
+/// LineBlockMetadataStorage owns their ARC operations. Each reader gets a
+/// separate handle. A shared allocation stays alive throughout duplication.
+@objc(ScrollbackRowSnapshot)
+final class ScrollbackRowSnapshot: NSObject {
+    private final class SharedRows {
+        let storage: LineBlockMetadataStorage
+
+        init(_ storage: LineBlockMetadataStorage) {
+            self.storage = storage
+        }
+    }
+
+    private var shared: SharedRows
+
+    @objc(initWithRows:)
+    init(rows: LineBlockMetadataStorage) {
+        shared = SharedRows(rows)
+    }
+
+    private init(sharing rows: SharedRows) {
+        shared = rows
+    }
+
+    @objc func fork() -> ScrollbackRowSnapshot {
+        ScrollbackRowSnapshot(sharing: shared)
+    }
+
+    /// The caller discards this handle before writing to the result.
+    @objc func rowsForWriting() -> LineBlockMetadataStorage {
+        if isKnownUniquelyReferenced(&shared) { return shared.storage }
+        return withExtendedLifetime(shared) { shared.storage.duplicate() }
+    }
+}

@@ -72,7 +72,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(atomic, readwrite) BOOL hasBeenCopied;
 
 - (int)bufferStartOffset;
-- (void)setBufferStartOffset:(ptrdiff_t)offset;
 - (LineBlock *)copyDeep:(BOOL)deep absoluteBlockNumber:(long long)absoluteBlockNumber;
 - (void)ensureUniqueStorage;
 - (int) _lineLength:(int)anIndex;

@@ -67,6 +67,25 @@ class BidiMirrorSelectionTests: XCTestCase {
         return BidiDisplayInfoObjc(sca)
     }
 
+    func testSnapshotOwnsBidiUntilItsLastRowIsReleased() throws {
+        weak var released: BidiDisplayInfoObjc?
+        try autoreleasepool {
+            let snapshot = try autoreleasepool {
+                let rows = LineBlockMetadataArray(capacity: 1)
+                rows.append(iTermImmutableMetadataDefault(), continuation: screen_char_t())
+                let bidi = try XCTUnwrap(info("(אבג)"))
+                released = bidi
+                rows.setBidiInfo(bidi, atLine: 0, rtlFound: true)
+                let fork = rows.cowCopy()
+                rows.reset()
+                return fork
+            }
+            XCTAssertNotNil(released)
+            XCTAssertEqual(snapshot.numEntries, 1)
+        }
+        XCTAssertNil(released)
+    }
+
     func testStoredBidiMapsValidatePositionsBeforeDecoding() throws {
         let original = try XCTUnwrap(info("(אבג)"))
         let data = original.dictionaryValue

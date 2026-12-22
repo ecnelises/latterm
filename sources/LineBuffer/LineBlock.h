@@ -308,7 +308,6 @@ void EnableDoubleWidthCharacterLineCache(void);
 - (nullable ScreenCharArray *)lastRawLine;
 
 // For tests only
-- (LineBlockMutableMetadata)internalMetadataForLine:(int)line;
 - (BOOL)sharesStorageWithBlock:(LineBlock *)other NS_SWIFT_NAME(sharesStorage(with:));
 - (void)dropMirroringProgenitor:(LineBlock *)other;
 - (BOOL)isSynchronizedWithProgenitor;
