@@ -69,14 +69,14 @@ extension iTermMultiServerJobManager {
 /// Owned by one connection queue. A stale checkpoint must leave the real
 /// child available to the next pane or to orphan adoption.
 @objc final class MultiServerChildInventory: NSObject {
-    @objc private(set) var children = [iTermFileDescriptorMultiClientChild]()
+    @objc private(set) var children = [MultiServerChild]()
 
-    @objc func discover(_ child: iTermFileDescriptorMultiClientChild) {
+    @objc func discover(_ child: MultiServerChild) {
         children.append(child)
     }
 
     @objc(claimProcessID:launchID:)
-    func claim(pid: pid_t, launchID: UInt64) -> iTermFileDescriptorMultiClientChild? {
+    func claim(pid: pid_t, launchID: UInt64) -> MultiServerChild? {
         guard let index = children.firstIndex(where: { child in
             child.pid == pid && (launchID == 0 || child.launchID == launchID)
         }) else { return nil }

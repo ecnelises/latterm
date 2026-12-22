@@ -13,12 +13,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class iTermFileDescriptorMultiClientChild;
+@class MultiServerChild;
 
 @interface iTermMultiServerConnection: NSObject<iTermFileDescriptorMultiClientDelegate>
 
 @property (nonatomic, readonly) pid_t pid;
-@property (nonatomic, readonly) NSArray<iTermFileDescriptorMultiClientChild *> *unattachedChildren;
+@property (nonatomic, readonly) NSArray<MultiServerChild *> *unattachedChildren;
 @property (nonatomic, readonly) int socketNumber;
 
 // YES if this process launched the server backing this connection. Only such a server
@@ -42,11 +42,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)attachToProcessID:(pid_t)pid
                  launchID:(uint64_t)launchID
-                 callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)callback;
+                 callback:(iTermCallback<id, MultiServerChild *> *)callback;
 
 - (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback;
 
-- (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)waitForChild:(MultiServerChild *)child
   removePreemptively:(BOOL)removePreemptively
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback;
 

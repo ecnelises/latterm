@@ -6,7 +6,7 @@
 //
 
 #import <Foundation/Foundation.h>
-#import "iTermFileDescriptorMultiClientChild.h"
+#import "iTermResult.h"
 #import "iTermMultiServerProtocol.h"
 #import "iTermThreadSafety.h"
 #import "iTermTTYState.h"
@@ -14,10 +14,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class MultiServerChild;
 @class iTermFileDescriptorMultiClient;
 @class MultiServerLaunch;
 
-typedef iTermCallback<id, iTermResult<iTermFileDescriptorMultiClientChild *> *> iTermMultiClientLaunchCallback;
+typedef iTermCallback<id, iTermResult<MultiServerChild *> *> iTermMultiClientLaunchCallback;
 
 extern NSString *const iTermFileDescriptorMultiClientErrorDomain;
 typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
@@ -37,10 +38,10 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 @protocol iTermFileDescriptorMultiClientDelegate<NSObject>
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                 didDiscoverChild:(iTermFileDescriptorMultiClientChild *)child;
+                 didDiscoverChild:(MultiServerChild *)child;
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                childDidTerminate:(iTermFileDescriptorMultiClientChild *)child;
+                childDidTerminate:(MultiServerChild *)child;
 
 - (void)fileDescriptorMultiClientDidClose:(iTermFileDescriptorMultiClient *)client;
 
@@ -73,11 +74,11 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 
 // Record the prefix already delivered. A clean quit can also opt in to
 // reading on behalf of this job while no client owns the PTY.
-- (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading;
+- (void)handoffChild:(MultiServerChild *)child keepReading:(BOOL)keepReading;
 
 - (void)launchChild:(MultiServerLaunch *)launch callback:(iTermMultiClientLaunchCallback *)callback;
 
-- (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)waitForChild:(MultiServerChild *)child
   removePreemptively:(BOOL)removePreemptively
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> * _Nullable)callback;  // number is integer status
 

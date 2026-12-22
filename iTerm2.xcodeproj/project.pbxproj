@@ -501,6 +501,7 @@
 		62822F0705E188194ADC8A76 /* TmuxControlLineState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0710DE8F718EABEB041ACD2 /* TmuxControlLineState.swift */; };
 		63177A381EA6BDC668C59621 /* TerminalTextServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1219EC719D2C97D5C4F99129 /* TerminalTextServices.swift */; };
 		639530D5AD779882EF35DAE4 /* iTermLargeContentObject.h in Sources */ = {isa = PBXBuildFile; fileRef = 13C5AE44EEA24B945DE0A064 /* iTermLargeContentObject.h */; };
+		652C660A96533A45ADCC5615 /* MultiServerChild.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91238D41135B395603E28266 /* MultiServerChild.swift */; };
 		654032D21817282A21EB8B18 /* PTYSessionKeyBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8028123BB6F4A36F8CEF9EA /* PTYSessionKeyBindings.swift */; };
 		6576B80F85FC545019BF4ACE /* CrashReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F299444E8974289DC7D0C30D /* CrashReporter.swift */; };
 		6670CB369E4440B591E34DF6 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B49B7D23C514B19B491F391 /* TaskQueue.swift */; };
@@ -1655,8 +1656,6 @@
 		A6905555241D48080020EA6A /* iTermSearchResultsMinimapView.m in Sources */ = {isa = PBXBuildFile; fileRef = A6905553241D48080020EA6A /* iTermSearchResultsMinimapView.m */; };
 		A690555C241E09EC0020EA6A /* iTermResult.h in Headers */ = {isa = PBXBuildFile; fileRef = A690555A241E09EC0020EA6A /* iTermResult.h */; };
 		A690555D241E09EC0020EA6A /* iTermResult.m in Sources */ = {isa = PBXBuildFile; fileRef = A690555B241E09EC0020EA6A /* iTermResult.m */; };
-		A6905560241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h in Headers */ = {isa = PBXBuildFile; fileRef = A690555E241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h */; };
-		A6905561241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m in Sources */ = {isa = PBXBuildFile; fileRef = A690555F241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m */; };
 		A691693B2813458F00083F99 /* PortholeFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A69169392813457900083F99 /* PortholeFactory.swift */; };
 		A691693D281345AF00083F99 /* SaneButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A691693C281345AF00083F99 /* SaneButton.swift */; };
 		A691693F281345D000083F99 /* PortholeContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A691693E281345D000083F99 /* PortholeContainerView.swift */; };
@@ -3559,6 +3558,7 @@
 		904AE312A0E0489899D9ECB8 /* MenuTips.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = MenuTips.xcassets; sourceTree = "<group>"; };
 		90B1B77E5841B17D2E5ECAF3 /* PTYSessionProfilePalette.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionProfilePalette.swift; sourceTree = "<group>"; };
 		90D2E62BA0184A4C80519B6A /* BackgroundCommandRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundCommandRunner.swift; sourceTree = "<group>"; };
+		91238D41135B395603E28266 /* MultiServerChild.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultiServerChild.swift; sourceTree = "<group>"; };
 		91FA576A88BCF13676249576 /* iterm2-test-adapter */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; name = "iterm2-test-adapter"; path = "../pwmplugin/binaries/iterm2-test-adapter"; sourceTree = "<group>"; };
 		9231C09139A8B653F6A8F82C /* iTermLaunchPromptScheduler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermLaunchPromptScheduler.swift; sourceTree = "<group>"; };
 		92B831948EA1BDC1FA65CE9C /* TerminalUploadCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalUploadCoordinator.swift; sourceTree = "<group>"; };
@@ -4642,8 +4642,6 @@
 		A6905557241DE90A0020EA6A /* iTermThreadSafety.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermThreadSafety.m; sourceTree = "<group>"; };
 		A690555A241E09EC0020EA6A /* iTermResult.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermResult.h; sourceTree = "<group>"; };
 		A690555B241E09EC0020EA6A /* iTermResult.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermResult.m; sourceTree = "<group>"; };
-		A690555E241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iTermFileDescriptorMultiClientChild.h; sourceTree = "<group>"; };
-		A690555F241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = iTermFileDescriptorMultiClientChild.m; sourceTree = "<group>"; };
 		A69169392813457900083F99 /* PortholeFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortholeFactory.swift; sourceTree = "<group>"; };
 		A691693C281345AF00083F99 /* SaneButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaneButton.swift; sourceTree = "<group>"; };
 		A691693E281345D000083F99 /* PortholeContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortholeContainerView.swift; sourceTree = "<group>"; };
@@ -9105,8 +9103,6 @@
 				A67F57C61B0930CA00B4F135 /* iTermFileDescriptorClient.c */,
 				53E282D822EAC7FB007CBA30 /* iTermFileDescriptorMultiClient.h */,
 				A663196922FE5D3D00C502BD /* iTermFileDescriptorMultiClient.m */,
-				A690555E241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h */,
-				A690555F241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m */,
 				A6AFD69224497410007D0660 /* iTermFileDescriptorMultiClientState.h */,
 				A6AFD69324497410007D0660 /* iTermFileDescriptorMultiClientState.m */,
 				538970BA22E6914E008B4770 /* iTermFileDescriptorMultiServer.h */,
@@ -9160,6 +9156,7 @@
 				9A76E450910BA020EC6283A5 /* Coprocess.swift */,
 				D657C63D6D679E9CDC37CF20 /* MultiServerTransport.swift */,
 				ABE2CD3C895AEC7891A06A01 /* MultiServerRequest.swift */,
+				91238D41135B395603E28266 /* MultiServerChild.swift */,
 			);
 			path = Tasks;
 			sourceTree = "<group>";
@@ -10338,7 +10335,6 @@
 				5300984C2259365B00A69348 /* iTermHapticActuator.h in Headers */,
 				53B93DFD21F640B0001EC59C /* iTermBadgeConfigurationWindowController.h in Headers */,
 				A621DDA8211D01D50095A399 /* NSAppearance+iTerm.h in Headers */,
-				A6905560241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.h in Headers */,
 				A63011A420E7ECC2008114B7 /* iTermStatusBarSetupKnobsViewController.h in Headers */,
 				A6024B79254C93DA0036D6CF /* NSSet+iTerm.h in Headers */,
 				A6F22ABF2396326200C5D1A9 /* iTermSyntheticConfParser.h in Headers */,
@@ -12424,7 +12420,6 @@
 				A648DABA2427E73E00C2FF02 /* iTermFlagsChangedNotification.m in Sources */,
 				A6D20C67287CC51F0007F479 /* iTermProcessInfo.swift in Sources */,
 				A6A1BCC029C8F70200646E9F /* ClockWatcher.swift in Sources */,
-				A6905561241E98CB0020EA6A /* iTermFileDescriptorMultiClientChild.m in Sources */,
 				A631FC9220EDDBC600EB824F /* iTermFindDriver.m in Sources */,
 				A6A73D4127C7FAED002E4CCA /* NSFileManager+CommonAdditions.m in Sources */,
 				A61A85BA24FC260700B03880 /* iTermTextViewContextMenuHelper.m in Sources */,
@@ -12907,6 +12902,7 @@
 				93A948FE092F5F2C423E78F7 /* Coprocess.swift in Sources */,
 				2D40EBD6417741426C8C35CF /* MultiServerTransport.swift in Sources */,
 				C0621978BDE09B9D65FCBE96 /* MultiServerRequest.swift in Sources */,
+				652C660A96533A45ADCC5615 /* MultiServerChild.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

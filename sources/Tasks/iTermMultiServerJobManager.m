@@ -32,7 +32,7 @@
 @class iTermMultiServerJobManagerState;
 @interface iTermMultiServerJobManagerState: iTermSynchronizedState<iTermMultiServerJobManagerState *>
 @property (nonatomic, strong) iTermMultiServerConnection *conn;
-@property (nonatomic, strong) iTermFileDescriptorMultiClientChild *child;
+@property (nonatomic, strong) MultiServerChild *child;
 @end
 
 @implementation iTermMultiServerJobManagerState
@@ -48,12 +48,12 @@
     _conn = conn;
 }
 
-- (iTermFileDescriptorMultiClientChild *)child {
+- (MultiServerChild *)child {
     [self check];
     return _child;
 }
 
-- (void)setChild:(iTermFileDescriptorMultiClientChild *)child {
+- (void)setChild:(MultiServerChild *)child {
     [self check];
     _child = child;
 }
@@ -63,7 +63,7 @@
 @property (atomic, strong, readwrite) iTermThread<iTermMultiServerJobManagerState *> *thread;
 // Cached copy of state.child for lock-free reads in fd/ioAllowed.
 // Updated on the state's queue whenever state.child changes.
-@property (atomic, strong) iTermFileDescriptorMultiClientChild *cachedChild;
+@property (atomic, strong) MultiServerChild *cachedChild;
 @end
 
 @implementation iTermMultiServerJobManager
@@ -141,10 +141,10 @@
     [state check];
 
     iTermCallback *callback = [self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
-                                                                  iTermResult<iTermFileDescriptorMultiClientChild *> *result) {
+                                                                  iTermResult<MultiServerChild *> *result) {
         DLog(@"called back with result %@", result);
         [result handleObject:
-         ^(iTermFileDescriptorMultiClientChild * _Nonnull child) {
+         ^(MultiServerChild * _Nonnull child) {
             DLog(@"Forked and execed %@ OK. Set child to %@", self, child);
             [self replaceChild:child];
             // Happy path
@@ -186,7 +186,7 @@
 }
 
 // Change signal ownership and the notifier's lock-free descriptor together.
-- (void)replaceChild:(iTermFileDescriptorMultiClientChild *)child {
+- (void)replaceChild:(MultiServerChild *)child {
     [self.thread dispatchRecursiveSync:^(iTermMultiServerJobManagerState *state) {
         state.child = child;
         self.cachedChild = child;
@@ -194,7 +194,7 @@
 }
 
 - (int)fd {
-    iTermFileDescriptorMultiClientChild *c = self.cachedChild;
+    MultiServerChild *c = self.cachedChild;
     return c ? c.fd : -1;
 }
 
@@ -220,7 +220,7 @@
 
 
 - (BOOL)ioAllowed {
-    iTermFileDescriptorMultiClientChild *c = self.cachedChild;
+    MultiServerChild *c = self.cachedChild;
     return (c != nil && c.fd >= 0);
 }
 
@@ -282,14 +282,14 @@
 - (BOOL)isSessionRestorationPossible {
     __block BOOL result = NO;
     [self.thread dispatchRecursiveSync:^(iTermMultiServerJobManagerState * _Nullable state) {
-        iTermFileDescriptorMultiClientChild *child = state.child;
+        MultiServerChild *child = state.child;
         DLog(@"child=%@", child);
         result = child != nil && !child.hasTerminated;
     }];
     return result;
 }
 
-static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
+static BOOL ShouldRegisterChild(MultiServerChild *child) {
     // Version 3 jobs may have exited while detached. The notifier still
     // has to drain the saved prefix and any final bytes on the master.
     return child && child.fd >= 0 && (child.launchID || !child.hasTerminated);
@@ -302,7 +302,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
     assert(serverConnection.type == iTermGeneralServerConnectionTypeMulti);
     DLog(@"(async) Attach to server on socket number %@ for pid %@\n%@", @(serverConnection.multi.number),
          @(serverConnection.multi.pid), [NSThread callStackSymbols]);
-    void (^finish)(iTermFileDescriptorMultiClientChild *) = ^(iTermFileDescriptorMultiClientChild *child) {
+    void (^finish)(MultiServerChild *) = ^(MultiServerChild *child) {
         [[iTermThread main] dispatchAsync:^(id  _Nullable state) {
             iTermJobManagerAttachResults results = child ? iTermJobManagerAttachResultsAttached : 0;
             if (ShouldRegisterChild(child)) {
@@ -329,7 +329,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
     [self beginAttachToServer:serverConnection
                 withProcessID:thePid
                    brokenPipe:^{ result.brokenPipe = YES; }
-                   completion:^(iTermFileDescriptorMultiClientChild *child) {
+                   completion:^(MultiServerChild *child) {
         result.shouldRegister = ShouldRegisterChild(child);
         result.attached = (child != nil);
         result.pid = child.pid;
@@ -361,7 +361,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
 - (void)beginAttachToServer:(iTermGeneralServerConnection)serverConnection
               withProcessID:(NSNumber *)thePid
                  brokenPipe:(void (^)(void))brokenPipe
-                 completion:(void (^)(iTermFileDescriptorMultiClientChild *))completion {
+                 completion:(void (^)(MultiServerChild *))completion {
     assert(serverConnection.type == iTermGeneralServerConnectionTypeMulti);
     DLog(@"begin attaching to server on socket %@ with pid %@", @(serverConnection.multi.number), @(serverConnection.multi.pid));
     [self.thread dispatchAsync:^(iTermMultiServerJobManagerState * _Nullable state) {
@@ -371,7 +371,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
                         brokenPipe:brokenPipe
                             state:state
                          callback:[self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
-                                                                      iTermFileDescriptorMultiClientChild *child) {
+                                                                      MultiServerChild *child) {
             completion(child);
         }]];
     }];
@@ -381,7 +381,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
     RLog(@"Did attach to process with pid %@", @(pid));
     [state check];
 
-    iTermFileDescriptorMultiClientChild *child = self.cachedChild;
+    MultiServerChild *child = self.cachedChild;
     task.pendingOutput = child.replay;
     if (!child.hasTerminated) {
         [[iTermProcessCache sharedInstance] registerTrackedPID:pid];
@@ -395,7 +395,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
                withProcessID:(NSNumber *)thePid
                   brokenPipe:(void (^)(void))brokenPipe
                        state:(iTermMultiServerJobManagerState *)state
-                    callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)completionCallback {
+                    callback:(iTermCallback<id, MultiServerChild *> *)completionCallback {
     assert(serverConnection.type == iTermGeneralServerConnectionTypeMulti);
     assert(!state.conn);
     assert(!state.child);
@@ -414,7 +414,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
             [state.conn attachToProcessID:serverConnection.multi.pid
                                  launchID:serverConnection.multi.launchID
                                  callback:[self.thread newCallbackWithBlock:^(iTermMultiServerJobManagerState *state,
-                                                                              iTermFileDescriptorMultiClientChild *child) {
+                                                                              MultiServerChild *child) {
                 DLog(@"Attached OK. Set child of %@ to %@", self, child);
                 [self replaceChild:child];
                 if (!state.child) {
@@ -462,7 +462,7 @@ static BOOL ShouldRegisterChild(iTermFileDescriptorMultiClientChild *child) {
 // A single daemon can own both Undo Close jobs and jobs that must survive
 // a quit. Never signal the daemon to discard an individual session. The
 // preemptive wait below removes just this child from future handshakes.
-+ (void)signalChild:(iTermFileDescriptorMultiClientChild *)child forMode:(iTermJobManagerKillingMode)mode {
++ (void)signalChild:(MultiServerChild *)child forMode:(iTermJobManagerKillingMode)mode {
     const pid_t pid = child.pid;
     if (pid <= 0) {
         return;

@@ -224,7 +224,7 @@
 #import "iTermFileDescriptorServerShared.h"
 #import "iTermFileDescriptorSocketPath.h"
 #import "iTermResourceLimitsHelper.h"
-#import "iTermFileDescriptorMultiClientChild.h"
+#import "iTermFileDescriptorMultiClient.h"
 #import "iTermOrphanServerAdopter.h"
 #import "iTermThreadSafety.h"
 #import "PTYTask.h"

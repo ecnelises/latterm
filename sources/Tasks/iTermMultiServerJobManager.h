@@ -10,46 +10,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-
-//      ┌────────────────────────────┐     ┌────────────────────────────────┐
-// ┌───>│ iTermMultiServerConnection │  ┌─>│ iTermFileDescriptorMultiClient │
-// │    ├────────────────────────────┤  │  ├────────────────────────────────┤
-// │ ┌──│╌+registry                  │  │  │ _readFD                        │
-// │ │  │ _client ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│──┘  │ _writeFD                       │
-// │ │  └────────────────────────────┘  ┌──│╌_children                      │
-// │ │                           ^      │  └────────────────────────────────┘
-// │ └─>┌─────────────────────┐  │      │
-// │    │ NSMutableDictionary │  │      │   ┌─────────────────────────────────────┐
-// │    ├─────────────────────│  │      └──>│ iTermFileDescriptorMultiClientChild │
-// │    │ NSNumber -> Obj     │──┘        * ├─────────────────────────────────────┤
-// │    └─────────────────────┘             │ - pid                               │
-// │                                        │ - fd                                │
-// │    ╔═════════════════╗                 │ - tty                               │
-// │    ║ iTermJobManager ║<────────────┐   │ - terminationStatus                 │
-// │    ╚═════════════════╝             │   └─────────────────────────────────────┘
-// │            ▲ ▲ ▲                   │
-// │            ║ ║ ║                   │   ┌─────────────┐
-// │            ║ ║ ║                   │   │ PTYTask     │
-// │            ║ ║ ║                   │   ├─────────────│
-// │            ║ ║ ║                   └───│╌_jobManager │
-// │            ║ ║ ║                       └─────────────┘
-// │            ║ ║ ╚════════════════════════════════════════╗
-// │            ║ ╚════════════╗                             ║
-// │            ║              ║                             ║
-// │            ║              ║                             ║
-// │            ║ ┌───────────────────────────┐  ┌─────────────────────────────┐
-// │            ║ │ iTermMonoServerJobManager │  │ iTermLegacyServerJobManager │
-// │            ║ └───────────────────────────┘  └─────────────────────────────┘
-// │            ║
-// │   ┌────────────────────────────┐       ┌─────────────────────────────────────┐
-// │   │ iTermMultiServerJobManager │   ┌──>│ iTermFileDescriptorMultiClientChild │
-// │   ├────────────────────────────┤   │   ├─────────────────────────────────────┤
-// └───│╌_conn                      │   │   │ - pid                               │
-//     │ _child╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│───┘   │ - fd                                │
-//     └────────────────────────────┘       │ - tty                               │
-//                                          │ - terminationStatus                 │
-//                                          └─────────────────────────────────────┘
-//
+// The shared connection owns the server inventory and serial client queue.
+// Each task's job manager retains one claimed child. The child owns its
+// descriptor and refers weakly to the client for replay and handoff.
 
 @interface iTermMultiServerJobManager : NSObject<iTermJobManager>
 

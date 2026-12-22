@@ -18,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface iTermFileDescriptorMultiClientState: iTermSynchronizedState<iTermFileDescriptorMultiClientState *>
 @property (nonatomic, readonly) MultiServerTransport *transport;
 @property (nonatomic) pid_t serverPID;
-@property (nonatomic, readonly) NSMutableArray<iTermFileDescriptorMultiClientChild *> *children;
+@property (nonatomic, readonly) NSMutableArray<MultiServerChild *> *children;
 @property (nonatomic, readonly) NSMutableDictionary<NSNumber *, iTermMultiClientLaunchCallback *> *pendingLaunches;
 @property (nonatomic, strong) dispatch_source_t daemonProcessSource;
 

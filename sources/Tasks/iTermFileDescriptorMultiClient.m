@@ -116,7 +116,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 }
 
 // Callable from any thread.
-- (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)waitForChild:(MultiServerChild *)child
   removePreemptively:(BOOL)removePreemptively
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback {
     [_thread dispatchAsync:^(iTermFileDescriptorMultiClientState * _Nullable state) {
@@ -357,10 +357,10 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)readInitialChildReports:(int)remaining
                           state:(iTermFileDescriptorMultiClientState *)state
                    outputBudget:(NSInteger)budget
-                       children:(NSMutableArray<iTermFileDescriptorMultiClientChild *> *)children
+                       children:(NSMutableArray<MultiServerChild *> *)children
                      completion:(void (^)(iTermFileDescriptorMultiClientState *state, BOOL ok))completion {
     if (remaining == 0) {
-        for (iTermFileDescriptorMultiClientChild *child in children) {
+        for (MultiServerChild *child in children) {
             [self addChild:child state:state attached:NO];
         }
         completion(state, YES);
@@ -383,13 +383,13 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
                 return;
             }
             report->fd = [box takeFileDescriptor];
-            iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
+            MultiServerChild *child = [[MultiServerChild alloc]
                 initWithProcessID:report->pid
                         launchID:report->uniqueId
                              tty:report->tty
                 takingDescriptor:report->fd
                       terminated:report->terminated
-                          thread:self->_thread
+                           queue:state.queue
                           client:self
                           replay:box.replay];
             if (!child) {
@@ -426,13 +426,13 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }
 
     const uint64_t identity = self.protocolVersion >= iTermMultiServerProtocolVersion3 ? launch.uniqueId : 0;
-    iTermFileDescriptorMultiClientChild *child = [[iTermFileDescriptorMultiClientChild alloc]
+    MultiServerChild *child = [[MultiServerChild alloc]
         initWithProcessID:launch.pid
                 launchID:identity
                      tty:launch.tty
         takingDescriptor:launch.fd
               terminated:NO
-                  thread:_thread
+                   queue:state.queue
                   client:self
                   replay:nil];
     if (!child) {
@@ -450,87 +450,51 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 // avoid coupling request and response in time. The callback is run right
 // away if the request can't be written, or else it gets called when the
 // wait response for this pid is received.
-- (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)waitForChild:(MultiServerChild *)child
   removePreemptively:(BOOL)removePreemptively
                state:(iTermFileDescriptorMultiClientState *)state
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback {
-    if (child.haveWaited) {
-        [callback invokeWithObject:[iTermResult withError:[self waitError:2]]];
+    if (![state.children containsObject:child]) {
+        NSError *error = child.terminationStatus ? [self waitError:2] : [self waitError:-1];
+        [callback invokeWithObject:[iTermResult withError:error]];
         return;
     }
-    if (removePreemptively) {
-        if (child.haveSentPreemptiveWait) {
-            [callback invokeWithObject:[iTermResult withError:[self waitError:1]]];
-            return;
+    MultiServerWaitAction action = [child beginWaitRemoving:removePreemptively
+                                                    reply:^(NSNumber *status, NSError *error) {
+        if (callback) {
+            [callback invokeWithObject:error ? [iTermResult withError:error] : [iTermResult withObject:status]];
         }
-        [child willWaitPreemptively];
+    }];
+    switch (action) {
+        case MultiServerWaitActionSend:
+            [self sendWaitForChild:child removePreemptively:removePreemptively state:state];
+            break;
+        case MultiServerWaitActionJoined:
+            break;
+        case MultiServerWaitActionAlreadyWaited:
+        case MultiServerWaitActionAlreadyRemoving:
+            [callback invokeWithObject:[iTermResult withError:[self waitError:action == MultiServerWaitActionAlreadyWaited ? 2 : 1]]];
+            break;
     }
+}
 
-    assert(!child.haveWaited);
+- (void)sendWaitForChild:(MultiServerChild *)child
+      removePreemptively:(BOOL)removePreemptively
+                   state:(iTermFileDescriptorMultiClientState *)state {
     NSData *request = [MultiServerRequest waitForProcess:child.pid removePreemptively:removePreemptively];
-
-    __weak __typeof(child) weakChild = child;
-    iTermCallback<id, iTermResult<NSNumber *> *> *waitCallback =
-    [_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *_Nonnull state,
-                                                         iTermResult<NSNumber *> *waitResult) {
-        [waitResult handleObject:
-         ^(NSNumber * _Nonnull statusNumber) {
-            RLog(@"wait for %@ returned termination status %@", @(weakChild.pid), statusNumber);
-            [weakChild setTerminationStatus:statusNumber.intValue];
-            [callback invokeWithObject:waitResult];
-        }
-                           error:
-         ^(NSError * _Nonnull error) {
-            RLog(@"wait for %@ returned error %@", @(weakChild.pid), error);
-            [callback invokeWithObject:waitResult];
-        }];
-    }];
-    [child addWaitCallback:waitCallback];
-
-    __weak __typeof(self) weakSelf = self;
-    iTermCallback<id, NSNumber *> *sendCallback =
-    [_thread newCallbackWithBlock:^(iTermFileDescriptorMultiClientState *state,
-                                                                             NSNumber *value) {
-        [weakSelf didWriteWaitRequestWithStatus:value.boolValue
-                                          child:child
-                                          state:state];
-    }];
-    [self enqueueRequest:request state:state handoff:NO callback:sendCallback];
+    [self enqueueRequest:request state:state handoff:NO callback:nil];
 }
 
-- (void)didWriteWaitRequestWithStatus:(BOOL)sendOK
-                                child:(iTermFileDescriptorMultiClientChild *)child
-                                state:(iTermFileDescriptorMultiClientState *)state {
-    if (sendOK) {
-        return;
-    }
-    [child invokeAllWaitCallbacks:[iTermResult withError:self.ioError]];
-    RLog(@"Close client for %@ because of failed write", _socketPath);
-    [self closeWithState:state];
-}
-
-// Handle a wait response from the daemon, giving the child's exit code.
 - (void)handleWait:(iTermMultiServerResponseWait)wait
              state:(iTermFileDescriptorMultiClientState *)state {
-    RLog(@"handleWait for socket %@ pid %@ with error %@, status %@",
-          _socketPath, @(wait.pid), @(wait.resultType), @(wait.status));
-        iTermFileDescriptorMultiClientChild *child = [self childWithPID:wait.pid state:state];
-    switch (wait.resultType) {
-        case iTermMultiServerResponseWaitResultTypeNotTerminated:
-            break;
-        case iTermMultiServerResponseWaitResultTypePreemptive:
-        case iTermMultiServerResponseWaitResultTypeNoSuchChild:
-        case iTermMultiServerResponseWaitResultTypeStatusIsValid:
-            [self removeChild:[self childWithPID:wait.pid state:state] state:state];
-            break;
+    MultiServerChild *child = [self childWithPID:wait.pid state:state];
+    if (!child) { return; }
+    const BOOL running = wait.resultType == iTermMultiServerResponseWaitResultTypeNotTerminated;
+    NSNumber *status = wait.resultType == iTermMultiServerResponseWaitResultTypeStatusIsValid ? @(wait.status) : nil;
+    if (!running) { [self removeChild:child state:state]; }
+    if ([child finishWaitWithStatus:status error:[self waitError:wait.resultType] stillRunning:running]) {
+        [self sendWaitForChild:child removePreemptively:YES state:state];
     }
-    iTermResult<NSNumber *> *result;
-    if (wait.resultType != iTermMultiServerResponseWaitResultTypeStatusIsValid) {
-        result = [iTermResult withError:[self waitError:wait.resultType]];
-    } else {
-        result = [iTermResult withObject:@(wait.status)];
-    }
-    [child invokeAllWaitCallbacks:result];
 }
 
 #pragma mark - Termination
@@ -539,7 +503,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)handleTermination:(iTermMultiServerReportTermination)termination
                     state:(iTermFileDescriptorMultiClientState *)state {
     RLog(@"handleTermination for %@", _socketPath);
-    iTermFileDescriptorMultiClientChild *child = [self childWithPID:termination.pid state:state];
+    MultiServerChild *child = [self childWithPID:termination.pid state:state];
     if (child) {
         [child didTerminate];
         [self.delegate fileDescriptorMultiClient:self childDidTerminate:child];
@@ -820,13 +784,11 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
     }
 
-    [state.children enumerateObjectsUsingBlock:
-     ^(iTermFileDescriptorMultiClientChild * _Nonnull child,
-       NSUInteger idx,
-       BOOL * _Nonnull stop) {
-        [child invokeAllWaitCallbacks:[iTermResult withError:[self connectionLostError]]];
-    }];
+    NSArray<MultiServerChild *> *children = [state.children copy];
     [state.children removeAllObjects];
+    for (MultiServerChild *child in children) {
+        (void)[child finishWaitWithStatus:nil error:self.connectionLostError stillRunning:NO];
+    }
 
     [self.delegate fileDescriptorMultiClientDidClose:self];
 }
@@ -892,7 +854,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 #pragma mark - Child Management
 
-- (void)addChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)addChild:(MultiServerChild *)child
            state:(iTermFileDescriptorMultiClientState *)state
         attached:(BOOL)attached {
     DLog(@"Add child %@ attached=%@", child, @(attached));
@@ -902,7 +864,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }
 }
 
-- (void)removeChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)removeChild:(MultiServerChild *)child
               state:(iTermFileDescriptorMultiClientState *)state {
     if (!child) {
         return;
@@ -911,9 +873,9 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     [state.children removeObject:child];
 }
 
-- (iTermFileDescriptorMultiClientChild *)childWithPID:(pid_t)pid
+- (MultiServerChild *)childWithPID:(pid_t)pid
                                                 state:(iTermFileDescriptorMultiClientState *)state {
-    return [state.children objectPassingTest:^BOOL(iTermFileDescriptorMultiClientChild *element, NSUInteger index, BOOL *stop) {
+    return [state.children objectPassingTest:^BOOL(MultiServerChild *element, NSUInteger index, BOOL *stop) {
         return element.pid == pid;
     }];
 }
@@ -962,7 +924,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 
 #pragma mark - Writing
 
-- (void)handoffChild:(iTermFileDescriptorMultiClientChild *)child keepReading:(BOOL)keepReading {
+- (void)handoffChild:(MultiServerChild *)child keepReading:(BOOL)keepReading {
     if (!child.launchID) { return; }
     [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
         if (state.transport.writeFD < 0 || ![state.children containsObject:child]) { return; }

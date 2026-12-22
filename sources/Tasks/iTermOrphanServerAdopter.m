@@ -224,8 +224,8 @@ static void iTermOrphanServerAdopterFindMultiServers(void (^completion)(NSArray<
     dispatch_group_t group = dispatch_group_create();
 
     DLog(@"Multiserver adoption beginning.");
-    NSArray<iTermFileDescriptorMultiClientChild *> *children = [connection.unattachedChildren copy];
-    for (iTermFileDescriptorMultiClientChild *child in children) {
+    NSArray<MultiServerChild *> *children = [connection.unattachedChildren copy];
+    for (MultiServerChild *child in children) {
         iTermGeneralServerConnection generalConnection = {
             .type = iTermGeneralServerConnectionTypeMulti,
             .multi = {

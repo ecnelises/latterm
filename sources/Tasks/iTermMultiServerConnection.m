@@ -414,8 +414,8 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
     return [[iTermForkedServerRegistry sharedInstance] everLaunchedServerOnSocketNumber:self.socketNumber];
 }
 
-- (NSArray<iTermFileDescriptorMultiClientChild *> *)unattachedChildren {
-    __block NSArray<iTermFileDescriptorMultiClientChild *> *result;
+- (NSArray<MultiServerChild *> *)unattachedChildren {
+    __block NSArray<MultiServerChild *> *result;
     [_thread dispatchSync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         result = state.inventory.children;
     }];
@@ -424,9 +424,9 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 
 - (void)attachToProcessID:(pid_t)pid
                  launchID:(uint64_t)launchID
-                 callback:(iTermCallback<id, iTermFileDescriptorMultiClientChild *> *)callback {
+                 callback:(iTermCallback<id, MultiServerChild *> *)callback {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
-        iTermFileDescriptorMultiClientChild *child = [state.inventory claimProcessID:pid launchID:launchID];
+        MultiServerChild *child = [state.inventory claimProcessID:pid launchID:launchID];
         if (!child) {
             RLog(@"No unclaimed child matches the saved identity of pid %@", @(pid));
         }
@@ -452,7 +452,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 }
 
 // Called on job manager's queue from queueAttachToServer:withProcessID:task: and queueKillWithMode:
-- (void)waitForChild:(iTermFileDescriptorMultiClientChild *)child
+- (void)waitForChild:(MultiServerChild *)child
   removePreemptively:(BOOL)removePreemptively
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
@@ -470,7 +470,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 #pragma mark - iTermFileDescriptorMultiClientDelegate
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                 didDiscoverChild:(iTermFileDescriptorMultiClientChild *)child {
+                 didDiscoverChild:(MultiServerChild *)child {
     [_thread dispatchAsync:^(iTermMultiServerPerConnectionState * _Nullable state) {
         RLog(@"Discovered child %@. Add to unattached children.", child);
         [state.inventory discover:child];
@@ -489,7 +489,7 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 }
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
-                childDidTerminate:(iTermFileDescriptorMultiClientChild *)child {
+                childDidTerminate:(MultiServerChild *)child {
     if (child.replay.consumed < child.replay.length) {
         // Task teardown sends wait after the last PTY bytes have arrived.
         // An early wait would discard the daemon's unacknowledged prefix.
