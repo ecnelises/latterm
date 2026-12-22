@@ -64,6 +64,10 @@ typedef NS_ENUM(NSUInteger, iTermFileDescriptorMultiClientErrorCode) {
 - (void)attachToOrLaunchNewDaemonWithCallback:(iTermCallback<id, NSNumber *> *)callback;
 - (void)attachWithCallback:(iTermCallback<id, NSNumber *> *)callback;
 
+// Drop this client's control channel without terminating the daemon's jobs.
+// Release any client-owned PTYs first. Completion arrives via the delegate.
+- (void)disconnect;
+
 - (void)launchChildWithExecutablePath:(const char *)path
                                  argv:(char *_Nonnull *_Nonnull)argv
                           environment:(char *_Nonnull *_Nonnull)environment

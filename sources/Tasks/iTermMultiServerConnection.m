@@ -9,6 +9,7 @@
 
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
+#import "iTermAdvancedSettingsModel.h"
 #import "iTermNotificationCenter.h"
 #import "iTermProcessCache.h"
 #import "iTermThreadSafety.h"
@@ -229,6 +230,12 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
         return;
     }
 
+    // The application owns launch policy. Keep the low-level client usable
+    // with an isolated helper independent of the application's preferences.
+    if (shouldCreate && ![iTermAdvancedSettingsModel runJobsInServers]) {
+        [callback invokeWithObject:[iTermResult withError:self.cannotConnectError]];
+        return;
+    }
     result = [[self alloc] initWithSocketNumber:number];
     assert(result);
 

@@ -95,6 +95,12 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     }];
 }
 
+- (void)disconnect {
+    [_thread dispatchAsync:^(iTermFileDescriptorMultiClientState *state) {
+        [self closeWithState:state];
+    }];
+}
+
 // These C pointers live until the callback is run.
 - (void)launchChildWithExecutablePath:(const char *)path
                                  argv:(char **)argv

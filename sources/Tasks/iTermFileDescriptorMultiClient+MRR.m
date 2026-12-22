@@ -212,8 +212,6 @@ iTermUnixDomainSocketConnectResult iTermCreateConnectedUnixDomainSocket(NSString
                             executable:(NSString *)executable
                                 readFD:(int *)readFDOut
                                writeFD:(int *)writeFDOut {
-    assert([iTermAdvancedSettingsModel runJobsInServers]);
-
     iTermForkState forkState = {
         .pid = -1,
         .connectionFd = 0,
