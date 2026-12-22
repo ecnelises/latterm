@@ -75,11 +75,40 @@ extension iTermMultiServerJobManager {
         children.append(child)
     }
 
+    @objc func contains(_ child: MultiServerChild) -> Bool {
+        children.contains { $0 === child }
+    }
+
+    @objc func remove(_ child: MultiServerChild) {
+        children.removeAll { $0 === child }
+    }
+
+    @objc func drain() -> [MultiServerChild] {
+        defer { children = [] }
+        return children
+    }
+
+    // A finished job may still be waiting to be claimed when the kernel
+    // recycles its PID. A legacy request can only select an unambiguous PID.
+    private func index(pid: pid_t, launchID: UInt64) -> Int? {
+        var found: Int?
+        for (index, child) in children.enumerated() where child.pid == pid {
+            if launchID != 0 && child.launchID != launchID { continue }
+            guard found == nil else { return nil }
+            found = index
+        }
+        return found
+    }
+
+    @objc(matchProcessID:launchID:)
+    func match(pid: pid_t, launchID: UInt64) -> MultiServerChild? {
+        guard let index = index(pid: pid, launchID: launchID) else { return nil }
+        return children[index]
+    }
+
     @objc(claimProcessID:launchID:)
     func claim(pid: pid_t, launchID: UInt64) -> MultiServerChild? {
-        guard let index = children.firstIndex(where: { child in
-            child.pid == pid && (launchID == 0 || child.launchID == launchID)
-        }) else { return nil }
+        guard let index = index(pid: pid, launchID: launchID) else { return nil }
         return children.remove(at: index)
     }
 }

@@ -26,6 +26,7 @@ typedef enum iTermMultiServerProtocolError {
     iTermMultiServerProtocolErrorUnexpectedType = 3,
     iTermMultiServerProtocolErrorMissingFileDescriptor = 4,
     iTermMultiServerProtocolErrorInvalidHandoff = 5,
+    iTermMultiServerProtocolErrorInvalidJobID = 6,
 
     iTermMultiServerProtocolErrorHandshakeRequestMissingVersion = 100,
 
@@ -178,6 +179,25 @@ static int EncodeLaunchResponse(iTermClientServerProtocolMessageEncoder *encoder
     return 0;
 }
 
+// Versions 2 and 3 end their wait and termination frames before this
+// field. Version 4 requires it at both endpoints after negotiation.
+static int ParseOptionalJobID(iTermClientServerProtocolMessageParser *parser, unsigned long long *jobID) {
+    const size_t end = parser->message->ioVectors[0].iov_len;
+    if ((size_t)parser->offset == end) { return 0; }
+    if (iTermClientServerProtocolParseTaggedInt(parser, jobID, sizeof(*jobID), iTermMultiServerTagJobID) ||
+        !*jobID || (size_t)parser->offset != end) {
+        return iTermMultiServerProtocolErrorInvalidJobID;
+    }
+    return 0;
+}
+
+static int EncodeOptionalJobID(iTermClientServerProtocolMessageEncoder *encoder, unsigned long long jobID) {
+    if (jobID && iTermClientServerProtocolEncodeTaggedInt(encoder, &jobID, sizeof(jobID), iTermMultiServerTagJobID)) {
+        return iTermMultiServerProtocolErrorEncodingFailed;
+    }
+    return 0;
+}
+
 static int ParseWaitRequest(iTermClientServerProtocolMessageParser *parser,
                             iTermMultiServerRequestWait *out) {
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagWaitRequestPid)) {
@@ -186,7 +206,7 @@ static int ParseWaitRequest(iTermClientServerProtocolMessageParser *parser,
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->removePreemptively, sizeof(out->removePreemptively), iTermMultiServerTagWaitRequestRemovePreemptively)) {
         return iTermMultiServerProtocolErrorWaitRequestMissingRemovePreemptively;
     }
-    return 0;
+    return ParseOptionalJobID(parser, &out->uniqueId);
 }
 
 static int ParseWaitResponse(iTermClientServerProtocolMessageParser *parser,
@@ -200,7 +220,7 @@ static int ParseWaitResponse(iTermClientServerProtocolMessageParser *parser,
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->resultType, sizeof(out->resultType), iTermMultiServerTagWaitResponseResultType)) {
         return iTermMultiServerProtocolErrorWaitResponseMissingErrno;
     }
-    return 0;
+    return ParseOptionalJobID(parser, &out->uniqueId);
 }
 
 static int EncodeWaitResponse(iTermClientServerProtocolMessageEncoder *encoder,
@@ -214,7 +234,7 @@ static int EncodeWaitResponse(iTermClientServerProtocolMessageEncoder *encoder,
     if (iTermClientServerProtocolEncodeTaggedInt(encoder, &wait->resultType, sizeof(wait->resultType), iTermMultiServerTagWaitResponseResultType)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    return 0;
+    return EncodeOptionalJobID(encoder, wait->uniqueId);
 }
 
 static int ParseReportChild(iTermClientServerProtocolMessageParser *parser,
@@ -308,12 +328,32 @@ static int ParseHandoff(iTermClientServerProtocolMessageParser *parser, iTermMul
     return 0;
 }
 
+static int ParseHandoffResponse(iTermClientServerProtocolMessageParser *parser, iTermMultiServerResponseHandoff *out) {
+    if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagHandoffPID) ||
+        iTermClientServerProtocolParseTaggedInt(parser, &out->uniqueId, sizeof(out->uniqueId), iTermMultiServerTagJobID) ||
+        iTermClientServerProtocolParseTaggedInt(parser, &out->accepted, sizeof(out->accepted), iTermMultiServerTagHandoffAccepted) ||
+        out->pid <= 0 || !out->uniqueId || (out->accepted != 0 && out->accepted != 1) ||
+        (size_t)parser->offset != parser->message->ioVectors[0].iov_len) {
+        return iTermMultiServerProtocolErrorInvalidHandoff;
+    }
+    return 0;
+}
+
+static int EncodeHandoffResponse(iTermClientServerProtocolMessageEncoder *encoder, iTermMultiServerResponseHandoff *obj) {
+    if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->pid, sizeof(obj->pid), iTermMultiServerTagHandoffPID) ||
+        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->uniqueId, sizeof(obj->uniqueId), iTermMultiServerTagJobID) ||
+        iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->accepted, sizeof(obj->accepted), iTermMultiServerTagHandoffAccepted)) {
+        return iTermMultiServerProtocolErrorEncodingFailed;
+    }
+    return 0;
+}
+
 static int ParseTermination(iTermClientServerProtocolMessageParser *parser,
                             iTermMultiServerReportTermination *out) {
     if (iTermClientServerProtocolParseTaggedInt(parser, &out->pid, sizeof(out->pid), iTermMultiServerTagTerminationPid)) {
         return iTermMultiServerProtocolErrorTerminationMissingPID;
     }
-    return 0;
+    return ParseOptionalJobID(parser, &out->uniqueId);
 }
 
 static int EncodeTermination(iTermClientServerProtocolMessageEncoder *encoder,
@@ -321,7 +361,7 @@ static int EncodeTermination(iTermClientServerProtocolMessageEncoder *encoder,
     if (iTermClientServerProtocolEncodeTaggedInt(encoder, &obj->pid, sizeof(obj->pid), iTermMultiServerTagTerminationPid)) {
         return iTermMultiServerProtocolErrorEncodingFailed;
     }
-    return 0;
+    return EncodeOptionalJobID(encoder, obj->uniqueId);
 }
 
 static int EncodeHello(iTermClientServerProtocolMessageEncoder *encoder,
@@ -416,7 +456,8 @@ int iTermMultiServerProtocolParseMessageFromServer(const void *bytes, size_t len
             }
             return ParseHello(&parser, &out->payload.hello);
         case iTermMultiServerRPCTypeHandoff:
-            return iTermMultiServerProtocolErrorUnexpectedType;
+            if (descriptor >= 0) { return iTermMultiServerProtocolErrorUnexpectedType; }
+            return ParseHandoffResponse(&parser, &out->payload.handoff);
     }
     return iTermMultiServerProtocolErrorUnknownType;
 }
@@ -451,7 +492,8 @@ int iTermMultiServerProtocolEncodeMessageFromServer(iTermMultiServerServerOrigin
             status = EncodeHello(&encoder, &obj->payload.hello);
             break;
         case iTermMultiServerRPCTypeHandoff:
-            return iTermMultiServerProtocolErrorUnexpectedType;
+            status = EncodeHandoffResponse(&encoder, &obj->payload.handoff);
+            break;
     }
     if (status) {
         FDLog(LOG_ERR, "Failed to encode job server message type %d", (int)obj->type);

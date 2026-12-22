@@ -1058,11 +1058,11 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
         [[iTermRemotePreferences sharedInstance] applicationWillTerminate];
     }
 
-    // Relinquishing the PTYs above queued the final handoffs. Only defer
-    // if a control pipe was full. System shutdown must never wait for it.
+    // New servers confirm each handoff. Older ones can only drain their
+    // control pipes. A system shutdown must never wait for either.
     if (!shuttingDown && [[SessionHandoffWrites shared] waitIfNeeded:^(BOOL drained) {
         if (!drained) {
-            RLog(@"Timed out flushing job server handoffs");
+            RLog(@"Timed out waiting for job server handoffs");
         }
         [NSApp replyToApplicationShouldTerminate:YES];
     }]) {

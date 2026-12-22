@@ -60,6 +60,11 @@ import Foundation
 
     private let queue: DispatchQueue
     private let handoffs: SessionHandoffWrites
+    private struct Job: Hashable {
+        let pid: pid_t
+        let launchID: UInt64
+    }
+    private var receipts = [Job: SessionHandoffWrites.Ticket]()
     private var reader: Watch?
     private var writer: Watch?
     private var read: Read?
@@ -114,6 +119,26 @@ import Foundation
         request.callback(status)
     }
 
+    /// A v4 handoff stays pending after the pipe accepts the write. The
+    /// daemon acknowledges the exact child after enabling detached reads.
+    @objc(expectReceiptForPID:launchID:)
+    func expectReceipt(pid: pid_t, launchID: UInt64) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let job = Job(pid: pid, launchID: launchID)
+        guard writer != nil, receipts[job] == nil else { return false }
+        receipts[job] = handoffs.begin()
+        return true
+    }
+
+    @objc(receiveReceiptForPID:launchID:accepted:)
+    func receiveReceipt(pid: pid_t, launchID: UInt64, accepted: Bool) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let ticket = receipts.removeValue(forKey: Job(pid: pid, launchID: launchID)) else { return false }
+        if !accepted { RLog("Job server refused handoff of pid \(pid)") }
+        ticket.finish()
+        return true
+    }
+
     /// The normal case, including a quit handoff on an idle pipe, completes
     /// before returning. A blocked request keeps its place and its byte offset.
     @objc(send:handoff:completion:)
@@ -158,6 +183,10 @@ import Foundation
     }
 
     private func cancelWrites() {
+        if !receipts.isEmpty {
+            RLog("Job server disconnected with \(receipts.count) unconfirmed handoffs")
+            receipts.removeAll()
+        }
         let cancelled = writes
         writes.removeAll()
         offset = 0

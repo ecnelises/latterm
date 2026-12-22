@@ -10,14 +10,14 @@
 #import "iTerm2SharedARC-Swift.h"
 
 @implementation iTermFileDescriptorMultiClientState
-@synthesize children = _children, pendingLaunches = _pendingLaunches;
+@synthesize inventory = _inventory, pendingLaunches = _pendingLaunches;
 @synthesize transport = _transport, serverPID = _serverPID;
 @synthesize daemonProcessSource = _daemonProcessSource;
 
 - (instancetype)initWithQueue:(dispatch_queue_t)queue {
     self = [super initWithQueue:queue];
     if (self) {
-        _children = [NSMutableArray array];
+        _inventory = [[MultiServerChildInventory alloc] init];
         _pendingLaunches = [NSMutableDictionary dictionary];
         _transport = [[MultiServerTransport alloc] initWithQueue:queue];
         _serverPID = -1;
@@ -30,9 +30,9 @@
     return _transport;
 }
 
-- (NSMutableArray *)children {
+- (MultiServerChildInventory *)inventory {
     [self check];
-    return _children;
+    return _inventory;
 }
 
 - (NSMutableDictionary *)pendingLaunches {

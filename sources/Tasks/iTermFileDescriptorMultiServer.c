@@ -199,54 +199,35 @@ static int Launch(const iTermMultiServerRequestLaunch *launch, pid_t *pid, iTerm
     return fd;
 }
 
-static int SendLaunchResponse(int fd, int status, pid_t pid, int masterFd, const char *tty, unsigned long long uniqueId) {
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-
-    iTermMultiServerServerOriginatedMessage message = {
-        .type = iTermMultiServerRPCTypeLaunch,
-        .payload = {
-            .launch = {
-                .status = status,
-                .pid = pid,
-                .uniqueId = uniqueId,
-                .tty = tty
-            }
-        }
-    };
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Error encoding launch response");
-        return -1;
-    }
-
-    ssize_t result;
-    if (masterFd >= 0) {
-        // Happy path. Send the file descriptor.
-        FDLog(LOG_DEBUG, "NOTE: sending file descriptor");
+// A frame is visible to the peer only after both its length and complete
+// body have been written. File descriptors travel with the first body byte.
+static int SendResponse(int fd, iTermMultiServerServerOriginatedMessage *response, int descriptor) {
+    iTermClientServerProtocolMessage frame;
+    iTermClientServerProtocolMessageInitialize(&frame);
+    int result = -1;
+    if (iTermMultiServerProtocolEncodeMessageFromServer(response, &frame) == 0) {
+        const struct iovec body = frame.ioVectors[0];
         int error = 0;
-        result = iTermFileDescriptorServerWriteLengthAndBufferAndFileDescriptor(fd,
-                                                                                obj.ioVectors[0].iov_base,
-                                                                                obj.ioVectors[0].iov_len,
-                                                                                masterFd,
-                                                                                &error);
-        if (result < 0) {
-            FDLog(LOG_ERR, "ERROR: SendLaunchResponse: Failed to send master FD with %s", strerror(error));
-        }
-    } else {
-        // Error happened. Don't send a file descriptor.
-        FDLog(LOG_ERR, "ERROR: *not* sending file descriptor");
-        int error;
-        result = iTermFileDescriptorServerWriteLengthAndBuffer(fd,
-                                                               obj.ioVectors[0].iov_base,
-                                                               obj.ioVectors[0].iov_len,
-                                                               &error);
-        if (result < 0) {
-            FDLog(LOG_ERR, "SendMsg failed with %s", strerror(error));
+        const ssize_t sent = descriptor >= 0 ?
+            iTermFileDescriptorServerWriteLengthAndBufferAndFileDescriptor(fd, body.iov_base, body.iov_len, descriptor, &error) :
+            iTermFileDescriptorServerWriteLengthAndBuffer(fd, body.iov_base, body.iov_len, &error);
+        if (sent == (ssize_t)body.iov_len) {
+            result = 0;
+        } else {
+            FDLog(LOG_ERR, "Incomplete server response type %d: %zd of %zu bytes, errno %d",
+                  response->type, sent, body.iov_len, error);
         }
     }
-    iTermClientServerProtocolMessageFree(&obj);
-    return result == -1;
+    iTermClientServerProtocolMessageFree(&frame);
+    return result;
+}
+
+static int SendLaunchResponse(int fd, int status, pid_t pid, int masterFd, const char *tty, unsigned long long uniqueId) {
+    iTermMultiServerServerOriginatedMessage reply = {
+        .type = iTermMultiServerRPCTypeLaunch,
+        .payload.launch = { .status = status, .pid = pid, .uniqueId = uniqueId, .tty = tty }
+    };
+    return SendResponse(fd, &reply, masterFd);
 }
 
 static int HandleLaunchRequest(int fd, const iTermMultiServerRequestLaunch *launch) {
@@ -275,36 +256,15 @@ static int HandleLaunchRequest(int fd, const iTermMultiServerRequestLaunch *laun
 
 #pragma mark - Report Termination
 
-static int ReportTermination(int fd, pid_t pid) {
-    FDLog(LOG_DEBUG, "Report termination pid=%d fd=%d", (int)pid, fd);
-
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-
-    iTermMultiServerServerOriginatedMessage message = {
+static int ReportTermination(int fd, const iTermMultiServerChild *child, int version) {
+    iTermMultiServerServerOriginatedMessage reply = {
         .type = iTermMultiServerRPCTypeTermination,
-        .payload = {
-            .termination = {
-                .pid = pid,
-            }
+        .payload.termination = {
+            .pid = child->pid,
+            .uniqueId = version >= iTermMultiServerProtocolVersion4 ? child->launchID : 0
         }
     };
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Failed to encode termination report");
-        return -1;
-    }
-
-    int error;
-    ssize_t result = iTermFileDescriptorServerWriteLengthAndBuffer(fd,
-                                                                   obj.ioVectors[0].iov_base,
-                                                                   obj.ioVectors[0].iov_len,
-                                                                   &error);
-    if (result < 0) {
-        FDLog(LOG_ERR, "SendMsg failed with %s", strerror(error));
-    }
-    iTermClientServerProtocolMessageFree(&obj);
-    return result == -1;
+    return SendResponse(fd, &reply, -1);
 }
 
 #pragma mark - Report Child
@@ -326,31 +286,11 @@ static int ReportChild(int fd, const iTermMultiServerChild *child, int version, 
     FDLog(LOG_DEBUG, "Report child fd=%d isLast=%d:", fd, isLast);
     LogChild(child);
 
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-
     iTermMultiServerServerOriginatedMessage message = {
         .type = iTermMultiServerRPCTypeReportChild,
     };
     PopulateReportChild(child, version, isLast, &message.payload.reportChild);
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Failed to encode report child");
-        return -1;
-    }
-
-    int theError = 0;
-    ssize_t bytes = iTermFileDescriptorServerWriteLengthAndBufferAndFileDescriptor(fd,
-                                                                                   obj.ioVectors[0].iov_base,
-                                                                                   obj.ioVectors[0].iov_len,
-                                                                                   child->masterFd,
-                                                                                   &theError);
-    const int complete = bytes == (ssize_t)obj.ioVectors[0].iov_len;
-    iTermClientServerProtocolMessageFree(&obj);
-    if (!complete) {
-        FDLog(LOG_ERR, "Failed to send child report: %s", strerror(theError));
-        return -1;
-    }
+    if (SendResponse(fd, &message, child->masterFd)) { return -1; }
     // The buffer remains owned by the job until the task consumes it.
     // An interrupted transfer can therefore be retried on a new connection.
     const iTermDetachedOutput *output = &child->output;
@@ -371,7 +311,7 @@ static pid_t WaitPidNoHang(pid_t pid, int *statusOut) {
     return result;
 }
 
-static int WaitForAllProcesses(int connectionFd) {
+static int WaitForAllProcesses(int connectionFd, int version) {
     FDLog(LOG_DEBUG, "WaitForAllProcesses connectionFd=%d", connectionFd);
 
     FDLog(LOG_DEBUG, "Emptying pipe...");
@@ -401,7 +341,7 @@ static int WaitForAllProcesses(int connectionFd) {
             if (children[i].willTerminate) {
                 // A preemptive wait has already answered this client's request.
                 RemoveChild(i);
-            } else if (!failed && connectionFd >= 0 && ReportTermination(connectionFd, children[i].pid)) {
+            } else if (!failed && connectionFd >= 0 && ReportTermination(connectionFd, &children[i], version)) {
                 // Reap every signaled child even when the client just left.
                 failed = -1;
             }
@@ -437,8 +377,8 @@ static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake, 
     if (*version || handshake->maximumProtocolVersion < iTermMultiServerProtocolVersion2) {
         return -1;
     }
-    const int selected = handshake->maximumProtocolVersion >= iTermMultiServerProtocolVersion3 ?
-        iTermMultiServerProtocolVersion3 : iTermMultiServerProtocolVersion2;
+    const int selected = handshake->maximumProtocolVersion < iTermMultiServerProtocolVersion4 ?
+        handshake->maximumProtocolVersion : iTermMultiServerProtocolVersion4;
     if (selected == iTermMultiServerProtocolVersion2) {
         for (int i = 0; i < numberOfChildren; i++) {
             // A legacy client would read newer PTY bytes ahead of the prefix.
@@ -447,8 +387,6 @@ static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake, 
             }
         }
     }
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
     iTermMultiServerServerOriginatedMessage message = {
         .type = iTermMultiServerRPCTypeHandshake,
         .payload = {
@@ -459,25 +397,7 @@ static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake, 
             }
         }
     };
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Failed to encode handshake response");
-        return -1;
-    }
-
-    int error;
-    ssize_t bytes = iTermFileDescriptorServerWriteLengthAndBuffer(fd,
-                                                                  obj.ioVectors[0].iov_base,
-                                                                  obj.ioVectors[0].iov_len,
-                                                                  &error);
-    if (bytes < 0) {
-        FDLog(LOG_ERR, "SendMsg failed with %s", strerror(error));
-    }
-
-    iTermClientServerProtocolMessageFree(&obj);
-    if (bytes < 0) {
-        return -1;
-    }
+    if (SendResponse(fd, &message, -1)) { return -1; }
     if (ReportChildren(fd, selected)) {
         return -1;
     }
@@ -495,25 +415,25 @@ static int HandleHandshake(int fd, iTermMultiServerRequestHandshake *handshake, 
 
 #pragma mark - Wait
 
-static int GetChildIndexByPID(pid_t pid) {
+// A terminated, unclaimed child can outlive its PID. Never operate on
+// the first match if a legacy PID-only request is ambiguous.
+static int ChildIndex(pid_t pid, unsigned long long launchID) {
+    int found = -1;
     for (int i = 0; i < numberOfChildren; i++) {
-        if (children[i].pid == pid) {
-            return i;
-        }
+        if (children[i].pid != pid || children[i].willTerminate) { continue; }
+        if (launchID && children[i].launchID != launchID) { continue; }
+        if (found != -1) { return -1; }
+        found = i;
     }
-    return -1;
+    return found;
 }
 
-static int HandleWait(int fd, iTermMultiServerRequestWait *wait) {
-    FDLog(LOG_DEBUG, "Handle wait request for pid=%d preemptive=%d", wait->pid, wait->removePreemptively);
-
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-
-    int childIndex = GetChildIndexByPID(wait->pid);
+static int HandleWait(int fd, const iTermMultiServerRequestWait *wait, int version) {
+    if ((version >= iTermMultiServerProtocolVersion4) != (wait->uniqueId != 0)) { return -1; }
+    const int childIndex = ChildIndex(wait->pid, wait->uniqueId);
     int status = 0;
     iTermMultiServerResponseWaitResultType resultType = iTermMultiServerResponseWaitResultTypeStatusIsValid;
-    if (childIndex < 0) {
+    if (childIndex < 0 || children[childIndex].handedOff) {
         resultType = iTermMultiServerResponseWaitResultTypeNoSuchChild;
     } else if (!children[childIndex].terminated) {
         if (wait->removePreemptively) {
@@ -535,46 +455,41 @@ static int HandleWait(int fd, iTermMultiServerRequestWait *wait) {
             .wait = {
                 .pid = wait->pid,
                 .status = status,
+                .uniqueId = wait->uniqueId,
                 .resultType = resultType
             }
         }
     };
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Failed to encode wait response");
-        return -1;
-    }
-
-    int error;
-    ssize_t bytes = iTermFileDescriptorServerWriteLengthAndBuffer(fd,
-                                                                  obj.ioVectors[0].iov_base,
-                                                                  obj.ioVectors[0].iov_len,
-                                                                  &error);
-    if (bytes < 0) {
-        FDLog(LOG_ERR, "SendMsg failed with %s", strerror(error));
-    }
-
-    iTermClientServerProtocolMessageFree(&obj);
-    if (bytes < 0) {
-        return -1;
-    }
-
+    if (SendResponse(fd, &message, -1)) { return -1; }
     if (resultType == iTermMultiServerResponseWaitResultTypeStatusIsValid) {
         RemoveChild(childIndex);
     }
     return 0;
 }
 
-static void HandleHandoff(const iTermMultiServerRequestHandoff *request) {
-    const int i = GetChildIndexByPID(request->pid);
-    if (i < 0 || children[i].willTerminate || children[i].handedOff ||
-        children[i].launchID != request->uniqueId) {
-        return;
+static int HandleHandoff(int fd, const iTermMultiServerRequestHandoff *request, int version) {
+    if (version < iTermMultiServerProtocolVersion3) { return -1; }
+    const int i = ChildIndex(request->pid, request->uniqueId);
+    int accepted = 0;
+    if (i >= 0) {
+        iTermMultiServerChild *child = &children[i];
+        if (!child->handedOff) {
+            iTermDetachedOutputConsume(&child->output, request->consumed);
+            if (request->keepReading && MakeNonBlocking(child->masterFd) == 0) {
+                child->handedOff = 1;
+                child->output.keepReading = 1;
+            } else {
+                child->output.keepReading = 0;
+            }
+        }
+        accepted = child->handedOff;
     }
-    iTermMultiServerChild *child = &children[i];
-    child->handedOff = request->keepReading;
-    iTermDetachedOutputConsume(&child->output, request->consumed);
-    child->output.keepReading = request->keepReading && !MakeNonBlocking(child->masterFd);
+    if (!request->keepReading || version < iTermMultiServerProtocolVersion4) { return 0; }
+    iTermMultiServerServerOriginatedMessage reply = {
+        .type = iTermMultiServerRPCTypeHandoff,
+        .payload.handoff = { .pid = request->pid, .uniqueId = request->uniqueId, .accepted = accepted }
+    };
+    return SendResponse(fd, &reply, -1);
 }
 
 #pragma mark - Requests
@@ -619,12 +534,10 @@ static int ReadAndHandleRequest(int readFd, int writeFd, int *version) {
             result = HandleHandshake(writeFd, &request.payload.handshake, version);
             break;
         case iTermMultiServerRPCTypeHandoff:
-            if (*version >= iTermMultiServerProtocolVersion3) {
-                HandleHandoff(&request.payload.handoff);
-            }
+            result = HandleHandoff(writeFd, &request.payload.handoff, *version);
             break;
         case iTermMultiServerRPCTypeWait:
-            result = HandleWait(writeFd, &request.payload.wait);
+            result = HandleWait(writeFd, &request.payload.wait, *version);
             break;
         case iTermMultiServerRPCTypeLaunch:
             result = HandleLaunchRequest(writeFd, &request.payload.launch);
@@ -664,25 +577,7 @@ static void AcceptAndReject(int socket) {
             }
         }
     };
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-    const int rc = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (rc) {
-        FDLog(LOG_ERR, "Failed to encode version-rejected");
-        goto done;
-    }
-    int error;
-    const ssize_t result = iTermFileDescriptorServerWriteLengthAndBuffer(fd,
-                                                                         obj.ioVectors[0].iov_base,
-                                                                         obj.ioVectors[0].iov_len,
-                                                                         &error);
-    if (result < 0) {
-        FDLog(LOG_ERR, "SendMsg failed with %s", strerror(error));
-    }
-
-    iTermClientServerProtocolMessageFree(&obj);
-
-done:
+    SendResponse(fd, &message, -1);
     close(fd);
 }
 
@@ -701,10 +596,10 @@ static void ServeClient(int acceptFd, int writeFd, int readFd) {
         }
         CheckIfBootstrapPortIsDead();
         if (events[2].revents && ReadAndHandleRequest(readFd, writeFd, &version)) {
-            if (events[0].revents) { WaitForAllProcesses(-1); }
+            if (events[0].revents) { WaitForAllProcesses(-1, 0); }
             break;
         }
-        if (events[0].revents && WaitForAllProcesses(version ? writeFd : -1)) { break; }
+        if (events[0].revents && WaitForAllProcesses(version ? writeFd : -1, version)) { break; }
         if (events[1].revents & POLLIN) { AcceptAndReject(acceptFd); }
         if (events[1].revents & (POLLNVAL | POLLHUP | POLLERR)) { break; }
     }
@@ -721,34 +616,11 @@ static int MakeAndSendPipe(int unixDomainSocketFd) {
     int readPipe = fds[0];
     int writePipe = fds[1];
 
-    iTermClientServerProtocolMessage obj;
-    iTermClientServerProtocolMessageInitialize(&obj);
-    iTermMultiServerServerOriginatedMessage message = {
-        .type = iTermMultiServerRPCTypeHello,
-    };
-    const int encodeRC = iTermMultiServerProtocolEncodeMessageFromServer(&message, &obj);
-    if (encodeRC) {
-        FDLog(LOG_ERR, "Error encoding hello");
-        iTermClientServerProtocolMessageFree(&obj);
-        close(readPipe);
-        close(writePipe);
-        return -1;
-    }
-
-    int sendFDError = 0;
-    const ssize_t rc = iTermFileDescriptorServerWriteLengthAndBufferAndFileDescriptor(unixDomainSocketFd,
-                                                                                      obj.ioVectors[0].iov_base,
-                                                                                      obj.ioVectors[0].iov_len,
-                                                                                      writePipe,
-                                                                                      &sendFDError);
-    iTermClientServerProtocolMessageFree(&obj);
-    if (rc == -1) {
-        FDLog(LOG_ERR, "Failed to send write file descriptor: %s", strerror(sendFDError));
+    iTermMultiServerServerOriginatedMessage message = { .type = iTermMultiServerRPCTypeHello };
+    if (SendResponse(unixDomainSocketFd, &message, writePipe)) {
         close(readPipe);
         readPipe = -1;
     }
-
-    FDLog(LOG_DEBUG, "Sent write end of pipe");
     close(writePipe);
     return readPipe;
 }
@@ -792,7 +664,7 @@ static int iTermMultiServerAccept(int socketFd) {
             }
         }
         if (fds[1].revents) {
-            WaitForAllProcesses(-1);
+            WaitForAllProcesses(-1, 0);
         }
     }
     if (fds != fallback) { free(fds); }

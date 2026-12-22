@@ -261,7 +261,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 }
 
 - (int)maximumProtocolVersion {
-    return iTermMultiServerProtocolVersion3;
+    return iTermMultiServerProtocolVersion4;
 }
 
 - (void)sendHandshakeRequestWithState:(iTermFileDescriptorMultiClientState *)state
@@ -451,7 +451,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
   removePreemptively:(BOOL)removePreemptively
                state:(iTermFileDescriptorMultiClientState *)state
             callback:(iTermCallback<id, iTermResult<NSNumber *> *> *)callback {
-    if (![state.children containsObject:child]) {
+    if (![state.inventory contains:child]) {
         NSError *error = child.terminationStatus ? [self waitError:2] : [self waitError:-1];
         [callback invokeWithObject:[iTermResult withError:error]];
         return;
@@ -478,13 +478,16 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)sendWaitForChild:(MultiServerChild *)child
       removePreemptively:(BOOL)removePreemptively
                    state:(iTermFileDescriptorMultiClientState *)state {
-    NSData *request = [MultiServerRequest waitForProcess:child.pid removePreemptively:removePreemptively];
+    const uint64_t launchID = self.protocolVersion >= iTermMultiServerProtocolVersion4 ? child.launchID : 0;
+    NSData *request = [MultiServerRequest waitForProcess:child.pid
+                                                launchID:launchID
+                                      removePreemptively:removePreemptively];
     [self enqueueRequest:request state:state handoff:NO callback:nil];
 }
 
 - (void)handleWait:(iTermMultiServerResponseWait)wait
              state:(iTermFileDescriptorMultiClientState *)state {
-    MultiServerChild *child = [self childWithPID:wait.pid state:state];
+    MultiServerChild *child = [state.inventory matchProcessID:wait.pid launchID:wait.uniqueId];
     if (!child) { return; }
     const BOOL running = wait.resultType == iTermMultiServerResponseWaitResultTypeNotTerminated;
     NSNumber *status = wait.resultType == iTermMultiServerResponseWaitResultTypeStatusIsValid ? @(wait.status) : nil;
@@ -500,7 +503,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)handleTermination:(iTermMultiServerReportTermination)termination
                     state:(iTermFileDescriptorMultiClientState *)state {
     RLog(@"handleTermination for %@", _socketPath);
-    MultiServerChild *child = [self childWithPID:termination.pid state:state];
+    MultiServerChild *child = [state.inventory matchProcessID:termination.pid launchID:termination.uniqueId];
     if (child) {
         [child didTerminate];
         [self.delegate fileDescriptorMultiClient:self childDidTerminate:child];
@@ -638,8 +641,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         [callback invokeWithObject:[iTermResult withError:self.connectionLostError]];
     }
 
-    NSArray<MultiServerChild *> *children = [state.children copy];
-    [state.children removeAllObjects];
+    NSArray<MultiServerChild *> *children = [state.inventory drain];
     for (MultiServerChild *child in children) {
         (void)[child finishWaitWithStatus:nil error:self.connectionLostError stillRunning:NO];
     }
@@ -680,8 +682,10 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
     if (!decoded) {
         return NO;
     }
+    const BOOL identified = self.protocolVersion >= iTermMultiServerProtocolVersion4;
     switch (decoded->type) {
         case iTermMultiServerRPCTypeWait:
+            if (identified != (decoded->payload.wait.uniqueId != 0)) { return NO; }
             [self handleWait:decoded->payload.wait state:state];
             break;
 
@@ -693,10 +697,17 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
             break;
 
         case iTermMultiServerRPCTypeTermination:
+            if (identified != (decoded->payload.termination.uniqueId != 0)) { return NO; }
             [self handleTermination:decoded->payload.termination state:state];
             break;
 
-        case iTermMultiServerRPCTypeHandoff:
+        case iTermMultiServerRPCTypeHandoff: {
+            if (!identified) { return NO; }
+            const iTermMultiServerResponseHandoff receipt = decoded->payload.handoff;
+            return [state.transport receiveReceiptForPID:receipt.pid
+                                                 launchID:receipt.uniqueId
+                                                 accepted:receipt.accepted];
+        }
         case iTermMultiServerRPCTypeHello:  // Shouldn't happen at this point
         case iTermMultiServerRPCTypeHandshake:
         case iTermMultiServerRPCTypeReportChild:
@@ -712,7 +723,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
            state:(iTermFileDescriptorMultiClientState *)state
         attached:(BOOL)attached {
     DLog(@"Add child %@ attached=%@", child, @(attached));
-    [state.children addObject:child];
+    [state.inventory discover:child];
     if (!attached) {
         [self.delegate fileDescriptorMultiClient:self didDiscoverChild:child];
     }
@@ -724,14 +735,7 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
         return;
     }
     DLog(@"Remove child %@", child);
-    [state.children removeObject:child];
-}
-
-- (MultiServerChild *)childWithPID:(pid_t)pid
-                                                state:(iTermFileDescriptorMultiClientState *)state {
-    return [state.children objectPassingTest:^BOOL(MultiServerChild *element, NSUInteger index, BOOL *stop) {
-        return element.pid == pid;
-    }];
+    [state.inventory remove:child];
 }
 
 #pragma mark - Reading
@@ -781,13 +785,15 @@ NSString *const iTermFileDescriptorMultiClientErrorDomain = @"iTermFileDescripto
 - (void)handoffChild:(MultiServerChild *)child keepReading:(BOOL)keepReading {
     if (!child.launchID) { return; }
     [_thread dispatchRecursiveSync:^(iTermFileDescriptorMultiClientState *state) {
-        if (state.transport.writeFD < 0 || ![state.children containsObject:child]) { return; }
+        if (state.transport.writeFD < 0 || ![state.inventory contains:child]) { return; }
         NSData *data = [MultiServerRequest handoffProcess:child.pid
                                                  launchID:child.launchID
                                                  consumed:child.replay.consumed
                                               keepReading:keepReading];
         if (!data) { return; }
-        [self enqueueRequest:data state:state handoff:keepReading callback:nil];
+        const BOOL confirm = keepReading && self.protocolVersion >= iTermMultiServerProtocolVersion4;
+        if (confirm && ![state.transport expectReceiptForPID:child.pid launchID:child.launchID]) { return; }
+        [self enqueueRequest:data state:state handoff:keepReading && !confirm callback:nil];
     }];
 }
 

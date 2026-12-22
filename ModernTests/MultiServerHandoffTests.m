@@ -25,6 +25,13 @@
 }
 @end
 
+@interface ReplayHandoffClient : HandoffTestClient
+@end
+
+@implementation ReplayHandoffClient
+- (int)maximumProtocolVersion { return iTermMultiServerProtocolVersion3; }
+@end
+
 @interface LegacyHandoffClient : HandoffTestClient
 @end
 
@@ -110,7 +117,20 @@
     return ok;
 }
 
+- (void)waitForHandoffs:(HandoffTestClient *)client {
+    if (client.protocolVersion >= iTermMultiServerProtocolVersion4) {
+        XCTestExpectation *received = [[XCTestExpectation alloc] initWithDescription:@"Server confirmed handoff"];
+        if ([SessionHandoffWrites.shared waitIfNeeded:^(BOOL finished) {
+            XCTAssertTrue(finished);
+            [received fulfill];
+        }]) {
+            [self waitForExpectations:@[ received ] timeout:5];
+        }
+    }
+}
+
 - (void)disconnect:(HandoffTestClient *)client {
+    [self waitForHandoffs:client];
     self.closed = [self expectationWithDescription:@"Client disconnected"];
     [client disconnect];
     [self waitForExpectations:@[ self.closed ] timeout:15];
@@ -271,7 +291,7 @@
     HandoffTestClient *first = [[HandoffTestClient alloc] initWithPath:socket];
     if (![self connect:first launch:YES]) { return; }
     XCTAssertTrue(first.didLaunchDaemon);
-    XCTAssertEqual(first.protocolVersion, iTermMultiServerProtocolVersion3);
+    XCTAssertEqual(first.protocolVersion, iTermMultiServerProtocolVersion4);
     const pid_t server = first.serverPID;
     MultiServerChild *original = [self launchShell:first directory:directory closed:NO];
     if (!original) { [self disconnect:first]; return; }
@@ -437,8 +457,9 @@
     XCTAssertFalse([self tryConnecting:legacy launch:NO]);
     XCTAssertEqual(self.discoveryCount, 0u);
 
-    HandoffTestClient *probe = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    ReplayHandoffClient *probe = [[ReplayHandoffClient alloc] initWithPath:self.socketPath];
     if (![self connect:probe launch:NO]) { return; }
+    XCTAssertEqual(probe.protocolVersion, iTermMultiServerProtocolVersion3);
     MultiServerChild *unclaimed = self.recovered;
     XCTAssertGreaterThan(unclaimed.replay.length, 256 * 1024);
     XCTAssertEqual(unclaimed.replay.consumed, 0);
@@ -523,6 +544,45 @@
         [job closeFileDescriptor];
     }
     [self disconnect:client];
+}
+
+- (void)testLateWaitCannotRemoveAConfirmedHandoffEvenWhenTheJobExitsBeforeDisconnect {
+    HandoffTestClient *first = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    if (![self connect:first launch:YES]) { return; }
+    MultiServerChild *original = [self launchShell:first directory:self.directory
+                                          command:"read -rt 60 -u 3 go 3<>gate || exit 10; exit 7"];
+    if (!original) { [self disconnect:first]; return; }
+    self.terminated = [self expectationWithDescription:@"Process exited during application teardown"];
+    [original prepareForHandoff];
+    [original closeFileDescriptor];
+    [self waitForHandoffs:first];
+    XCTAssertEqual(write(self.gate, "go\n", 3), 3);
+    [self waitForExpectations:@[ self.terminated ] timeout:15];
+    XCTAssertTrue(original.hasTerminated);
+
+    // A delayed notification from the previous owner may still poll wait.
+    // The next owner must be the one to retrieve the real exit status.
+    XCTestExpectation *ignored = [self expectationWithDescription:@"Late wait ignored"];
+    [first waitForChild:original removePreemptively:NO
+               callback:[iTermThread.main newCallbackWithBlock:^(id state, iTermResult *result) {
+        [result handleObject:^(NSNumber *value) {
+            XCTFail(@"Previous client took exit status %@", value);
+        } error:^(NSError *error) {
+            XCTAssertEqual(error.code, iTermFileDescriptorMultiClientErrorCodeNoSuchChild);
+        }];
+        [ignored fulfill];
+    }]];
+    [self waitForExpectations:@[ ignored ] timeout:15];
+    [self disconnect:first];
+    HandoffTestClient *second = [[HandoffTestClient alloc] initWithPath:self.socketPath];
+    if (![self connect:second launch:NO]) { return; }
+    XCTAssertTrue(self.recovered.hasTerminated);
+    XCTAssertEqual(self.recovered.launchID, original.launchID);
+    if (self.recovered) {
+        [self verifyWait:self.recovered client:second];
+        [self.recovered closeFileDescriptor];
+    }
+    [self disconnect:second];
 }
 
 - (void)testVersionTwoReconnectLeavesBytesOnThePTY {

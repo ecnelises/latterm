@@ -89,11 +89,12 @@ private struct RequestBuilder {
         return builder.finish()
     }
 
-    @objc(waitForProcess:removePreemptively:)
-    static func wait(for pid: pid_t, removePreemptively: Bool) -> Data? {
+    @objc(waitForProcess:launchID:removePreemptively:)
+    static func wait(for pid: pid_t, launchID: UInt64, removePreemptively: Bool) -> Data? {
         var builder = RequestBuilder(iTermMultiServerRPCTypeWait)
         builder.integer(iTermMultiServerTagWaitRequestPid, pid)
         builder.integer(iTermMultiServerTagWaitRequestRemovePreemptively, Int32(removePreemptively ? 1 : 0))
+        if launchID != 0 { builder.integer(iTermMultiServerTagJobID, launchID) }
         return builder.finish()
     }
 

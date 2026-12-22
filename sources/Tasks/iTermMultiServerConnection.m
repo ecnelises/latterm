@@ -490,11 +490,10 @@ static const int iTermMultiServerMaxForeignServersToSkip = 128;
 
 - (void)fileDescriptorMultiClient:(iTermFileDescriptorMultiClient *)client
                 childDidTerminate:(MultiServerChild *)child {
-    if (child.replay.consumed < child.replay.length) {
-        // Task teardown sends wait after the last PTY bytes have arrived.
-        // An early wait would discard the daemon's unacknowledged prefix.
-        return;
-    }
+    // Extended jobs can exit while the application is handing them off,
+    // even before the first byte of detached output has been read. The PTY
+    // owner waits after EOF or explicit close. Preserve the record until then.
+    if (child.launchID) { return; }
     [client waitForChild:child
       removePreemptively:NO
                 callback:nil];

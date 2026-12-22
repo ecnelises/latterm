@@ -6,6 +6,55 @@ final class MultiServerTransportTests: XCTestCase {
     private let queue = DispatchQueue(label: "Latterm tests.control")
     private let handoffs = SessionHandoffWrites()
 
+    @MainActor
+    func testHandoffWaitsForEachMatchingReceiptEvenAfterThePipeDrains() throws {
+        let pipes = LaunchDescriptors()
+        let (fromClient, toServer) = try pipes.pipe()
+        let client = MultiServerTransport(queue: queue, handoffs: handoffs)
+        defer { queue.sync { client.close() } }
+        queue.sync {
+            XCTAssertTrue(client.installWriter(taking: pipes.release(toServer)))
+            for launchID: UInt64 in [9, 21] {
+                XCTAssertTrue(client.expectReceipt(pid: 7, launchID: launchID))
+                XCTAssertFalse(client.expectReceipt(pid: 7, launchID: launchID))
+                client.send(Data([UInt8(launchID)]), handoff: false) { XCTAssertTrue($0) }
+            }
+        }
+        XCTAssertEqual(try drain(fromClient, count: 2), Data([9, 21]))
+        queue.sync {
+            XCTAssertFalse(client.receiveReceipt(pid: 8, launchID: 9, accepted: true))
+            XCTAssertFalse(client.receiveReceipt(pid: 7, launchID: 11, accepted: true))
+            XCTAssertTrue(client.receiveReceipt(pid: 7, launchID: 21, accepted: true))
+            XCTAssertFalse(client.receiveReceipt(pid: 7, launchID: 21, accepted: true))
+        }
+        let done = expectation(description: "both jobs acknowledged")
+        XCTAssertTrue(handoffs.waitIfNeeded { ok in
+            XCTAssertTrue(ok)
+            done.fulfill()
+        })
+        queue.sync {
+            XCTAssertTrue(client.receiveReceipt(pid: 7, launchID: 9, accepted: true))
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertFalse(handoffs.waitIfNeeded { _ in XCTFail("Already acknowledged") })
+    }
+
+    @MainActor
+    func testDisconnectAndRefusalReleasePendingReceipts() throws {
+        let pipes = LaunchDescriptors()
+        let (_, toServer) = try pipes.pipe()
+        let client = MultiServerTransport(queue: queue, handoffs: handoffs)
+        queue.sync {
+            XCTAssertTrue(client.installWriter(taking: pipes.release(toServer)))
+            XCTAssertTrue(client.expectReceipt(pid: 1, launchID: 2))
+            XCTAssertTrue(client.expectReceipt(pid: 1, launchID: 3))
+            XCTAssertTrue(client.receiveReceipt(pid: 1, launchID: 2, accepted: false))
+            client.close()
+            XCTAssertFalse(client.receiveReceipt(pid: 1, launchID: 3, accepted: true))
+        }
+        XCTAssertFalse(handoffs.waitIfNeeded { _ in XCTFail("Connection already closed") })
+    }
+
     private func drain(_ fd: Int32, count: Int) throws -> Data {
         let deadline = ContinuousClock.now + .seconds(15)
         var bytes = Data()

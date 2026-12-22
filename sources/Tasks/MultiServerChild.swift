@@ -68,7 +68,7 @@ import Synchronization
 
     @objc func didTerminate() { exit.withLock { $0.terminated = true } }
 
-    /// A wait response carries a PID, not a request ID. There may be only
+    /// A wait response identifies the child. There may be only
     /// one in flight per child. A poll must not swallow a concurrent close.
     @objc(beginWaitRemoving:reply:)
     func beginWait(removing remove: Bool, reply: @escaping Reply) -> MultiServerWaitAction {

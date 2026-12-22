@@ -4,12 +4,29 @@ import XCTest
 final class MultiServerChildTests: XCTestCase {
     private let queue = DispatchQueue(label: "Latterm tests.child")
 
-    private func makeChild(replay: MultiServerReplay? = nil) throws -> MultiServerChild {
+    private func makeChild(replay: MultiServerReplay? = nil, launchID: UInt64 = 15) throws -> MultiServerChild {
         let pipes = LaunchDescriptors()
         let (readFD, _) = try pipes.pipe()
-        return try XCTUnwrap(MultiServerChild(pid: 42, launchID: 15, tty: "/dev/test",
+        return try XCTUnwrap(MultiServerChild(pid: 42, launchID: launchID, tty: "/dev/test",
                                              taking: pipes.release(readFD), terminated: false,
                                              queue: queue, client: nil, replay: replay))
+    }
+
+    func testReusedPIDRequiresAUniqueLaunchForResponsesAndRestoration() throws {
+        let old = try makeChild()
+        let current = try makeChild(launchID: 16)
+        old.didTerminate()
+        let jobs = MultiServerChildInventory()
+        jobs.discover(old)
+        jobs.discover(current)
+        XCTAssertNil(jobs.match(pid: 42, launchID: 0))
+        XCTAssertNil(jobs.claim(pid: 42, launchID: 0))
+        XCTAssertNil(jobs.match(pid: 42, launchID: 17))
+        XCTAssertTrue(jobs.match(pid: 42, launchID: 16) === current)
+        XCTAssertTrue(jobs.match(pid: 42, launchID: 15) === old)
+        XCTAssertTrue(jobs.claim(pid: 42, launchID: 15) === old)
+        XCTAssertTrue(jobs.claim(pid: 42, launchID: 0) === current)
+        XCTAssertTrue(jobs.children.isEmpty)
     }
 
     func testSimultaneousWaitersShareTheFullExitStatus() throws {

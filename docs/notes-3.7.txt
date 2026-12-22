@@ -25,6 +25,8 @@ Terminal-first fork changes:
   pauses with a full input queue.
 - Let other panes run during long streams of
   terminal control sequences.
+- Confirm saved jobs with the server before
+  quitting and match exits by launch ID.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
