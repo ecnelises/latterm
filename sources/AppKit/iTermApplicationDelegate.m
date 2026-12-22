@@ -875,6 +875,9 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
 {
     DLog(@"applicationShouldTerminateAfterLastWindowClosed called");
     quittingBecauseLastWindowClosed_ = NO;
+    if (_sessionHandoff.active) {
+        return NO;
+    }
     if (SessionQuitPolicy.hasRunningBackgroundSessions) {
         DLog(@"Keeping the terminal running for background sessions");
         return NO;

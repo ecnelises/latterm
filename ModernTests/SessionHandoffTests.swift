@@ -7,6 +7,23 @@ final class SessionHandoffTests: XCTestCase {
     typealias Job = SessionHandoff.Job
     typealias Controller = SessionHandoffController
 
+    // The test host disables server launches. Only substitute the server
+    // identity, using the app's session, split and background encoders.
+    private final class ServerPane: PTYSession {
+        var endpoint = [String: Any]()
+
+        override func encodeArrangement(withContents contents: Bool, encoder: iTermEncoderAdapter,
+                                        replacementProfile: PTYTab.Arrangement?, saveProgram: Bool,
+                                        pendingJumps: [SSHReconnectionInfoObjC]?, options: PTYTab.Arrangement?) -> Bool {
+            guard super.encodeArrangement(withContents: contents, encoder: encoder, replacementProfile: replacementProfile,
+                                          saveProgram: saveProgram, pendingJumps: pendingJumps, options: options) else {
+                return false
+            }
+            if contents { encoder.setObject(endpoint, forKey: SESSION_ARRANGEMENT_SERVER_DICT) }
+            return true
+        }
+    }
+
     private func identifier(_ pid: Int, socket: Int = 1) -> [String: Any] {
         ["Type": "multiserver", "Version": 1, "Socket": socket, "Child PID": pid]
     }
@@ -72,6 +89,48 @@ final class SessionHandoffTests: XCTestCase {
         XCTAssertFalse(try plan(background: false).matches(graph()))
         XCTAssertFalse(try plan(43).matches(graph()))
         XCTAssertTrue(try plan(background: false).matches(graph(background: false)))
+    }
+
+    func testSavedSplitAndBackgroundSessionUseTheSameIdentitiesAsTheWindow() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let windowID = try XCTUnwrap(terminal.terminalGuid)
+        let first = try XCTUnwrap(terminal.currentSession())
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let registry = try XCTUnwrap(iTermBuriedSessions.sharedInstance())
+        func split(_ target: PTYSession, _ pid: Int) throws -> ServerPane {
+            let pane = try XCTUnwrap(ServerPane(synthetic: false))
+            pane.profile = target.profile
+            pane.endpoint = identifier(pid)
+            terminal.splitVertically(pid == 41, before: false, adding: pane, targetSession: target, performSetup: true)
+            return pane
+        }
+        let visible = try split(first, 41)
+        let hidden = try split(visible, 42)
+        let visibleJob = try XCTUnwrap(Job(guid: visible.guid, identifier: visible.endpoint, window: windowID))
+        let hiddenJob = try XCTUnwrap(Job(guid: hidden.guid, identifier: hidden.endpoint, window: nil))
+        let target = try XCTUnwrap(SessionHandoff([visibleJob, hiddenJob]))
+        func snapshot() throws -> iTermEncoderGraphRecord {
+            let encoder = iTermGraphDeltaEncoder(previousRevision: nil)
+            let adapter = iTermGraphEncoderAdapter(graphEncoder: encoder)
+            adapter.encodeArray(withKey: "windows", identifiers: [windowID], generation: 1) { window, _, _, _ in
+                WindowArrangementEncoder.encode(tabs: [tab], selected: tab, includingContents: true,
+                                                hideAfterOpening: false, hotkey: false, in: window)
+            }
+            _ = adapter.encodeDictionary(withKey: "app", generation: 1) { app in
+                app.setObject(registry.restorableState(), forKey: iTermBuriedSessionState)
+                return true
+            }
+            return try XCTUnwrap(encoder.record)
+        }
+        XCTAssertFalse(try target.matches(snapshot()))
+        guard hidden.moveToBackground() else { return XCTFail("Could not detach split pane") }
+        defer { registry.restore(hidden) }
+        XCTAssertTrue(try target.matches(snapshot()))
+        hidden.endpoint = identifier(72)
+        XCTAssertFalse(try target.matches(snapshot()))
     }
 
     func testEmptyOrNonRestorableEndpointsAreRejected() throws {
@@ -190,6 +249,7 @@ final class SessionHandoffTests: XCTestCase {
         XCTAssertEqual(alert.buttons.count, 2)
         XCTAssertFalse(alert.informativeText.isEmpty)
         XCTAssertEqual(command.title, alert.buttons[0].title + "…")
+        alert.window.appearance = NSAppearance(named: .aqua)
         alert.layout()
         let view = try XCTUnwrap(alert.window.contentView)
         view.layoutSubtreeIfNeeded()
@@ -198,7 +258,15 @@ final class SessionHandoffTests: XCTestCase {
         }
         let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: view.bounds.size)
+        // NSAlert draws on a transparent effect view. Give the attachment
+        // a light canvas so its labels remain readable in dark viewers.
+        let foreground = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: view.bounds.size)
+        let image = NSImage(size: view.bounds.size, flipped: false) { rect in
+            NSColor(white: 0.95, alpha: 1).setFill()
+            rect.fill()
+            foreground.draw(in: rect)
+            return true
+        }
         let attachment = XCTAttachment(image: image)
         attachment.name = "Quit confirmation"
         attachment.lifetime = .keepAlways

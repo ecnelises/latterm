@@ -10,7 +10,6 @@
 #import "DebugLogging.h"
 #import "iTermGraphDatabase.h"
 #import "iTermThreadSafety.h"
-#import "NSArray+iTerm.h"
 #import "NSObject+iTerm.h"
 
 @interface iTermRestorableStateSQLiteRecord: NSObject<iTermRestorableStateRecord>
@@ -116,6 +115,8 @@
     iTermGraphDatabase *_db;
     NSInteger _generation;
     BOOL _generationInitialized;
+    BOOL _requireEmptyStore;
+    iTermThread *_closingThread;
     NSURL *_url;
 }
 
@@ -159,8 +160,10 @@
 
     // Initialize _generation from the loaded database as soon as it's ready.
     // This must happen before any save to avoid generation regression.
-    [_db whenReady:^{
-        [self initializeGenerationFromRecord:self->_db.record];
+    [db whenReady:^{
+        if (self->_db == db) {
+            [self initializeGenerationFromRecord:db.record];
+        }
     }];
 }
 
@@ -251,9 +254,23 @@
 }
 
 - (void)eraseStateRestorationDataSynchronously:(BOOL)sync {
-    [self initializeDb];
-    [_db invalidateSynchronously:sync];
+    // Never take a fresh lock just to erase state. A different instance
+    // may have saved a workspace after we released ours.
+    if (sync && _closingThread) {
+        // Ordinary Quit may follow a declined checkpoint immediately.
+        // Honor the synchronous erase contract before the process exits.
+        [_closingThread dispatchSync:^(id state) {}];
+    }
+    _closingThread = nil;
+    if (!_requireEmptyStore) {
+        if (!sync) {
+            _closingThread = _db.thread;
+        }
+        [_db invalidateSynchronously:sync];
+    }
     _db = nil;
+    _generationInitialized = NO;
+    _requireEmptyStore = YES;
 }
 
 #pragma mark - iTermRestorableStateSaver
@@ -266,6 +283,26 @@
 
 - (void)saveCheckpointWithCompletion:(void (^)(iTermEncoderGraphRecord *))completion {
     assert([NSThread isMainThread]);
+    iTermThread *closing = _closingThread;
+    if (closing) {
+        // A retry can arrive before the failed attempt releases its lock.
+        [closing dispatchAsync:^(id state) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (closing != self->_closingThread) {
+                    completion(nil);
+                    return;
+                }
+                self->_closingThread = nil;
+                [self saveCheckpointWithCompletion:completion];
+            });
+        }];
+        return;
+    }
+    // When automatic restoration is off, startup clears and closes the
+    // database. Only the explicit action may request this one-time save.
+    if (_requireEmptyStore) {
+        [self initializeDb];
+    }
     iTermGraphDatabase *db = _db;
     if (!db) {
         completion(nil);
@@ -294,19 +331,37 @@
         [self initializeGenerationFromRecordSynchronously];
     }
 
+    if (_requireEmptyStore) {
+        if (!_db || _db.record) {
+            // Refuse to replace an intervening save, even if its owner
+            // has already released the lock.
+            [_db closePreservingRecords];
+            _db = nil;
+            _generationInitialized = NO;
+            return NO;
+        }
+        _requireEmptyStore = NO;
+    }
+
     _generation += 1;
     const NSInteger generation = _generation;
-    NSArray<NSWindow *> *windows = [self.delegate restorableStateWindows];
-    NSArray<NSString *> *identifiers = [windows mapWithBlock:^id(NSWindow *window) {
-        if (![window.delegate conformsToProtocol:@protocol(iTermGraphCodable)]) {
-            return nil;
+    // A window can lose its delegate while closing. Keep the identifier
+    // and its source paired even if a previous window was skipped.
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSWindow *> *windows = [NSMutableDictionary dictionary];
+    for (NSWindow *window in [self.delegate restorableStateWindows]) {
+        id owner = window.delegate;
+        if (![owner conformsToProtocol:@protocol(iTermGraphCodable)] ||
+            ![owner conformsToProtocol:@protocol(iTermUniquelyIdentifiable)]) {
+            continue;
         }
-        if (![window.delegate conformsToProtocol:@protocol(iTermUniquelyIdentifiable)]) {
-            return nil;
+        NSString *identifier = [owner stringUniqueIdentifier];
+        if (!identifier.length || windows[identifier]) {
+            return NO;
         }
-        id<iTermUniquelyIdentifiable> identifiable = (id<iTermUniquelyIdentifiable>)window.delegate;
-        return identifiable.stringUniqueIdentifier;
-    }];
+        [identifiers addObject:identifier];
+        windows[identifier] = window;
+    }
     void (^update)(iTermGraphEncoder * _Nonnull) = ^(iTermGraphEncoder * _Nonnull encoder) {
         // Encode state for each window.
         [encoder encodeArrayWithKey:@"windows"
@@ -317,7 +372,7 @@
                                           NSInteger index,
                                           iTermGraphEncoder * _Nonnull subencoder,
                                           BOOL *stop) {
-            NSWindow *window = windows[index];
+            NSWindow *window = windows[identifier];
             [subencoder encodeString:identifier forKey:@"__identifier"];
             [subencoder encodeNumber:@(window.windowNumber) forKey:@"__windowNumber"];
             id<iTermGraphCodable> codable = (id<iTermGraphCodable>)window.delegate;

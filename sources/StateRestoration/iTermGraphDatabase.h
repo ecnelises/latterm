@@ -35,6 +35,9 @@ NS_ASSUME_NONNULL_BEGIN
                       block:(void (^ NS_NOESCAPE)(iTermGraphEncoder * _Nonnull))block
                  completion:(nullable iTermCallback *)completion;
 - (void)invalidateSynchronously:(BOOL)sync;
+// Release a database that was opened but is owned by another workspace.
+// The caller must already have waited for the initial read.
+- (void)closePreservingRecords;
 - (void)whenReady:(void (^)(void))readyBlock;
 - (void)waitUntilReady;
 - (void)doHousekeeping;

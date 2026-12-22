@@ -188,22 +188,28 @@
 }
 
 - (void)invalidateSynchronously:(BOOL)sync {
-    if (sync) {
-        [_thread dispatchSync:^(iTermGraphDatabaseState *_Nullable state) {
-            [self reallyInvalidate:state];
-        }];
-    } else {
-        [_thread dispatchAsync:^(iTermGraphDatabaseState *_Nullable state) {
-            [self reallyInvalidate:state];
-        }];
-    }
+    [self closeSynchronously:sync erase:YES];
 }
 
-- (void)reallyInvalidate:(iTermGraphDatabaseState *)state {
-    _invalid = YES;
-    [state.db executeUpdate:@"delete from Node"];
-    [state.db close];
-    state.db = nil;
+- (void)closePreservingRecords {
+    [self closeSynchronously:YES erase:NO];
+}
+
+- (void)closeSynchronously:(BOOL)sync erase:(BOOL)erase {
+    void (^close)(iTermGraphDatabaseState *) = ^(iTermGraphDatabaseState *state) {
+        self->_invalid = YES;
+        if (erase) {
+            [state.db executeUpdate:@"delete from Node"];
+        }
+        [state.db close];
+        [state.db unlock];
+        state.db = nil;
+    };
+    if (sync) {
+        [_thread dispatchSync:close];
+    } else {
+        [_thread dispatchAsync:close];
+    }
 }
 
 - (void)whenReady:(void (^)(void))readyBlock {

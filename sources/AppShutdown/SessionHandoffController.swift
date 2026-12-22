@@ -100,7 +100,7 @@ import AppKit
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Quit and keep sessions?", comment: "Preserve terminal jobs on quit")
         alert.informativeText = NSLocalizedString(
-            "Latterm will save your windows and scrollback locally and try to reconnect to running jobs on the next launch. Jobs with heavy output may pause until then.",
+            "For this quit only, Latterm will save your windows and scrollback locally and try to reconnect to running jobs on the next launch. Heavy output may pause until then.",
             comment: "Limits of preserving sessions across quit")
         alert.addButton(withTitle: NSLocalizedString("Quit and Keep Sessions", comment: "Confirm leaving jobs on quit"))
         alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel quit"))
@@ -113,7 +113,7 @@ import AppKit
         switch failure {
         case .settings:
             alert.informativeText = NSLocalizedString(
-                "Allow windows to reopen after quitting in macOS settings. In Latterm, enable session and window content restoration and use the default startup behavior.",
+                "Use the default startup behavior and enable session and window content restoration in Latterm. Wait for the current restoration to finish before trying again.",
                 comment: "Settings required for preserving sessions")
         case .unavailable:
             alert.informativeText = NSLocalizedString(

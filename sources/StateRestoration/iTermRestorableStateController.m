@@ -98,16 +98,19 @@ static BOOL gForceDiscardState;
 }
 
 - (instancetype)init {
+    NSString *appSupport = [[NSFileManager defaultManager] applicationSupportDirectory];
+    if (!appSupport) {
+        RLog(@"ERROR - No app support directory.");
+        return nil;
+    }
+    return [self initWithSavedStateDirectory:[appSupport stringByAppendingPathComponent:@"SavedState"]
+                                 useSQLite:[iTermAdvancedSettingsModel storeStateInSqlite]];
+}
+
+- (instancetype)initWithSavedStateDirectory:(NSString *)savedState useSQLite:(BOOL)useSQLite {
     self = [super init];
     if (self) {
         _systemCallbacks = [NSMutableDictionary dictionary];
-        dispatch_queue_t queue = dispatch_queue_create("com.iterm2.restorable-state", DISPATCH_QUEUE_SERIAL);
-        NSString *appSupport = [[NSFileManager defaultManager] applicationSupportDirectory];
-        if (!appSupport) {
-            RLog(@"ERROR - No app support directory.");
-            return nil;
-        }
-        NSString *savedState = [appSupport stringByAppendingPathComponent:@"SavedState"];
         [[NSFileManager defaultManager] createDirectoryAtPath:savedState
                                   withIntermediateDirectories:YES
                                                    attributes:@{ NSFilePosixPermissions: @(01700) }
@@ -119,7 +122,7 @@ static BOOL gForceDiscardState;
         // NOTE: I used to erase state at this point if window restoration was globally disabled,
         // but doing so breaks restoring state when logging back in. See the comment on
         // shouldRestoreStateOnNextLaunch above.
-        if ([iTermAdvancedSettingsModel storeStateInSqlite]) {
+        if (useSQLite) {
             NSURL *url = [NSURL fileURLWithPath:[savedState stringByAppendingPathComponent:@"restorable-state.sqlite"]];
             iTermRestorableStateSQLite *sqlite = [[iTermRestorableStateSQLite alloc] initWithURL:url
                                                                                            erase:NO];
@@ -127,6 +130,7 @@ static BOOL gForceDiscardState;
             _saver = sqlite;
             _restorer = sqlite;
         } else {
+            dispatch_queue_t queue = dispatch_queue_create("com.iterm2.restorable-state", DISPATCH_QUEUE_SERIAL);
             NSURL *indexURL = [NSURL fileURLWithPath:[savedState stringByAppendingPathComponent:@"Index.plist"]];
             iTermRestorableStateSaver *saver = [[iTermRestorableStateSaver alloc] initWithQueue:queue indexURL:indexURL];
             _saver = saver;
@@ -161,8 +165,7 @@ static BOOL gForceDiscardState;
 
 - (BOOL)canSaveQuitCheckpoint {
     return _ready && _driver && !_driver.restoring && !_checkpoint &&
-        [_saver isKindOfClass:iTermRestorableStateSQLite.class] &&
-        [iTermRestorableStateController stateRestorationEnabled];
+        [_saver isKindOfClass:iTermRestorableStateSQLite.class] && !self.class.forceDiscardState;
 }
 
 - (void)saveQuitCheckpoint:(void (^)(iTermEncoderGraphRecord *))completion {
@@ -177,19 +180,27 @@ static BOOL gForceDiscardState;
     _driver.needsSave = NO;
     // A delayed completion must never quit the app after a failed attempt.
     __weak __typeof(self) weakSelf = self;
-    __block BOOL consumed = NO;
+    __block void (^pending)(iTermEncoderGraphRecord *) = completion;
     void (^finish)(iTermEncoderGraphRecord *) = ^(iTermEncoderGraphRecord *record) {
         __strong __typeof(self) strongSelf = weakSelf;
-        if (consumed || !strongSelf || strongSelf->_checkpoint != token) {
+        if (!pending || !strongSelf || strongSelf->_checkpoint != token) {
             return;
         }
         // Reporting a failure can enter a nested AppKit event loop.
-        consumed = YES;
+        void (^deliver)(iTermEncoderGraphRecord *) = pending;
+        pending = nil;
         strongSelf->_publishedCheckpoint = record;
-        completion(record);
+        deliver(record);
         strongSelf->_publishedCheckpoint = nil;
         strongSelf->_checkpoint = nil;
-        if (strongSelf->_driver && strongSelf->_deferredSave) {
+        if (!strongSelf->_driver) {
+            return;  // The application accepted this exact checkpoint.
+        }
+        if (![strongSelf.class stateRestorationEnabled]) {
+            // An unaccepted snapshot must not be restored after a later
+            // launch if the user normally closes windows on quit.
+            [strongSelf->_driver eraseSynchronously:NO];
+        } else if (strongSelf->_deferredSave) {
             [strongSelf saveRestorableState];
         }
     };
@@ -202,10 +213,11 @@ static BOOL gForceDiscardState;
 - (BOOL)acceptQuitCheckpoint:(iTermEncoderGraphRecord *)record {
     assert([NSThread isMainThread]);
     if (!record || record != _publishedCheckpoint || !_driver || _driver.restoring ||
-        ![iTermRestorableStateController stateRestorationEnabled]) {
+        self.class.forceDiscardState) {
         return NO;
     }
-    // The ordinary termination observer would otherwise save again.
+    // Startup reads the database unconditionally. Skip the ordinary
+    // save/erase observer for this quit without changing any defaults.
     _driver = nil;
     return YES;
 }
@@ -216,7 +228,7 @@ static BOOL gForceDiscardState;
         _deferredSave = YES;
         return;
     }
-    if (![iTermRestorableStateController stateRestorationEnabled]) {
+    if (![self.class stateRestorationEnabled]) {
         return;
     }
     if (_driver.restoring) {
@@ -278,7 +290,7 @@ static BOOL gForceDiscardState;
     if (!_driver) {
         return;
     }
-    if (![iTermRestorableStateController stateRestorationEnabled]) {
+    if (![self.class stateRestorationEnabled]) {
         DLog(@"State restoration disabled. Erase state.");
         [_driver eraseSynchronously:YES];
         return;
@@ -298,7 +310,7 @@ static BOOL gForceDiscardState;
     assert([NSThread isMainThread]);
     _ready = YES;
     dispatch_group_leave(_completionGroup);
-    if (![iTermRestorableStateController stateRestorationEnabled]) {
+    if (![self.class stateRestorationEnabled]) {
         // Just in case we don't get a chance to erase the state later.
         DLog(@"State restoration is disabled so erase db");
         [_driver eraseSynchronously:NO];

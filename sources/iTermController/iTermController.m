@@ -156,15 +156,18 @@ static iTermController *gSharedInstance;
     return (self);
 }
 
+- (BOOL)startupAllowsSessionRestoration {
+    return ![iTermPreferences boolForKey:kPreferenceKeyOpenArrangementAtStartup] &&
+        ![iTermPreferences boolForKey:kPreferenceKeyOpenNoWindowsAtStartup];
+}
+
 - (BOOL)willRestoreWindowsAtNextLaunch {
-  return (![iTermPreferences boolForKey:kPreferenceKeyOpenArrangementAtStartup] &&
-          ![iTermPreferences boolForKey:kPreferenceKeyOpenNoWindowsAtStartup] &&
-          [iTermRestorableStateController stateRestorationEnabled]);
+    return self.startupAllowsSessionRestoration && [iTermRestorableStateController stateRestorationEnabled];
 }
 
 - (BOOL)canPreserveSessionsOnQuit {
     return !_willPowerOff && [iTermAdvancedSettingsModel runJobsInServers] &&
-        [iTermAdvancedSettingsModel restoreWindowContents] && self.willRestoreWindowsAtNextLaunch;
+        [iTermAdvancedSettingsModel restoreWindowContents] && self.startupAllowsSessionRestoration;
 }
 
 - (void)preserveSessionsForThisQuit {
@@ -175,7 +178,8 @@ static iTermController *gSharedInstance;
     if (_preserveSessionsForThisQuit) {
         return !_willPowerOff;
     }
-    return self.canPreserveSessionsOnQuit && ![iTermAdvancedSettingsModel killJobsInServersOnQuit];
+    return self.canPreserveSessionsOnQuit && [iTermRestorableStateController stateRestorationEnabled] &&
+        ![iTermAdvancedSettingsModel killJobsInServersOnQuit];
 }
 
 - (void)dealloc {
