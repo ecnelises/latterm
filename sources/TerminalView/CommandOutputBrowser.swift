@@ -4,10 +4,21 @@ import UniformTypeIdentifiers
 
 extension PTYSession {
     @MainActor @objc func showCommandOutputBrowser() {
-        guard let parent = textview?.window, parent.attachedSheet == nil,
-              swiftState.commandOutputBrowser == nil else { return }
+        guard let parent = textview?.window else { return }
+        _ = showCommandOutput(commandID: nil, in: parent)
+    }
+
+    @MainActor
+    func showCommandOutput(commandID: String?, in parent: NSWindow) -> Bool {
+        guard parent.attachedSheet == nil, swiftState.commandOutputBrowser == nil else { return false }
         let history = PTYSessionCommandOutput(session: self)
-        guard let output = history.latest() else { return }
+        let output: CommandOutputSnapshot?
+        if let commandID {
+            output = history.select(commandID: commandID)
+        } else {
+            output = history.latest()
+        }
+        guard let output else { return false }
         let browser = CommandOutputBrowser(snapshot: output, history: history)
         browser.openLocation = { [weak self] location, directory in
             self?.openCommandOutputLocation(location.path, line: location.line,
@@ -20,6 +31,7 @@ extension PTYSession {
             guard let self, self.swiftState.commandOutputBrowser === browser else { return }
             self.swiftState.commandOutputBrowser = nil
         }
+        return true
     }
 }
 

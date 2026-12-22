@@ -61,21 +61,59 @@ final class PTYSessionCommandOutput {
     /// the anchor itself because it may have exited since the caller saw it.
     /// An empty anchor denotes a pane that previously had no command marks.
     func recentStatuses(since anchor: String, limit: Int = 64) -> (updates: [Status], gap: Bool) {
-        guard let screen else { return ([], !anchor.isEmpty) }
+        var found = anchor.isEmpty
         var updates = [Status]()
+        let more = visitRecentMarks(limit: limit) { mark, screen in
+            updates.append(status(of: mark, in: screen))
+            guard mark.guid == anchor else { return false }
+            found = true
+            return true
+        }
+        return (updates.reversed(), !found || more)
+    }
+
+    struct TaskSummary {
+        let id: String
+        let title: String
+        let start: Date?
+        let end: Date?
+        let running: Bool
+        let exitCode: Int?
+        let hasOutput: Bool
+    }
+
+    /// Read bounded local labels only while the timeline is visible. Walk
+    /// each pane once instead of scanning its interval tree for every ID.
+    func recentTasks(limit: Int) -> [TaskSummary] {
+        guard session?.passwordInput != true else { return [] }
+        var result = [TaskSummary]()
+        _ = visitRecentMarks(limit: limit) { mark, screen in
+            let finished = completed(mark, in: screen)
+            let title = String((mark.firstLineOfCommand ?? mark.fullCommand ?? "").prefix(200))
+            result.append(.init(id: mark.guid, title: title, start: mark.startDate,
+                                end: finished ? mark.endDate : nil, running: !finished,
+                                exitCode: mark.hasCode ? Int(mark.code) : nil,
+                                hasOutput: finished && outputRetained(mark, in: screen)))
+            return false
+        }
+        return result
+    }
+
+    /// Returns true when the budget ran out before the visitor stopped.
+    private func visitRecentMarks(limit: Int, visit: (VT100ScreenMarkReading, VT100Screen) -> Bool) -> Bool {
+        guard let screen else { return false }
         var candidates = screen.lastMarks()
-        // Bound the scan even if a terminal program creates many empty marks.
+        // Count groups, including empty prompt redraws.
         for _ in 0..<max(0, limit) {
             guard let group = candidates, let interval = group.first?.entry?.interval, interval.limit >= 0 else {
-                return (updates.reversed(), !anchor.isEmpty)
+                return false
             }
-            if let mark = group.first(where: { $0.isPrompt && $0.hasNonEmptyCommand }) {
-                updates.append(status(of: mark, in: screen))
-                if mark.guid == anchor { return (updates.reversed(), false) }
+            if let mark = group.first(where: { $0.isPrompt && $0.hasNonEmptyCommand }), visit(mark, screen) {
+                return false
             }
             candidates = screen.marks(before: interval)
         }
-        return (updates.reversed(), !anchor.isEmpty || candidates?.isEmpty == false)
+        return candidates?.isEmpty == false
     }
 
     private func status(of mark: VT100ScreenMarkReading, in screen: VT100Screen) -> Status {
@@ -91,10 +129,22 @@ final class PTYSessionCommandOutput {
         let mark = markedCommand(in: screen, commandID: commandID) { mark in
             failuresOnly ? mark.hasCode && mark.code != 0 : completed(mark, in: screen)
         }
-        guard let mark, mark.entry != nil else { return nil }
-        let start = mark.outputStart
-        guard start.x >= 0, start.y >= screen.totalScrollbackOverflow() else { return nil }
+        guard let mark, outputRetained(mark, in: screen) else { return nil }
         return (mark.guid, capture(screen: screen, mark: mark, includeCommand: includeCommand))
+    }
+
+    private func outputRetained(_ mark: VT100ScreenMarkReading, in screen: VT100Screen) -> Bool {
+        let start = mark.outputStart
+        return mark.entry != nil && start.x >= 0 && start.y >= screen.totalScrollbackOverflow()
+    }
+
+    /// A timeline selection can outlive its scrollback. Never substitute the
+    /// latest command or unmarked scrollback for an expired selection.
+    func select(commandID: String) -> CommandOutputSnapshot? {
+        guard session?.passwordInput != true, let screen,
+              let mark = markedCommand(in: screen, commandID: commandID, matching: { completed($0, in: screen) }),
+              outputRetained(mark, in: screen) else { return nil }
+        return snapshot(for: mark)
     }
 
     private func markedCommand(in screen: VT100Screen, commandID: String?,

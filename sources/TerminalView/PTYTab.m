@@ -4786,13 +4786,10 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (NSUInteger)sessionPaneNumber:(PTYSession *)session {
-    NSUInteger index = [self.sessions indexOfObject:session];
-    if (index == NSNotFound) {
-        return self.sessions.count;
-    } else {
-        // It must have just been added.
-        return self.sessions.count - 1;
-    }
+    NSArray<PTYSession *> *sessions = self.sessions;
+    const NSUInteger index = [sessions indexOfObjectIdenticalTo:session];
+    // During launch the pane may not have been inserted yet.
+    return index == NSNotFound ? sessions.count : index;
 }
 
 - (void)sessionBackgroundColorDidChange:(PTYSession *)session {

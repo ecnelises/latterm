@@ -15,6 +15,11 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Open Task Timeline from the Session menu.
+  Filter recent commands and inspect output
+  without bringing background sessions back.
+  Copy a CLI query for an exact command.
+- Report distinct pane numbers for splits.
 - Move a session to the background without
   stopping its job. Bring it back from the
   Background Sessions menu. Watches follow
