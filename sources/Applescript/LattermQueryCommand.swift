@@ -141,7 +141,13 @@ enum LattermQueryService {
                 let info = LattermQuery.Session(index: target.index, sessionID: item.sessionID, state: item.state,
                                                 pane: target.pane.location, commandID: item.commandID,
                                                 exitCode: item.exitCode, atShellPrompt: item.atShellPrompt)
-                events.append(.init(event: info.eventKind, status: info, cursor: item.cursor,
+                let kind: LattermQuery.Event.Kind
+                switch item.attachment {
+                case .detached: kind = .detached
+                case .attached: kind = .attached
+                case nil: kind = info.eventKind
+                }
+                events.append(.init(event: kind, status: info, cursor: item.cursor,
                                     timestampMs: Int64(item.date.timeIntervalSince1970 * 1_000),
                                     durationMs: item.duration.map { Int64($0 * 1_000) }))
             }

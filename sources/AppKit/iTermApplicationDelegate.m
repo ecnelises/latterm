@@ -1628,7 +1628,7 @@ static iTermKeyEventReplayer *gReplayer;
     item = [[NSMenuItem alloc] init];
     _statusIconBuriedSessions = [[NSMenu alloc] init];
     item.submenu = _statusIconBuriedSessions;
-    item.title = NSLocalizedString(@"Buried Sessions", @"Menu item title");
+    item.title = NSLocalizedString(@"Background Sessions", @"Menu item title");
     [menu addItem:item];
 
     [[iTermBuriedSessions sharedInstance] setMenus:[NSArray arrayWithObjects:_buriedSessions, _statusIconBuriedSessions, nil]];

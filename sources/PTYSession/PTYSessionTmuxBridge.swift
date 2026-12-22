@@ -93,7 +93,7 @@ extension PTYSession: TmuxGatewayDelegate {
             iTermNotificationController.sharedInstance().notify(
                 NSLocalizedString("Session Buried", comment: "User notification"),
                 withDescription: NSLocalizedString(
-                    "It can be restored by detaching from tmux, or from the Session > Buried Sessions menu.",
+                    "It can be restored by detaching from tmux, or from the Session > Background Sessions menu.",
                     comment: "User notification"
                 )
             )

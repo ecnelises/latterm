@@ -1900,8 +1900,8 @@
 "Report Associated Text" = "报告关联文本";
 "Literal Controls" = "按字面显示控制字符";
 "Emulation Level" = "仿真级别";
-"Bury Session" = "隐藏会话";
-"Buried Sessions" = "隐藏的会话";
+"Move Session to Background" = "将会话移到后台";
+"Background Sessions" = "后台会话";
 "Manage" = "管理";
 "New Python Script" = "新建 Python 脚本";
 "Open Python REPL" = "打开 Python 交互窗口";
@@ -2030,7 +2030,7 @@
 "Reveal Annotation" = "显示注释";
 "Edit Session..." = "编辑会话…";
 "Toggle Broadcasting Input" = "切换广播输入";
-"Bury" = "隐藏会话";
+"Move to Background" = "移到后台";
 "[%d profiles not shown]" = "［另有 %d 个配置方案未显示］";
 "No Tools enabled. Select them from the menu above." = "未启用任何工具。请从上方菜单选择。";
 "Current Tab Color" = "当前标签页颜色";
@@ -2346,7 +2346,7 @@
 "Bell" = "响铃";
 "Session “%@” in tab #%d rang the bell." = "会话“%@”（标签页 #%d）发出了响铃。";
 "Session Buried" = "会话已隐藏";
-"It can be restored by detaching from tmux, or from the Session > Buried Sessions menu." = "可以通过从 tmux 分离，或从“会话 > 隐藏的会话”菜单中恢复。";
+"It can be restored by detaching from tmux, or from the Session > Background Sessions menu." = "可以通过从 tmux 分离，或从“会话 > 后台会话”菜单中恢复。";
 "Session “%@” in tab #%d had a mark set." = "会话“%@”（标签页 #%d）设置了标记。";
 "Mark Set" = "已设置标记";
 "Session “%@” in tab #%d: %@" = "会话“%@”（标签页 #%d）：%@";

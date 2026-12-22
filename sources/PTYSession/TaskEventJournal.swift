@@ -15,6 +15,8 @@ final class TaskEventJournal: NSObject {
         var atShellPrompt = false
         var date = Date()
         var duration: TimeInterval?
+        var attachment: Attachment?
+        enum Attachment { case detached, attached }
         let cursor = UUID().uuidString
     }
 

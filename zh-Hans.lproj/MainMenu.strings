@@ -281,9 +281,9 @@
 "AfM-Tg-ZYT.title" = "VT400";
 "CLa-er-Pr0.title" = "VT500";
 "Hb6-C9-aDf.title" = "重置";
-"m8k-FC-JBb.title" = "隐藏会话";
-"Weo-nd-iLL.title" = "隐藏的会话";
-"PTu-aD-qbz.title" = "隐藏的会话";
+"m8k-FC-JBb.title" = "将会话移到后台";
+"Weo-nd-iLL.title" = "后台会话";
+"PTu-aD-qbz.title" = "后台会话";
 "875.title" = "按住 Option 在新窗口中打开";
 "D5Y-FD-IWK.title" = "将当前窗口保存为布局";
 "wNF-TH-Fz5.title" = "从文件加载布局…";

@@ -1442,14 +1442,14 @@ CQ
                                 </menu>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="CRC-2n-duo"/>
-                            <menuItem title="Bury Session" keyEquivalent="B" identifier="Bury Session" id="m8k-FC-JBb">
+                            <menuItem title="Move Session to Background" keyEquivalent="B" identifier="Bury Session" id="m8k-FC-JBb">
                                 <modifierMask key="keyEquivalentModifierMask" option="YES" command="YES"/>
                                 <connections>
                                     <action selector="bury:" target="-1" id="jki-EJ-MEs"/>
                                 </connections>
                             </menuItem>
-                            <menuItem title="Buried Sessions" id="Weo-nd-iLL">
-                                <menu key="submenu" title="Buried Sessions" autoenablesItems="NO" id="PTu-aD-qbz"/>
+                            <menuItem title="Background Sessions" id="Weo-nd-iLL">
+                                <menu key="submenu" title="Background Sessions" autoenablesItems="NO" id="PTu-aD-qbz"/>
                             </menuItem>
                         </items>
                     </menu>

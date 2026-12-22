@@ -6245,7 +6245,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 }
 
 - (BOOL)textViewCanBury {
-    return !_synthetic;
+    return self.canMoveToBackground || (!_synthetic && self.isTmuxClient);
 }
 
 - (void)textViewFindOnPageLocationsDidChange {
@@ -6433,12 +6433,33 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
         [_tmuxController hideWindow:self.delegate.tmuxWindow];
         return;
     }
-    [_textview setDataSource:nil];
-    [_textview setDelegate:nil];
-    [[iTermBuriedSessions sharedInstance] addBuriedSession:self];
-    [_delegate sessionRemoveSession:self];
+    if (!_delegate) {
+        // A peer created offscreen is already owned by its workgroup.
+        [self unbindBackgroundTextView];
+        return;
+    }
+    [self moveToBackground];
+}
 
-    _delegate = nil;
+- (void)unbindBackgroundTextView {
+    _textview.dataSource = nil;
+    _textview.delegate = nil;
+}
+
+- (BOOL)canMoveToBackground {
+    return !_synthetic && !_locked && !_exited && !self.isTmuxClient &&
+           _delegate != nil && ![self textViewWindowIsLayoutLocked];
+}
+
+- (BOOL)moveToBackground {
+    if (!self.canMoveToBackground) {
+        return NO;
+    }
+    return [[iTermBuriedSessions sharedInstance] detachSession:self removePane:^{
+        [self unbindBackgroundTextView];
+        [self->_delegate sessionRemoveSession:self];
+        self->_delegate = nil;
+    }];
 }
 
 - (void)sendEscapeSequence:(NSString *)text {

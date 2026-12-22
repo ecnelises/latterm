@@ -129,7 +129,7 @@ extension iTermApplicationDelegate {
                 text: "This mode is generally not recommended. **Disambiguate Escape** is a more modern approach."),
             Tip(identifier: "Bury Session",
                 imageName: "BurySessionMenuTip",
-                text: "Buried sessions are hidden in the **Buried Sessions** menu below and do not appear in any window. These are particularly useful for the session where you initiate tmux integration by running `tmux -CC`."),
+                text: "Keep the session running without a visible pane while Latterm is open. Bring it back from **Background Sessions** below."),
             Tip(identifier: "Open Interactive Window",
                 text: "The Python REPL opens a window running a special Python interpreter that lets you experiment with Latterm’s Python API. You can use `await` at the top level of the interpreter."),
             Tip(identifier: "Manage Dependencies",

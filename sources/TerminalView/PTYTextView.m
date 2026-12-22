@@ -560,8 +560,7 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
         return [[NSPasteboard generalPasteboard] hasReadableFirstFile];
     }
     if (item.action == @selector(bury:)) {
-        // Disable bury for synthetic sessions - it doesn't work correctly
-        return ![_delegate textViewIsSyntheticSession];
+        return [_delegate textViewCanBury];
     }
     if (item.action == @selector(terminalStateToggleAlternateScreen:) ||
         item.action == @selector(terminalStateToggleFocusReporting:) ||

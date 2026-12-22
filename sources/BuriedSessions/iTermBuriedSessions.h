@@ -20,7 +20,7 @@ extern NSString *const iTermSessionBuriedStateChangeTabNotification;
 
 - (void)restoreFromState:(NSArray<NSDictionary *> *)state;
 
-- (void)addBuriedSession:(PTYSession *)buriedSession;
+- (BOOL)detachSession:(PTYSession *)session removePane:(void (^NS_NOESCAPE)(void))removePane;
 - (void)addRestorableSession:(iTermRestorableSession *)restorableSession
                   forSession:(PTYSession *)sessionToBury;
 

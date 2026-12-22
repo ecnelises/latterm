@@ -1117,7 +1117,12 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 
 - (void)setColorsFromPresetNamed:(NSString *)presetName;
 
-// Burys a session
+// Detach an ordinary, window-backed pane without stopping its PTY.
+@property(nonatomic, readonly) BOOL canMoveToBackground;
+- (BOOL)moveToBackground;
+- (void)unbindBackgroundTextView;
+
+// Also supports tmux hiding and workgroup peers created without a window.
 - (void)bury;
 
 // Undoes burying of a session.

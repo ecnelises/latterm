@@ -30,3 +30,29 @@ struct TaskSession {
         return result
     }
 }
+
+extension PTYSession {
+    @MainActor
+    @objc func taskDidChangeAttachment(_ attached: Bool) {
+        let journal = TaskEventJournal.shared
+        guard !passwordInput, !exited else {
+            journal.changed(guid)
+            return
+        }
+        let history = PTYSessionCommandOutput(session: self)
+        var entry: TaskEventJournal.Entry
+        switch history.status() {
+        case .running(let id):
+            entry = .init(sessionID: guid, state: .running, commandID: id)
+        case .completed(let id, let code):
+            entry = .init(sessionID: guid, state: .completed, commandID: id, exitCode: code)
+        case .idle:
+            entry = .init(sessionID: guid, state: .idle)
+        case .unavailable, .notRetained:
+            entry = .init(sessionID: guid, state: .unavailable)
+        }
+        entry.atShellPrompt = history.atShellPrompt
+        entry.attachment = attached ? .attached : .detached
+        journal.append(entry)
+    }
+}

@@ -11,6 +11,7 @@
 #import "DebugLogging.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermApplication.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermProfilePreferences.h"
 #import "iTermRestorableSession.h"
 #import "iTermTmuxWindowCache.h"
@@ -24,7 +25,7 @@
 NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBuriedStateChangeTabNotification";
 
 @implementation iTermBuriedSessions {
-    NSMutableArray<iTermRestorableSession *> *_array;
+    DetachedSessionStore *_store;
 }
 
 + (instancetype)sharedInstance {
@@ -39,7 +40,7 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _array = [[NSMutableArray alloc] init];
+        _store = [[DetachedSessionStore alloc] init];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(tmuxWindowCacheDidChange:)
                                                      name:iTermTmuxWindowCacheDidChange
@@ -49,35 +50,31 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
 }
 
 - (BOOL)swapSession:(PTYSession *)living withBuriedSession:(PTYSession *)buried {
-    const NSInteger i = [_array indexOfObjectPassingTest:^BOOL(iTermRestorableSession *restorableSession, NSUInteger idx, BOOL * _Nonnull stop) {
-        return restorableSession.sessions.count == 1 && restorableSession.sessions.firstObject == buried;
-    }];
-    if (i == NSNotFound) {
+    if (![_store replaceSession:buried withSession:living]) {
         return NO;
     }
-    _array[i].sessions = @[living];
-    _array[i].channelParentGuid = living.channelParentGuid;
     [self refresh:living];
     [[NSNotificationCenter defaultCenter] postNotificationName:iTermSessionBuriedStateChangeTabNotification
                                                         object:buried];
     return YES;
 }
 
-- (void)addBuriedSession:(PTYSession *)sessionToBury {
-    RLog(@"addBuriedSession:%@", sessionToBury);
-    id<iTermWindowController> windowController = (PseudoTerminal *)sessionToBury.delegate.parentWindow;
-    iTermRestorableSession *restorableSession = [windowController restorableSessionForSession:sessionToBury];
-    if (!restorableSession) {
-        RLog(@"Failed to create restorable session");
-        return;
+- (BOOL)detachSession:(PTYSession *)session removePane:(void (^NS_NOESCAPE)(void))removePane {
+    id<iTermWindowController> windowController = (PseudoTerminal *)session.delegate.parentWindow;
+    iTermRestorableSession *record = [windowController restorableSessionForSession:session];
+    if (![_store detachSession:session record:record removePane:removePane]) {
+        DLog(@"Cannot detach session without a restorable owner");
+        return NO;
     }
-    [self addRestorableSession:restorableSession forSession:sessionToBury];
+    [session taskDidChangeAttachment:NO];
+    [self refresh:session];
+    return YES;
 }
 
-- (void)addRestorableSession:(iTermRestorableSession *)restorableSession
-                  forSession:(PTYSession *)sessionToBury {
-    [_array addObject:restorableSession];
-    [self refresh:sessionToBury];
+- (void)addRestorableSession:(iTermRestorableSession *)record forSession:(PTYSession *)session {
+    if ([_store registerRecord:record]) {
+        [self refresh:session];
+    }
 }
 
 - (void)refresh:(PTYSession *)session {
@@ -88,15 +85,19 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
 }
 
 - (void)restoreSession:(PTYSession *)session {
-    iTermRestorableSession *restorableSession = nil;
-    for (iTermRestorableSession *candidate in _array) {
-        if ([candidate.sessions containsObject:session]) {
-            restorableSession = candidate;
-            break;
+    const BOOL restored = [_store restoreSession:session attachPane:^BOOL(iTermRestorableSession *record) {
+        [self attachSession:session withRestorableSession:record];
+        if (!session.delegate) {
+            // The window could not be recreated. Leave the session findable
+            // in the registry and keep its terminal running without a view.
+            [session unbindBackgroundTextView];
+            return NO;
         }
-    }
-    if (restorableSession) {
-        [self restoreSession:session withRestorableSession:restorableSession];
+        return YES;
+    }];
+    if (restored) {
+        [session taskDidChangeAttachment:YES];
+        [self refresh:session];
     }
 }
 
@@ -120,8 +121,7 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
     return i;
 }
 
-- (void)restoreSession:(PTYSession *)session withRestorableSession:(iTermRestorableSession *)restorableSession {
-    [_array removeObject:restorableSession];
+- (void)attachSession:(PTYSession *)session withRestorableSession:(iTermRestorableSession *)restorableSession {
     RLog(@"Restore %@", session);
     [session disinter];
     DLog(@"Look for terminal with guid %@", restorableSession.terminalGuid);
@@ -171,17 +171,14 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
             }
         }
     }
-    [self refresh:session];
 }
 
 - (NSArray<PTYSession *> *)buriedSessions {
-    return [_array flatMapWithBlock:^NSArray *(iTermRestorableSession *anObject) {
-        return anObject.sessions;
-    }];
+    return _store.sessions;
 }
 
 - (NSArray<NSDictionary *> *)restorableState {
-    return [_array mapWithBlock:^id(iTermRestorableSession *anObject) {
+    return [_store.records mapWithBlock:^id(iTermRestorableSession *anObject) {
         return [anObject restorableState];
     }];
 }
@@ -189,11 +186,10 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
 - (void)restoreFromState:(NSArray<NSDictionary *> *)state {
     for (NSDictionary *dict in state) {
         iTermRestorableSession *restorable = [[iTermRestorableSession alloc] initWithRestorableState:dict];
-        if (restorable) {
-            [_array addObject:restorable];
+        if (restorable && [_store registerRecord:restorable]) {
             for (PTYSession *session in restorable.sessions) {
                 if (session.abortBury) {
-                    [[iTermBuriedSessions sharedInstance] restoreSession:session];
+                    [self restoreSession:session];
                 }
             }
         }
@@ -271,13 +267,11 @@ NSString *const iTermSessionBuriedStateChangeTabNotification = @"iTermSessionBur
 
 - (void)terminateAll {
     RLog(@"terminateAll");
-    [_array enumerateObjectsUsingBlock:^(iTermRestorableSession * _Nonnull restorableSession, NSUInteger idx, BOOL * _Nonnull stop) {
-        [restorableSession.sessions enumerateObjectsUsingBlock:^(PTYSession *session, NSUInteger idx, BOOL * _Nonnull stop) {
-            if (!session.isTmuxClient) {
-                [session terminate];
-            }
-        }];
-    }];
+    for (PTYSession *session in _store.sessions) {
+        if (!session.isTmuxClient) {
+            [session terminate];
+        }
+    }
 }
 
 #pragma mark - tmux

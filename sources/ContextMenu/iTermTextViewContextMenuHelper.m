@@ -702,7 +702,7 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
 
     // Separator
     [theMenu addItem:[NSMenuItem separatorItem]];
-    add(@"Bury", @selector(bury:));
+    add(@"Move to Background", @selector(bury:));
 
     // Terminal State
     [theMenu addItem:[NSMenuItem separatorItem]];

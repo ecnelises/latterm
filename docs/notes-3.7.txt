@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Move a session to the background without
+  stopping its job. Bring it back from the
+  Background Sessions menu. Watches follow
+  the same session as it moves.
 - Read recent tasks with latterm timeline.
   Watch across panes with latterm watch --all.
   Resume either command with --since CURSOR.

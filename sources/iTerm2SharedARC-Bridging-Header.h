@@ -43,6 +43,7 @@
 #import "iTermCommandRunnerPool.h"
 #import "iTermComposerManager.h"
 #import "iTermBuriedSessions.h"
+#import "iTermRestorableSession.h"
 #import "iTermCPUUtilization.h"
 #import "iTermCharacterSets.h"
 #import "iTermContextMenuUtilities.h"

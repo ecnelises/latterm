@@ -223,6 +223,7 @@ struct LattermQuery: Codable {
     struct Event: Codable {
         enum Kind: String, Codable {
             case running, succeeded, failed, completed, waitingForInput, idle, unavailable, restricted, exited, gap
+            case detached, attached
         }
 
         var formatVersion = LattermQuery.version
