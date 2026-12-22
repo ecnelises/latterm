@@ -2161,7 +2161,11 @@ ITERM_WEAKLY_REFERENCEABLE
 // so re-firing it on every launch would spuriously repeat the trigger's
 // action.
 - (void)setExitedSilently:(BOOL)exited {
+    const BOOL changed = _exited != exited;
     _exited = exited;
+    if (changed) {
+        [_shellCommands taskVisibilityChanged];
+    }
     [_screen mutateAsynchronously:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
         mutableState.exited = exited;
     }];
@@ -3886,6 +3890,7 @@ ITERM_WEAKLY_REFERENCEABLE
     DLog(@"passwordInput=%@", @(passwordInput));
     if (passwordInput != _passwordInput) {
         _passwordInput = passwordInput;
+        [_shellCommands taskVisibilityChanged];
         [[iTermSecureKeyboardEntryController sharedInstance] update];
         if (passwordInput) {
             [self didBeginPasswordInput];
@@ -7040,6 +7045,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 }
 
 - (void)screenPromptDidStartAtLine:(int)line {
+    [_shellCommands promptStarted];
     // Dispatch because we are in a side-effect and it wouldn't be safe to call clearTabStatus,
     // which can have big consequences (like terminating sessions if we're in CC integration mode).
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -7057,6 +7063,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
 }
 
 - (void)screenPromptDidEndWithMark:(id<VT100ScreenMarkReading>)mark {
+    [_shellCommands promptEnded];
     if (_eventTriggerEvaluator.hasPromptDetectedTrigger) {
         [_eventTriggerEvaluator promptDetected];
     }
@@ -7599,7 +7606,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
                keyReportingFlags:(VT100TerminalKeyReportingFlags)keyReportingFlags
                           paused:(BOOL)paused {
     __weak __typeof(self) weakSelf = self;
-    [_shellCommands didExecuteCommand:command range:absRange flags:keyReportingFlags paused:paused resetComposer:^{
+    [_shellCommands didExecuteCommand:command mark:mark range:absRange flags:keyReportingFlags paused:paused resetComposer:^{
         PTYSession *session = weakSelf;
         if (session) {
             [session->_composerManager reset];

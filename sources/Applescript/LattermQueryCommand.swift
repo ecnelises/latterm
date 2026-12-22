@@ -46,12 +46,12 @@ enum LattermQueryService {
         case excerpt(Excerpt)
     }
 
-    static func prepare(_ query: LattermQuery, panes: [Pane]) throws -> Result {
-        try prepare(query, count: panes.count, id: { panes[$0].id }, paneAt: { panes[$0] })
+    static func prepare(_ query: LattermQuery, panes: [Pane], journal: TaskEventJournal? = nil) throws -> Result {
+        try prepare(query, count: panes.count, journal: journal, id: { panes[$0].id }, paneAt: { panes[$0] })
     }
 
-    /// Polling a single pane should only build one history cursor.
-    static func prepare(_ query: LattermQuery, count: Int,
+    /// Targeted requests only build a history cursor for one pane.
+    static func prepare(_ query: LattermQuery, count: Int, journal: TaskEventJournal? = nil,
                         id: (Int) -> String, paneAt: (Int) -> Pane) throws -> Result {
         try query.validate()
         if query.operation == .sessions {
@@ -59,6 +59,9 @@ enum LattermQueryService {
             return .immediate(Reply(sessions: list))
         }
 
+        if query.operation == .events, query.session == nil {
+            return try events(query, offsets: 0..<count, paneAt: paneAt, journal: journal ?? .shared)
+        }
         guard let target = query.session else { throw Failure.invalidRequest }
         let offset: Int
         if let number = Int(target), number > 0, number <= count, String(number) == target {
@@ -69,12 +72,15 @@ enum LattermQueryService {
         } else {
             throw Failure.sessionNotFound
         }
+        if query.operation == .events {
+            return try events(query, offsets: offset..<(offset + 1), paneAt: paneAt, journal: journal ?? .shared)
+        }
         let pane = paneAt(offset)
         guard !pane.restricted else { throw Failure.restricted }
         guard !pane.exited else { throw Failure.sessionExited }
         if query.operation == .status {
             let current = try status(pane, index: offset + 1, commandID: query.commandID)
-            var reply = Reply(status: current)
+            var reply = Reply(status: current, cursor: journal?.cursor)
             if let cursor = query.changesSince, cursor != (current.commandID ?? "") {
                 let batch = pane.history.recentStatuses(since: cursor)
                 reply.gap = batch.gap
@@ -99,6 +105,49 @@ enum LattermQueryService {
             throw query.lastFailed ? Failure.noFailedCommand : Failure.noCompletedCommand
         }
         return .excerpt(Excerpt(sessionID: pane.id, commandID: id, snapshot: snapshot, query: query))
+    }
+
+    private static func events(_ query: LattermQuery, offsets: Range<Int>, paneAt: (Int) -> Pane,
+                               journal: TaskEventJournal) throws -> Result {
+        let panes = offsets.map { (index: $0 + 1, pane: paneAt($0)) }
+        var current: LattermQuery.Session?
+        if query.session != nil, let target = panes.first {
+            guard !target.pane.restricted else { throw Failure.restricted }
+            guard !target.pane.exited else { throw Failure.sessionExited }
+            current = try status(target.pane, index: target.index, commandID: nil)
+        }
+        let byID = Dictionary(panes.map { ($0.pane.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let anchor = query.cursor?.uppercased()
+        let page = journal.page(after: anchor, limit: query.limit ?? LattermQuery.pageLimit) { entry in
+            guard let target = byID[entry.sessionID] else { return false }
+            return !target.pane.restricted || entry.state == .restricted
+        }
+        var events = [LattermQuery.Event]()
+        if query.limit == nil && (anchor == nil || page.gap) {
+            // A new watch starts at a snapshot. After a gap we cannot tell
+            // which retained events a reader has already consumed.
+            if page.gap && panes.isEmpty { throw Failure.cursorExpired }
+            for target in panes {
+                let snapshot = try current ?? status(target.pane, index: target.index, commandID: nil)
+                if page.gap { events.append(.init(event: .gap, status: snapshot)) }
+                var watch = LattermQuery.Watch()
+                events += try watch.events(for: Reply(status: snapshot))
+            }
+            // Advancing before the final item could skip part of a snapshot.
+            if !events.isEmpty { events[events.count - 1].cursor = page.cursor }
+        } else {
+            for item in page.entries {
+                guard let target = byID[item.sessionID] else { continue }
+                let info = LattermQuery.Session(index: target.index, sessionID: item.sessionID, state: item.state,
+                                                pane: target.pane.location, commandID: item.commandID,
+                                                exitCode: item.exitCode, atShellPrompt: item.atShellPrompt)
+                events.append(.init(event: info.eventKind, status: info, cursor: item.cursor,
+                                    timestampMs: Int64(item.date.timeIntervalSince1970 * 1_000),
+                                    durationMs: item.duration.map { Int64($0 * 1_000) }))
+            }
+        }
+        return .immediate(Reply(status: current, gap: page.gap, events: events,
+                                cursor: page.cursor, hasMore: page.hasMore))
     }
 
     private static func status(_ pane: Pane, index: Int, commandID: String?) throws -> LattermQuery.Session {
@@ -140,7 +189,17 @@ final class LattermQueryCommand: NSScriptCommand {
                 ? MainActor.assumeIsolated { try Self.prepare(query) }
                 : DispatchQueue.main.sync { try Self.prepare(query) }
             switch prepared {
-            case .immediate(let response):
+            case .immediate(var response):
+                if let milliseconds = query.holdMilliseconds,
+                   response.status?.state == .running && query.operation == .status || response.events?.isEmpty == true {
+                    // In-process sends may have no Apple event to suspend.
+                    // Only the delivery thread can touch NSScriptCommand.
+                    guard onMain else {
+                        response.retryAfterMilliseconds = min(250, milliseconds)
+                        return reply(response)
+                    }
+                    return MainActor.assumeIsolated { suspend(query, milliseconds: milliseconds) }
+                }
                 return reply(response)
             case .excerpt(let excerpt):
                 guard onMain else { return reply(excerpt.render()) }
@@ -157,13 +216,37 @@ final class LattermQueryCommand: NSScriptCommand {
     }
 
     @MainActor
+    private func suspend(_ query: LattermQuery, milliseconds: Int) -> String? {
+        let journal = TaskEventJournal.shared
+        let accepted = journal.wait(sessionID: query.session.flatMap(LattermQuery.sessionGUID), milliseconds: milliseconds) {
+            // Re-resolve the GUID and permissions after a close, reordering,
+            // password prompt or timeout. No pane is retained by a waiter.
+            let response: LattermQuery.Reply
+            do {
+                guard case .immediate(let fresh) = try Self.prepare(query) else {
+                    throw LattermQuery.Failure.invalidRequest
+                }
+                response = fresh
+            } catch {
+                response = .init(error: error as? LattermQuery.Failure ?? .invalidRequest)
+            }
+            self.resumeExecution(withResult: self.reply(response))
+        }
+        guard accepted else { return reply(.init(error: .tooManyObservers)) }
+        // Delivery is always deferred to the main queue, including timeouts.
+        suspendExecution()
+        return nil
+    }
+
+    @MainActor
     private static func prepare(_ query: LattermQuery) throws -> LattermQueryService.Result {
         DLog("Received read-only terminal query")
-        let sessions = iTermController.sharedInstance()?.allSessions() ?? []
-        return try LattermQueryService.prepare(query, count: sessions.count, id: { sessions[$0].guid }) { index in
-            let session = sessions[index]
+        let sessions = TaskSession.current()
+        return try LattermQueryService.prepare(query, count: sessions.count, journal: .shared,
+                                               id: { sessions[$0].id }) { index in
+            let session = sessions[index].session
             return .init(id: session.guid, history: PTYSessionCommandOutput(session: session),
-                         location: String(session.sessionId.prefix(while: { $0 != ":" })),
+                         location: sessions[index].pane,
                          exited: session.exited, restricted: session.passwordInput)
         }
     }

@@ -15,7 +15,9 @@ private struct Invocation {
         switch arguments.first {
         case "sessions": query = LattermQuery(operation: .sessions)
         case "output": query = LattermQuery(operation: .output)
-        case "wait", "watch": query = LattermQuery(operation: .status)
+        case "wait": query = LattermQuery(operation: .status)
+        case "watch": query = LattermQuery(operation: .events)
+        case "timeline": query = LattermQuery(operation: .events, limit: 50)
         default: throw Failure.invalidRequest
         }
 
@@ -35,7 +37,15 @@ private struct Invocation {
                 } else {
                     throw Failure.invalidRequest
                 }
-            case "--command" where query.operation != .sessions && !watching:
+            case "--all" where query.operation == .events:
+                break
+            case "--since" where query.operation == .events:
+                guard let value = args.next(), let cursor = UUID(uuidString: value) else { throw Failure.invalidRequest }
+                query.cursor = cursor.uuidString
+            case "--limit" where query.operation == .events && !watching:
+                guard let value = args.next(), let count = Int(value) else { throw Failure.invalidRequest }
+                query.limit = count
+            case "--command" where query.operation == .output || query.operation == .status:
                 guard let value = args.next(), let id = UUID(uuidString: value) else { throw Failure.invalidRequest }
                 query.commandID = id.uuidString
             case "--last-failed" where query.operation == .output:
@@ -49,14 +59,16 @@ private struct Invocation {
                 guard let value = args.next(), let count = Int(value),
                       (0...LattermQuery.contextLimit).contains(count) else { throw Failure.invalidRequest }
                 query.context = count
-            case "--timeout" where query.operation == .status:
+            case "--timeout" where query.operation == .status || watching:
                 guard let value = args.next(), let seconds = Double(value), seconds.isFinite,
                       seconds > 0, seconds <= 86_400 else { throw Failure.invalidRequest }
                 timeout = seconds
             default: throw Failure.invalidRequest
             }
         }
-        if query.operation != .sessions, query.session == nil {
+        if seen.contains("--all") {
+            guard query.session == nil else { throw Failure.invalidRequest }
+        } else if query.operation != .sessions, query.limit == nil, query.session == nil {
             guard let caller else { throw Failure.missingSession }
             query.session = caller
         }
@@ -106,25 +118,30 @@ enum LattermCLI {
       latterm output [--session ID] [--last-failed | --command UUID]
                      [--errors | --warnings] [--context N] [--include-command] [--json]
       latterm wait [--session ID] [--command UUID] [--timeout SECONDS] [--json]
-      latterm watch [--session ID] [--timeout SECONDS] [--json]
+      latterm timeline [--session ID | --all] [--since CURSOR] [--limit N] [--json]
+      latterm watch [--session ID | --all] [--since CURSOR] [--timeout SECONDS] [--json]
 
     First use: run latterm authorize to request macOS Automation permission.
     Other commands check permission without prompting and report errors on stderr.
     ID is a session UUID or a 1-based index from sessions. Use UUIDs in scripts.
     PANE shows the window, tab and split numbers. COMMAND_ID identifies one run.
     Inside Latterm the default is the calling pane. Outside, supply --session.
+    Timeline defaults to all panes, including detached sessions and peers.
     Output uses completed OSC 133 marks only. Context adds 0–20 lines either side.
     Excerpts are capped at 16 KiB. Review output for sensitive text before sharing.
     Wait follows the running command or reports the last completed one. Run it
-    from another pane. Watch streams the current task and changes only, with
-    one JSON object per line in JSON mode. It checks twice per second and
-    reports gaps in retained command history. waitingForInput means the shell
-    reported a prompt. No output or command text is streamed. Ctrl-C stops it.
+    from another pane. Timeline returns the last 50 events (limit 1–128).
+    Watch streams current state and changes as they happen, one JSON object
+    per line in JSON mode. Use --since with a previous cursor to resume in the
+    same scope. A gap signals expired history. Only the last 2048 events live
+    in memory. waitingForInput means the shell reported a prompt.
+    Events contain no output or command text. Ctrl-C stops a watch.
     Default wait timeout and watch duration are 60 seconds, maximum 86400.
     Examples:
       latterm output --last-failed --errors --context 2 --json
       latterm wait --session 3 --timeout 120 --json
-      latterm watch --session 3 --timeout 600 --json
+      latterm timeline --limit 20 --json
+      latterm watch --all --timeout 600 --json
 
     Exit codes: 0 success (including completion with unknown status), 1 failed
     command (wait only), 2 usage, 3 unavailable data, 4 connection, 124 timeout.
@@ -167,14 +184,25 @@ enum LattermCLI {
             let reply = try connection.send(query, timeout: 10)
             guard let output = reply.output else { throw Failure.transportError }
             print(output, terminator: output.hasSuffix("\n") || output.isEmpty ? "" : "\n")
-        case .status:
+        case .events:
             if invocation.watching {
                 try await query.watch(timeout: invocation.timeout, send: connection.send) { event in
-                    let line = query.json ? try LattermQuery.jsonString(event) : event.event.rawValue + "\t" + row(event.status)
+                    let line = query.json ? try LattermQuery.jsonString(event) : eventRow(event)
                     try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
                 }
-                return 0
+            } else {
+                let reply = try connection.send(query, timeout: 10)
+                guard let events = reply.events, let cursor = reply.cursor else { throw Failure.transportError }
+                if query.json {
+                    print(try LattermQuery.jsonString(reply))
+                } else {
+                    if reply.gap == true { print("History gap. Showing the most recent events.") }
+                    print("EVENT\tINDEX\tPANE\tSESSION_ID\tSTATE\tCOMMAND_ID\tEXIT\tTIME_MS\tDURATION_MS\tCURSOR")
+                    for event in events { print(eventRow(event)) }
+                    print("Cursor \(cursor)" + (reply.hasMore == true ? " (more available)" : ""))
+                }
             }
+        case .status:
             let reply = try await query.waitForCompletion(caller: invocation.caller, timeout: invocation.timeout,
                                                           send: connection.send)
             guard let status = reply.status else { throw Failure.transportError }
@@ -182,6 +210,11 @@ enum LattermCLI {
             return (status.exitCode ?? 0) == 0 ? 0 : 1
         }
         return 0
+    }
+
+    private static func eventRow(_ event: LattermQuery.Event) -> String {
+        [event.event.rawValue, row(event.status), event.timestampMs.map(String.init) ?? "-",
+         event.durationMs.map(String.init) ?? "-", event.cursor ?? "-"].joined(separator: "\t")
     }
 
     private static func row(_ session: LattermQuery.Session) -> String {
@@ -209,6 +242,8 @@ enum LattermCLI {
         case .automationRequired: (code, message) = (4, "Run latterm authorize to request macOS Automation access.")
         case .automationDenied: (code, message) = (4, "Check Latterm access in System Settings → Privacy & Security → Automation.")
         case .incompatibleVersion: (code, message) = (4, "Use the CLI bundled with a compatible Latterm.")
+        case .tooManyObservers: (code, message) = (4, "Too many active observers. Try again later.")
+        case .cursorExpired: (code, message) = (3, "History expired. Start a new watch without --since.")
         case .transportError: (code, message) = (4, "Latterm could not answer the query.")
         case .timeout: (code, message) = (124, "Timed out waiting for Latterm.")
         }

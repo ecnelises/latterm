@@ -1,20 +1,23 @@
 import Foundation
 import Carbon
 
-/// Shared by the application and the bundled executable. Only the three
-/// read operations below cross the Apple event boundary.
+/// Shared by the application and the bundled executable. All operations are read-only.
 struct LattermQuery: Codable {
     static let eventClass: UInt32 = 0x4974726d  // Itrm
     static let eventID: UInt32 = 0x4c517279     // LQry
     static let version = 1
     static let contextLimit = 20
 
-    enum Operation: String, Codable { case sessions, output, status }
+    static let pageLimit = 128
+    static let heartbeatMilliseconds = 8_000
+
+    enum Operation: String, Codable { case sessions, output, status, events }
     enum Filter: String, Codable { case all, errors, warnings }
     enum State: String, Codable { case unavailable, idle, running, completed, exited, restricted }
     enum Failure: String, Codable, Error {
         case invalidRequest, missingSession, incompatibleVersion, sessionNotFound, commandNotFound, noCommandMarks
         case noCompletedCommand, noFailedCommand, restricted, sessionExited
+        case tooManyObservers, cursorExpired
         case appNotRunning, ambiguousApp, automationRequired, automationDenied, transportError, timeout, selfWait
     }
 
@@ -26,6 +29,17 @@ struct LattermQuery: Codable {
         var commandID: String?
         var exitCode: Int?
         var atShellPrompt: Bool?
+
+        var eventKind: Event.Kind {
+            switch state {
+            case .running: return .running
+            case .completed: return exitCode.map { $0 == 0 ? .succeeded : .failed } ?? .completed
+            case .idle: return atShellPrompt == true ? .waitingForInput : .idle
+            case .unavailable: return .unavailable
+            case .restricted: return .restricted
+            case .exited: return .exited
+            }
+        }
     }
 
     struct Reply: Codable {
@@ -34,6 +48,10 @@ struct LattermQuery: Codable {
         var status: Session?
         var updates: [Session]?
         var gap: Bool?
+        var events: [Event]?
+        var cursor: String?
+        var hasMore: Bool?
+        var retryAfterMilliseconds: Int?
         /// Formatted once by the shared output model, including its byte budget.
         var output: String?
         var error: Failure?
@@ -45,6 +63,11 @@ struct LattermQuery: Codable {
     var commandID: String?
     /// A previous observation, or the empty string for a pane with no commands.
     var changesSince: String?
+    /// A stream checkpoint is independent of the last command. One command
+    /// may produce several transitions, even within a single screen update.
+    var cursor: String?
+    var limit: Int?
+    var holdMilliseconds: Int?
     var lastFailed = false
     var filter: Filter = .all
     var context = 0
@@ -53,10 +76,24 @@ struct LattermQuery: Codable {
 
     func validate() throws {
         guard formatVersion == Self.version else { throw Failure.incompatibleVersion }
-        if operation == .sessions {
-            guard session == nil, commandID == nil else { throw Failure.invalidRequest }
-        } else {
-            guard let session, !session.isEmpty, session.utf8.count <= 128 else { throw Failure.invalidRequest }
+        if let session {
+            guard operation != .sessions, !session.isEmpty, session.utf8.count <= 128 else { throw Failure.invalidRequest }
+        } else if operation != .sessions && operation != .events {
+            throw Failure.invalidRequest
+        }
+        if operation == .sessions || operation == .events {
+            guard commandID == nil else { throw Failure.invalidRequest }
+        }
+        if let cursor {
+            guard operation == .events, UUID(uuidString: cursor) != nil else { throw Failure.invalidRequest }
+        }
+        if let limit {
+            guard operation == .events, (1...Self.pageLimit).contains(limit) else { throw Failure.invalidRequest }
+        }
+        if let holdMilliseconds {
+            guard (1...Self.heartbeatMilliseconds).contains(holdMilliseconds),
+                  (operation == .status && commandID != nil || operation == .events && cursor != nil && limit == nil),
+                  session == nil || session.flatMap(Self.sessionGUID) != nil else { throw Failure.invalidRequest }
         }
         if let commandID, lastFailed || UUID(uuidString: commandID) == nil { throw Failure.invalidRequest }
         if let changesSince {
@@ -134,6 +171,11 @@ struct LattermQuery: Codable {
             return remaining
         }
 
+        func hold() throws -> Int {
+            // Reserve some of the transport timeout for delivery of the reply.
+            min(LattermQuery.heartbeatMilliseconds, max(1, Int((try remainingTime() - 0.1) * 1_000)))
+        }
+
         func pause(_ interval: TimeInterval) async throws {
             let delay = min(interval, try remainingTime())
             await withCheckedContinuation { continuation in
@@ -145,7 +187,6 @@ struct LattermQuery: Codable {
     }
 
     /// Follow a single command, even if the active session or pane index changes.
-    /// A pending wait retains no Apple event or screen contents in the app.
     func waitForCompletion(caller: String?, timeout: TimeInterval,
                            send: (LattermQuery, TimeInterval) throws -> Reply) async throws -> Reply {
         let observation = Observation(timeout: timeout)
@@ -167,19 +208,29 @@ struct LattermQuery: Codable {
                 guard caller != status.sessionID || commandID != nil else { throw Failure.selfWait }
                 next.session = status.sessionID
                 next.commandID = mark
-                try await observation.pause(0.25)
+                if let retry = reply.retryAfterMilliseconds {
+                    try await observation.pause(Double(retry) / 1_000)
+                } else if reply.cursor != nil {
+                    next.holdMilliseconds = try observation.hold()
+                } else {
+                    // An older application cannot suspend a read request.
+                    try await observation.pause(0.25)
+                }
             }
         }
     }
 
-    struct Event: Encodable {
-        enum Kind: String, Encodable {
+    struct Event: Codable {
+        enum Kind: String, Codable {
             case running, succeeded, failed, completed, waitingForInput, idle, unavailable, restricted, exited, gap
         }
 
-        let formatVersion = LattermQuery.version
+        var formatVersion = LattermQuery.version
         let event: Kind
         let status: Session
+        var cursor: String?
+        var timestampMs: Int64?
+        var durationMs: Int64?
     }
 
     struct Watch {
@@ -201,16 +252,8 @@ struct LattermQuery: Codable {
                 guard item.sessionID == sessionID else { throw Failure.sessionNotFound }
                 let changed = last?.commandID != item.commandID || last?.state != item.state || last?.exitCode != item.exitCode
                 if changed {
-                    let event: Event.Kind
-                    switch item.state {
-                    case .running: event = .running
-                    case .completed: event = item.exitCode.map { $0 == 0 ? .succeeded : .failed } ?? .completed
-                    case .idle: event = .idle
-                    case .unavailable: event = .unavailable
-                    case .restricted: event = .restricted
-                    case .exited: event = .exited
-                    }
-                    if event != .idle || item.atShellPrompt != true {
+                    let event = item.eventKind
+                    if event != .waitingForInput {
                         events.append(Event(event: event, status: item))
                     }
                 }
@@ -223,36 +266,53 @@ struct LattermQuery: Codable {
         }
     }
 
-    /// Observe one session for a bounded duration. No observer, output buffer,
-    /// or pending Apple event lives in the terminal between requests.
+    /// Pin the first resolution of a numeric pane. Only one bounded
+    /// request is outstanding, even when draining a burst of events.
     func watch(timeout: TimeInterval, send: (LattermQuery, TimeInterval) throws -> Reply,
                emit: (Event) throws -> Void) async throws {
-        guard operation == .status, commandID == nil else { throw Failure.invalidRequest }
+        guard operation == .events, limit == nil else { throw Failure.invalidRequest }
+        try validate()
         let observation = Observation(timeout: timeout)
         var next = self
-        var watch = Watch()
+        var previous: Session?
+        var caughtUp = false
         while ContinuousClock.now < observation.deadline {
             let reply: Reply
             do {
+                next.holdMilliseconds = caughtUp ? try observation.hold() : nil
                 reply = try send(next, min(observation.remainingTime(), 10))
             } catch let failure as Failure {
-                guard let previous = watch.last,
-                      failure == .sessionExited || failure == .sessionNotFound || failure == .restricted else { throw failure }
+                if failure == .timeout && ContinuousClock.now >= observation.deadline && caughtUp { return }
+                guard let previous, failure == .sessionExited || failure == .sessionNotFound || failure == .restricted
+                else { throw failure }
                 let state: State = failure == .restricted ? .restricted : .exited
-                reply = Reply(status: Session(index: previous.index, sessionID: previous.sessionID, state: state))
+                let final = Session(index: previous.index, sessionID: previous.sessionID, state: state)
+                try emit(Event(event: final.eventKind, status: final))
+                return
             }
             try Task.checkCancellation()
-            guard let current = reply.status else { throw Failure.transportError }
-            if let id = next.session.flatMap(Self.sessionGUID), id != current.sessionID { throw Failure.sessionNotFound }
-            for event in try watch.events(for: reply) {
+            guard let cursor = reply.cursor, UUID(uuidString: cursor) != nil,
+                  let events = reply.events else { throw Failure.transportError }
+            if let target = next.session {
+                guard let current = reply.status else { throw Failure.transportError }
+                if let id = Self.sessionGUID(target), id != current.sessionID { throw Failure.sessionNotFound }
+                guard events.allSatisfy({ $0.status.sessionID == current.sessionID }) else {
+                    throw Failure.sessionNotFound
+                }
+                next.session = current.sessionID
+                previous = current
+            }
+            for event in events {
                 try Task.checkCancellation()
                 try emit(event)
+                if next.session != nil && (event.event == .restricted || event.event == .exited) { return }
             }
-            if current.state == .restricted || current.state == .exited { return }
-            next.session = current.sessionID
-            next.changesSince = current.commandID ?? ""
-            if ContinuousClock.now >= observation.deadline { return }
-            try await observation.pause(0.5)
+            try Task.checkCancellation()
+            next.cursor = cursor
+            caughtUp = reply.hasMore != true
+            if let retry = reply.retryAfterMilliseconds, ContinuousClock.now < observation.deadline {
+                try await observation.pause(Double(retry) / 1_000)
+            }
         }
     }
 }

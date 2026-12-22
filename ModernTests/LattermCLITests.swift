@@ -48,11 +48,16 @@ final class LattermCLITests: XCTestCase {
         XCTAssertEqual(help.code, 0)
         XCTAssertTrue(help.output.contains("latterm wait"))
         XCTAssertTrue(help.output.contains("latterm watch"))
+        XCTAssertTrue(help.output.contains("latterm timeline"))
         for args in [["output"], ["output", "--errors", "--warnings"], ["output", "--context", "21"],
                      ["output", "--session", "0"], ["output", "--session", "3", "--command", "invalid"],
                      ["output", "--session", "1", "--command", UUID().uuidString, "--last-failed"],
                      ["sessions", "--include-command"], ["wait", "--timeout", "nan"], ["watch"],
                      ["watch", "--command", UUID().uuidString], ["watch", "--include-command"],
+                     ["watch", "--session", "1", "--all"], ["watch", "--all", "--since", "invalid"],
+                     ["timeline", "--limit", "0"], ["timeline", "--limit", "129"], ["watch", "--limit", "2"],
+                     ["timeline", "--command", UUID().uuidString], ["timeline", "--timeout", "1"],
+                     ["output", "--all"], ["sessions", "--since", UUID().uuidString],
                      ["watch", "--timeout", "-1"], ["watch", "--timeout", "86401"],
                      ["wait", "--session", "1", "--timeout", "0"], ["wait", "--timeout", "86401"]] {
             let response = try await runCLI(args + ["--json"])
@@ -159,6 +164,66 @@ final class LattermCLITests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(previous.output).contains("not ready"))
     }
 
+    func testLiveJournalPreservesFastCommandsAndUnreportedExitCodes() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let journal = TaskEventJournal.shared
+        let before = journal.cursor
+        begin("failed", output: [], screen: session.screen)
+        finish(7, screen: session.screen)
+        begin("unknown", output: [], screen: session.screen)
+        begin("quick", output: [], screen: session.screen)
+        finish(0, screen: session.screen)
+        let entries = journal.page(after: before, limit: 32) { $0.sessionID == session.guid }.entries
+        XCTAssertEqual(entries.map(\.state), [.idle, .running, .completed, .idle, .running, .completed,
+                                             .idle, .running, .completed])
+        XCTAssertTrue(entries.filter { $0.state == .idle }.allSatisfy(\.atShellPrompt))
+        let started = entries.filter { $0.state == .running }
+        let finished = entries.filter { $0.state == .completed }
+        XCTAssertEqual(Set(started.compactMap(\.commandID)).count, 3)
+        XCTAssertEqual(started.compactMap(\.commandID), finished.compactMap(\.commandID))
+        XCTAssertEqual(finished.map(\.exitCode), [7, nil, 0])
+        XCTAssertTrue(finished.allSatisfy { ($0.duration ?? -1) >= 0 })
+    }
+
+    func testAppleEventTimelineCanResumeBetweenTwoFastCommands() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let second = fixture.addTab()
+        let initial = try await send(.init(operation: .events, session: session.guid))
+        let cursor = try XCTUnwrap(initial.cursor)
+        begin("private first", output: ["private log"], screen: session.screen)
+        finish(1, screen: session.screen)
+        begin("private other", output: ["private log"], screen: second.screen)
+        finish(2, screen: second.screen)
+        begin("private third", output: ["private log"], screen: session.screen)
+        finish(0, screen: session.screen)
+        let first = try await send(.init(operation: .events, session: session.guid, cursor: cursor, limit: 3))
+        XCTAssertEqual(first.events?.map(\.event), [.waitingForInput, .running, .failed])
+        XCTAssertEqual(first.hasMore, true)
+        XCTAssertEqual(first.gap, false)
+        let next = try await send(.init(operation: .events, session: session.guid, cursor: first.cursor))
+        XCTAssertEqual(next.events?.map(\.event), [.waitingForInput, .running, .succeeded])
+        XCTAssertEqual(next.hasMore, false)
+        let all = try await send(.init(operation: .events, cursor: cursor, limit: 20))
+        let history = try XCTUnwrap(all.events).filter { [session.guid, second.guid].contains($0.status.sessionID) }
+        XCTAssertEqual(history.compactMap { $0.status.exitCode }, [1, 2, 0])
+        XCTAssertTrue(history.allSatisfy { $0.timestampMs != nil })
+        XCTAssertEqual(Set(history.compactMap(\.cursor)).count, 9)
+        XCTAssertFalse(try LattermQuery.jsonString(all).contains("private"))
+        let last = try XCTUnwrap(history.last)
+        let empty = try await send(.init(operation: .events, session: session.guid, cursor: last.cursor))
+        XCTAssertTrue(empty.events?.isEmpty == true)
+        let stale = try await send(.init(operation: .events, session: session.guid, cursor: UUID().uuidString))
+        XCTAssertEqual(stale.gap, true)
+        XCTAssertEqual(stale.events?.map(\.event), [.gap, .succeeded])
+        XCTAssertEqual(stale.events?.last?.cursor, stale.cursor)
+    }
+
     func testServiceRefusesInvalidRequestsAndRestrictedSessions() throws {
         let screen = TerminalTestHarness()
         let id = UUID().uuidString
@@ -259,16 +324,19 @@ final class LattermCLITests: XCTestCase {
     func testWatchPinsSessionAndStopsAfterClosureWithoutReadingAReplacement() async throws {
         let id = UUID().uuidString
         let mark = UUID().uuidString
-        let query = LattermQuery(operation: .status, session: "3")
+        let cursor = UUID().uuidString
+        let query = LattermQuery(operation: .events, session: "3")
         var requests = [LattermQuery]()
         var events = [LattermQuery.Event]()
         try await query.watch(timeout: 10, send: { request, _ in
             requests.append(request)
             guard requests.count == 1 else { throw LattermQuery.Failure.sessionNotFound }
-            return .init(status: .init(index: 3, sessionID: id, state: .running, commandID: mark))
+            let status = LattermQuery.Session(index: 3, sessionID: id, state: .running, commandID: mark)
+            return .init(status: status, events: [.init(event: .running, status: status)], cursor: cursor)
         }, emit: { events.append($0) })
         XCTAssertEqual(requests.map(\.session), ["3", id])
-        XCTAssertEqual(requests.map(\.changesSince), [nil, mark])
+        XCTAssertEqual(requests.map(\.cursor), [nil, cursor])
+        XCTAssertEqual(requests.map(\.holdMilliseconds), [nil, LattermQuery.heartbeatMilliseconds])
         XCTAssertEqual(events.map(\.event), [.running, .exited])
         XCTAssertEqual(events.last?.status.sessionID, id)
         XCTAssertNil(events.last?.status.commandID)
@@ -288,10 +356,11 @@ final class LattermCLITests: XCTestCase {
 
     func testWatchCancellationPreventsFurtherRequests() async throws {
         let id = UUID().uuidString
-        let query = LattermQuery(operation: .status, session: id)
+        let query = LattermQuery(operation: .events, session: id)
         let task = Task {
             try await query.watch(timeout: 10, send: { _, _ in
-                .init(status: .init(index: 1, sessionID: id, state: .idle))
+                let status = LattermQuery.Session(index: 1, sessionID: id, state: .idle)
+                return .init(status: status, events: [.init(event: .idle, status: status)], cursor: UUID().uuidString)
             }, emit: { _ in
                 withUnsafeCurrentTask { $0?.cancel() }
             })

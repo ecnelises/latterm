@@ -15,6 +15,10 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Read recent tasks with latterm timeline.
+  Watch across panes with latterm watch --all.
+  Resume either command with --since CURSOR.
+  Events stay in memory without command text.
 - Reconnect saved jobs without blocking the UI.
   Slow panes no longer displace ready jobs in
   other splits of the same tab.
