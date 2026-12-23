@@ -466,6 +466,59 @@ extension iTermSessionRestorationTests {
         }
     }
 
+    func testDedicatedIdentityRequiresAnExactPositivePIDAndNeverAliasesASharedRecord() throws {
+        let key = SESSION_ARRANGEMENT_SERVER_PID
+        let fields = SESSION_ARRANGEMENT_SERVER_DICT
+        let invalid: [Any] = [0, -1, 3.5, true, "123", Int64(Int32.max) + 1, NSNull()]
+        for pid in invalid {
+            XCTAssertNil(RestorationJob(in: [key: pid, fields: ["pid": 8]]))
+        }
+        XCTAssertNil(RestorationJob(in: [fields: [key: 123]]))
+        XCTAssertNil(RestorationJob(in: [key: 123, SESSION_ARRANGEMENT_TMUX_PANE: 0]))
+        let legacy = try XCTUnwrap(RestorationJob(in: [key: Int32.max, fields: ["pid": 8]]))
+        XCTAssertEqual(legacy.key, [key: Int32.max])
+        let replay = try XCTUnwrap(RestorationJob(in: [
+            key: 9, SESSION_ARRANGEMENT_LIVE_SESSION: [key: Int32.max]
+        ]))
+        XCTAssertEqual(replay.key, legacy.key)
+    }
+
+    func testDedicatedLookupRunsOffMainAndReportsConnectionFailureOnMain() {
+        let finished = expectation(description: "Unreachable helper")
+        RestorationJob.reserve(pid: 99, connect: { pid in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(pid, 99)
+            return iTermFileDescriptorServerConnection()
+        }, completion: { result in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertNil(result)
+            finished.fulfill()
+        })
+        wait(for: [finished], timeout: 5)
+    }
+
+    @MainActor
+    func testDedicatedReservationRestoresTTYOnceAndMissingBatchEntriesNeverRetry() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        let task = try XCTUnwrap(AttachingTask())
+        session.shell = task
+        let manager = SingleJobManager(queue: .main, server: true)
+        let reservation = RestoredJobAttachment(result: JobResult(), manager: manager, queue: .main)
+        let sessionRecord: NSDictionary = [SESSION_ARRANGEMENT_SERVER_PID: 882,
+                                           SESSION_ARRANGEMENT_TTY: "/dev/ttys099"]
+        let attachments: NSDictionary = [[SESSION_ARRANGEMENT_SERVER_PID: 882]: reservation]
+        XCTAssertFalse(PTYSessionRestoration.attach(session, arrangement: sessionRecord, attachments: nil))
+        XCTAssertFalse(PTYSessionRestoration.attach(session, arrangement: sessionRecord, attachments: [:]))
+        XCTAssertTrue((task.delegate as? PTYSessionLifecycle)?.canLaunch == true)
+        XCTAssertNil(task.received.jobManager)
+        XCTAssertTrue(PTYSessionRestoration.attach(session, arrangement: sessionRecord, attachments: attachments))
+        XCTAssertTrue(task.received.jobManager === manager)
+        XCTAssertEqual(manager.tty, "/dev/ttys099")
+        let other = try XCTUnwrap(PTYSession(synthetic: false))
+        other.shell = try XCTUnwrap(AttachingTask())
+        XCTAssertFalse(PTYSessionRestoration.attach(other, arrangement: sessionRecord, attachments: attachments))
+    }
+
     func testReplayLooksUpOnlyItsInnermostLiveJob() {
         let key = SESSION_ARRANGEMENT_SERVER_DICT
         let child = SESSION_ARRANGEMENT_LIVE_SESSION
@@ -668,7 +721,7 @@ extension iTermSessionRestorationTests {
     func testSlowSplitCannotHoldBackItsSiblingOrDuplicateAReplayJob() async throws {
         let first: PTYTab.Arrangement = [SESSION_ARRANGEMENT_SERVER_DICT: ["pid": 1]]
         let replay: PTYTab.Arrangement = [SESSION_ARRANGEMENT_LIVE_SESSION: first]
-        let second: PTYTab.Arrangement = [SESSION_ARRANGEMENT_SERVER_DICT: ["pid": 2]]
+        let second: PTYTab.Arrangement = [SESSION_ARRANGEMENT_SERVER_PID: 2]
         let tab: PTYTab.Arrangement = [TAB_ARRANGEMENT_ROOT: [
             TAB_ARRANGEMENT_VIEW_TYPE: VIEW_TYPE_SPLITTER,
             SUBVIEWS: [replay, first, second].map { [TAB_ARRANGEMENT_SESSION: $0] }
@@ -679,7 +732,7 @@ extension iTermSessionRestorationTests {
         let slow = Attachment()
         let late = expectation(description: "Only the slow pane reaches the orphan adopter")
         let batch = RestorationAttachmentBatch.collect(tabs: [tab], open: { server, reply in
-            if let pid = server["pid"] as? Int {
+            if let pid = (server.key["pid"] ?? server.key[SESSION_ARRANGEMENT_SERVER_PID]) as? Int {
                 XCTAssertNil(replies.updateValue(reply, forKey: pid))
             }
         }, completion: { results in
@@ -694,7 +747,7 @@ extension iTermSessionRestorationTests {
         try XCTUnwrap(replies[1])([["pid": 1]: fast])
         // Both replies and the simulated deadline use the same serial queue.
         DispatchQueue.main.async { batch.finish() }
-        try XCTUnwrap(replies[2])([["pid": 2]: slow])
+        try XCTUnwrap(replies[2])([[SESSION_ARRANGEMENT_SERVER_PID: 2]: slow])
         await fulfillment(of: [late], timeout: 5)
         XCTAssertEqual(completions, 1)
     }
@@ -744,7 +797,8 @@ extension iTermSessionRestorationTests {
         restored.expectedFulfillmentCount = layouts.count
         for layout in layouts {
             RestorationAttachmentBatch.collect(tabs: [layout], open: { server, callback in
-                PTYSession.openJobAttachment(for: server, makeManager: { _ in
+                guard case .shared(let fields) = server else { return XCTFail("Unexpected dedicated job") }
+                PTYSession.openJobAttachment(for: fields, makeManager: { _ in
                     XCTFail("Skipped and invalid records cannot open connections")
                     return nil
                 }, completion: callback)

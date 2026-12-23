@@ -53,8 +53,8 @@ import AppKit
         guard attachments == nil, !session.isArchive,
               arrangement[SESSION_ARRANGEMENT_LIVE_SESSION] == nil,
               let fields = arrangement as? PTYTab.Arrangement,
-              let identifier = PTYSession.restorationServer(in: fields),
-              iTermAdvancedSettingsModel.runJobsInServers(), MultiServerJobManager.available() else {
+              let job = RestorationJob(in: fields),
+              iTermAdvancedSettingsModel.runJobsInServers(), job.available else {
             selectSource(session, arrangement: arrangement, options: options, attachments: attachments)
             completion(session)
             return
@@ -69,7 +69,7 @@ import AppKit
             selectSource(current, arrangement: arrangement, options: options, attachments: results as NSDictionary)
             completion(current)
         }) else { return }
-        PTYSession.openJobAttachment(for: identifier, makeManager: MultiServerJobManager.init(queue:)) { results in
+        job.open { results in
             DispatchQueue.main.async { batch.receive(results) }
         }
         batch.scheduleDeadline()
@@ -161,16 +161,16 @@ import AppKit
     }
 
     static func attach(_ session: PTYSession, arrangement: NSDictionary, attachments: NSDictionary?) -> Bool {
-        if let pid = arrangement[SESSION_ARRANGEMENT_SERVER_PID] as? NSNumber {
-            guard pid.int32Value > 0 else { return false }
-            let tty = arrangement[SESSION_ARRANGEMENT_TTY] as? String
-            return session.withRestorationAttachment { task in
-                task.tryToAttachToServer(withProcessId: pid.int32Value, tty: tty) ? .attached : []
-            }.contains(.attached)
+        guard let attachments, let fields = arrangement as? PTYTab.Arrangement,
+              let job = RestorationJob(in: fields),
+              let partial = attachments[job.key] as? iTermPartialAttachment,
+              session.finishAttaching(partial).contains(.attached) else { return false }
+        if case .dedicated(let pid) = job {
+            partial.jobManager.tty = arrangement[SESSION_ARRANGEMENT_TTY] as? String
+            session.shell.delegate?.taskDidChangeTTY(session.shell)
+            OrphanServerAdopter.shared?.didRestore(serverPID: pid)
         }
-        guard let identifier = arrangement[SESSION_ARRANGEMENT_SERVER_DICT] as? NSDictionary,
-              let partial = attachments?[identifier] as? iTermPartialAttachment else { return false }
-        return session.finishAttaching(partial).contains(.attached)
+        return true
     }
 
     @objc(resumeSession:arrangement:named:type:completion:)

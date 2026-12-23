@@ -15,7 +15,6 @@
 #import "NSDictionary+iTerm.h"
 
 #import "iTerm2SharedARC-Swift.h"
-#include "iTermFileDescriptorClient.h"
 #include <errno.h>
 #include <signal.h>
 #include <string.h>
@@ -455,37 +454,6 @@
         return NO;
     }
     return YES;
-}
-
-// The legacy restoration API must complete synchronously.
-- (BOOL)tryToAttachToServerWithProcessId:(pid_t)thePid tty:(NSString *)tty {
-    if (![self canAttach]) {
-        return NO;
-    }
-
-    RLog(@"tryToAttachToServerWithProcessId: Attempt to connect to server for pid %d, tty %@", (int)thePid, tty);
-    iTermFileDescriptorServerConnection serverConnection = iTermFileDescriptorClientRun(thePid);
-    if (!serverConnection.ok) {
-        DLog(@"Could not restore job server: %s", serverConnection.error);
-        return NO;
-    }
-    DLog(@"Succeeded.");
-    iTermGeneralServerConnection general = {
-        .type = iTermGeneralServerConnectionTypeMono,
-        .mono = serverConnection
-    };
-    self.jobManager = [PTYJobManagers managerForConnectionType:general.type current:self.jobManager queue:_jobManagerQueue];
-    __block BOOL attached = NO;
-    [self.jobManager attachToServer:general
-                      withProcessID:@(thePid)
-                               task:self
-                         completion:^(iTermJobManagerAttachResults results) {
-        attached = (results & iTermJobManagerAttachResultsRegistered) != 0;
-    }];
-    if (attached) {
-        self.tty = tty;
-    }
-    return attached;
 }
 
 - (iTermJobManagerAttachResults)finishAttachingToMultiserver:(id<iTermJobManagerPartialResult>)partialResult

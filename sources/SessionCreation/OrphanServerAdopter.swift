@@ -102,17 +102,8 @@ import AppKit
                 completion(jobs)
             }
         case .dedicated(let pid):
-            // A legacy helper can take seconds to send the master descriptor.
-            // It must never hold up AppKit or discovery of unrelated jobs.
-            let queue = DispatchQueue(label: "app.latterm.job-server.reconnect")
-            queue.async {
-                let manager = SingleJobManager(queue: queue, server: true)
-                let reservation = manager.reserve(iTermFileDescriptorClientRun(pid))
-                DispatchQueue.main.async {
-                    guard let reservation else { return completion([]) }
-                    let attachment = RestoredJobAttachment(result: reservation, manager: manager, queue: queue)
-                    completion([.reserved(attachment)])
-                }
+            RestorationJob.reserve(pid: pid) { attachment in
+                completion(attachment.map { [.reserved($0)] } ?? [])
             }
         }
     }

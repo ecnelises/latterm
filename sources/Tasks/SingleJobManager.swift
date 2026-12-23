@@ -201,7 +201,6 @@ import Synchronization
         return [.attached, .registered]
     }
 
-    // Saved legacy layouts complete synchronously after connecting the socket.
     func attach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber?,
                 task: iTermTask?, completion: ((iTermJobManagerAttachResults) -> Void)?) {
         guard connection.type == .mono, let reservation = reserve(connection.mono),
@@ -209,11 +208,7 @@ import Synchronization
             completion?([])
             return
         }
-        let result = finishAttaching(reservation, task: task)
-        if let pid, result.contains(.registered) {
-            MainActor.assumeIsolated { OrphanServerAdopter.shared?.didRestore(serverPID: pid.int32Value) }
-        }
-        completion?(result)
+        completion?(finishAttaching(reservation, task: task))
     }
 
     private func install(_ job: Job, task: iTermTask, restoring: Bool = false) -> Bool {

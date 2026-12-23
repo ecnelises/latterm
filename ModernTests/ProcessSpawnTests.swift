@@ -150,10 +150,10 @@ final class ProcessSpawnTests: XCTestCase {
         XCTAssertEqual(fcntl(initial, F_GETFL) & O_NONBLOCK, O_NONBLOCK)
         let greeting = try readUntil("ready", from: initial)
         XCTAssertTrue(greeting.contains("\(job)|one=two|two words|31 96|/private/tmp|ready"), greeting)
-        let restored = SingleJobManager(queue: DispatchQueue(label: "test.legacy.restore"), server: true)
+        var manager: SingleJobManager?
         let task = PausedTask()
         defer {
-            if restored.closeFileDescriptor() { TaskNotifier.sharedInstance.deregister(task) }
+            if manager?.closeFileDescriptor() == true { TaskNotifier.sharedInstance.deregister(task) }
         }
         if reconnect {
             close(received)
@@ -167,21 +167,27 @@ final class ProcessSpawnTests: XCTestCase {
                 FileManager.default.fileExists(atPath: name)
             }, evaluatedWith: nil)
             wait(for: [socketReady], timeout: 5)
-            let result = iTermFileDescriptorClientRun(pid)
-            guard result.ok == 1 else { return XCTFail("Could not reconnect to single-job helper") }
-            XCTAssertEqual(result.childPid, job)
-            var general = iTermGeneralServerConnection()
-            general.type = .mono
-            general.mono = result
-            var attached: iTermJobManagerAttachResults?
-            restored.attach(toServer: general, withProcessID: nil, task: task) { attached = $0 }
-            XCTAssertEqual(attached, [.attached, .registered])
+            let target = try XCTUnwrap(RestorationJob(in: [SESSION_ARRANGEMENT_SERVER_PID: pid]))
+            let connected = expectation(description: "Received a reservation for the foreground job")
+            var attachment: iTermPartialAttachment?
+            target.open { results in
+                XCTAssertTrue(Thread.isMainThread)
+                attachment = results[target.key]
+                connected.fulfill()
+            }
+            wait(for: [connected], timeout: 10)
+            let restored = try XCTUnwrap(attachment?.jobManager as? SingleJobManager)
+            manager = restored
+            XCTAssertEqual(restored.fd, -1)
+            let reservation = try XCTUnwrap(attachment?.partialResult)
+            XCTAssertEqual(restored.finishAttaching(reservation, task: task), [.attached, .registered])
+            XCTAssertTrue(restored.finishAttaching(reservation, task: task).isEmpty)
             XCTAssertEqual(restored.externallyVisiblePid, job)
             XCTAssertEqual(restored.pidToWaitOn, pid)
             XCTAssertEqual(restored.sessionRestorationIdentifier as? NSNumber, NSNumber(value: pid))
-            XCTAssertEqual(restored.fd, result.ptyMasterFd)
+            XCTAssertGreaterThanOrEqual(restored.fd, 0)
         }
-        let fd = reconnect ? restored.fd : (server ? received : master)
+        let fd = manager?.fd ?? (server ? received : master)
         XCTAssertEqual(tcgetpgrp(fd), job)
         var interrupt = UInt8(3)
         XCTAssertEqual(Darwin.write(fd, &interrupt, 1), 1)
