@@ -79,6 +79,25 @@ final class PTYSessionTmuxBridgeTests: XCTestCase {
         XCTAssertTrue(session.tmuxPaused)
     }
 
+    func testPanePipeManagerOwnsItsReaderAndClosesOnlyOnce() throws {
+        let queue = DispatchQueue(label: "test.tmux.reader")
+        var manager: ChannelJobManager?
+        let pipe = try PTYSessionTmuxPipe { reader in
+            manager = ChannelJobManager(queue: queue, taking: reader, readOnly: true)
+        }
+        defer { withExtendedLifetime(pipe) {} }
+        let channel = try XCTUnwrap(manager)
+        XCTAssertTrue(channel.queue === queue)
+        XCTAssertTrue(channel.ioAllowed)
+        XCTAssertTrue(channel.isReadOnly)
+        XCTAssertFalse(channel.isSessionRestorationPossible)
+        XCTAssertNil(channel.ioBuffer)
+        XCTAssertTrue(channel.closeFileDescriptor())
+        XCTAssertFalse(channel.ioAllowed)
+        XCTAssertEqual(channel.fd, -1)
+        XCTAssertFalse(channel.closeFileDescriptor())
+    }
+
     func testPanePipePreservesByteOrderAndHasNonblockingReader() throws {
         var reader: Int32 = -1
         let pipe = try PTYSessionTmuxPipe { reader = $0 }
@@ -86,6 +105,7 @@ final class PTYSessionTmuxBridgeTests: XCTestCase {
         let flags = fcntl(reader, F_GETFL)
         XCTAssertGreaterThanOrEqual(flags, 0)
         XCTAssertNotEqual(flags & O_NONBLOCK, 0)
+        XCTAssertEqual(fcntl(reader, F_GETFD) & FD_CLOEXEC, FD_CLOEXEC)
 
         let expected = Data(UInt8.min...UInt8.max)
         var received = Data()

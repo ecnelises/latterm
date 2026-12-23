@@ -8,23 +8,15 @@ final class PTYSessionTmuxPipe {
     private let queue = DispatchQueue(label: "com.iterm2.tmuxReadTask")
 
     init(installReader: (Int32) -> Void) throws {
-        var fds = [Int32](repeating: -1, count: 2)
-        guard Darwin.pipe(&fds) == 0 else { throw Self.lastError() }
-        // A new pipe is blocking. Keep that backpressure on the write end,
-        // but never block TaskNotifier while reading.
-        let flags = fcntl(fds[0], F_GETFL)
-        guard flags >= 0, fcntl(fds[0], F_SETFL, flags | O_NONBLOCK) == 0 else {
-            let error = Self.lastError()
-            close(fds[0])
-            close(fds[1])
-            throw error
+        let descriptors = LaunchDescriptors()
+        let (reader, output) = try descriptors.pipe()
+        // Keep backpressure on the writer, never on the shared reader.
+        let flags = fcntl(reader, F_GETFL)
+        guard flags >= 0, fcntl(reader, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        writer = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
-        installReader(fds[0])
-    }
-
-    private static func lastError() -> POSIXError {
-        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        writer = FileHandle(fileDescriptor: descriptors.release(output), closeOnDealloc: true)
+        installReader(descriptors.release(reader))
     }
 
     func write(_ data: Data) {

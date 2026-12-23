@@ -52,21 +52,9 @@ import Synchronization
         self.usesServer = server
     }
 
-    convenience init(queue: DispatchQueue!) {
-        self.init(queue: queue, server: false)
-    }
-
     deinit { _ = closeFileDescriptor() }
 
-    var fd: Int32 {
-        get { state.withLock { $0.job.master } }
-        set {
-            state.withLock {
-                it_assert($0.job.master == -1 || $0.job.master == newValue)
-                $0.job.master = newValue
-            }
-        }
-    }
+    var fd: Int32 { state.withLock { $0.job.master } }
     var tty: String? {
         get { state.withLock { $0.job.tty } }
         set { state.withLock { $0.job.tty = newValue } }

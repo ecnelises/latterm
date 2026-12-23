@@ -8,7 +8,6 @@
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"
 #import "iTermThreadSafety.h"
-#import "iTermTmuxJobManager.h"
 
 #import "iTerm2SharedARC-Swift.h"
 #include <errno.h>
@@ -120,11 +119,6 @@
 - (int)fd {
     assert(self.jobManager);
     return self.jobManager.fd;
-}
-
-- (void)setFd:(int)fd {
-    assert(self.jobManager);
-    self.jobManager.fd = fd;
 }
 
 - (pid_t)pid {
@@ -251,28 +245,24 @@
 }
 
 - (void)setReadOnlyFileDescriptor:(int)readOnlyFileDescriptor {
-    iTermTmuxJobManager *jobManager = [[iTermTmuxJobManager alloc] initWithQueue:self->_jobManagerQueue];
-    jobManager.fd = readOnlyFileDescriptor;
     RLog(@"Configure %@ as tmux task", self);
-    _jobManager = jobManager;
+    self.jobManager = [[iTermChannelJobManager alloc] initWithQueue:_jobManagerQueue
+                                              takingFileDescriptor:readOnlyFileDescriptor
+                                                           readOnly:YES];
     [[TaskNotifier sharedInstance] registerTask:self];
 }
 
 - (void)setIoBuffer:(iTermIOBuffer *)ioBuffer {
-    iTermChannelJobManager *jobManager = [[iTermChannelJobManager alloc] initWithQueue:_jobManagerQueue];
-    jobManager.ioBuffer = ioBuffer;
-    _jobManager = jobManager;
+    self.jobManager = [[iTermChannelJobManager alloc] initWithQueue:_jobManagerQueue ioBuffer:ioBuffer];
 }
 
 - (iTermIOBuffer *)ioBuffer {
-    return [[iTermChannelJobManager castFrom:_jobManager] ioBuffer];
+    return [[iTermChannelJobManager castFrom:self.jobManager] ioBuffer];
 }
 
 - (int)readOnlyFileDescriptor {
-    if (![_jobManager isKindOfClass:[iTermTmuxJobManager class]]) {
-        return -1;
-    }
-    return _jobManager.fd;
+    iTermChannelJobManager *channel = [iTermChannelJobManager castFrom:self.jobManager];
+    return channel.isReadOnly ? channel.fd : -1;
 }
 
 // Send keyboard input, coprocess output, tmux commands, etc.

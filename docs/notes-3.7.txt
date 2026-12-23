@@ -99,6 +99,8 @@ Terminal-first fork changes:
   blocking lookups during a process scan.
 - Use the tmux client’s job for pane titles
   and ignore late replies from old jobs.
+- Keep tmux pane pipes out of newly launched
+  processes and close each pipe only once.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

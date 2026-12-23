@@ -52,6 +52,7 @@ class MultiServerJobManager: NSObject, iTermJobManager {
         iTermAdvancedSettingsModel.multiserver() && hasSocketDirectory
     }
 
+    @objc(initWithQueue:)
     required convenience init?(queue: DispatchQueue!) {
         guard let queue, Self.hasSocketDirectory else { return nil }
         self.init(queue: queue, pool: .shared)
@@ -60,10 +61,7 @@ class MultiServerJobManager: NSObject, iTermJobManager {
     // The notifier reads these on its hot path. Never wait on a manager
     // queue or keep an independently mutable cached copy of the child.
     private var job: JobAttachment? { state.withLock { $0.job } }
-    var fd: Int32 {
-        get { job?.child.fd ?? -1 }
-        set { it_assert(newValue == -1) }
-    }
+    var fd: Int32 { job?.child.fd ?? -1 }
     var tty: String? {
         get { job?.child.tty }
         set { it_assert(newValue == job?.child.tty) }

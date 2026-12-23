@@ -32,8 +32,9 @@
     }
     _reader = fds[0];
     _task = [[PTYTask alloc] init];
-    _task.jobManager = [[SingleJobManager alloc] initWithQueue:dispatch_get_main_queue() server:NO];
-    _task.fd = fds[1];
+    _task.jobManager = [[iTermChannelJobManager alloc] initWithQueue:dispatch_get_main_queue()
+                                                takingFileDescriptor:fds[1]
+                                                             readOnly:NO];
     XCTAssertEqual(fcntl(_reader, F_SETFL, O_NONBLOCK), 0);
     XCTAssertEqual(fcntl(_task.fd, F_SETFL, O_NONBLOCK), 0);
 }

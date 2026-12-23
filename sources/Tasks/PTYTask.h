@@ -67,7 +67,7 @@ typedef NS_ENUM(NSUInteger, iTermJobManagerKillingMode) {
 
 @protocol iTermJobManager<NSObject>
 
-@property (atomic) int fd;
+@property (atomic, readonly) int fd;
 @property (atomic, copy) NSString *tty;
 @property (atomic, readonly) pid_t externallyVisiblePid;
 @property (atomic, readonly) BOOL hasJob;
@@ -79,8 +79,6 @@ typedef NS_ENUM(NSUInteger, iTermJobManagerKillingMode) {
 @property (atomic, readonly) BOOL isReadOnly;
 
 + (BOOL)available;
-
-- (instancetype)initWithQueue:(dispatch_queue_t)queue;
 
 - (void)forkAndExecWithTtyState:(iTermTTYState)ttyState
                         argpath:(NSString *)argpath
