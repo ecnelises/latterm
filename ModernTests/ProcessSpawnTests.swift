@@ -408,6 +408,156 @@ extension ProcessSpawnTests {
         _ = try readUntil("received-peer", from: other.fd)
     }
 
+    /// Exercise the whole data path across two independent app-side pools.
+    /// A FIFO releases the writer only after relinquishing its original PTY.
+    @MainActor
+    func testLivePaneReplaysOfflineRowsBetweenCheckpointAndInteractiveInput() throws {
+        let path = try socketPath()
+        let gate = path + ".gate"
+        let written = path + ".written"
+        guard mkfifo(gate, 0o600) == 0 else { return XCTFail("Could not create the output gate") }
+        let control = open(gate, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        guard control >= 0 else { return XCTFail("Could not open the output gate") }
+        defer { close(control) }
+
+        let executable = try XCTUnwrap(Bundle(for: MultiServerClient.self).path(forAuxiliaryExecutable: "iTermServer"))
+        let first = MultiServerClient(path: path, executable: executable, maximumVersion: 4, spawn: false)
+        let next = MultiServerClient(path: path, executable: executable, maximumVersion: 4, spawn: false)
+        func pool(_ client: MultiServerClient) -> JobServerPool {
+            JobServerPool(canLaunch: { true }, makeClient: { number, _ in number == 1 ? client : nil })
+        }
+        let fixture = TerminalWindowTestFixture(showWindow: false)
+        defer {
+            fixture.close()
+            first.disconnect()
+            next.disconnect()
+            let helper = first.serverPID
+            if helper > 0 {
+                // A failed assertion can leave an unclaimed job behind. Only
+                // clean up the child started at this test’s private socket.
+                let reaper = JobServerProcess.shared
+                if !fixture.waitUntil("Test job server exited", { !reaper.owns(helper, at: path) }) {
+                    if reaper.owns(helper, at: path) { kill(helper, SIGTERM) }
+                    XCTFail("Test server still owns a job after the last pane closed")
+                }
+            }
+        }
+        let original = try XCTUnwrap(fixture.terminal.currentSession())
+        let queue = DispatchQueue(label: "test.handoff.launch")
+        original.shell.jobManager = MultiServerJobManager(queue: queue, pool: pool(first))
+        defer { original.shell.stop() }
+        let script = #"""
+        /bin/stty -echo || exit 1
+        printf 'before-%d\n' "$$"
+        read -rt 60 gate < "$1" || exit 1
+        for ((i=0; i<512; i++)); do
+            printf '\033[38;2;41;87;173moffline-%04d-中\033[0m\n' "$i"
+        done
+        : > "$2"
+        read -rt 60 token || exit 1
+        printf 'live-%s-%d\n' "$token" "$$"
+        read -rt 60 quit
+        """#
+        original.shell.launch(withPath: "/bin/bash",
+                              arguments: ["--noprofile", "--norc", "-c", script, "job", gate, written],
+                              environment: ["BASH_ENV": "/dev/null", "PWD": NSTemporaryDirectory()],
+                              customShell: "/bin/bash", gridSize: original.screen.size,
+                              viewSize: original.screen.viewSize, maybeScaleFactor: 1, isUTF8: true,
+                              completion: { XCTAssertTrue($0) })
+        func visible(_ pane: PTYSession, _ marker: String) -> Bool {
+            pane.sync()
+            let screen = pane.screen
+            return (screen.numberOfScrollbackLines()..<screen.numberOfLines()).contains {
+                screen.screenCharArray(forLine: $0).stringValue == marker
+            }
+        }
+        guard fixture.waitUntil("First shell ready", {
+            visible(original, "before-\(original.shell.pid)")
+        }) else { return XCTFail("Missing initial prompt") }
+        let pid = original.shell.pid
+        let tty = try XCTUnwrap(original.shell.tty)
+        let barrier = SessionHandoffBarrier()
+        defer { barrier.cancel() }
+        let suspended = expectation(description: "Reader stopped and all screen mutations drained")
+        let input = SessionHandoffBarrier.Input(task: ObjectIdentifier(original.shell)) { finish in
+            original.screen.prepareForJobHandoff { ready in
+                MainActor.assumeIsolated { finish(ready) }
+            }
+        }
+        barrier.start(inputs: [input], notifier: .sharedInstance) { ready in
+            XCTAssertTrue(ready)
+            suspended.fulfill()
+        }
+        wait(for: [suspended], timeout: 10)
+        guard barrier.isCurrent else { return XCTFail("Lost the suspended reader") }
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        original.encodeArrangement(withContents: true, encoder: encoder)
+        let contents = try XCTUnwrap(encoder.mutableDictionary[SESSION_ARRANGEMENT_CONTENTS] as? PTYTab.Arrangement)
+        // The test host disables automatic server use. Supply the descriptor
+        // from the actual job without changing that global preference.
+        let fields = try XCTUnwrap(original.shell.sessionRestorationIdentifier as? PTYTab.Arrangement)
+        let identifier = try XCTUnwrap(MultiServerJobIdentity(restorationIdentifier: fields))
+        XCTAssertGreaterThan(identifier.launchID, 0)
+        original.shell.relinquishMultiserverJobForQuit()
+        barrier.cancel()
+        let receipt = XCTestExpectation(description: "Server accepted handoff")
+        if SessionHandoffWrites.shared.waitIfNeeded({ ok in
+            XCTAssertTrue(ok)
+            receipt.fulfill()
+        }) {
+            wait(for: [receipt], timeout: 5)
+        }
+        first.disconnect()
+        let release = Data("go\n".utf8)
+        XCTAssertEqual(release.withUnsafeBytes { Darwin.write(control, $0.baseAddress, $0.count) }, release.count)
+        guard fixture.waitUntil("Shell produced detached output", {
+            FileManager.default.fileExists(atPath: written)
+        }) else { return XCTFail("Shell could not write while detached") }
+
+        let restored = fixture.addTab()
+        defer { restored.shell.stop() }
+        restored.screen.restore(from: contents, includeRestorationBanner: false,
+                                reattached: true, isArchive: false, largeContentProvider: nil)
+        let reserved = expectation(description: "Reserved original job")
+        var jobs: RestorationAttachments?
+        let secondPool = pool(next)
+        PTYSession.openJobAttachment(for: fields, makeManager: { queue in
+            MultiServerJobManager(queue: queue, pool: secondPool)
+        }) { attachments in
+            DispatchQueue.main.async {
+                jobs = attachments
+                reserved.fulfill()
+            }
+        }
+        wait(for: [reserved], timeout: 15)
+        XCTAssertGreaterThan(first.serverPID, 0)
+        XCTAssertEqual(next.serverPID, first.serverPID)
+        XCTAssertFalse(next.didLaunchDaemon)
+        restored.shell.paused = true
+        let layout: NSDictionary = [SESSION_ARRANGEMENT_SERVER_DICT: fields]
+        guard PTYSessionRestoration.attach(restored, arrangement: layout, attachments: jobs as NSDictionary?) else {
+            return XCTFail("Could not attach to the original shell")
+        }
+        XCTAssertEqual(restored.shell.pid, pid)
+        XCTAssertEqual(restored.shell.tty, tty)
+        XCTAssertGreaterThan(restored.shell.pendingOutput?.length ?? 0, 4096)
+        restored.shell.paused = false
+        restored.writeTaskNoBroadcast("ok\n")
+        let live = "live-ok-\(pid)"
+        guard fixture.waitUntil("Interactive terminal after replay", { visible(restored, live) }) else {
+            return XCTFail("The restored session did not respond")
+        }
+        let screen = restored.screen
+        let lines = (0..<screen.numberOfLines()).map { screen.screenCharArray(forLine: $0).stringValue }
+        let start = try XCTUnwrap(lines.firstIndex(of: "before-\(pid)"))
+        let end = try XCTUnwrap(lines.firstIndex(of: live))
+        XCTAssertEqual(end, start + 513)
+        guard end == start + 513 else { return }
+        for index in 0..<512 {
+            XCTAssertEqual(lines[start + index + 1], String(format: "offline-%04d-中", index))
+        }
+    }
+
     func testClosingDuringHandshakeDoesNotStartOrRegisterAJob() {
         let task = PausedTask()
         task.didRegisterTask = { XCTFail("Closed task was registered") }

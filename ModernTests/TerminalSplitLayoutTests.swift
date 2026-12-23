@@ -123,6 +123,11 @@ final class TerminalSplitLayoutTests: XCTestCase {
                          right, fixture.split(right, vertically: false)]
             fixture.window.layoutIfNeeded()
             tab.updateUseMetal()
+            // Complete layout before the first display pass. The fixture
+            // creates all three splits within a single AppKit turn.
+            fixture.window.displayIfNeeded()
+            for pane in panes { pane.updateMetalDriver() }
+            CATransaction.flush()
             terminal.setBroadcastingSessions([Array(panes.prefix(2)), Array(panes.suffix(2))])
 
             // No interactive startup files or command evaluation. The second read
@@ -149,30 +154,9 @@ final class TerminalSplitLayoutTests: XCTestCase {
 
             defer { for pane in panes { pane.writeTaskNoBroadcast("quit\n") } }
 
-            // In a long AppKit suite an XCTNSPredicateExpectation can run
-            // its initial probe only. Observe subsequent frames on the same
-            // main queue that processes launch callbacks and publishes draws.
-            @MainActor func waitForFrame(_ name: String, _ check: @escaping @MainActor () -> Bool) -> Bool {
-                let ready = XCTestExpectation(description: name)
-                let probe = DispatchSource.makeTimerSource(queue: .main)
-                var completed = false
-                probe.setEventHandler {
-                    MainActor.assumeIsolated {
-                        if !completed && check() {
-                            completed = true
-                            ready.fulfill()
-                        }
-                    }
-                }
-                probe.schedule(deadline: .now(), repeating: .milliseconds(50))
-                probe.activate()
-                defer { probe.cancel() }
-                return XCTWaiter().wait(for: [ready], timeout: 15) == .completed
-            }
-
             // Allocator diagnostics from the test host may precede the first marker.
             @MainActor func received(_ marker: String) -> Bool {
-                waitForFrame(marker) {
+                fixture.waitUntil(marker) {
                     for pane in panes { pane.sync() }
                     return panes.allSatisfy { pane in
                         let screen = pane.screen
@@ -194,6 +178,11 @@ final class TerminalSplitLayoutTests: XCTestCase {
                     _ = poll(&fd, 1, 0)
                     return "pane \(index) pid=\(pane.shell.pid) fd=\(fd.fd) events=\(fd.revents)" +
                         " paused=\(pane.shell.paused) wantsRead=\(pane.shell.wantsRead)" +
+                        " metal=\(pane.useMetal) reason=\(tab.metalUnavailableReason.rawValue)" +
+                        " window=\(fixture.window.occlusionState.rawValue)" +
+                        " alpha=\(pane.view?.metalView?.alphaValue ?? -1)" +
+                        " size=\(pane.view?.metalView?.drawableSize ?? .zero)" +
+                        " suppressed=\(pane.textview?.suppressDrawing == true)" +
                         " output=\(pane.shell.hasOutput) rows=\(lines.suffix(3))"
                 }.joined(separator: "\n")
             }
@@ -204,7 +193,7 @@ final class TerminalSplitLayoutTests: XCTestCase {
             right.writeTask("right\n")
             for pane in panes { pane.writeTaskNoBroadcast("end\n") }
             guard received("end") else { return XCTFail("Missing or displaced end marker\n\(diagnostics())") }
-            let displayed = waitForFrame("Metal drew all panes") {
+            let displayed = fixture.waitUntil("Metal drew all panes") {
                 panes.allSatisfy { $0.view?.metalView?.alphaValue == 1 && $0.textview?.suppressDrawing == true }
             }
             guard displayed else { return XCTFail("Missing Metal frame\n\(diagnostics())") }

@@ -44,6 +44,28 @@ final class TerminalWindowTestFixture {
         }
     }
 
+    // In a long AppKit suite an XCTNSPredicateExpectation can run
+    // its initial probe only. Observe subsequent frames on the same
+    // main queue that processes launch callbacks and publishes draws.
+    @MainActor
+    func waitUntil(_ name: String, _ check: @escaping @MainActor () -> Bool) -> Bool {
+        let ready = XCTestExpectation(description: name)
+        let probe = DispatchSource.makeTimerSource(queue: .main)
+        var completed = false
+        probe.setEventHandler {
+            MainActor.assumeIsolated {
+                if !completed && check() {
+                    completed = true
+                    ready.fulfill()
+                }
+            }
+        }
+        probe.schedule(deadline: .now(), repeating: .milliseconds(50))
+        probe.activate()
+        defer { probe.cancel() }
+        return XCTWaiter().wait(for: [ready], timeout: 15) == .completed
+    }
+
     /// Closes the window. Call from tearDown.
     func close() {
         window.close()
