@@ -70,12 +70,13 @@ protocol ProcessInfoProvider {
     func send(signal: Int32, toPID: Int32)
 }
 
+// Only title queries belong to the main actor. PTYTask itself and its
+// subclasses also service I/O queues.
 @objc
-@MainActor
 protocol SessionProcessInfoProvider {
-    @objc(cachedProcessInfoIfAvailable)
+    @MainActor @objc(cachedProcessInfoIfAvailable)
     func cachedProcessInfoIfAvailable() -> iTermProcessInfo?
 
-    @objc(fetchProcessInfoForCurrentJobWithCompletion:)
+    @MainActor @objc(fetchProcessInfoForCurrentJobWithCompletion:)
     func fetchProcessInfoForCurrentJob(completion: @escaping (iTermProcessInfo?) -> ())
 }

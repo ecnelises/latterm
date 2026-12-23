@@ -35,6 +35,48 @@ final class LocalProcessCacheTests: XCTestCase {
         }
     }
 
+    private final class TrackingTask: PTYTask {
+        var tracked: NSNumber?
+        override var tmuxClientProcessID: NSNumber! {
+            get { tracked }
+            set { tracked = newValue }
+        }
+        override var pid: pid_t { 404 }
+    }
+
+    func testPaneTitlesReadTheTrackedClientAndCompleteOnlyOnceOnCacheHits() throws {
+        let task = try XCTUnwrap(TrackingTask())
+        let cache = LocalProcessCache(collect: { Source().snapshot() }, monitor: { false }, pruneNames: false)
+        cache.register(trackedPID: 901)
+        cache.updateSynchronously()
+        XCTAssertNil(task.cachedForegroundJob(in: cache))
+        task.tracked = 901
+        XCTAssertEqual(task.cachedForegroundJob(in: cache)?.processID, 903)
+        var replies = [pid_t?]()
+        task.fetchForegroundJob(in: cache) { replies.append($0?.processID) }
+        XCTAssertEqual(replies, [903])
+        XCTAssertEqual(task.requestedForegroundPID, 0)
+        task.tracked = 0
+        task.fetchForegroundJob(in: cache) { replies.append($0?.processID) }
+        let drained = expectation(description: "All refresh requests delivered")
+        cache.requestImmediateUpdate { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+        XCTAssertEqual(replies, [903, nil])
+    }
+
+    func testLateTitleLookupIsDiscardedAndNextPaneCanRefreshImmediately() throws {
+        let task = try XCTUnwrap(TrackingTask())
+        let cache = LocalProcessCache(collect: { Source().snapshot() }, monitor: { false }, pruneNames: false)
+        task.tracked = 901
+        task.fetchForegroundJob(in: cache) { _ in XCTFail("Delivered a stale title") }
+        XCTAssertEqual(task.requestedForegroundPID, 901)
+        task.tracked = 911
+        let delivered = expectation(description: "Refreshed new pane")
+        task.fetchForegroundJob(in: cache) { _ in delivered.fulfill() }
+        XCTAssertEqual(task.requestedForegroundPID, 911)
+        wait(for: [delivered], timeout: 5)
+    }
+
     func testTerminalCacheRequiresTheSameProcessLifetimeAndFiltersPipedHelpers() throws {
         func snapshot(_ source: Source, _ prior: ForegroundJobSnapshot.Terminal?) -> ForegroundJobSnapshot {
             let tree = source.snapshot()

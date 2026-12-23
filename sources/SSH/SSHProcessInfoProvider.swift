@@ -436,8 +436,9 @@ extension SSHProcessInfoProvider: SessionProcessInfoProvider {
             completion(info)
             return
         }
-        if rootPID <= 0 {
+        if pid <= 0 {
             completion(nil)
+            return
         }
         if haveBumped {
             needsUpdate = true

@@ -97,6 +97,8 @@ Terminal-first fork changes:
   process scan and ignore stale results.
 - Refresh foreground job titles without
   blocking lookups during a process scan.
+- Use the tmux client’s job for pane titles
+  and ignore late replies from old jobs.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

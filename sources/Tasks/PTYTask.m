@@ -246,6 +246,7 @@
     if (tmuxClientProcessID) {
         [[iTermProcessCache sharedInstance] registerTrackedPID:tmuxClientProcessID.intValue];
     }
+    _requestedForegroundPID = 0;
     _tmuxClientProcessID = tmuxClientProcessID;
 }
 

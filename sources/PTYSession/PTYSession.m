@@ -29,7 +29,6 @@
 #import "NSView+iTerm.h"
 #import "NSWorkspace+iTerm.h"
 #import "PSMMinimalTabStyle.h"
-#import "PTYTask+ProcessInfo.h"
 #import "PTYTask.h"
 #import "PTYTextView+ARC.h"
 #import "PTYTextView+MouseHandler.h"
@@ -3814,8 +3813,9 @@ ITERM_WEAKLY_REFERENCEABLE
     if (!self.jobName) {
         return YES;
     }
-    if ([self.processInfoProvider processIsDirty:_shell.pid]) {
-        DLog(@"Update title immediately because process %@ is dirty", @(_shell.pid));
+    const pid_t root = _shell.foregroundRootPID;
+    if ([self.processInfoProvider processIsDirty:root]) {
+        DLog(@"Update title immediately because process %@ is dirty", @(root));
         return YES;
     }
 
@@ -3942,7 +3942,8 @@ ITERM_WEAKLY_REFERENCEABLE
 // Update the tab, session view, and window title.
 - (void)updateTitles {
     DLog(@"updateTitles");
-    iTermProcessInfo *processInfo = [self.sessionProcessInfoProvider cachedProcessInfoIfAvailable];
+    id<SessionProcessInfoProvider> provider = self.sessionProcessInfoProvider;
+    iTermProcessInfo *processInfo = [provider cachedProcessInfoIfAvailable];
     iTermProcessInfo *effectiveProcessInfo = processInfo;
     if (!processInfo && _titleDirty) {
         // It's an emergency. Use whatever is lying around.
@@ -3958,8 +3959,14 @@ ITERM_WEAKLY_REFERENCEABLE
         }
     }
     __weak __typeof(self) weakSelf = self;
-    [self.sessionProcessInfoProvider fetchProcessInfoForCurrentJobWithCompletion:^(iTermProcessInfo *processInfo) {
-        [weakSelf updateTitleWithProcessInfo:processInfo];
+    __weak id<SessionProcessInfoProvider> weakProvider = provider;
+    [provider fetchProcessInfoForCurrentJobWithCompletion:^(iTermProcessInfo *processInfo) {
+        PTYSession *session = weakSelf;
+        id<SessionProcessInfoProvider> source = weakProvider;
+        if (!source || session.sessionProcessInfoProvider != source) {
+            return;
+        }
+        [session updateTitleWithProcessInfo:processInfo];
     }];
 }
 
@@ -3993,7 +4000,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // client process id, not _shell.pid, so use the same effective pid the icon
     // path and the foreground-job ancestry use. Otherwise the cache lookup misses
     // and the display job silently degrades to the raw deepest job for tmux panes.
-    const pid_t effectivePid = _shell.tmuxClientProcessID ? _shell.tmuxClientProcessID.intValue : _shell.pid;
+    const pid_t effectivePid = _shell.foregroundRootPID;
     iTermProcessInfo *displayInfo = [self.processInfoProvider displayForegroundJobForPid:effectivePid] ?: processInfo;
     DLog(@"%p set jobName to %@ (pid %@); raw deepest/deepestJob is %@ (pid %@); root pid %@",
          self, displayInfo.name, @(displayInfo.processID), processInfo.name, @(processInfo.processID), @(effectivePid));
@@ -4093,7 +4100,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // shell pid otherwise. This mirrors the effective pid the title poll uses
     // in setCurrentForegroundJobProcessInfo:; without it the event-driven path
     // would never match a tmux session and silently fall back to poll-only.
-    const pid_t effectivePid = _shell.tmuxClientProcessID ? _shell.tmuxClientProcessID.intValue : _shell.pid;
+    const pid_t effectivePid = _shell.foregroundRootPID;
     if (pid != effectivePid) {
         return;
     }

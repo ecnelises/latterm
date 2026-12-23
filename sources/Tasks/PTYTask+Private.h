@@ -8,9 +8,9 @@
 #import "PTYTask.h"
 #import "TaskNotifier.h"
 
-@interface PTYTask()<iTermTask> {
-    BOOL _haveBumpedProcessCache;
-}
+@interface PTYTask()<iTermTask>
+
+@property(nonatomic) pid_t requestedForegroundPID;
 
 @property(atomic, assign) BOOL hasMuteCoprocess;
 @property(atomic, readwrite) int fd;
