@@ -35,6 +35,76 @@ final class LocalProcessCacheTests: XCTestCase {
         }
     }
 
+    private final class TitleSource: NSObject, SessionProcessInfoProvider {
+        var current: iTermProcessInfo?
+        var reply: ((iTermProcessInfo?) -> Void)?
+        func cachedProcessInfoIfAvailable() -> iTermProcessInfo? { current }
+        func fetchProcessInfoForCurrentJob(completion: @escaping (iTermProcessInfo?) -> Void) {
+            reply = completion
+        }
+    }
+
+    private final class TitleTarget: NSObject, SessionTitleTarget {
+        var titleRootPID: pid_t = 901
+        var jobName: String?
+        var processInfoProvider: ProcessInfoProvider?
+        var sessionProcessInfoProvider: SessionProcessInfoProvider?
+        var updates = [pid_t?]()
+        func updateTitle(with job: iTermProcessInfo?) { updates.append(job?.processID) }
+    }
+
+    func testTitleCadenceAndFastOSCUpdatesStayWithTheOriginalProvider() throws {
+        let table = Source().snapshot()
+        let provider = TitleSource()
+        let target = TitleTarget()
+        let title = SessionTitleRefresh()
+        provider.current = try XCTUnwrap(table.info(forProcessID: 902))
+        target.sessionProcessInfoProvider = provider
+        title.poll(target, now: 1)
+        target.jobName = "editor"
+        title.poll(target, now: 1.69)
+        XCTAssertEqual(target.updates, [902])
+        title.poll(target, now: 1.71)
+        XCTAssertEqual(target.updates, [902, 902])
+
+        provider.current = nil
+        title.dirty = true
+        title.poll(target, now: 1.72)
+        XCTAssertTrue(title.dirty)
+        title.poll(target, now: 1.74)
+        XCTAssertFalse(title.dirty)
+        XCTAssertEqual(target.updates, [902, 902, 902])
+        let oldReply = try XCTUnwrap(provider.reply)
+        target.sessionProcessInfoProvider = TitleSource()
+        oldReply(table.info(forProcessID: 903))
+        title.dirty = true
+        title.refresh(target)
+        XCTAssertEqual(target.updates, [902, 902, 902])
+    }
+
+    func testNewerTitleSupersedesPendingRepliesAndOldRootFallback() throws {
+        let table = Source().snapshot()
+        let provider = TitleSource()
+        let target = TitleTarget()
+        let title = SessionTitleRefresh()
+        target.sessionProcessInfoProvider = provider
+        title.refresh(target)
+        let reply = try XCTUnwrap(provider.reply)
+        provider.current = try XCTUnwrap(table.info(forProcessID: 902))
+        title.refresh(target)
+        reply(table.info(forProcessID: 903))
+        XCTAssertEqual(target.updates, [902])
+        provider.current = nil
+        target.titleRootPID = 911
+        title.dirty = true
+        title.refresh(target)
+        XCTAssertEqual(target.updates, [902])
+        let freshReply = try XCTUnwrap(provider.reply)
+        freshReply(table.info(forProcessID: 903))
+        freshReply(nil)
+        XCTAssertEqual(target.updates, [902, 903])
+    }
+
     private final class TrackingTask: PTYTask {
         var tracked: NSNumber?
         override var tmuxClientProcessID: NSNumber! {

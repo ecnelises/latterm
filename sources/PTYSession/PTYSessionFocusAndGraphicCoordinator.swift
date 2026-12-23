@@ -196,16 +196,14 @@ import Cocoa
         session.delegate?.sessionJobDidChange(session)
     }
 
-    @objc func jobPidDidChange() {
+    @MainActor @objc func jobPidDidChange() {
         guard let session else {
             return
         }
-        let pid = session.shell.pid
-        let jobName = session.genericScope.value(forVariableName: "jobName") as? String
+        let pid = session.shell.foregroundRootPID
+        let jobName = session.genericScope.value(forVariableName: iTermVariableKeySessionJob) as? String
         if pid > 0 || !(jobName?.isEmpty ?? true) {
-            MainActor.assumeIsolated {
-                session.processInfoProvider?.setNeedsUpdate(true)
-            }
+            session.processInfoProvider?.setNeedsUpdate(true)
         }
         let enabled = shouldShowTabGraphic()
         if let provider = session.processInfoProvider,

@@ -14,7 +14,6 @@ import Cocoa
 
     @objc var lastInput: TimeInterval
     @objc var lastUserInput: TimeInterval = 0
-    @objc var lastUpdate: TimeInterval
     @objc var lastScreenContentsChangeTime: TimeInterval
     @objc let creationDate: Date
     @objc let idleTime: TimeInterval
@@ -31,7 +30,6 @@ import Cocoa
         self.session = session
         let now = Date.timeIntervalSinceReferenceDate
         self.lastInput = now
-        self.lastUpdate = now
         self.lastScreenContentsChangeTime = NSDate.it_timeSinceBoot()
         self.creationDate = Date()
         self.idleTime = iTermAdvancedSettingsModel.idleTimeSeconds()

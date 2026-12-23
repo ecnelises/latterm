@@ -420,9 +420,6 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
 
     TerminalSessionPrinter *_printer;
 
-    BOOL _titleDirty;
-    // May be stale, but allows us to update titles fast after an OSC 0/1/2
-    iTermProcessInfo *_lastProcessInfo;
     iTermNaggingController *_naggingController;
     // If nonnil, gives the GUID of the session from the arrangement that created it. Often this
     // will differ from its real GUID. It only serves to find the session in the arrangement to
@@ -3099,7 +3096,7 @@ ITERM_WEAKLY_REFERENCEABLE
                                                     iTermVariableKeySessionIconName: theName ?: [NSNull null] }];
     [_swiftState.tmuxMonitorCoordinator updateTitleMonitorOnce];
     [[_swiftState.tmuxMonitorCoordinator tmuxForegroundJobMonitor] updateOnce];
-    _titleDirty = YES;
+    _swiftState.titleRefresh.dirty = YES;
 }
 
 - (void)resetIconName {
@@ -3111,7 +3108,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)setWindowTitle:(NSString *)title {
     [self.variablesScope setValue:title forVariableNamed:iTermVariableKeySessionWindowName];
-    _titleDirty = YES;
+    _swiftState.titleRefresh.dirty = YES;
     [_swiftState.tmuxMonitorCoordinator updateTitleMonitorOnce];
     [[_swiftState.tmuxMonitorCoordinator tmuxForegroundJobMonitor] updateOnce];
 }
@@ -3808,37 +3805,6 @@ ITERM_WEAKLY_REFERENCEABLE
     return result;
 }
 
-- (BOOL)shouldUpdateTitles:(NSTimeInterval)now {
-    // Update window info for the active tab.
-    if (!self.jobName) {
-        return YES;
-    }
-    const pid_t root = _shell.foregroundRootPID;
-    if ([self.processInfoProvider processIsDirty:root]) {
-        DLog(@"Update title immediately because process %@ is dirty", @(root));
-        return YES;
-    }
-
-    static const NSTimeInterval dirtyTitlePeriod = 0.02;
-    static const NSTimeInterval pollingTitlePeriod = 0.7;
-    const NSTimeInterval elapsedTime = now - _swiftState.activityAndCadenceCoordinator.lastUpdate;
-    const NSTimeInterval deadline = _titleDirty ? dirtyTitlePeriod : pollingTitlePeriod;
-    if (elapsedTime >= deadline) {
-        return YES;
-    }
-
-    return NO;
-}
-
-- (void)maybeUpdateTitles {
-    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if ([self shouldUpdateTitles:now]) {
-        [self updateTitles];
-        _swiftState.activityAndCadenceCoordinator.lastUpdate = now;
-        _titleDirty = NO;
-    }
-}
-
 - (void)updateDisplayBecause:(NSString *)reason {
     DLog(@"updateDisplayBecause:%@ %@", reason, _cadenceController);
     if ([_swiftState.activityAndCadenceCoordinator recordUpdateAndShouldRefreshMetal:self.useMetal]) {
@@ -3857,7 +3823,7 @@ ITERM_WEAKLY_REFERENCEABLE
     }
 
     if ([_delegate sessionIsActiveInTab:self]) {
-        [self maybeUpdateTitles];
+        [_swiftState.titleRefresh poll:self];
     } else {
         [self setCurrentForegroundJobProcessInfo:[self.sessionProcessInfoProvider cachedProcessInfoIfAvailable]];
         [self.view setTitle:_nameController.presentationSessionTitle];
@@ -3939,35 +3905,12 @@ ITERM_WEAKLY_REFERENCEABLE
     [_naggingController offerToEnableTouchIDForSudo];
 }
 
-// Update the tab, session view, and window title.
-- (void)updateTitles {
-    DLog(@"updateTitles");
-    id<SessionProcessInfoProvider> provider = self.sessionProcessInfoProvider;
-    iTermProcessInfo *processInfo = [provider cachedProcessInfoIfAvailable];
-    iTermProcessInfo *effectiveProcessInfo = processInfo;
-    if (!processInfo && _titleDirty) {
-        // It's an emergency. Use whatever is lying around.
-        DLog(@"Performing emergency title update");
-        effectiveProcessInfo = _lastProcessInfo;
-    }
-    if (effectiveProcessInfo) {
-        _lastProcessInfo = effectiveProcessInfo;
-        [self updateTitleWithProcessInfo:effectiveProcessInfo];
+- (pid_t)titleRootPID {
+    return _shell.foregroundRootPID;
+}
 
-        if (processInfo) {
-            return;
-        }
-    }
-    __weak __typeof(self) weakSelf = self;
-    __weak id<SessionProcessInfoProvider> weakProvider = provider;
-    [provider fetchProcessInfoForCurrentJobWithCompletion:^(iTermProcessInfo *processInfo) {
-        PTYSession *session = weakSelf;
-        id<SessionProcessInfoProvider> source = weakProvider;
-        if (!source || session.sessionProcessInfoProvider != source) {
-            return;
-        }
-        [session updateTitleWithProcessInfo:processInfo];
-    }];
+- (void)updateTitles {
+    [_swiftState.titleRefresh refresh:self];
 }
 
 - (void)updateTitleWithProcessInfo:(iTermProcessInfo *)processInfo {
@@ -4000,7 +3943,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // client process id, not _shell.pid, so use the same effective pid the icon
     // path and the foreground-job ancestry use. Otherwise the cache lookup misses
     // and the display job silently degrades to the raw deepest job for tmux panes.
-    const pid_t effectivePid = _shell.foregroundRootPID;
+    const pid_t effectivePid = self.titleRootPID;
     iTermProcessInfo *displayInfo = [self.processInfoProvider displayForegroundJobForPid:effectivePid] ?: processInfo;
     DLog(@"%p set jobName to %@ (pid %@); raw deepest/deepestJob is %@ (pid %@); root pid %@",
          self, displayInfo.name, @(displayInfo.processID), processInfo.name, @(processInfo.processID), @(effectivePid));
@@ -4100,7 +4043,7 @@ ITERM_WEAKLY_REFERENCEABLE
     // shell pid otherwise. This mirrors the effective pid the title poll uses
     // in setCurrentForegroundJobProcessInfo:; without it the event-driven path
     // would never match a tmux session and silently fall back to poll-only.
-    const pid_t effectivePid = _shell.foregroundRootPID;
+    const pid_t effectivePid = self.titleRootPID;
     if (pid != effectivePid) {
         return;
     }
@@ -8094,7 +8037,7 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
         // Make sure the screen gets redrawn soonish
         self.active = YES;
 
-        if (self.shell.pid > 0 || [[[self variablesScope] valueForVariableName:@"jobName"] length] > 0) {
+        if (self.titleRootPID > 0 || self.jobName.length > 0) {
             [self.processInfoProvider setNeedsUpdate:YES];
         }
     }

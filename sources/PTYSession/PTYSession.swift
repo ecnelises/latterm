@@ -42,6 +42,7 @@ class PTYSessionSwiftState: NSObject {
     var triggerWindowController: TriggerController?
     var commandOutputBrowser: CommandOutputBrowser?
     @objc let terminalCursor = TerminalCursorState()
+    @objc let titleRefresh = SessionTitleRefresh()
 
     // The iTermWorkgroupInstance owns the peer port (held
     // strongly by it and by the workgroup controller's dict).
