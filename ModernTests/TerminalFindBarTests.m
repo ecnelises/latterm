@@ -32,6 +32,33 @@
     return tags;
 }
 
+- (void)testQueryStaysInTheSearchTextRectWhileEditing {
+    for (NSNumber *classicStyle in @[ @YES, @NO ]) {
+        iTermDropDownFindViewController *controller =
+            [[iTermDropDownFindViewController alloc] initWithClassicStyle:classicStyle.boolValue];
+        Class cellClass = classicStyle.boolValue ? iTermSearchFieldCell.class : iTermMinimalSearchFieldCell.class;
+        NSSearchField *search = [self searchFieldInView:controller.view cellClass:cellClass];
+        XCTAssertNotNil(search);
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:controller.view.frame
+                                                       styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        window.contentView = controller.view;
+        [search selectText:nil];
+        NSTextView *editor = (NSTextView *)search.currentEditor;
+        XCTAssertNotNil(editor);
+        [editor insertText:@"needle" replacementRange:editor.selectedRange];
+        XCTAssertEqualObjects(editor.string, @"needle");
+
+        NSSearchFieldCell *cell = (NSSearchFieldCell *)search.cell;
+        const NSRect textRect = [cell searchTextRectForBounds:search.bounds];
+        const NSPoint editorOrigin = [editor convertPoint:editor.textContainerOrigin toView:search];
+        XCTAssertEqualWithAccuracy(editorOrigin.x, NSMinX(textRect), 1);
+        XCTAssertEqualWithAccuracy(editorOrigin.y, NSMinY(textRect), 1);
+        [window makeFirstResponder:nil];
+    }
+}
+
 - (void)testClassicSearchUsesItsOwnFieldAndNavigationControls {
     iTermDropDownFindViewController *controller = [[iTermDropDownFindViewController alloc] initWithClassicStyle:YES];
     XCTAssertTrue([controller.view isKindOfClass:FindView.class]);

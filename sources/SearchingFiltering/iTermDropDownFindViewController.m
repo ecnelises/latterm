@@ -122,6 +122,8 @@ static const CGFloat kFilterHeight = 30;
     field.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:field.controlSize]];
     field.editable = YES;
     field.selectable = YES;
+    // AppKit uses the search text rect for the field editor in a bezeled cell.
+    cell.bezeled = YES;
     cell.scrollable = YES;
     cell.usesSingleLineMode = YES;
     field.searchMenuTemplate = [self menuForFilter:filter];
