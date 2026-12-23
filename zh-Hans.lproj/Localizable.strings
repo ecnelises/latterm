@@ -14,7 +14,10 @@
 "Use the default startup behavior and enable session and window content restoration in Latterm. Wait for the current restoration to finish before trying again." = "请在 Latterm 中使用默认启动方式，启用会话恢复和窗口内容恢复。如果正在恢复窗口，请等待恢复完成后重试。";
 "Every running session needs a restorable local process. Try again with ordinary terminal windows or move a session to the background instead." = "每个运行中的会话都需要能重新连接的本地进程。请仅保留普通终端窗口后重试，或直接将会话移到后台。";
 "The running sessions changed. Review them before trying again." = "运行中的会话已发生变化，请检查后重试。";
-"Latterm couldn’t verify the saved state of every running session. Try again after saving finishes." = "Latterm 无法确认所有运行中的会话都已保存。请稍后重试。";
+"Latterm couldn’t verify the saved state of every running session. Resume paused output and try again when the terminal is idle." = "Latterm 无法确认所有运行中的会话都已保存。请恢复已暂停的输出，等终端空闲后重试。";
+"Couldn’t start process" = "无法启动进程";
+"The terminal process couldn’t start." = "终端进程未能启动。";
+"Failed to launch coprocess." = "无法启动协进程。";
 "OK" = "确定";
 "Cancel" = "取消";
 "Yes" = "是";
@@ -2680,7 +2683,6 @@
 "Items are added to the context menu when you right click on text matching this smart selection." = "右键点按匹配此智能选区的文本时，以下项目会添加到上下文菜单。";
 "More…" = "更多操作…";
 "Requires tmux 2.9 or later." = "需要 tmux 2.9 或更高版本。";
-"Right" = "右侧";
 "Select a profile to access its settings." = "选择一个配置方案以查看其设置。";
 "Send \\n rather than \\r to terminate commands" = "发送 \\n 而非 \\r 来结束命令";
 "Shortcut key:" = "快捷键：";

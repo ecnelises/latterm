@@ -101,6 +101,8 @@ Terminal-first fork changes:
   and ignore late replies from old jobs.
 - Keep tmux pane pipes out of newly launched
   processes and close each pipe only once.
+- Translate session save and launch errors
+  into Simplified Chinese.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

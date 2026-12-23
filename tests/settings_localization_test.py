@@ -20,7 +20,31 @@ def strings(path):
     ]))
 
 
+def nib_tables():
+    return {path.stem: path for path in (ROOT / "zh-Hans.lproj").glob("*.strings")
+            if path.stem not in {"InfoPlist", "Localizable"}}
+
+
+def format_arguments(text):
+    # NSString accepts numbered arguments to let translations reorder values.
+    # Keep both the position and conversion so a changed or reused slot fails.
+    pattern = r'%%|%(?:(\d+)\$)?([-+0 #]*\d*(?:\.\d+)?(?:ll|l|z)?[@diufgGs])'
+    arguments = [(index, spec) for index, spec in re.findall(pattern, text) if spec]
+    if len({bool(index) for index, _ in arguments}) > 1:
+        raise ValueError(f"Mixed positional and sequential arguments in {text!r}")
+    return collections.Counter((int(index) if index else slot, spec)
+                               for slot, (index, spec) in enumerate(arguments, 1))
+
+
 class SettingsLocalizationTests(unittest.TestCase):
+    def test_numbered_arguments_preserve_types_and_positions(self):
+        original = format_arguments("%@ %d %%")
+        self.assertEqual(original, format_arguments("%2$d %1$@ %%"))
+        self.assertNotEqual(original, format_arguments("%d %@"))
+        self.assertNotEqual(original, format_arguments("%1$@ %1$d"))
+        with self.assertRaises(ValueError):
+            format_arguments("%@ %2$d")
+
     def test_strings_have_no_duplicate_keys_or_changed_format_arguments(self):
         for path in (ROOT / "zh-Hans.lproj").glob("*.strings"):
             with self.subTest(resource=path.name):
@@ -29,11 +53,7 @@ class SettingsLocalizationTests(unittest.TestCase):
                 for key, value in strings(path).items():
                     if path.name != "Localizable.strings":
                         continue
-                    # Ignore literal percentages and compare formatter types.
-                    pattern = r'%(?:\d+\$)?(?:[-+0 #]*\d*(?:\.\d+)?)?(?:ll|l|z)?[@diufgGs]'
-                    original = collections.Counter(re.findall(pattern, key))
-                    translated = collections.Counter(re.findall(pattern, value))
-                    self.assertEqual(original, translated, key)
+                    self.assertEqual(format_arguments(key), format_arguments(value), key)
 
     def test_all_expert_setting_descriptions_are_translated(self):
         localized = strings(ROOT / "zh-Hans.lproj/Localizable.strings")
@@ -54,13 +74,19 @@ class SettingsLocalizationTests(unittest.TestCase):
         for category in re.findall(r'^#define SECTION_\w+ @"(.*): "', source, re.M):
             self.assertIn(category, localized)
 
-    def test_settings_nib_translations_reference_existing_objects(self):
-        for name in ("PreferencePanel", "SpecialExceptionsWindowController", "iTermEditSnippetWindowController",
-                     "iTermEditKeyActionWindowController", "ProfilesWindow", "iTermTriggersPanel"):
-            root = ET.parse(ROOT / "sources/Settings" / f"{name}.xib").getroot()
-            identifiers = {node.get("id") for node in root.iter()}
-            for key in strings(ROOT / "zh-Hans.lproj" / f"{name}.strings"):
-                self.assertIn(key.split(".")[0], identifiers, f"{name}: {key}")
+    def test_nib_translations_reference_existing_objects(self):
+        # Settings editors now build their views in code. Validate every
+        # remaining nib table, including any new ones, against its actual XIB.
+        tables = nib_tables()
+        self.assertIn("MainMenu", tables)
+        for name, table in tables.items():
+            with self.subTest(table=name):
+                sources = list((ROOT / "sources").rglob(f"{name}.xib"))
+                self.assertEqual(len(sources), 1, sources)
+                root = ET.parse(sources[0]).getroot()
+                identifiers = {node.get("id") for node in root.iter() if node.get("id")}
+                for key in strings(table):
+                    self.assertIn(key.split(".")[0], identifiers, f"{name}: {key}")
 
     def test_all_main_menu_titles_are_translated(self):
         localized = strings(ROOT / "zh-Hans.lproj/MainMenu.strings")
@@ -110,24 +136,30 @@ class SettingsLocalizationTests(unittest.TestCase):
     def test_main_menu_packaging_does_not_shadow_localized_nibs(self):
         project = strings(ROOT / "iTerm2.xcodeproj/project.pbxproj")["objects"]
         target = next(obj for obj in project.values()
-                      if obj.get("isa") == "PBXNativeTarget" and obj.get("name") == "iTerm2")
+                      if obj.get("isa") == "PBXNativeTarget" and obj.get("name") == "Latterm")
         phases = [project[key] for key in target["buildPhases"]]
         resources = next(phase for phase in phases if phase["isa"] == "PBXResourcesBuildPhase")
+        tables = nib_tables()
         for key in resources["files"]:
             reference = project[project[key]["fileRef"]]
-            self.assertNotEqual(reference.get("path"), "MainMenu.xib")
+            path = Path(reference.get("path", ""))
+            if path.suffix == ".xib":
+                self.assertNotIn(path.stem, tables)
         localization = next(phase for phase in phases
                             if phase.get("name") == "Copy zh-Hans localization")
-        for language in ("en", "zh-Hans"):
-            suffix = f"/{language}.lproj/MainMenu.nib"
-            self.assertTrue(any(path.endswith(suffix) for path in localization["outputPaths"]))
-        # Localized editor windows need both an English and a Chinese nib.
-        for name in ("iTermEditSnippetWindowController", "iTermEditKeyActionWindowController",
-                     "ProfilesWindow", "iTermTriggersPanel"):
+        for name in tables:
             for language in ("en", "zh-Hans"):
                 suffix = f"/{language}.lproj/{name}.nib"
                 self.assertTrue(any(path.endswith(suffix) for path in localization["outputPaths"]), suffix)
             self.assertIn(f'--strings-file "${{SRCROOT}}/zh-Hans.lproj/{name}.strings"', localization["shellScript"])
+        for resource in (ROOT / "zh-Hans.lproj").glob("*.strings"):
+            relative = f"/zh-Hans.lproj/{resource.name}"
+            for field in ("inputPaths", "outputPaths"):
+                self.assertTrue(any(path.endswith(relative) for path in localization[field]), relative)
+        # Programmatic settings windows should never require a retired nib.
+        for path in localization["inputPaths"] + localization["outputPaths"]:
+            if path.endswith((".xib", ".nib")):
+                self.assertIn(Path(path).stem, tables, path)
         # Remove the stale root resource on incremental builds as well.
         self.assertIn('rm -rf "${resources_root}/MainMenu.nib"', localization["shellScript"])
 
@@ -199,10 +231,20 @@ class SettingsLocalizationTests(unittest.TestCase):
             self.assertIn(key, localized)
             self.assertNotEqual(localized[key], key)
 
-    def test_notifications_name_the_existing_buried_sessions_menu(self):
-        source = (ROOT / "sources/PTYSession/PTYSession.m").read_text()
-        self.assertNotIn("Sessions > Buried Sessions", source)
-        self.assertIn("Session > Buried Sessions", source)
+    def test_tmux_notification_names_the_existing_background_sessions_menu(self):
+        source = (ROOT / "sources/PTYSession/PTYSessionTmuxBridge.swift").read_text()
+        root = ET.parse(ROOT / "sources/MainMenu/MainMenu.xib").getroot()
+        parent = root.find(".//menuItem[@identifier='Session']")
+        self.assertIsNotNone(parent)
+        child = parent.find("./menu/items/menuItem[@title='Background Sessions']")
+        self.assertIsNotNone(child)
+        path = f'{parent.get("title")} > {child.get("title")}'
+        self.assertIn(path, source)
+        menu = strings(ROOT / "zh-Hans.lproj/MainMenu.strings")
+        translated = " > ".join(menu[f'{node.get("id")}.title'] for node in (parent, child))
+        localized = strings(ROOT / "zh-Hans.lproj/Localizable.strings")
+        message = next(key for key in localized if path in key and key in source)
+        self.assertIn(translated, localized[message])
         self.assertNotIn('@"iTerm"', (ROOT / "sources/TerminalView/PTYTab.m").read_text())
 
 
