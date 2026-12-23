@@ -637,7 +637,8 @@ backgroundColor:(nullable NSColor *)backgroundColor;
 // Like the above but filters by SSH identity of the new session.
 // If newSessionSSHIdentity is non-nil, only returns a directory if it came from the same SSH host.
 - (void)asyncInitialDirectoryForNewSessionBasedOnCurrentDirectoryWithSSHIdentity:(nullable SSHIdentity *)newSessionSSHIdentity
-                                                                       completion:(void (^)(NSString * _Nullable pwd))completion;
+                                                                       completion:(void (^)(NSString * _Nullable pwd))completion
+    NS_SWIFT_NAME(initialDirectoryForNewSession(sshIdentity:completion:));
 
 // Gets the local directory as URL. Weirdly, combines the remote hostname and the local path because this is really only used for the proxy icon.
 - (void)asyncGetCurrentLocationWithCompletion:(void (^)(NSURL * _Nullable url))completion;

@@ -85,6 +85,9 @@ Terminal-first fork changes:
 - Only open recovery tabs for claimed jobs.
 - Keep jobs available if a restoring window
   closes before attaching them.
+- Split the intended pane after a tab switch.
+- Cancel pending splits when a layout locks
+  or the target has left the window.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

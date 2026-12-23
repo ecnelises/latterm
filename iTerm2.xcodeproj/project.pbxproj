@@ -512,6 +512,7 @@
 		652C660A96533A45ADCC5615 /* MultiServerChild.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91238D41135B395603E28266 /* MultiServerChild.swift */; };
 		654032D21817282A21EB8B18 /* PTYSessionKeyBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8028123BB6F4A36F8CEF9EA /* PTYSessionKeyBindings.swift */; };
 		6576B80F85FC545019BF4ACE /* CrashReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F299444E8974289DC7D0C30D /* CrashReporter.swift */; };
+		659FE51BA4FBB7BFE3D24AF9 /* TerminalPaneSplit.swift in Sources */ = {isa = PBXBuildFile; fileRef = F045DEFBCF89304C32CB721F /* TerminalPaneSplit.swift */; };
 		6670CB369E4440B591E34DF6 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B49B7D23C514B19B491F391 /* TaskQueue.swift */; };
 		68E751B2F22B24BCE0BE139D /* ScrollbackBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D4DB75D6B70159054CBEA4 /* ScrollbackBlocks.swift */; };
 		691AB21C4247DDED1082676F /* iTermFileDescriptorSocketPath.c in Sources */ = {isa = PBXBuildFile; fileRef = A65B72681B23559A00F947A7 /* iTermFileDescriptorSocketPath.c */; };
@@ -5559,6 +5560,7 @@
 		EF6F3AF928D9E93B86106FD7 /* OrphanServerAdopter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OrphanServerAdopter.swift; sourceTree = "<group>"; };
 		EFC092192BC4A5358B925B13 /* iTermRecordingCodec.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermRecordingCodec.swift; sourceTree = "<group>"; };
 		EFF831B875F22773855E32DA /* MoveSessionBuiltInFunctions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoveSessionBuiltInFunctions.swift; sourceTree = "<group>"; };
+		F045DEFBCF89304C32CB721F /* TerminalPaneSplit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalPaneSplit.swift; sourceTree = "<group>"; };
 		F06E6885D53B09AEE90D4038 /* MultiServerClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MultiServerClient.swift; sourceTree = "<group>"; };
 		F10731A1F54B9BF72FBAC682 /* Box.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Box.swift; sourceTree = "<group>"; };
 		F10AAB9B258641019E61422D /* GlobalSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalSearchEngine.swift; sourceTree = "<group>"; };
@@ -8676,6 +8678,7 @@
 				0AC2840EBC808067F1AB60DB /* CommandOutputBrowser.swift */,
 				BE05CA1F74C05126C0A0C763 /* TaskTimeline.swift */,
 				C4C760BF62EA8813A97D2A10 /* TaskTimelinePanel.swift */,
+				F045DEFBCF89304C32CB721F /* TerminalPaneSplit.swift */,
 			);
 			path = TerminalView;
 			sourceTree = "<group>";
@@ -12907,6 +12910,7 @@
 				F878790C8A9B35E78833A94C /* SingleJobManager.swift in Sources */,
 				624FEBF357DED2B194561E3F /* OrphanServerAdopter.swift in Sources */,
 				E43101C8D99932061819A2F0 /* SessionLaunchRequest.swift in Sources */,
+				659FE51BA4FBB7BFE3D24AF9 /* TerminalPaneSplit.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
