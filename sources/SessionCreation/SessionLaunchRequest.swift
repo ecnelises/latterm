@@ -81,7 +81,6 @@ import AppKit
     }
 
     @MainActor
-    @objc(performWithParameterPrompt:)
     func perform(parameterPrompt: @escaping SessionLaunchOperation.Prompt) {
         guard !submitted else {
             DLog("Ignoring a duplicate session launch request")

@@ -92,7 +92,6 @@
 #import "iTermScriptFunctionCall.h"
 #import "iTermSecureKeyboardEntryController.h"
 #import "SFSymbolEnum/SFSymbolEnum.h"
-#import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTermToolbeltView.h"
 #import "iTermURLStore.h"

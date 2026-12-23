@@ -20,8 +20,9 @@ NS_ASSUME_NONNULL_BEGIN
 // alert sheets, factored out so the hand-rolled beginSheet:/runModalForWindow: call sites
 // (paste-special, coprocess, split, parameter, and add-account panels) can share it.
 //
+// Without a parent, runs an application-modal panel.
 // Returns the modal response (NSModalResponseAbort if the parent closed).
 NSModalResponse iTermRunModalForWindowAbortingIfParentCloses(NSWindow *modalWindow,
-                                                             NSWindow *parentWindow);
+                                                             NSWindow * _Nullable parentWindow);
 
 NS_ASSUME_NONNULL_END

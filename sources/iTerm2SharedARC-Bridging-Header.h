@@ -130,7 +130,6 @@
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"
 #import "iTermSelectionExtraction.h"
-#import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTermSetFindStringNotification.h"
 #import "iTermSharedImageStore.h"

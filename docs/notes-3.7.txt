@@ -88,6 +88,9 @@ Terminal-first fork changes:
 - Split the intended pane after a tab switch.
 - Cancel pending splits when a layout locks
   or the target has left the window.
+- Confirm a session parameter with Return,
+  including an explicitly empty value.
+- Cancel the launch when its prompt closes.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

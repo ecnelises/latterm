@@ -125,7 +125,6 @@
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"
 #import "iTermSemanticHistoryController.h"
-#import "iTermSessionFactory.h"
 #import "iTermSessionHotkeyController.h"
 #import "iTermSessionLauncher.h"
 #import "iTermSessionNameController.h"

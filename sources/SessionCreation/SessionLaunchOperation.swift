@@ -62,7 +62,7 @@ final class SessionLaunchOperation {
 
     // Literal expressions finish inline. Preserve that ordering, but hop back
     // to the main actor if an expression provider delivers from another queue.
-    private nonisolated static func onMain(_ action: @escaping @MainActor @Sendable () -> Void) {
+    nonisolated static func onMain(_ action: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated { action() }
         } else {

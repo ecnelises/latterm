@@ -83,7 +83,6 @@
 #import "iTermScriptFunctionCall.h"
 #import "iTermSecureKeyboardEntryController.h"
 #import "iTermSelection.h"
-#import "iTermSessionFactory.h"
 #import "iTermSessionLauncher.h"
 #import "iTermSessionTitleBuiltInFunction.h"
 #import "iTermSquash.h"

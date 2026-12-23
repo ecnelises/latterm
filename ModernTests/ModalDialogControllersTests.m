@@ -8,15 +8,10 @@
 
 #import "iTermAdvancedGPUSettingsViewController.h"
 #import "iTermEditSnippetWindowController.h"
-#import "iTermParameterPanelWindowController.h"
 
 @interface iTermAdvancedGPUSettingsWindowController (ModalDialogTests)
 - (void)ok:(id)sender;
 - (void)cancel:(id)sender;
-@end
-
-@interface iTermParameterPanelWindowController (ModalDialogTests)
-- (void)parameterPanelEnd:(id)sender;
 @end
 
 @interface iTermEditSnippetWindowController (ModalDialogTests)
@@ -59,44 +54,6 @@
     XCTAssertNotNil(cancelButton);
     XCTAssertEqualObjects(okButton.keyEquivalent, @"\r");
     XCTAssertEqualObjects(cancelButton.keyEquivalent, @"\033");
-}
-
-- (void)testParameterPanelWindowControllerProgrammaticSetupAndActions {
-    iTermParameterPanelWindowController *controller = [[iTermParameterPanelWindowController alloc] init];
-    NSWindow *window = controller.window;
-    XCTAssertNotNil(window);
-    XCTAssertEqualObjects(window.title, @"Session Parameter");
-    XCTAssertNotNil(controller.parameterPrompt);
-    XCTAssertNotNil(controller.parameterName);
-    XCTAssertNotNil(controller.parameterValue);
-    XCTAssertEqual(window.initialFirstResponder, controller.parameterValue);
-
-    controller.parameterValue.stringValue = @"prod";
-    NSButton *cancelButton = nil;
-    NSButton *okButton = nil;
-    for (NSView *subview in window.contentView.subviews) {
-        if ([subview isKindOfClass:[NSButton class]]) {
-            NSButton *btn = (NSButton *)subview;
-            if (btn.action == @selector(parameterPanelEnd:)) {
-                if (btn.tag == 0) {
-                    cancelButton = btn;
-                } else if (btn.tag == 1) {
-                    okButton = btn;
-                }
-            }
-        }
-    }
-    XCTAssertNotNil(cancelButton);
-    XCTAssertNotNil(okButton);
-    XCTAssertEqualObjects(cancelButton.keyEquivalent, @"\033");
-    XCTAssertEqualObjects(okButton.keyEquivalent, @"\r");
-
-    [controller parameterPanelEnd:cancelButton];
-    XCTAssertTrue(controller.canceled);
-
-    [controller parameterPanelEnd:okButton];
-    XCTAssertFalse(controller.canceled);
-    XCTAssertEqualObjects(controller.parameterValue.stringValue, @"prod");
 }
 
 - (void)testEditSnippetWindowControllerProgrammaticSaveAndCancel {

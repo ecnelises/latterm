@@ -64,6 +64,23 @@ final class SessionLaunchOperationTests: XCTestCase {
                              oldCWD: oldCWD, command: command, isUTF8: true)
     }
 
+    func testBackgroundProviderReturnsToMainBeforeStartingAPane() async throws {
+        let session = try makeSession()
+        let launch = request(session)
+        let ready = expectation(description: "Started on the main thread")
+        let factory = iTermSessionFactory()
+        launch.ready = { ok in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertTrue(ok)
+            ready.fulfill()
+        }
+        let response = DispatchWorkItem { factory.attachOrLaunch(with: launch) }
+        DispatchQueue.global().async(execute: response)
+        await fulfillment(of: [ready], timeout: 5)
+        XCTAssertEqual(session.starts, ["example"])
+        session.complete(true)
+    }
+
     func testSubmissionIsClaimedBeforeReentrantPrompt() throws {
         let session = try makeSession()
         let launch = request(session, command: "$$COMMAND$$", prompt: true)
