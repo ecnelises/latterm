@@ -183,6 +183,8 @@ final class TerminalSplitLayoutTests: XCTestCase {
                         " alpha=\(pane.view?.metalView?.alphaValue ?? -1)" +
                         " size=\(pane.view?.metalView?.drawableSize ?? .zero)" +
                         " suppressed=\(pane.textview?.suppressDrawing == true)" +
+                        " drawingHelper=\(pane.textview?.drawingHelperIsValid == true)" +
+                        " exited=\(pane.exited) grid=\(pane.screen.width())x\(pane.screen.height())" +
                         " output=\(pane.shell.hasOutput) rows=\(lines.suffix(3))"
                 }.joined(separator: "\n")
             }
@@ -196,7 +198,10 @@ final class TerminalSplitLayoutTests: XCTestCase {
             let displayed = fixture.waitUntil("Metal drew all panes") {
                 panes.allSatisfy { $0.view?.metalView?.alphaValue == 1 && $0.textview?.suppressDrawing == true }
             }
-            guard displayed else { return XCTFail("Missing Metal frame\n\(diagnostics())") }
+            // A delayed onscreen transition must still report a failure.
+            // Validate every row and capture the GPU output independently
+            // so the failure distinguishes presentation from rendering.
+            XCTAssertTrue(displayed, "Missing Metal frame\n\(diagnostics())")
             for (index, pane) in panes.enumerated() {
                 let token = index < 2 ? "left" : "right"
                 let end = pane.screen.numberOfLines() - 2

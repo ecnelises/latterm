@@ -13,6 +13,7 @@
 @property (nonatomic, readonly) id <MTLTexture> texture;
 @property (nonatomic, readonly) uint32_t width;
 @property (nonatomic, readonly) uint32_t height;
+// Number of addressable cells, excluding padding in the final row.
 @property (nonatomic, readonly) NSUInteger count;
 @property (nonatomic, readonly) CGSize atlasSize;
 
@@ -27,15 +28,8 @@
                               device:(id <MTLDevice>)device;
 - (instancetype)initWithImages:(NSArray<NSImage *> *)images device:(id <MTLDevice>)device;
 
-- (BOOL)addSliceWithContentsOfFile:(NSString *)path;
-- (void)addSliceWithImage:(NSImage *)image;
-- (BOOL)setSlice:(NSUInteger)slice withImage:(NSImage *)nsimage;
 - (void)setSlice:(NSUInteger)slice withBitmap:(iTermCharacterBitmap *)bitmap;
 
-- (void)copyTextureAtIndex:(NSInteger)index
-                   toArray:(iTermTextureArray *)destination
-                     index:(NSInteger)destinationIndex
-                   blitter:(id<MTLBlitCommandEncoder>)blitter;
 - (MTLOrigin)offsetForIndex:(NSInteger)index;
 
 @end
