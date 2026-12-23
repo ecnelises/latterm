@@ -1,17 +1,12 @@
 import AppKit
 
-enum SessionAttachment {
-    case shared(MultiServerJobIdentity)
-    case reserved(iTermPartialAttachment)
-}
-
 /// Capture the configuration before prompts or directory lookups can change
 /// the session. Only the operation has mutable, resolved launch parameters.
 @objc final class SessionLaunchRequest: NSObject {
     enum Origin {
         case new
         case arrangement(String?)
-        case adoption(SessionAttachment)
+        case adoption(iTermPartialAttachment)
     }
 
     let session: PTYSession
@@ -80,8 +75,7 @@ enum SessionAttachment {
         switch origin {
         case .new: source = "new"
         case .arrangement: source = "arrangement"
-        case .adoption(.shared): source = "shared"
-        case .adoption(.reserved): source = "reserved"
+        case .adoption: source = "adoption"
         }
         return "<SessionLaunchRequest \(source) objectType=\(objectType.rawValue) canPrompt=\(canPrompt) utf8=\(isUTF8)>"
     }

@@ -82,32 +82,6 @@ extension PTYSessionLifecycle {
         let parts = (expanded as NSString).componentsInShellCommand()
         return (parts.first ?? expanded, Array(parts.dropFirst()))
     }
-
-    @objc(attachToServer:completion:)
-    func attach(toServer connection: iTermGeneralServerConnection, completion: ((Bool) -> Void)?) {
-        guard canLaunch, let session = activeSession, iTermAdvancedSettingsModel.runJobsInServers() else {
-            completion?(false)
-            return
-        }
-        startup = .attaching
-        session.shell.attach(toServer: connection) { [self] result in
-            guard startup == .attaching else { return }
-            guard let session = activeSession, !session.exited else {
-                startup = .failed
-                completion?(false)
-                return
-            }
-            guard result.contains(.attached) else {
-                startup = .failed
-                brokenPipe()
-                completion?(false)
-                return
-            }
-            startup = .running
-            session.updateSizeAfterAttach()
-            completion?(true)
-        }
-    }
 }
 
 extension PTYSession {

@@ -7,7 +7,10 @@ import AppKit
         case dedicated(pid_t)
         case shared(Int32)
     }
-    typealias Job = SessionAttachment
+    enum Job {
+        case shared(MultiServerJobIdentity)
+        case reserved(iTermPartialAttachment)
+    }
 
     typealias Resolve = (Endpoint, @escaping ([Job]) -> Void) -> Void
     typealias Present = (Job, PseudoTerminal?, @escaping (PseudoTerminal?) -> Void) -> Void
@@ -138,9 +141,37 @@ import AppKit
         }
     }
 
+    // A saved pane can win the job after discovery. Only a confirmed
+    // reservation warrants creating a window or showing a recovery notice.
+    static func reserve(_ job: Job,
+                        makeManager: (DispatchQueue) -> MultiServerJobManager? = MultiServerJobManager.init(queue:),
+                        completion: @escaping (iTermPartialAttachment?) -> Void) {
+        func deliver(_ attachment: iTermPartialAttachment?) {
+            guard let attachment, attachment.partialResult?.shouldRegister == true,
+                  (attachment as? RestoredJobAttachment)?.claimed != true else { return completion(nil) }
+            completion(attachment)
+        }
+        switch job {
+        case .reserved(let attachment):
+            deliver(attachment)
+        case .shared(let identity):
+            PTYSession.reserveJob(identity, makeManager: makeManager) { attachment in
+                DispatchQueue.main.async { deliver(attachment) }
+            }
+        }
+    }
+
     private static func present(_ job: Job, in window: PseudoTerminal?,
                                 completion: @escaping (PseudoTerminal?) -> Void) {
         guard iTermAdvancedSettingsModel.runJobsInServers() else { return completion(nil) }
+        reserve(job) { attachment in
+            guard let attachment else { return completion(nil) }
+            present(attachment, in: window, completion: completion)
+        }
+    }
+
+    private static func present(_ attachment: iTermPartialAttachment, in window: PseudoTerminal?,
+                                completion: @escaping (PseudoTerminal?) -> Void) {
         let launcher = iTermSessionLauncher(profile: nil, windowController: window)
         launcher.style = .tab
         launcher.makeKey = false
@@ -151,10 +182,10 @@ import AppKit
             let session = factory.newSession(withProfile: profile, parent: nil)
             terminal.addSession(inNewTab: session)
             let request = SessionLaunchRequest(
-                session: session, objectType: .windowObject, origin: .adoption(job),
+                session: session, objectType: .windowObject, origin: .adoption(attachment),
                 environment: [:], windowController: terminal,
                 ready: { ok in
-                    if ok, case .reserved = job { session.updateSizeAfterAttach() }
+                    if ok { session.updateSizeAfterAttach() }
                     ready(ok ? session : nil)
                 })
             factory.attachOrLaunch(with: request)

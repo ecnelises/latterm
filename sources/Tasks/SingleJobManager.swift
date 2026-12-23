@@ -201,16 +201,6 @@ import Synchronization
         return [.attached, .registered]
     }
 
-    func attach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber?,
-                task: iTermTask?, completion: ((iTermJobManagerAttachResults) -> Void)?) {
-        guard connection.type == .mono, let reservation = reserve(connection.mono),
-              pid == nil || pid == NSNumber(value: connection.mono.serverPid) else {
-            completion?([])
-            return
-        }
-        completion?(finishAttaching(reservation, task: task))
-    }
-
     private func install(_ job: Job, task: iTermTask, restoring: Bool = false) -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
         let claimed = state.withLock {
@@ -292,19 +282,5 @@ import Synchronization
             return manager
         }
         return SingleJobManager(queue: queue, server: server)
-    }
-
-    @objc(managerForConnectionType:current:queue:)
-    static func manager(for type: iTermGeneralServerConnectionType, current: iTermJobManager,
-                        queue: DispatchQueue) -> iTermJobManager? {
-        switch type {
-        case .mono:
-            if let manager = current as? SingleJobManager, manager.usesServer { return manager }
-            return SingleJobManager(queue: queue, server: true)
-        case .multi:
-            return (current as? MultiServerJobManager) ?? MultiServerJobManager(queue: queue)
-        @unknown default:
-            return nil
-        }
     }
 }

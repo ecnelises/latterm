@@ -32,19 +32,6 @@ class ChannelJobManager: NSObject, iTermJobManager {
         it_fatalError("Not supported")
     }
 
-    func attach(toServer serverConnection: iTermGeneralServerConnection,
-                withProcessID thePid: NSNumber!,
-                task: (any iTermTask)!,
-                completion: ((iTermJobManagerAttachResults) -> Void)!) {
-        it_fatalError("Not supported")
-    }
-
-    func attach(toServer serverConnection: iTermGeneralServerConnection,
-                withProcessID thePid: NSNumber!,
-                task: (any iTermTask)!) -> iTermJobManagerAttachResults {
-        it_fatalError("Not supported")
-    }
-
     func kill(with mode: iTermJobManagerKillingMode) {
 // TODO: I think I should support this
     }

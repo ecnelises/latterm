@@ -5,7 +5,6 @@ import XCTest
 final class SessionLaunchOperationTests: XCTestCase {
     private final class RecordingSession: PTYSession {
         var starts = [String]()
-        var attachments = 0
         var initialized = 0
         var sessionTitle = ""
         var launchEnvironment: [AnyHashable: Any]?
@@ -20,11 +19,6 @@ final class SessionLaunchOperationTests: XCTestCase {
             self.launchEnvironment = environment
             self.launchSubstitutions = substitutions
             isSSH = ssh
-            reply = completion
-        }
-
-        override func attach(toServer connection: iTermGeneralServerConnection, completion: ((Bool) -> Void)?) {
-            attachments += 1
             reply = completion
         }
 
@@ -141,7 +135,7 @@ final class SessionLaunchOperationTests: XCTestCase {
             let task = try XCTUnwrap(AttachingTask())
             task.result = result
             session.shell = task
-            let launch = request(session, origin: .adoption(.reserved(Partial())))
+            let launch = request(session, origin: .adoption(Partial()))
             var ready = [Bool]()
             launch.ready = { ready.append($0) }
             iTermSessionFactory().attachOrLaunch(with: launch)
@@ -157,23 +151,22 @@ final class SessionLaunchOperationTests: XCTestCase {
         }
     }
 
-    func testFailedServerAdoptionNeverLaunchesOrReportsReadyEarly() throws {
-        let session = try makeSession()
-        let identity = try XCTUnwrap(MultiServerJobIdentity(socket: 1, pid: 23, launchID: 47))
-        let launch = request(session, origin: .adoption(.shared(identity)))
-        var ready = [Bool]()
-        var finished = [Bool]()
-        launch.ready = { ready.append($0) }
-        launch.completion = { _, success in finished.append(success) }
-        iTermSessionFactory().attachOrLaunch(with: launch)
-        XCTAssertTrue(ready.isEmpty)
-        XCTAssertTrue(finished.isEmpty)
-        XCTAssertEqual(session.attachments, 1)
-        session.complete(false, duplicate: true)
-        XCTAssertEqual(ready, [false])
-        XCTAssertEqual(finished, [false])
-        XCTAssertEqual(session.initialized, 1)
+    func testFailedAdoptionNeverPromptsOrLaunchesACommandFromTheProfile() throws {
+        let session = try makeSession([KEY_NAME: "Name $$NAME$$", KEY_COMMAND_LINE: "$$COMMAND$$"])
+        let task = try XCTUnwrap(AttachingTask())
+        session.shell = task
+        let launch = request(session, command: nil, origin: .adoption(Partial()), prompt: true)
+        var events = [String]()
+        launch.ready = { ok in events.append("ready \(ok)") }
+        launch.completion = { _, success in events.append("completed \(success)") }
+        launch.perform { _, _ in
+            XCTFail("An adopted process should not prompt for launch parameters")
+            return nil
+        }
+        XCTAssertEqual(task.attempts, 1)
+        XCTAssertEqual(events, ["completed false", "ready false"])
         XCTAssertTrue(session.starts.isEmpty)
+        XCTAssertEqual(session.initialized, 1)
     }
 
     func testCanceledCustomCreationInAnExistingWindowFailsOnlyOnce() throws {

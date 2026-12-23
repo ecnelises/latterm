@@ -68,13 +68,6 @@
     assert(NO);
 }
 
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-         withProcessID:(NSNumber *)thePid
-                  task:(id<iTermTask>)task
-            completion:(void (^)(iTermJobManagerAttachResults results))completion {
-    assert(NO);
-}
-
 - (void)killWithMode:(iTermJobManagerKillingMode)mode {
 }
 

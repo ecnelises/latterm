@@ -2,7 +2,6 @@
 
 #import <Foundation/Foundation.h>
 
-#import "iTermFileDescriptorClient.h"
 #import "iTermLoggingHelper.h"
 #import "iTermTTYState.h"
 #import "iTermWorkingDirectoryProvider.h"
@@ -62,25 +61,6 @@ typedef NS_ENUM(NSUInteger, iTermJobManagerKillingMode) {
     iTermJobManagerKillingModeBrokenPipe,         // Removes unix domain socket and file descriptor for it. Ensures server is waitpid()ed on. This does not directly kill the child process.
 };
 
-typedef struct {
-    pid_t pid;
-    int number;
-    uint64_t launchID;  // Zero only for legacy restoration records.
-} iTermFileDescriptorMultiServerProcess;
-
-typedef NS_ENUM(NSUInteger, iTermGeneralServerConnectionType) {
-    iTermGeneralServerConnectionTypeMono,
-    iTermGeneralServerConnectionTypeMulti
-};
-
-typedef struct {
-    iTermGeneralServerConnectionType type;
-    union {
-        iTermFileDescriptorServerConnection mono;
-        iTermFileDescriptorMultiServerProcess multi;
-    };
-} iTermGeneralServerConnection;
-
 @protocol iTermJobManagerPartialResult<NSObject>
 @property (nonatomic, readonly) BOOL shouldRegister;
 @end
@@ -115,12 +95,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
     iTermJobManagerAttachResultsAttached = (1 << 0),
     iTermJobManagerAttachResultsRegistered = (1 << 1)
 };
-
-// Completion block will be invoked on the main thread. ok gives whether it succeeded.
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-         withProcessID:(NSNumber *)thePid
-                  task:(id<iTermTask>)task
-            completion:(void (^)(iTermJobManagerAttachResults results))completion;
 
 - (void)killWithMode:(iTermJobManagerKillingMode)mode;
 
@@ -217,13 +191,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 
 - (void)stopCoprocess;
 - (void)writeToCoprocess:(NSData *)data;
-
-// Wire up the server as the task's file descriptor and process. The caller
-// will have connected to the server to get this info. Requires
-// [iTermAdvancedSettingsModel runJobsInServers]. Multiservers may return failure (NO) here
-// if the pid is not known.
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-            completion:(void (^)(iTermJobManagerAttachResults results))completion;
 
 - (void)killWithMode:(iTermJobManagerKillingMode)mode;
 

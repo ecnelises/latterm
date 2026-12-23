@@ -819,12 +819,6 @@ backgroundColor:(nullable NSColor *)backgroundColor;
      fromArrangement:(BOOL)fromArrangement
           completion:(nullable void (^)(BOOL))completion;
 
-// This is an alternative to runCommandWithOldCwd and startProgram. It attaches
-// to an existing server. Use only if [iTermAdvancedSettingsModel runJobsInServers]
-// is YES.
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-            completion:(nullable void (^)(BOOL attached))completion NS_SWIFT_NAME(attach(toServer:completion:));
-
 - (void)prepareParserForRestoration:(NSDictionary *)arrangement gateway:(BOOL)gateway;
 - (void)updateSizeAfterAttach;
 - (void)setExitedSilently:(BOOL)exited;

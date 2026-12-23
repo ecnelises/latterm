@@ -72,6 +72,12 @@ final class SessionLaunchOperation {
 
     func start() {
         guard isCurrent else { return cancel() }
+        if attaching {
+            // A reservation already owns the process. Its pane title can be
+            // initialized without evaluating the profile's launch command.
+            resolve(command: "", ssh: false)
+            return
+        }
         if let command = request.command {
             resolve(command: command, ssh: false)
             return
@@ -95,7 +101,7 @@ final class SessionLaunchOperation {
         phase = .directory
         let profile = request.launchProfile
         let name = profile[KEY_NAME] as? String ?? ""
-        let directory = request.canPrompt && !request.forceUseOldCWD
+        let directory = !attaching && request.canPrompt && !request.forceUseOldCWD
             ? iTermInitialDirectory(fromProfile: profile, objectType: request.objectType) : nil
         let customDirectory = directory?.customDirectoryFormat ?? ""
         guard let substitutions = request.substitutions ?? substitutions(for: [command, name, customDirectory]),
@@ -148,7 +154,7 @@ final class SessionLaunchOperation {
             let keys = (field as NSString).doubleDollarVariables().compactMap { $0 as? String }
             for key in keys.sorted() where values[key] == nil {
                 guard isCurrent else { return nil }
-                if request.canPrompt {
+                if !attaching && request.canPrompt {
                     guard let value = prompt(key, request.windowController?.window) else { return nil }
                     values[key] = value
                 } else {
@@ -170,7 +176,7 @@ final class SessionLaunchOperation {
         } else {
             path = NSHomeDirectory()
         }
-        if !attaching && !ssh && !path.isEmpty {
+        if !ssh && !path.isEmpty {
             let resolved = (path as NSString).standardizingPath
             var isDirectory: ObjCBool = false
             if !FileManager.default.fileExists(atPath: resolved, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -186,14 +192,12 @@ final class SessionLaunchOperation {
         guard phase == .directory else { return }
         guard isCurrent else { return cancel() }
         phase = .opening
-        if let directory { applyDirectory(directory, ssh: ssh) }
         switch request.origin {
-        case .adoption(.shared(let identity)):
-            session.attach(toServer: identity.connection) { self.finish(success: $0) }
-        case .adoption(.reserved(let attachment)):
+        case .adoption(let attachment):
             let result = session.finishAttaching(attachment)
             finish(success: result.contains(.attached))
         case .new, .arrangement:
+            if let directory { applyDirectory(directory, ssh: ssh) }
             session.startProgram(command, ssh: ssh, environment: environment, customShell: request.customShell,
                                  isUTF8: request.isUTF8, substitutions: resolvedSubstitutions,
                                  arrangement: request.arrangementName, fromArrangement: request.fromArrangement) { ok in

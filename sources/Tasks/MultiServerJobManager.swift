@@ -6,26 +6,22 @@ import Synchronization
 /// the object at registration prevents a stale reply from attaching a
 /// different job or handing two PTY readers the same descriptor.
 private final class JobAttachment: NSObject, iTermJobManagerPartialResult {
-    let child: MultiServerChild?
-    let client: MultiServerClient?
-    let identity: MultiServerJobIdentity?
+    let child: MultiServerChild
+    let client: MultiServerClient
+    let identity: MultiServerJobIdentity
 
-    override init() {
-        child = nil
-        client = nil
-        identity = nil
-    }
-
-    init(child: MultiServerChild, client: MultiServerClient, socket: Int32) {
+    init?(child: MultiServerChild, client: MultiServerClient, socket: Int32) {
+        guard let identity = MultiServerJobIdentity(socket: socket, pid: child.pid,
+                                                    launchID: child.launchID) else { return nil }
         self.child = child
         self.client = client
-        identity = MultiServerJobIdentity(socket: socket, pid: child.pid, launchID: child.launchID)
+        self.identity = identity
     }
 
     var shouldRegister: Bool {
         // An extended job that exited offline may have a saved prefix
         // and final bytes on the master. Read both before delivering EOF.
-        guard let child, child.fd >= 0 else { return false }
+        guard child.fd >= 0 else { return false }
         return child.launchID != 0 || !child.hasTerminated
     }
 }
@@ -65,18 +61,18 @@ class MultiServerJobManager: NSObject, iTermJobManager {
     // queue or keep an independently mutable cached copy of the child.
     private var job: JobAttachment? { state.withLock { $0.job } }
     var fd: Int32 {
-        get { job?.child?.fd ?? -1 }
+        get { job?.child.fd ?? -1 }
         set { it_assert(newValue == -1) }
     }
     var tty: String? {
-        get { job?.child?.tty }
-        set { it_assert(newValue == job?.child?.tty) }
+        get { job?.child.tty }
+        set { it_assert(newValue == job?.child.tty) }
     }
-    var externallyVisiblePid: pid_t { job?.child?.pid ?? 0 }
+    var externallyVisiblePid: pid_t { job?.child.pid ?? 0 }
     var hasJob: Bool { state.withLock { $0.phase == .opening || $0.job != nil } }
-    var sessionRestorationIdentifier: Any? { job?.identity?.restorationIdentifier }
+    var sessionRestorationIdentifier: Any? { job?.identity.restorationIdentifier }
     var pidToWaitOn: pid_t { -1 }
-    var isSessionRestorationPossible: Bool { job?.child?.hasTerminated == false }
+    var isSessionRestorationPossible: Bool { job?.child.hasTerminated == false }
     var ioAllowed: Bool { fd >= 0 }
     var isReadOnly: Bool { false }
 
@@ -94,8 +90,7 @@ class MultiServerJobManager: NSObject, iTermJobManager {
 
     @objc(claimChild:client:socketNumber:)
     func claim(_ child: MultiServerChild, client: MultiServerClient, socket: Int32) -> iTermJobManagerPartialResult? {
-        let attachment = JobAttachment(child: child, client: client, socket: socket)
-        guard attachment.identity != nil else { return nil }
+        guard let attachment = JobAttachment(child: child, client: client, socket: socket) else { return nil }
         return state.withLock {
             guard $0.phase == .idle || $0.phase == .opening else { return nil }
             $0.phase = .reserved
@@ -151,41 +146,21 @@ class MultiServerJobManager: NSObject, iTermJobManager {
         }
     }
 
-    func attach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber?,
-                task: iTermTask?, completion: ((iTermJobManagerAttachResults) -> Void)?) {
-        guard let task else {
-            DispatchQueue.main.async { completion?([]) }
-            return
-        }
-        restore(connection, pid: pid) { result in
-            DispatchQueue.main.async { completion?(self.finishAttaching(result, task: task)) }
-        }
-    }
-
-    func asyncPartialAttach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber,
-                            completion: @escaping (iTermJobManagerPartialResult) -> Void) {
-        restore(connection, pid: pid, completion: completion)
-    }
-
-    private func restore(_ connection: iTermGeneralServerConnection, pid: NSNumber?,
-                         completion: @escaping (iTermJobManagerPartialResult) -> Void) {
-        guard connection.type == .multi,
-              let identity = MultiServerJobIdentity(socket: connection.multi.number,
-                                                    pid: connection.multi.pid,
-                                                    launchID: connection.multi.launchID),
-              pid == nil || pid == NSNumber(value: identity.pid), begin() else {
-            serial.async { completion(JobAttachment()) }
+    func reserve(_ identity: MultiServerJobIdentity,
+                 completion: @escaping (iTermJobManagerPartialResult?) -> Void) {
+        guard begin() else {
+            serial.async { completion(nil) }
             return
         }
         pool.claim(identity, on: serial) { server, child in
             guard let server, let child else {
                 self.failed()
-                completion(JobAttachment())
+                completion(nil)
                 return
             }
             guard let result = self.claim(child, client: server.client, socket: server.number) else {
-                self.pool.returnUnclaimed(child, on: server)
-                completion(JobAttachment())
+                self.pool.returnUnclaimed(child, socket: server.number, client: server.client)
+                completion(nil)
                 return
             }
             if child.hasTerminated, child.launchID == 0 {
@@ -198,10 +173,23 @@ class MultiServerJobManager: NSObject, iTermJobManager {
         }
     }
 
+    // Only a pending claim can be undone. Once registered, the task owns
+    // the descriptor and it must never return to the inventory.
+    func releaseReservation(_ result: iTermJobManagerPartialResult) {
+        let job = state.withLock { state -> JobAttachment? in
+            guard state.phase == .reserved, let job = state.job, result === job else { return nil }
+            state = State()
+            return job
+        }
+        if let job {
+            pool.returnUnclaimed(job.child, socket: job.identity.socket, client: job.client)
+        }
+    }
+
     @discardableResult
     func finishAttaching(_ result: iTermJobManagerPartialResult!, task: iTermTask!) -> iTermJobManagerAttachResults {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard let result = result as? JobAttachment, let child = result.child, let task,
+        guard let result = result as? JobAttachment, let task,
               state.withLock({ state in
                   guard state.job === result, state.phase == .reserved else { return false }
                   state.phase = .registered
@@ -211,6 +199,7 @@ class MultiServerJobManager: NSObject, iTermJobManager {
             task.brokenPipe()
             return .attached
         }
+        let child = result.child
         let track = !child.hasTerminated
         task.pendingOutput = child.replay
         if track { PTYTask.trackJobProcess(child.pid) }
@@ -276,6 +265,6 @@ class MultiServerJobManager: NSObject, iTermJobManager {
         guard let child = job?.child else { return }
         if tracking { PTYTask.untrackJobProcess(child.pid) }
         Self.signal(child, for: mode)
-        job?.client?.wait(for: child, removing: true)
+        job?.client.wait(for: child, removing: true)
     }
 }

@@ -1425,12 +1425,6 @@ ITERM_WEAKLY_REFERENCEABLE
     }];
 }
 
-// Orphan adoption completes asynchronously.
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-            completion:(void (^)(BOOL))completion {
-    [_taskLifecycle attachToServer:serverConnection completion:completion];
-}
-
 - (void)updateSizeAfterAttach {
     [_shell.winSizeController setGridSize:_screen.size
                                 viewSize:_screen.viewSize

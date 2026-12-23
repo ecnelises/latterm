@@ -429,33 +429,6 @@
                                                  waitUntilDone:NO];
 }
 
-// Accept an already connected helper. A restore can use a different
-// server mode from the default for newly launched jobs.
-- (void)attachToServer:(iTermGeneralServerConnection)serverConnection
-            completion:(void (^)(iTermJobManagerAttachResults))completion {
-    assert([NSThread isMainThread]);
-    assert([self canAttach]);
-    id<iTermJobManager> manager = [PTYJobManagers managerForConnectionType:serverConnection.type
-                                                                 current:self.jobManager
-                                                                   queue:_jobManagerQueue];
-    if (!manager) {
-        completion(0);
-        return;
-    }
-    self.jobManager = manager;
-    [manager attachToServer:serverConnection withProcessID:nil task:self completion:completion];
-}
-
-- (BOOL)canAttach {
-    if (![iTermAdvancedSettingsModel runJobsInServers]) {
-        return NO;
-    }
-    if (self.jobManager.hasJob) {
-        return NO;
-    }
-    return YES;
-}
-
 - (iTermJobManagerAttachResults)finishAttachingToMultiserver:(id<iTermJobManagerPartialResult>)partialResult
                                                   jobManager:(id<iTermJobManager>)jobManager
                                                        queue:(dispatch_queue_t)queue {

@@ -224,6 +224,7 @@
 #import "iTermResourceLimitsHelper.h"
 #import "iTermMultiServerProtocol.h"
 #import "iTermThreadSafety.h"
+#import "iTermFileDescriptorClient.h"
 #import "PTYTask.h"
 #import "PTYTextView+ARC.h"
 #import "PTYTextView.h"

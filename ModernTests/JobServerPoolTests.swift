@@ -148,8 +148,8 @@ final class JobServerPoolTests: XCTestCase {
         serial.suspend()
         let owner = MultiServerJobManager(queue: serial, pool: pool)
         let cancelled = expectation(description: "Manager relinquished its reservation")
-        owner.asyncPartialAttach(toServer: id.connection, withProcessID: NSNumber(value: child.pid)) { result in
-            XCTAssertFalse(result.shouldRegister)
+        owner.reserve(id) { result in
+            XCTAssertNil(result)
             cancelled.fulfill()
         }
         let reserved = expectation(description: "The inventory no longer contains the reserved job")
@@ -164,14 +164,53 @@ final class JobServerPoolTests: XCTestCase {
 
         let adopted = expectation(description: "A new manager claims the same job")
         let replacement = MultiServerJobManager(queue: serial, pool: pool)
-        replacement.asyncPartialAttach(toServer: id.connection, withProcessID: NSNumber(value: child.pid)) { result in
-            XCTAssertTrue(result.shouldRegister)
+        replacement.reserve(id) { result in
+            XCTAssertEqual(result?.shouldRegister, true)
             XCTAssertEqual(replacement.fd, reader)
             XCTAssertFalse(replacement.isSessionRestorationPossible)
             adopted.fulfill()
         }
         wait(for: [adopted], timeout: 5)
         XCTAssertTrue(replacement.closeFileDescriptor())
+        XCTAssertEqual(child.fd, -1)
+    }
+
+    @MainActor
+    func testAbandonedPaneReturnsItsReservationAndOnlyOneAdopterCanClaimIt() throws {
+        let handles = LaunchDescriptors()
+        let (reader, _) = try handles.pipe()
+        let child = try XCTUnwrap(MultiServerChild(pid: 87, launchID: 99, tty: "/dev/test",
+                                                  taking: handles.release(reader), terminated: true,
+                                                  queue: .main, client: nil, replay: nil))
+        let pool = pool(allow: false) { attempt in
+            attempt.connection.client(attempt.connection.client, discovered: child)
+            attempt.reply(.inherited)
+        }
+        let identity = try XCTUnwrap(MultiServerJobIdentity(socket: 7, pid: 87, launchID: 99))
+        let make = { (queue: DispatchQueue) -> MultiServerJobManager? in
+            MultiServerJobManager(queue: queue, pool: pool)
+        }
+        var held: iTermPartialAttachment?
+        func reserve() -> iTermPartialAttachment? {
+            let done = expectation(description: "Resolved adoption")
+            var received: iTermPartialAttachment?
+            OrphanServerAdopter.reserve(.shared(identity), makeManager: make) { result in
+                XCTAssertTrue(Thread.isMainThread)
+                received = result
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+            return received
+        }
+        held = reserve()
+        XCTAssertEqual(held?.jobManager.fd, reader)
+        XCTAssertNil(reserve())
+        held = nil
+        XCTAssertEqual(child.fd, reader)
+        let adopted = try XCTUnwrap(reserve())
+        XCTAssertEqual(adopted.jobManager.fd, reader)
+        XCTAssertNil(reserve())
+        XCTAssertTrue(adopted.jobManager.closeFileDescriptor())
         XCTAssertEqual(child.fd, -1)
     }
 

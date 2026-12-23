@@ -13,6 +13,12 @@ final class RestoredJobAttachment: NSObject, iTermPartialAttachment {
         jobManager = manager
         self.queue = queue
     }
+
+    deinit {
+        if !claimed, let partialResult {
+            (jobManager as? MultiServerJobManager)?.releaseReservation(partialResult)
+        }
+    }
 }
 
 typealias RestorationAttachments = [NSDictionary: iTermPartialAttachment]
@@ -119,16 +125,22 @@ extension PTYSession {
             completion([:])
             return
         }
-        let pid = NSNumber(value: identity.pid)
-        let queue = DispatchQueue(label: iTermThread<AnyObject>.uniqueQueueLabel(withName: "com.iterm2.job-manager"))
-        guard let manager = makeManager(queue) else {
-            completion([:])
-            return
+        reserveJob(identity, makeManager: makeManager) { attachment in
+            guard let attachment else { return completion([:]) }
+            completion([identifier as NSDictionary: attachment])
         }
-        DLog("Requesting partial attachment for pid \(pid)")
-        manager.asyncPartialAttach(toServer: identity.connection, withProcessID: pid) { result in
-            RLog("Received partial attachment for pid \(pid)")
-            completion([identifier as NSDictionary: RestoredJobAttachment(result: result, manager: manager, queue: queue)])
+    }
+
+    static func reserveJob(_ identity: MultiServerJobIdentity,
+                           makeManager: (DispatchQueue) -> MultiServerJobManager? = MultiServerJobManager.init(queue:),
+                           completion: @escaping (RestoredJobAttachment?) -> Void) {
+        let queue = DispatchQueue(label: iTermThread<AnyObject>.uniqueQueueLabel(withName: "com.iterm2.job-manager"))
+        guard let manager = makeManager(queue) else { return completion(nil) }
+        DLog("Requesting partial attachment for pid \(identity.pid)")
+        manager.reserve(identity) { result in
+            guard let result else { return completion(nil) }
+            RLog("Received partial attachment for pid \(identity.pid)")
+            completion(RestoredJobAttachment(result: result, manager: manager, queue: queue))
         }
     }
 }

@@ -341,17 +341,14 @@ extension ProcessSpawnTests {
         let files = LaunchDescriptors()
         let (master, _) = try files.pipe()
         let (channel, _) = try files.socketPair()
-        var connection = iTermGeneralServerConnection()
-        connection.type = .mono
-        connection.mono.ok = 1
-        connection.mono.serverPid = 0
-        connection.mono.childPid = 9
-        connection.mono.ptyMasterFd = files.release(master)
-        connection.mono.socketFd = files.release(channel)
+        var connection = iTermFileDescriptorServerConnection()
+        connection.ok = 1
+        connection.serverPid = 0
+        connection.childPid = 9
+        connection.ptyMasterFd = files.release(master)
+        connection.socketFd = files.release(channel)
         let manager = SingleJobManager(queue: .main, server: true)
-        var reply: iTermJobManagerAttachResults?
-        manager.attach(toServer: connection, withProcessID: nil, task: PausedTask()) { reply = $0 }
-        XCTAssertEqual(reply, [])
+        XCTAssertNil(manager.reserve(connection))
         XCTAssertEqual(fcntl(master, F_GETFD), -1)
         XCTAssertEqual(fcntl(channel, F_GETFD), -1)
         XCTAssertFalse(manager.hasJob)

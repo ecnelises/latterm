@@ -157,9 +157,9 @@ final class JobServerPool {
         for waiting in attempt.waiting { waiting(ownership == nil ? nil : connection) }
     }
 
-    func returnUnclaimed(_ child: MultiServerChild, on connection: JobServerConnection) {
+    func returnUnclaimed(_ child: MultiServerChild, socket: Int32, client: MultiServerClient) {
         queue.async {
-            guard self.active[connection.number] === connection, child.fd >= 0,
+            guard let connection = self.active[socket], connection.client === client, child.fd >= 0,
                   !connection.unclaimed.contains(child) else { return }
             connection.unclaimed.discover(child)
         }

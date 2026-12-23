@@ -48,15 +48,6 @@ struct MultiServerJobIdentity: Hashable, Sendable {
         if launchID != 0 { fields["Launch ID"] = String(format: "%016llx", launchID) }
         return fields
     }
-
-    var connection: iTermGeneralServerConnection {
-        var result = iTermGeneralServerConnection()
-        result.type = .multi
-        result.multi.number = socket
-        result.multi.pid = pid
-        result.multi.launchID = launchID
-        return result
-    }
 }
 
 extension MultiServerJobManager {

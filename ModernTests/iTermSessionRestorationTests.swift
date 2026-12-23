@@ -455,13 +455,13 @@ extension iTermSessionRestorationTests {
         var socketNumber: Int32?
         var launchID: UInt64?
         var pid: NSNumber?
-        var reply: ((iTermJobManagerPartialResult) -> Void)?
+        var reply: ((iTermJobManagerPartialResult?) -> Void)?
 
-        override func asyncPartialAttach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber,
-                                         completion: @escaping (iTermJobManagerPartialResult) -> Void) {
-            socketNumber = connection.multi.number
-            launchID = connection.multi.launchID
-            self.pid = pid
+        override func reserve(_ identity: MultiServerJobIdentity,
+                              completion: @escaping (iTermJobManagerPartialResult?) -> Void) {
+            socketNumber = identity.socket
+            launchID = identity.launchID
+            pid = NSNumber(value: identity.pid)
             reply = completion
         }
     }

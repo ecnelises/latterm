@@ -82,6 +82,9 @@ Terminal-first fork changes:
   values out of launch request logs.
 - Restore older dedicated sessions without
   waiting for their helpers on the UI thread.
+- Only open recovery tabs for claimed jobs.
+- Keep jobs available if a restoring window
+  closes before attaching them.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
