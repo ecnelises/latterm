@@ -15,6 +15,7 @@ to version 3.6.7 and duplicates some items in
 betas since then.
 
 Terminal-first fork changes:
+- Align typed text in the terminal find bar.
 - Choose Quit and Keep Sessions to reconnect
   eligible jobs next launch without changing
   your usual quit settings. Heavy output may
