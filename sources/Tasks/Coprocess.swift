@@ -45,10 +45,10 @@ import Darwin
         }
         // Share the PTY filters so diagnostics from the GUI’s malloc debugger
         // are never mistaken for errors printed by the child.
-        let inherited = PTYTask.mutableEnvironmentDictionary() as? [String: String] ?? [:]
+        let inherited = ChildProcessEnvironment.inherited()
         let variables = inherited.merging(environment) { _, value in value }
         let child = try ProcessSpawn.start(executable: "/bin/sh", arguments: ["-c", command],
-                                           environment: variables.map { "\($0.key)=\($0.value)" },
+                                           environment: ChildProcessEnvironment.entries(variables),
                                            descriptors: [stdin, stdout, stderr], newSession: false)
         return Coprocess(pid: child, command: command,
                          reading: handles.release(fromChild), writing: handles.release(toChild),

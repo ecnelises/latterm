@@ -4,15 +4,12 @@
 #import "PTYTask+Private.h"
 
 #import "DebugLogging.h"
-#import "iTermNotificationController.h"
 #import "iTermProcessCache.h"
 #import "TaskNotifier.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"
-#import "iTermOpenDirectory+MainApp.h"
 #import "iTermThreadSafety.h"
 #import "iTermTmuxJobManager.h"
-#import "NSDictionary+iTerm.h"
 
 #import "iTerm2SharedARC-Swift.h"
 #include <errno.h>
@@ -25,7 +22,6 @@
 @end
 
 @implementation PTYTask {
-    int status;
     NSString* path;
     BOOL hasOutput;
 
@@ -33,7 +29,6 @@
 
     Coprocess *coprocess_;  // synchronized (self)
     BOOL brokenPipe_;  // synchronized (self)
-    NSString *command_;  // Command that was run if launchWithPath:arguments:etc was called
 
     BOOL _paused;
 
@@ -137,10 +132,6 @@
     return self.jobManager.externallyVisiblePid;
 }
 
-- (int)status {
-    return status;
-}
-
 - (NSString *)path {
     return path;
 }
@@ -220,7 +211,7 @@
 }
 
 - (NSString *)originalCommand {
-    return command_;
+    return self.path;
 }
 
 - (void)launchWithPath:(NSString *)progpath
@@ -232,23 +223,17 @@
       maybeScaleFactor:(CGFloat)maybeScaleFactor
                 isUTF8:(BOOL)isUTF8
             completion:(void (^)(BOOL launched))completion {
-    RLog(@"Launch job with %@ arguments and %@ environment overrides, grid %@, UTF8=%@",
-         @(args.count), @(env.count), VT100GridSizeDescription(gridSize), @(isUTF8));
-
-    if ([self.jobManager isKindOfClass:SingleJobManager.class] &&
-        [(SingleJobManager *)self.jobManager usesServer] &&
-        ![iTermAdvancedSettingsModel bootstrapDaemon]) {
-        env = [env dictionaryBySettingObject:@"1" forKey:@"ITERM2_DISABLE_BOOTSTRAP"];
-    }
-    [self reallyLaunchWithPath:progpath
-                     arguments:args
-                   environment:env
-                   customShell:customShell
-                      gridSize:gridSize
-                      viewSize:viewSize
-              maybeScaleFactor:maybeScaleFactor
-                        isUTF8:isUTF8
-                    completion:completion];
+    path = [progpath copy];
+    [_winSizeController setInitialSize:gridSize viewSize:viewSize scaleFactor:maybeScaleFactor];
+    [self startJob:progpath
+         arguments:args
+       environment:env
+       customShell:customShell
+          gridSize:gridSize
+          viewSize:viewSize
+       scaleFactor:maybeScaleFactor
+              utf8:isUTF8
+        completion:completion];
 }
 
 - (void)setTmuxClientProcessID:(NSNumber *)tmuxClientProcessID {
@@ -446,185 +431,8 @@
 
 #pragma mark - Private
 
-#pragma mark Task Launching Helpers
-
-+ (NSMutableDictionary *)mutableEnvironmentDictionary {
-    NSMutableDictionary *result = [NSMutableDictionary dictionary];
-    extern char **environ;
-    if (environ != NULL) {
-        NSSet<NSString *> *forbiddenKeys = [NSSet setWithArray:@[ @"NSZombieEnabled",
-                                                                  @"PrefersMallocStackLoggingLite"]];
-        for (int i = 0; environ[i]; i++) {
-            NSString *kvp = [NSString stringWithUTF8String:environ[i]];
-            NSRange equalsRange = [kvp rangeOfString:@"=" options:NSLiteralSearch];
-            if (equalsRange.location != NSNotFound) {
-                NSString *key = [kvp substringToIndex:equalsRange.location];
-                NSString *value = [kvp substringFromIndex:equalsRange.location + 1];
-                if (![forbiddenKeys containsObject:key] && ![key hasPrefix:@"MallocStackLogging"]) {
-                    result[key] = value;
-                }
-            } else {
-                result[kvp] = @"";
-            }
-        }
-    }
-    return result;
-}
-
-// Returns a NSMutableDictionary containing the key-value pairs defined in the
-// global "environ" variable.
-- (NSMutableDictionary *)mutableEnvironmentDictionary {
-    return [PTYTask mutableEnvironmentDictionary];
-}
-
-- (NSArray<NSString *> *)environWithOverrides:(NSDictionary *)env {
-    NSMutableDictionary *environmentDict = [self mutableEnvironmentDictionary];
-    for (NSString *k in env) {
-        environmentDict[k] = env[k];
-    }
-    [environmentDict removeObjectForKey:@"SHLVL"];  // Issue 9756
-    NSMutableArray<NSString *> *environment = [NSMutableArray array];
-    for (NSString *k in environmentDict) {
-        NSString *temp = [NSString stringWithFormat:@"%@=%@", k, environmentDict[k]];
-        [environment addObject:temp];
-    }
-    return environment;
-}
-
-- (NSDictionary *)environmentBySettingShell:(NSDictionary *)originalEnvironment {
-    NSString *shell = [iTermOpenDirectory userShell];
-    if (!shell) {
-        return originalEnvironment;
-    }
-    NSMutableDictionary *newEnvironment = [originalEnvironment mutableCopy];
-    newEnvironment[@"SHELL"] = [shell copy];
-    return newEnvironment;
-}
-
-- (void)setCommand:(NSString *)command {
-    command_ = [command copy];
-}
-
 - (NSString *)tty {
     return self.jobManager.tty;
-}
-
-- (void)setTty:(NSString *)tty {
-    self.jobManager.tty = tty;
-    if ([NSThread isMainThread]) {
-        [self.delegate taskDidChangeTTY:self];
-    } else {
-        __weak id<PTYTaskDelegate> delegate = self.delegate;
-        __weak __typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong __typeof(self) strongSelf = weakSelf;
-            if (strongSelf) {
-                [delegate taskDidChangeTTY:strongSelf];
-            }
-        });
-    }
-}
-
-- (void)reallyLaunchWithPath:(NSString *)progpath
-                   arguments:(NSArray *)args
-                 environment:(NSDictionary *)env
-                 customShell:(NSString *)customShell
-                    gridSize:(VT100GridSize)gridSize
-                    viewSize:(NSSize)pointSize
-            maybeScaleFactor:(CGFloat)maybeScaleFactor
-                      isUTF8:(BOOL)isUTF8
-                  completion:(void (^)(BOOL launched))completion {
-    NSSize viewSize = pointSize;
-    if (maybeScaleFactor > 0) {
-        viewSize.width *= maybeScaleFactor;
-        viewSize.height *= maybeScaleFactor;
-    }
-    __block iTermTTYState ttyState;
-    PTYTaskSize newSize = {
-        .cellSize = iTermTTYCellSizeMake(gridSize.width, gridSize.height),
-        .pixelSize = iTermTTYPixelSizeMake(viewSize.width, viewSize.height)
-    };
-    DLog(@"Initialize tty with cell size %d x %d, pixel size %d x %d",
-         newSize.cellSize.width,
-         newSize.cellSize.height,
-         newSize.pixelSize.width,
-         newSize.pixelSize.height);
-    iTermTTYStateInit(&ttyState,
-                      newSize.cellSize,
-                      newSize.pixelSize,
-                      isUTF8);
-    [_winSizeController setInitialSize:gridSize
-                              viewSize:pointSize
-                           scaleFactor:maybeScaleFactor];
-    
-    [self setCommand:progpath];
-    if (customShell) {
-        DLog(@"Use custom shell");
-        env = [env dictionaryBySettingObject:customShell forKey:@"SHELL"];
-    } else {
-        env = [self environmentBySettingShell:env];
-    }
-
-    path = [progpath copy];
-    NSString *commandToExec = [progpath stringByStandardizingPath];
-
-    NSMutableArray<NSString *> *argv = [NSMutableArray array];
-    [argv addObject:commandToExec];
-    [argv addObjectsFromArray:args];
-
-    NSArray<NSString *> *newEnviron = [self environWithOverrides:env];
-
-    // Note: stringByStandardizingPath will automatically call stringByExpandingTildeInPath.
-    NSString *initialPwd = [[env objectForKey:@"PWD"] stringByStandardizingPath];
-    [self.jobManager forkAndExecWithTtyState:ttyState
-                                     argpath:commandToExec
-                                        argv:argv
-                                  initialPwd:initialPwd ?: NSHomeDirectory()
-                                  newEnviron:newEnviron
-                                        task:self
-                                  completion:
-     ^(iTermJobManagerForkAndExecStatus status, NSNumber *optionalErrorCode) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self didForkAndExec:progpath
-                      withStatus:status
-               optionalErrorCode:optionalErrorCode];
-            if (completion) {
-                completion(status == iTermJobManagerForkAndExecStatusSuccess);
-            }
-        });
-    }];
-}
-
-// Main queue
-- (void)didForkAndExec:(NSString *)progpath
-            withStatus:(iTermJobManagerForkAndExecStatus)status
-     optionalErrorCode:(NSNumber *)optionalErrorCode {
-    switch (status) {
-        case iTermJobManagerForkAndExecStatusSuccess:
-            // Parent
-            [self setTty:self.jobManager.tty];
-            DLog(@"finished succesfully");
-            break;
-
-        case iTermJobManagerForkAndExecStatusFailedToFork: {
-            RLog(@"Unable to launch terminal process, system error %@", optionalErrorCode);
-            NSString *error = NSLocalizedString(@"The terminal process couldn’t start.", @"Job launch failed");
-            if (optionalErrorCode.intValue > 0) {
-                error = [error stringByAppendingFormat:@" %s", strerror(optionalErrorCode.intValue)];
-            }
-            [[iTermNotificationController sharedInstance] notify:NSLocalizedString(@"Couldn’t start process", @"Job launch failure")
-                                                 withDescription:error];
-            [self.delegate taskDiedWithError:error];
-            break;
-        }
-
-        case iTermJobManagerForkAndExecStatusTaskDiedImmediately:
-        case iTermJobManagerForkAndExecStatusServerError:
-        case iTermJobManagerForkAndExecStatusServerLaunchFailed:
-            [self.delegate taskDiedImmediately];
-            break;
-
-    }
 }
 
 #pragma mark I/O

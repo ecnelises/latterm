@@ -158,8 +158,6 @@ typedef NS_OPTIONS(NSUInteger, iTermJobManagerAttachResults) {
 // This is used by channels. It takes care of handling IO and this is the one strong reference to the ioBuffer.
 @property(nonatomic, strong) iTermIOBuffer *ioBuffer;
 
-+ (NSMutableDictionary *)mutableEnvironmentDictionary;
-
 - (instancetype)init;
 
 - (BOOL)hasBrokenPipe;

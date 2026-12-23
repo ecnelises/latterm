@@ -224,7 +224,7 @@
 #import "iTermMultiServerProtocol.h"
 #import "iTermThreadSafety.h"
 #import "iTermFileDescriptorClient.h"
-#import "PTYTask.h"
+#import "PTYTask+Private.h"
 #import "PTYTextView+ARC.h"
 #import "PTYTextView.h"
 #import "PTYTextView+Private.h"

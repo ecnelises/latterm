@@ -91,6 +91,8 @@ Terminal-first fork changes:
 - Confirm a session parameter with Return,
   including an explicitly empty value.
 - Cancel the launch when its prompt closes.
+- Snapshot the environment before starting
+  a shell or coprocess.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.
