@@ -12,7 +12,6 @@
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermGraphicSource.h"
 #import "iTermLSOF.h"
-#import "iTermProcessCache.h"
 #import "iTermWarning.h"
 #import "NSAppearance+iTerm.h"
 #import "NSArray+iTerm.h"

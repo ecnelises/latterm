@@ -7,7 +7,6 @@
 #import <XCTest/XCTest.h>
 
 #import "iTermJobTreeViewController.h"
-#import "iTermProcessCache.h"
 #import "iTerm2SharedARC-Swift.h"
 
 @interface iTermJobTreeViewController (TestActions)

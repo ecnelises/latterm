@@ -127,7 +127,7 @@ final class ProcessAncestorNameCacheTests: XCTestCase {
         let cache = ProcessNameCache.shared
         cache.record(pid: 42, ppid: 7, title: "claude")
         cache.record(pid: 43, ppid: 7, title: "caffeinate")
-        cache.prune(toLivePids: [NSNumber(value: 42)])
+        cache.prune(toLivePids: [42])
         XCTAssertEqual(cache.lastKnownTitle(pid: 42, ppid: 7), "claude")
         XCTAssertNil(cache.lastKnownTitle(pid: 43, ppid: 7), "pruned pid must be gone")
     }

@@ -9,7 +9,6 @@
 
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermAdvancedSettingsModel.h"
-#import "iTermProcessCache.h"
 #import "iTermTextExtractor.h"
 #import "NSColor+iTerm.h"
 #import "NSDictionary+iTerm.h"

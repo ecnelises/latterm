@@ -93,6 +93,10 @@ Terminal-first fork changes:
 - Cancel the launch when its prompt closes.
 - Snapshot the environment before starting
   a shell or coprocess.
+- Keep job changes that arrive during a
+  process scan and ignore stale results.
+- Refresh foreground job titles without
+  blocking lookups during a process scan.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

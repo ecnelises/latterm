@@ -11,7 +11,7 @@
 #import "DebugLogging.h"
 #import "iTermMalloc.h"
 #import "iTermPidInfoClient.h"
-#import "iTermProcessCache.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermSocketAddress.h"
 #import "iTermSyntheticConfParser.h"
 #import "NSArray+iTerm.h"

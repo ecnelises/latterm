@@ -4,7 +4,6 @@
 #import "PTYTask+Private.h"
 
 #import "DebugLogging.h"
-#import "iTermProcessCache.h"
 #import "TaskNotifier.h"
 #import "iTermAdvancedSettingsModel.h"
 #import "iTermLSOF.h"

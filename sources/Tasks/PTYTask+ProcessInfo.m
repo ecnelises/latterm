@@ -8,7 +8,7 @@
 #import "PTYTask+ProcessInfo.h"
 #import "PTYTask+Private.h"
 
-#import "iTermProcessCache.h"
+#import "iTerm2SharedARC-Swift.h"
 
 @implementation PTYTask (ProcessInfo)
 

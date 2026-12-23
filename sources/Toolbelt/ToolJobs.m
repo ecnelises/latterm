@@ -11,7 +11,6 @@
 #import "DebugLogging.h"
 #import "iTerm2SharedARC-Swift.h"
 #import "iTermJobTreeViewController.h"
-#import "iTermProcessCache.h"
 #import "iTermToolWrapper.h"
 #import "NSArray+iTerm.h"
 #import "NSFont+iTerm.h"

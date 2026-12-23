@@ -14,7 +14,7 @@
 #import "NSObject+iTerm.h"
 #import "iTermJobTreeViewController.h"
 #import "iTermPreferences.h"
-#import "iTermProcessCache.h"
+#import "iTerm2SharedARC-Swift.h"
 #import "iTermVariableReference.h"
 
 NS_ASSUME_NONNULL_BEGIN

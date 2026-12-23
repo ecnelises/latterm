@@ -580,7 +580,7 @@ class iTermProcessInfo: NSObject {
 // ancestor is harmful). Entries are keyed by pid and validated against ppid so a
 // reused pid doesn't inherit an unrelated process's name. Only foreground-chain
 // ancestors are ever recorded, so the map is naturally small; it is pruned to the
-// live pid set once per process-cache update (see `-[iTermProcessCache reallyUpdate]`)
+// live pid set once per process-cache update (see `LocalProcessCache.scan`)
 // so it stays bounded over a long-lived session.
 @objc(iTermProcessNameCache)
 class ProcessNameCache: NSObject {
@@ -629,9 +629,8 @@ class ProcessNameCache: NSObject {
     }
 
     // Drops entries for pids that are no longer alive to bound the maps' size.
-    @objc(pruneToLivePids:)
-    func prune(toLivePids livePids: [NSNumber]) {
-        let live = Set(livePids.map { $0.int32Value })
+    func prune(toLivePids livePids: [pid_t]) {
+        let live = Set(livePids)
         mutex.sync {
             entriesByPID = entriesByPID.filter { live.contains($0.key) }
             loggedAnomalyPIDs.formIntersection(live)

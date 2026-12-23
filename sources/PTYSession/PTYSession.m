@@ -116,7 +116,6 @@
 #import "iTermPasteHelper.h"
 #import "iTermPreferences.h"
 #import "iTermPowerManager.h"
-#import "iTermProcessCache.h"
 #import "iTermProfilePreferences.h"
 #import "iTermRateLimitedUpdate.h"
 #import "iTermRestorableSession.h"
@@ -613,7 +612,7 @@ typedef NS_ENUM(NSUInteger, iTermSSHState) {
                                                    object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(foregroundJobAncestorsDidChange:)
-                                                     name:iTermProcessCacheForegroundJobAncestorsDidChangeNotification
+                                                     name:iTermProcessCache.ancestorsDidChange
                                                    object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(sessionContentsChanged:)
@@ -4088,7 +4087,7 @@ ITERM_WEAKLY_REFERENCEABLE
 // the session (the title poll freezes once the session has exited, so the
 // final "job gone" transition would otherwise never be observed).
 - (void)foregroundJobAncestorsDidChange:(NSNotification *)notification {
-    const pid_t pid = [notification.userInfo[iTermProcessCacheForegroundJobAncestorsPidKey] intValue];
+    const pid_t pid = [notification.userInfo[iTermProcessCache.ancestorPIDKey] intValue];
     // Match the cache's tracked root pid, which is the tmux client pid for a
     // tmux integration session (PTYTask registers tmuxClientProcessID) and the
     // shell pid otherwise. This mirrors the effective pid the title poll uses
@@ -4098,7 +4097,7 @@ ITERM_WEAKLY_REFERENCEABLE
     if (pid != effectivePid) {
         return;
     }
-    NSArray<NSString *> *ancestors = notification.userInfo[iTermProcessCacheForegroundJobAncestorsKey];
+    NSArray<NSString *> *ancestors = notification.userInfo[iTermProcessCache.ancestorsKey];
     [self applyForegroundJobAncestors:ancestors];
 }
 
