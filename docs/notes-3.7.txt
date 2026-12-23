@@ -77,6 +77,9 @@ Terminal-first fork changes:
   single-job launch or reconnect fails.
 - Recover leftover sessions as tabs without
   blocking the UI on legacy server handshakes.
+- Avoid duplicate launches during prompts.
+- Keep command arguments and environment
+  values out of launch request logs.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

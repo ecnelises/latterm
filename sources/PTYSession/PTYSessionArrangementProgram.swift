@@ -71,25 +71,20 @@ import AppKit
 
     @objc(requestForSession:type:oldCWD:hasContents:arrangementName:completion:)
     func request(for session: PTYSession, type: iTermObjectType, oldCWD: String?, hasContents: Bool,
-                 arrangementName: String?, completion: @escaping (PTYSession?, Bool) -> Void) -> iTermSessionAttachOrLaunchRequest {
+                 arrangementName: String?, completion: @escaping (PTYSession?, Bool) -> Void) -> SessionLaunchRequest {
         var launchCommand = complete ? command : nil
         if oldCWD != nil, let command = launchCommand,
            command == ITAddressBookMgr.standardLoginCommand() || command == ITAddressBookMgr.legacyStandardLoginCommand() {
             // A bare login command would discard the restored directory.
             launchCommand = ITAddressBookMgr.shellLauncherCommand(withCustomShell: customShell)
         }
-        let request = iTermSessionAttachOrLaunchRequest(session: session, canPrompt: false, objectType: type,
-                                                        hasServerConnection: false, serverConnection: iTermGeneralServerConnection(),
-                                                        urlString: nil, allowURLSubs: false,
-                                                        environment: complete ? environment : [:],
-                                                        customShell: complete ? customShell : nil, oldCWD: oldCWD,
-                                                        forceUseOldCWD: hasContents && !(oldCWD ?? "").isEmpty,
-                                                        command: launchCommand, isUTF8: complete ? utf8 : nil,
-                                                        substitutions: complete ? substitutions : nil,
-                                                        windowController: session.delegate?.realParentWindow() as? PseudoTerminal,
-                                                        ready: nil, completion: completion)
-        request.fromArrangement = true
-        request.arrangementName = arrangementName
-        return request
+        return SessionLaunchRequest(
+            session: session, objectType: type, origin: .arrangement(arrangementName),
+            environment: complete ? environment : [:], customShell: complete ? customShell : nil,
+            oldCWD: oldCWD, forceUseOldCWD: hasContents && !(oldCWD ?? "").isEmpty,
+            command: launchCommand, isUTF8: complete ? utf8 : nil,
+            substitutions: complete ? substitutions : nil,
+            windowController: session.delegate?.realParentWindow() as? PseudoTerminal,
+            completion: completion)
     }
 }

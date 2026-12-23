@@ -62,14 +62,40 @@ final class SessionLaunchOperationTests: XCTestCase {
         return session
     }
 
-    private func request(_ session: RecordingSession, command: String? = "example", server: Bool = false,
-                         prompt: Bool = false, oldCWD: String? = nil) -> iTermSessionAttachOrLaunchRequest {
-        iTermSessionAttachOrLaunchRequest(session: session, canPrompt: prompt, objectType: .paneObject,
-                                         hasServerConnection: server, serverConnection: iTermGeneralServerConnection(),
-                                         urlString: nil, allowURLSubs: true, environment: ["PRESERVE": "value"],
-                                         customShell: nil, oldCWD: oldCWD, forceUseOldCWD: false,
-                                         command: command, isUTF8: true, substitutions: nil,
-                                         windowController: nil, ready: nil, completion: nil)
+    private func request(_ session: RecordingSession, command: String? = "example",
+                         origin: SessionLaunchRequest.Origin = .new, prompt: Bool = false,
+                         oldCWD: String? = nil) -> SessionLaunchRequest {
+        SessionLaunchRequest(session: session, canPrompt: prompt, objectType: .paneObject, origin: origin,
+                             allowURLSubs: true, environment: ["PRESERVE": "value"],
+                             oldCWD: oldCWD, command: command, isUTF8: true)
+    }
+
+    func testSubmissionIsClaimedBeforeReentrantPrompt() throws {
+        let session = try makeSession()
+        let launch = request(session, command: "$$COMMAND$$", prompt: true)
+        launch.perform { _, _ in
+            launch.perform { _, _ in XCTFail("An active request prompted twice"); return nil }
+            iTermSessionFactory().attachOrLaunch(with: launch)
+            return "resolved"
+        }
+        XCTAssertEqual(session.starts, ["$$COMMAND$$"])
+        XCTAssertEqual(session.launchSubstitutions?["$$COMMAND$$"] as? String, "resolved")
+        XCTAssertNil(launch.substitutions)
+        XCTAssertNil(launch.environment?["PWD"])
+        session.complete(true)
+        launch.perform { _, _ in XCTFail("A finished request prompted again"); return nil }
+        XCTAssertEqual(session.initialized, 1)
+    }
+
+    func testDescriptionOmitsLaunchData() throws {
+        let session = try makeSession([KEY_NAME: "sensitive profile"])
+        let launch = SessionLaunchRequest(
+            session: session, objectType: .paneObject, origin: .arrangement("sensitive name"),
+            urlString: "https://sensitive.invalid/", environment: ["KEY": "sensitive environment"],
+            customShell: "sensitive shell", oldCWD: "sensitive directory",
+            command: "sensitive arguments", substitutions: ["$$VALUE$$": "sensitive parameter"])
+        XCTAssertFalse(launch.description.contains("sensitive"))
+        XCTAssertFalse(launch.debugDescription.contains("sensitive"))
     }
 
     func testDuplicateSubmissionAndLaunchCallbackDoNotRelaunchOrCompleteTwice() throws {
@@ -96,8 +122,7 @@ final class SessionLaunchOperationTests: XCTestCase {
 
     func testSuccessfulRestorationLeavesInitializationToTheRestorer() throws {
         let session = try makeSession()
-        let launch = request(session)
-        launch.fromArrangement = true
+        let launch = request(session, origin: .arrangement(nil))
         var finished = [Bool]()
         launch.completion = { child, ok in
             XCTAssertTrue(child === session)
@@ -116,8 +141,7 @@ final class SessionLaunchOperationTests: XCTestCase {
             let task = try XCTUnwrap(AttachingTask())
             task.result = result
             session.shell = task
-            let launch = request(session)
-            launch.partialAttachment = Partial()
+            let launch = request(session, origin: .adoption(.reserved(Partial())))
             var ready = [Bool]()
             launch.ready = { ready.append($0) }
             iTermSessionFactory().attachOrLaunch(with: launch)
@@ -135,7 +159,8 @@ final class SessionLaunchOperationTests: XCTestCase {
 
     func testFailedServerAdoptionNeverLaunchesOrReportsReadyEarly() throws {
         let session = try makeSession()
-        let launch = request(session, server: true)
+        let identity = try XCTUnwrap(MultiServerJobIdentity(socket: 1, pid: 23, launchID: 47))
+        let launch = request(session, origin: .adoption(.shared(identity)))
         var ready = [Bool]()
         var finished = [Bool]()
         launch.ready = { ready.append($0) }

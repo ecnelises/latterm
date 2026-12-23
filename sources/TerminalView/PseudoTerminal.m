@@ -6526,31 +6526,19 @@ ITERM_WEAKLY_REFERENCEABLE
 
     __weak __typeof(self) weakSelf = self;
     __weak PTYTask *launchingTask = newSession.shell;
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:newSession
-                                                      canPrompt:YES
-                                                     objectType:iTermPaneObject
-                                            hasServerConnection:NO
-                                               serverConnection:(iTermGeneralServerConnection){}
-                                                      urlString:nil
-                                                   allowURLSubs:NO
-                                                    environment:@{}
-                                                    customShell:[ITAddressBookMgr customShellForProfile:theBookmark]
-                                                         oldCWD:oldCWD
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:self
-                                                          ready:^(BOOL ok) {
+    [self.sessionFactory launchSession:newSession
+                             objectType:iTermPaneObject
+                               inWindow:self
+                      previousDirectory:oldCWD
+                            environment:@{}
+                                  ready:^(BOOL ok) {
         if (!ok && !newSession.exited && newSession.shell == launchingTask) {
             RLog(@"Launch failed");
             [newSession terminate];
             [[weakSelf tabForSession:newSession] removeSession:newSession];
         }
     }
-                                                     completion:completion];
-    [self.sessionFactory attachOrLaunchWithRequest:launchRequest];
+                             completion:completion];
     return newSession;
 }
 
@@ -8820,29 +8808,13 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     // Add this session to our term and make it current
     [self addSession:aSession inTabAtIndex:tabIndex];
 
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:aSession
-                                                      canPrompt:YES
-                                                     objectType:objectType
-                                               hasServerConnection:NO
-                                                  serverConnection:(iTermGeneralServerConnection){}
-                                                      urlString:nil
-                                                   allowURLSubs:NO
-                                                    environment:environment
-                                                    customShell:[ITAddressBookMgr customShellForProfile:profile]
-                                                         oldCWD:previousDirectory
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:self
-                                                          ready:nil
-                                                     completion:^(PTYSession * _Nullable newSession, BOOL ok) {
-        if (completion) {
-            completion(newSession, ok);
-        }
-    }];
-    [self.sessionFactory attachOrLaunchWithRequest:launchRequest];
+    [self.sessionFactory launchSession:aSession
+                             objectType:objectType
+                               inWindow:self
+                      previousDirectory:previousDirectory
+                            environment:environment
+                                  ready:nil
+                             completion:completion];
 
     // On Lion, a window that can join all spaces can't go fullscreen.
     if ([self numberOfTabs] == 1) {

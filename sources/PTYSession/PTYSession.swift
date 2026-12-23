@@ -1225,23 +1225,14 @@ extension PTYSession {
                             let cmd = resolved.isEmpty
                                 ? nil
                                 : ITAddressBookMgr.commandByWrapping(inLoginShell: resolved)
-                            let request = iTermSessionAttachOrLaunchRequest(
+                            let request = SessionLaunchRequest(
                                 session: newSession,
-                                canPrompt: false,
                                 objectType: .paneObject,
-                                hasServerConnection: false,
-                                serverConnection: iTermGeneralServerConnection(),
                                 urlString: urlString,
-                                allowURLSubs: false,
                                 environment: ["ITERM_WORKGROUP_ID": workgroupInstanceID],
-                                customShell: nil,
                                 oldCWD: oldCWD,
                                 forceUseOldCWD: true,
-                                command: cmd,
-                                isUTF8: nil,
-                                substitutions: nil,
-                                windowController: nil,
-                                ready: nil) { _, _ in }
+                                command: cmd)
                             factory.attachOrLaunch(with: request)
                         }
                         seal.fulfill(newSession)
@@ -1250,30 +1241,22 @@ extension PTYSession {
                     let command = config.command.isEmpty
                         ? nil
                         : ITAddressBookMgr.commandByWrapping(inLoginShell: config.command)
-                    let launchRequest = iTermSessionAttachOrLaunchRequest(
+                    let launchRequest = SessionLaunchRequest(
                         session: newSession,
-                        canPrompt: false,
                         objectType: .paneObject,
-                        hasServerConnection: false,
-                        serverConnection: iTermGeneralServerConnection(),
                         urlString: urlString,
-                        allowURLSubs: false,
                         environment: ["ITERM_WORKGROUP_ID": workgroupInstanceID],
-                        customShell: nil,
                         oldCWD: oldCWD,
                         forceUseOldCWD: true,
                         command: command,
-                        isUTF8: nil,
-                        substitutions: nil,
-                        windowController: nil,
-                        ready: nil) { session, ok in
+                        completion: { session, ok in
                             if ok, let session {
                                 session.bury()
                                 seal.fulfill(session)
                             } else {
                                 seal.reject(iTermError("Failed to create session"))
                             }
-                        }
+                        })
                     factory.attachOrLaunch(with: launchRequest)
                 }
             }

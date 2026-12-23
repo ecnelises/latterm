@@ -35,23 +35,15 @@ extension PTYSession {
             RLog("PTYSession[\(self.guid)]: code-review overlay Start pressed, launching deferred program")
             let wrapped = self.wrappedCommandForCodeReview(text: text,
                                                             rawCommand: rawCommand)
-            let request = iTermSessionAttachOrLaunchRequest(
+            let request = SessionLaunchRequest(
                 session: self,
-                canPrompt: false,
                 objectType: objectType,
-                hasServerConnection: false,
-                serverConnection: iTermGeneralServerConnection(),
                 urlString: urlString,
-                allowURLSubs: false,
                 environment: ["ITERM_WORKGROUP_ID": workgroupInstanceID],
-                customShell: nil,
                 oldCWD: oldCWD,
                 forceUseOldCWD: true,
                 command: wrapped,
-                isUTF8: nil,
-                substitutions: nil,
-                windowController: windowController,
-                ready: nil) { _, _ in }
+                windowController: windowController)
             factory.attachOrLaunch(with: request)
         }
     }

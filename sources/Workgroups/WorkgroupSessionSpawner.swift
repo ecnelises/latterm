@@ -336,23 +336,15 @@ final class DefaultWorkgroupSessionSpawner: WorkgroupSessionSpawner {
                     let cmd = resolved.isEmpty
                         ? nil
                         : ITAddressBookMgr.commandByWrapping(inLoginShell: resolved)
-                    let request = iTermSessionAttachOrLaunchRequest(
+                    let request = SessionLaunchRequest(
                         session: session,
-                        canPrompt: false,
                         objectType: objectType,
-                        hasServerConnection: false,
-                        serverConnection: iTermGeneralServerConnection(),
                         urlString: url,
-                        allowURLSubs: false,
                         environment: ["ITERM_WORKGROUP_ID": workgroupInstanceID],
-                        customShell: nil,
                         oldCWD: oldCWD,
                         forceUseOldCWD: true,
                         command: cmd,
-                        isUTF8: nil,
-                        substitutions: nil,
-                        windowController: windowController,
-                        ready: nil) { _, _ in }
+                        windowController: windowController)
                     factory.attachOrLaunch(with: request)
                 }
                 session.presentDiffWaitingPromptOverlay()
@@ -369,23 +361,15 @@ final class DefaultWorkgroupSessionSpawner: WorkgroupSessionSpawner {
             let cmd = config.command.isEmpty
                 ? nil
                 : ITAddressBookMgr.commandByWrapping(inLoginShell: config.command)
-            let request = iTermSessionAttachOrLaunchRequest(
+            let request = SessionLaunchRequest(
                 session: session,
-                canPrompt: false,
                 objectType: objectType,
-                hasServerConnection: false,
-                serverConnection: iTermGeneralServerConnection(),
                 urlString: url,
-                allowURLSubs: false,
                 environment: ["ITERM_WORKGROUP_ID": workgroupInstanceID],
-                customShell: nil,
                 oldCWD: oldCWD,
                 forceUseOldCWD: true,
                 command: cmd,
-                isUTF8: nil,
-                substitutions: nil,
-                windowController: windowController,
-                ready: nil) { _, _ in }
+                windowController: windowController)
             factory.attachOrLaunch(with: request)
         }
     }

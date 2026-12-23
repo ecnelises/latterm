@@ -7,10 +7,7 @@ import AppKit
         case dedicated(pid_t)
         case shared(Int32)
     }
-    enum Job {
-        case shared(MultiServerJobIdentity)
-        case reserved(iTermPartialAttachment)
-    }
+    typealias Job = SessionAttachment
 
     typealias Resolve = (Endpoint, @escaping ([Job]) -> Void) -> Void
     typealias Present = (Job, PseudoTerminal?, @escaping (PseudoTerminal?) -> Void) -> Void
@@ -162,27 +159,13 @@ import AppKit
             guard let factory = terminal.sessionFactory else { return ready(nil) }
             let session = factory.newSession(withProfile: profile, parent: nil)
             terminal.addSession(inNewTab: session)
-            let connection: iTermGeneralServerConnection?
-            let attachment: iTermPartialAttachment?
-            switch job {
-            case .shared(let identity):
-                connection = identity.connection
-                attachment = nil
-            case .reserved(let reserved):
-                connection = nil
-                attachment = reserved
-            }
-            let request = iTermSessionAttachOrLaunchRequest(
-                session: session, canPrompt: false, objectType: .windowObject,
-                hasServerConnection: connection != nil, serverConnection: connection ?? iTermGeneralServerConnection(),
-                urlString: nil, allowURLSubs: false, environment: [:],
-                customShell: ITAddressBookMgr.customShell(forProfile: profile), oldCWD: nil, forceUseOldCWD: false,
-                command: nil, isUTF8: nil, substitutions: nil, windowController: terminal,
+            let request = SessionLaunchRequest(
+                session: session, objectType: .windowObject, origin: .adoption(job),
+                environment: [:], windowController: terminal,
                 ready: { ok in
-                    if ok, attachment != nil { session.updateSizeAfterAttach() }
+                    if ok, case .reserved = job { session.updateSizeAfterAttach() }
                     ready(ok ? session : nil)
-                }, completion: nil)
-            request.partialAttachment = attachment
+                })
             factory.attachOrLaunch(with: request)
         }
         launcher.didCreateSession = { session in

@@ -18,95 +18,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface iTermSessionAttachOrLaunchRequest()
-@property (nonatomic) BOOL submitted;
-- (NSString *)redactedDescription;
-@end
-
-@implementation iTermSessionAttachOrLaunchRequest
-
-+ (instancetype)launchRequestWithSession:(PTYSession *)aSession
-                               canPrompt:(BOOL)canPrompt
-                              objectType:(iTermObjectType)objectType
-                     hasServerConnection:(BOOL)hasServerConnection
-                        serverConnection:(iTermGeneralServerConnection)serverConnection
-                               urlString:(nullable NSString *)urlString
-                            allowURLSubs:(BOOL)allowURLSubs
-                             environment:(nullable NSDictionary *)environment
-                             customShell:(nullable NSString *)customShell
-                                  oldCWD:(nullable NSString *)oldCWD
-                          forceUseOldCWD:(BOOL)forceUseOldCWD
-                                 command:(nullable NSString *)command
-                                  isUTF8:(nullable NSNumber *)isUTF8Number
-                           substitutions:(nullable NSDictionary *)substitutions
-                        windowController:(nullable PseudoTerminal *)windowController
-                                   ready:(void (^ _Nullable)(BOOL ok))ready
-                              completion:(void (^ _Nullable)(PTYSession * _Nullable, BOOL))completion {
-    iTermSessionAttachOrLaunchRequest *request = [[self alloc] init];
-    request.session = aSession;
-    request.canPrompt = canPrompt;
-    request.objectType = objectType;
-    request.hasServerConnection = hasServerConnection;
-    request.xx_serverConnection = serverConnection;
-    request.urlString = urlString;
-    request.allowURLSubs = allowURLSubs;
-    request.environment = environment;
-    request.oldCWD = oldCWD;
-    request.forceUseOldCWD = forceUseOldCWD;
-    request.command = command;
-    request.completion = completion;
-    if (isUTF8Number) {
-        request.isUTF8 = isUTF8Number.boolValue;
-    } else {
-        const NSUInteger profileEncoding =
-            [iTermProfilePreferences unsignedIntegerForKey:KEY_CHARACTER_ENCODING
-                                                 inProfile:aSession.profile];
-        request.isUTF8 = (profileEncoding == NSUTF8StringEncoding);
-    }
-    request.substitutions = substitutions;
-    request.windowController = windowController;
-    request.ready = ready;
-    request->_launchProfile = [aSession.profile copy] ?: @{};
-    request.customShell = customShell ?: [ITAddressBookMgr customShellForProfile:request.launchProfile];
-    return request;
-}
-
-- (NSString *)description {
-    return [NSString stringWithFormat:@"<%@: %p session=%@ canPrompt=%@ objectType=%@ serverConnection=%@ urlString=%@ allowURLSubs=%@ environment=%@ customShell=%@ oldCWD=%@ forceUseOldCWD=%@ command=%@ isUTF8=%@ substitutions=%@ windowController=%@>",
-            NSStringFromClass(self.class),
-            self,
-            self.session,
-            @(self.canPrompt),
-            @(self.objectType),
-            self.hasServerConnection ? @(self.xx_serverConnection.type) : @"none",
-            self.urlString,
-            @(self.allowURLSubs),
-            self.environment,
-            self.customShell,
-            self.oldCWD,
-            @(self.forceUseOldCWD),
-            self.command,
-            @(self.isUTF8),
-            self.substitutions,
-            self.windowController];
-}
-
-// -description includes the command line, environment, substitutions, URL, and
-// working directory, all of which can carry secrets or private data. Use this
-// for the always-on retrospective ring (RLog); keep -description for opt-in DLog.
-- (NSString *)redactedDescription {
-    return [NSString stringWithFormat:@"<%@: %p session=%@ canPrompt=%@ objectType=%@ serverConnection=%@ isUTF8=%@ command/env/url/cwd/substitutions=[redacted]>",
-            NSStringFromClass(self.class),
-            self,
-            self.session,
-            @(self.canPrompt),
-            @(self.objectType),
-            self.hasServerConnection ? @(self.xx_serverConnection.type) : @"none",
-            @(self.isUTF8)];
-}
-
-@end
-
 @implementation iTermSessionFactory
 
 // Allocate a new session and assign it a bookmark.
@@ -135,13 +46,7 @@ NS_ASSUME_NONNULL_BEGIN
     return aSession;
 }
 
-- (void)attachOrLaunchWithRequest:(iTermSessionAttachOrLaunchRequest *)request {
-    if (request.submitted) {
-        DLog(@"Ignoring a duplicate session launch request");
-        return;
-    }
-    request.submitted = YES;
-    RLog(@"attachOrLaunchWithRequest:%@", RLogRedact(request, request.redactedDescription));
+- (void)attachOrLaunchWithRequest:(SessionLaunchRequest *)request {
     [request performWithParameterPrompt:^NSString * _Nullable(NSString *name, NSWindow * _Nullable window) {
         return self.promptingDisabled ? @"" : [self promptForParameter:name inWindow:window];
     }];

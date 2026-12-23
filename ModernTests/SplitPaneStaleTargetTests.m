@@ -40,7 +40,7 @@
     self.sessionsCreated += 1;
     return [super newSessionWithProfile:profile parent:parent];
 }
-- (void)attachOrLaunchWithRequest:(iTermSessionAttachOrLaunchRequest *)request {
+- (void)attachOrLaunchWithRequest:(SessionLaunchRequest *)request {
     self.launches += 1;
 }
 @end

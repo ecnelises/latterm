@@ -216,23 +216,12 @@ final class iTermLayoutMutator: NSObject, LayoutMutator {
         // Launch the shell in a fully-resolved directory, forced so the
         // canPrompt:false short-circuit in the factory doesn't drop it.
         func launch(inDirectory pwd: String) {
-            let request = iTermSessionAttachOrLaunchRequest(
+            let request = SessionLaunchRequest(
                 session: newSession,
-                canPrompt: false,
                 objectType: .paneObject,
-                hasServerConnection: false,
-                serverConnection: iTermGeneralServerConnection(),
-                urlString: nil,
-                allowURLSubs: false,
-                environment: nil,
-                customShell: nil,
                 oldCWD: pwd,
                 forceUseOldCWD: true,
-                command: wrappedCommand,
-                isUTF8: nil,
-                substitutions: nil,
-                windowController: nil,
-                ready: nil) { _, _ in }
+                command: wrappedCommand)
             factory.attachOrLaunch(with: request)
         }
 

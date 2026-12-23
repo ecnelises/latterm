@@ -1,6 +1,19 @@
 import AppKit
 
 extension iTermSessionFactory {
+    @MainActor
+    @objc(launchSession:objectType:inWindow:previousDirectory:environment:ready:completion:)
+    func launchSession(_ session: PTYSession, objectType: iTermObjectType,
+                       in window: PseudoTerminal, previousDirectory: String?,
+                       environment: [AnyHashable: Any]?, ready: ((Bool) -> Void)?,
+                       completion: ((PTYSession?, Bool) -> Void)?) {
+        let request = SessionLaunchRequest(
+            session: session, canPrompt: true, objectType: objectType,
+            environment: environment, oldCWD: previousDirectory,
+            windowController: window, ready: ready, completion: completion)
+        attachOrLaunch(with: request)
+    }
+
     /// URL launches and direct split requests already have a pane in the window.
     @MainActor
     @objc(launchPreparedSession:objectType:inWindow:urlString:didCreate:completion:)
@@ -8,23 +21,13 @@ extension iTermSessionFactory {
                                in window: PseudoTerminal, urlString: String?,
                                didCreate: @escaping (PTYSession?, Bool) -> Void,
                                completion: @escaping (Bool) -> Void) {
-        let request = iTermSessionAttachOrLaunchRequest(
+        let request = SessionLaunchRequest(
             session: session, canPrompt: true, objectType: objectType,
-            hasServerConnection: false, serverConnection: iTermGeneralServerConnection(),
-            urlString: urlString, allowURLSubs: true, environment: [:], customShell: nil,
-            oldCWD: nil, forceUseOldCWD: false, command: nil, isUTF8: nil, substitutions: nil,
+            urlString: urlString, allowURLSubs: true, environment: [:],
             windowController: window,
             ready: { ok in didCreate(ok ? session : nil, true) },
             completion: { _, ok in completion(ok) })
         attachOrLaunch(with: request)
-    }
-}
-
-extension iTermSessionAttachOrLaunchRequest {
-    @MainActor
-    @objc(performWithParameterPrompt:)
-    func perform(parameterPrompt: @escaping SessionLaunchOperation.Prompt) {
-        SessionLaunchOperation(request: self, prompt: parameterPrompt).start()
     }
 }
 
@@ -35,19 +38,25 @@ final class SessionLaunchOperation {
     typealias Prompt = (String, NSWindow?) -> String?
     private enum Phase { case command, directory, opening, finished }
 
-    private let request: iTermSessionAttachOrLaunchRequest
+    private let request: SessionLaunchRequest
     private let prompt: Prompt
     private weak var task: PTYTask?
     private var phase = Phase.command
     private var pendingDirectory: iTermInitialDirectory?
+    private var environment: [AnyHashable: Any]?
+    private var resolvedSubstitutions: [AnyHashable: Any]?
 
     private var session: PTYSession { request.session }
     private var isCurrent: Bool { task === session.shell && !session.exited }
-    private var attaching: Bool { request.hasServerConnection || request.partialAttachment != nil }
+    private var attaching: Bool {
+        if case .adoption = request.origin { return true }
+        return false
+    }
 
-    init(request: iTermSessionAttachOrLaunchRequest, prompt: @escaping Prompt) {
+    init(request: SessionLaunchRequest, prompt: @escaping Prompt) {
         self.request = request
         self.prompt = prompt
+        environment = request.environment
         task = request.session.shell
     }
 
@@ -91,7 +100,7 @@ final class SessionLaunchOperation {
         let customDirectory = directory?.customDirectoryFormat ?? ""
         guard let substitutions = request.substitutions ?? substitutions(for: [command, name, customDirectory]),
               isCurrent else { return cancel() }
-        request.substitutions = substitutions
+        resolvedSubstitutions = substitutions
         if let host = substitutions["$$HOST$$"] as? String {
             session.genericScope.setValue(host, forVariableNamed: iTermVariableKeySessionHostname)
         }
@@ -169,9 +178,8 @@ final class SessionLaunchOperation {
                 path = NSHomeDirectory()
             }
         }
-        var environment = request.environment ?? [:]
-        environment["PWD"] = path
-        request.environment = environment
+        if environment == nil { environment = [:] }
+        environment?["PWD"] = path
     }
 
     private func open(command: String, ssh: Bool, directory: String?) {
@@ -179,14 +187,15 @@ final class SessionLaunchOperation {
         guard isCurrent else { return cancel() }
         phase = .opening
         if let directory { applyDirectory(directory, ssh: ssh) }
-        if request.hasServerConnection {
-            session.attach(toServer: request.xx_serverConnection) { self.finish(success: $0) }
-        } else if let attachment = request.partialAttachment {
+        switch request.origin {
+        case .adoption(.shared(let identity)):
+            session.attach(toServer: identity.connection) { self.finish(success: $0) }
+        case .adoption(.reserved(let attachment)):
             let result = session.finishAttaching(attachment)
             finish(success: result.contains(.attached))
-        } else {
-            session.startProgram(command, ssh: ssh, environment: request.environment, customShell: request.customShell,
-                                 isUTF8: request.isUTF8, substitutions: request.substitutions,
+        case .new, .arrangement:
+            session.startProgram(command, ssh: ssh, environment: environment, customShell: request.customShell,
+                                 isUTF8: request.isUTF8, substitutions: resolvedSubstitutions,
                                  arrangement: request.arrangementName, fromArrangement: request.fromArrangement) { ok in
                 self.finish(success: ok)
             }
