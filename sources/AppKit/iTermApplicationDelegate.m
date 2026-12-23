@@ -78,7 +78,6 @@
 #import "iTermModifierRemapper.h"
 #import "iTermNotificationController.h"
 #import "iTermOpenQuicklyWindowController.h"
-#import "iTermOrphanServerAdopter.h"
 #import "iTermPasswordManagerWindowController.h"
 #import "iTermPasteHelper.h"
 #import "iTermPreciseTimer.h"
@@ -191,7 +190,6 @@ static NSAttributedString *iTermStandardAboutPanelCredits(void) {
 
 @interface iTermApplicationDelegate () <
     iTermGraphCodable,
-    iTermOrphanServerAdopterDelegate,
     iTermPasswordManagerDelegate,
     iTermRestorableStateControllerDelegate,
     iTermUntitledWindowStateMachineDelegate,
@@ -356,7 +354,7 @@ static NSModalResponse iTermCompareRenderingRunModal(id self, SEL _cmd) {
                                                            andSelector:@selector(getUrl:withReplyEvent:)
                                                          forEventClass:kInternetEventClass
                                                             andEventID:kAEGetURL];
-        [[iTermOrphanServerAdopter sharedInstance] setDelegate:self];
+        [OrphanServerAdopter startScanning];
         launchTime_ = [NSDate date];
         _workspaceSessionActive = YES;
         _focusFollowsMouseController = [[iTermFocusFollowsMouseController alloc] init];
@@ -1539,7 +1537,7 @@ void TurnOnDebugLoggingAutomatically(void) {
             [[WorkgroupRestorationCoordinator sharedInstance] reconstructReadyAnchors];
             if ([[iTermController sharedInstance] numberOfDecodesPending] == 0) {
                 self->_orphansAdopted = YES;
-                [[iTermOrphanServerAdopter sharedInstance] openWindowWithOrphansWithCompletion:nil];
+                [OrphanServerAdopter.shared openWindowWithOrphansWithCompletion:nil];
             } else {
                 [[NSNotificationCenter defaultCenter] addObserver:self
                                                          selector:@selector(itermDidDecodeWindowRestorableState:)
@@ -1681,7 +1679,7 @@ static iTermKeyEventReplayer *gReplayer;
     [[WorkgroupRestorationCoordinator sharedInstance] reconstructReadyAnchors];
     if (!_orphansAdopted && [[iTermController sharedInstance] numberOfDecodesPending] == 0) {
         _orphansAdopted = YES;
-        [[iTermOrphanServerAdopter sharedInstance] openWindowWithOrphansWithCompletion:nil];
+        [OrphanServerAdopter.shared openWindowWithOrphansWithCompletion:nil];
     }
 }
 
@@ -3168,135 +3166,6 @@ static iTermKeyEventReplayer *gReplayer;
     DLog(@"%@:\n%@", notification.name, [NSThread callStackSymbols]);
 }
 
-#pragma mark - iTermOrphanServerAdopterDelegate
-
-- (void)orphanServerAdopterOpenSessionForConnection:(iTermGeneralServerConnection)generalConnection
-                                           inWindow:(id)desiredWindow
-                                         completion:(void (^)(PTYSession *session))completion {
-    assert([iTermAdvancedSettingsModel runJobsInServers]);
-
-    void (^makeSession)(NSDictionary * _Nonnull,
-                        PseudoTerminal * _Nonnull,
-                        void (^ _Nonnull)(PTYSession * _Nonnull)) = ^(NSDictionary *profile,
-                                                                      PseudoTerminal *term,
-                                                                      void (^didMakeSession)(PTYSession *)) {
-        [self makeSessionWithConnection:generalConnection
-                       windowController:term
-                                profile:profile
-                             completion:didMakeSession];
-    };
-
-    [iTermSessionLauncher launchBookmark:nil
-                              inTerminal:desiredWindow
-                                   style:iTermOpenStyleTab
-                                 withURL:nil
-                        hotkeyWindowType:iTermHotkeyWindowTypeNone
-                                 makeKey:NO
-                             canActivate:NO
-                      respectTabbingMode:NO
-                                   index:nil
-                                 command:nil
-                             makeSession:makeSession
-                          didMakeSession:^(PTYSession * _Nonnull session) {
-        [session showOrphanAnnouncement];
-        completion(session);
-    }
-                              completion:nil];
-}
-
-- (void)orphanServerAdopterOpenSessionForPartialAttachment:(id<iTermPartialAttachment>)partialAttachment
-                                                  inWindow:(id)window
-                                                completion:(void (^)(PTYSession *))completion {
-    assert([iTermAdvancedSettingsModel runJobsInServers]);
-
-    void (^makeSession)(NSDictionary * _Nonnull,
-                        PseudoTerminal * _Nonnull,
-                        void (^ _Nonnull)(PTYSession * _Nonnull)) =
-    ^(NSDictionary * _Nonnull profile,
-      PseudoTerminal * _Nonnull term,
-      void (^ _Nonnull didMakeSession)(PTYSession * _Nonnull)) {
-        [self makeSessionWithPartialAttachment:partialAttachment
-                              windowController:term
-                                    completion:didMakeSession];
-    };
-
-    [iTermSessionLauncher launchBookmark:nil
-                              inTerminal:window
-                                   style:iTermOpenStyleTab
-                                 withURL:nil
-                        hotkeyWindowType:iTermHotkeyWindowTypeNone
-                                 makeKey:NO
-                             canActivate:NO
-                      respectTabbingMode:NO
-                                   index:nil
-                                 command:nil
-                             makeSession:makeSession
-                          didMakeSession:^(PTYSession * _Nonnull session) {
-        [session showOrphanAnnouncement];
-        completion(session);
-    }
-                              completion:nil];
-}
-
-- (void)makeSessionWithConnection:(iTermGeneralServerConnection)generalConnection
-                 windowController:(PseudoTerminal *)term
-                          profile:(Profile *)preferredProfile
-                       completion:(void (^)(PTYSession *))didMakeSession {
-    Profile *defaultProfile = preferredProfile ?: [[ProfileModel sharedInstance] defaultBookmark];
-    PTYSession *session = [term.sessionFactory newSessionWithProfile:defaultProfile
-                                                               parent:nil];
-    [term addSessionInNewTab:session];
-    iTermGeneralServerConnection temp = generalConnection;
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:session
-                                                      canPrompt:NO
-                                                     objectType:iTermWindowObject
-                                            hasServerConnection:YES
-                                               serverConnection:temp
-                                                      urlString:nil
-                                                   allowURLSubs:NO
-                                                    environment:@{}
-                                                    customShell:[ITAddressBookMgr customShellForProfile:defaultProfile]
-                                                         oldCWD:nil
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:term
-                                                          ready:^(BOOL ok) { didMakeSession(ok ? session : nil); }
-                                                     completion:nil];
-    [term.sessionFactory attachOrLaunchWithRequest:launchRequest];
-}
-
-- (void)makeSessionWithPartialAttachment:(id<iTermPartialAttachment>)partialAttachment
-                        windowController:(PseudoTerminal *)term
-                              completion:(void (^)(PTYSession *))didMakeSession {
-    Profile *defaultProfile = [[ProfileModel sharedInstance] defaultBookmark];
-    PTYSession *session = [term.sessionFactory newSessionWithProfile:defaultProfile
-                                                               parent:nil];
-    [term addSessionInNewTab:session];
-    iTermSessionAttachOrLaunchRequest *launchRequest =
-    [iTermSessionAttachOrLaunchRequest launchRequestWithSession:session
-                                                      canPrompt:NO
-                                                     objectType:iTermWindowObject
-                                            hasServerConnection:NO
-                                               serverConnection:(iTermGeneralServerConnection){}
-                                                      urlString:nil
-                                                   allowURLSubs:NO
-                                                    environment:@{}
-                                                    customShell:[ITAddressBookMgr customShellForProfile:defaultProfile]
-                                                         oldCWD:nil
-                                                 forceUseOldCWD:NO
-                                                        command:nil
-                                                         isUTF8:nil
-                                                  substitutions:nil
-                                               windowController:term
-                                                          ready:^(BOOL ok) { didMakeSession(ok ? session : nil); }
-                                                     completion:nil];
-    launchRequest.partialAttachment = partialAttachment;
-    [term.sessionFactory attachOrLaunchWithRequest:launchRequest];
-}
-
 #pragma mark - iTermRestorableStateControllerDelegate
 
 - (void)restorableStateDidFinishRequestingRestorations:(iTermRestorableStateController *)sender {
@@ -3369,7 +3238,7 @@ static iTermKeyEventReplayer *gReplayer;
         }
         DLog(@"Call asyncRestoreState for identifier %@", identifier);
         [term asyncRestoreState:state
-                        timeout: ^(NSArray *partialAttachments) { [[iTermOrphanServerAdopter sharedInstance] adoptPartialAttachments:partialAttachments]; }
+                        timeout: ^(NSArray *partialAttachments) { [OrphanServerAdopter.shared adoptPartialAttachments:partialAttachments]; }
                      completion: ^{
             DLog(@"Async restore finished for identifier %@", identifier);
             completion(window, error);

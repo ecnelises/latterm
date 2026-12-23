@@ -163,29 +163,57 @@ import Synchronization
         return job
     }
 
-    // Mono restoration is synchronous. The caller has already connected
-    // and passes ownership of both descriptors to this method.
+    // A reservation may outlive the window that requested it. Keep both
+    // descriptors together until a single task actually claims them.
+    private final class Reservation: NSObject, iTermJobManagerPartialResult {
+        weak var owner: SingleJobManager?
+        var job: Job?
+        var shouldRegister: Bool { job != nil }
+
+        init(job: Job, owner: SingleJobManager) {
+            self.job = job
+            self.owner = owner
+        }
+
+        deinit {
+            if let job {
+                job.closeDescriptors()
+                owner?.fail()
+            }
+        }
+    }
+
+    func reserve(_ connection: iTermFileDescriptorServerConnection) -> iTermJobManagerPartialResult? {
+        guard let job = Self.receive(connection) else { return nil }
+        guard usesServer, begin() else {
+            job.closeDescriptors()
+            return nil
+        }
+        return Reservation(job: job, owner: self)
+    }
+
+    func finishAttaching(_ result: iTermJobManagerPartialResult!, task: iTermTask!) -> iTermJobManagerAttachResults {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let reservation = result as? Reservation, reservation.owner === self,
+              let job = reservation.job, let task else { return [] }
+        reservation.job = nil
+        guard install(job, task: task, restoring: true) else { return [] }
+        return [.attached, .registered]
+    }
+
+    // Saved legacy layouts complete synchronously after connecting the socket.
     func attach(toServer connection: iTermGeneralServerConnection, withProcessID pid: NSNumber?,
                 task: iTermTask?, completion: ((iTermJobManagerAttachResults) -> Void)?) {
-        guard connection.type == .mono, let job = Self.receive(connection.mono) else {
+        guard connection.type == .mono, let reservation = reserve(connection.mono),
+              pid == nil || pid == NSNumber(value: connection.mono.serverPid) else {
             completion?([])
             return
         }
-        guard usesServer, let task, pid == nil || pid == NSNumber(value: job.helper), begin() else {
-            job.closeDescriptors()
-            completion?([])
-            return
+        let result = finishAttaching(reservation, task: task)
+        if let pid, result.contains(.registered) {
+            MainActor.assumeIsolated { OrphanServerAdopter.shared?.didRestore(serverPID: pid.int32Value) }
         }
-        guard install(job, task: task, restoring: true) else {
-            completion?([])
-            return
-        }
-        if let pid {
-            var path = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-            iTermFileDescriptorSocketPath(&path, path.count, pid.int32Value)
-            iTermOrphanServerAdopter.sharedInstance()?.removePath(String(cString: path))
-        }
-        completion?([.attached, .registered])
+        completion?(result)
     }
 
     private func install(_ job: Job, task: iTermTask, restoring: Bool = false) -> Bool {

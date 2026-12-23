@@ -32,7 +32,7 @@ final class JobServerConnection: MultiServerClientDelegate {
 
 /// All registry, inventory and pending-list changes happen on one queue.
 /// Nothing in the pool blocks on a socket, a PTY, the UI or a job manager.
-@objc final class JobServerPool: NSObject {
+final class JobServerPool {
     typealias Reply = (JobServerConnection?) -> Void
     typealias MakeClient = (_ number: Int32, _ allowLaunch: Bool) -> MultiServerClient?
     enum Ownership { case local, inherited }
@@ -94,11 +94,6 @@ final class JobServerConnection: MultiServerClientDelegate {
                 DispatchQueue.main.async { completion(children) }
             }
         }
-    }
-
-    @objc(unclaimedChildrenOnSocket:completion:)
-    static func unclaimedChildren(on socket: Int32, completion: @escaping ([MultiServerChild]) -> Void) {
-        shared.unclaimed(on: socket, completion: completion)
     }
 
     static func firstAvailable(from start: Int32, inUse: (Int32) -> Bool) -> Int32 {

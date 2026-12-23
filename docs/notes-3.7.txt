@@ -75,6 +75,8 @@ Terminal-first fork changes:
 - Share one helper across simultaneous launches.
 - Release PTYs and control sockets when a
   single-job launch or reconnect fails.
+- Recover leftover sessions as tabs without
+  blocking the UI on legacy server handshakes.
 - Use the bundled job server after updates,
   even when its file size is unchanged.
 - Keep open windows if the helper is missing.

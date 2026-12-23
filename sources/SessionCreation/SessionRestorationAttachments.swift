@@ -1,11 +1,12 @@
 import Foundation
 
 /// Restoring the PTY task must reuse the manager and serial queue that opened the connection.
-private final class RestoredJobAttachment: NSObject, iTermPartialAttachment {
+final class RestoredJobAttachment: NSObject, iTermPartialAttachment {
     var partialResult: iTermJobManagerPartialResult!
     var jobManager: iTermJobManager!
     var queue: DispatchQueue!
     var claimed = false
+    var queuedForAdoption = false
 
     init(result: iTermJobManagerPartialResult, manager: iTermJobManager, queue: DispatchQueue) {
         partialResult = result

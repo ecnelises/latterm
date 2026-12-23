@@ -3,14 +3,14 @@ import Foundation
 
 /// Launch, reconnect and orphan discovery must agree on a server's name.
 /// Prefer the older per-suite spelling when it already holds a socket.
-@objc final class MultiServerSocketPaths: NSObject {
+final class MultiServerSocketPaths {
     private let support: URL?
     private let shortDirectory: URL?
     private let legacyPrefix: String?
     private let files = FileManager.default
     private let prefix = "iterm2-daemon-"
 
-    @objc static var current: MultiServerSocketPaths {
+    static var current: MultiServerSocketPaths {
         let support = FileManager.default.applicationSupportDirectory().map { URL(fileURLWithPath: $0) }
         return MultiServerSocketPaths(support: support, home: URL(fileURLWithPath: NSHomeDirectory()),
                                       suite: iTermUserDefaults.customSuiteName())
@@ -46,7 +46,6 @@ import Foundation
             info.st_uid == geteuid() && files.isWritableFile(atPath: url.path)
     }
 
-    @objc(pathForNumber:allowCreation:)
     func path(for number: Int32, allowCreation: Bool) -> String? {
         guard number > 0 else { return nil }
         let name = "\(number).socket"
@@ -99,7 +98,6 @@ import Foundation
         return numbers.sorted()
     }
 
-    @objc(dedicatedSocketsInDirectory:prefix:)
     static func dedicatedSockets(in directory: String, prefix: String) -> [String] {
         guard !prefix.isEmpty,
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return [] }
@@ -111,9 +109,5 @@ import Foundation
             let path = root.appendingPathComponent(name).path
             return isSocket(path) ? path : nil
         }.sorted()
-    }
-
-    @objc var socketNumbers: [NSNumber] {
-        discover().map(NSNumber.init(value:))
     }
 }

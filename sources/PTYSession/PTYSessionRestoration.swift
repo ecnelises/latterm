@@ -64,7 +64,7 @@ import AppKit
         // outside a window batch. Use an independent manager so a late reply
         // can never overwrite a freshly launched shell’s file descriptors.
         guard let batch = Self.lookup(for: session, orphan: { attachments in
-            iTermOrphanServerAdopter.sharedInstance()?.adoptPartialAttachments(attachments)
+            OrphanServerAdopter.shared?.adoptPartialAttachments(attachments)
         }, completion: { [self] current, results in
             selectSource(current, arrangement: arrangement, options: options, attachments: results as NSDictionary)
             completion(current)

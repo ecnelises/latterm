@@ -223,7 +223,6 @@
 #import "iTermFileDescriptorSocketPath.h"
 #import "iTermResourceLimitsHelper.h"
 #import "iTermMultiServerProtocol.h"
-#import "iTermOrphanServerAdopter.h"
 #import "iTermThreadSafety.h"
 #import "PTYTask.h"
 #import "PTYTextView+ARC.h"
