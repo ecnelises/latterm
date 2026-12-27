@@ -66,7 +66,7 @@ private extension VT100TerminalColorValue {
             }
         case ColorMode24bit:
             let light = "\(red):\(green):\(blue)"
-            let space = plane == .underline ? "" : "1:"
+            let space = plane == .underline ? "" : ":"
             result.append("\(code):2:\(space)\(light)")
             if hasDarkVariant.boolValue {
                 result.append("\(code):12:\(light):\(redDark):\(greenDark):\(blueDark)")

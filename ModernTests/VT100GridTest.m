@@ -12,6 +12,8 @@
 #import "LineBuffer.h"
 #import "VT100Grid.h"
 #import "VT100ScreenState+Private.h"
+#import "iTermSmartCursorColor.h"
+#import "iTermMetalPerFrameState.h"
 
 // Returns true iff two foreground colors are equal.
 static inline BOOL ForegroundAttributesEqual(const screen_char_t a,
@@ -2435,6 +2437,65 @@ do { \
     XCTAssert([[lineBuffer debugString] isEqualToString:@""]);
     [lineBuffer removeLastRawLine];
     XCTAssert([[lineBuffer debugString] isEqualToString:@""]);
+}
+
+- (void)testSmartCursorColorRightNeighborAndDWCSkip {
+    screen_char_t row0[4] = { { .code = 'A' }, { .code = 'B' }, { .code = 'C' }, { .code = 'D' } };
+    screen_char_t row1[4] = { { .code = 'L' }, { .code = 'X' }, { .code = 'R' }, { .code = 'Z' } };
+    screen_char_t row2[4] = { { .code = '1' }, { .code = '2' }, { .code = '3' }, { .code = '4' } };
+    const screen_char_t *rows[3] = { row0, row1, row2 };
+    const screen_char_t **rowsPtr = rows;
+    const iTermCursorNeighbors n1 = [iTermSmartCursorColor neighborsForCursorAtCoord:VT100GridCoordMake(1, 1)
+                                                                            gridSize:VT100GridSizeMake(4, 3)
+                                                                          lineSource:^const screen_char_t *(int y) {
+        return rowsPtr[y];
+    }];
+    XCTAssertTrue(n1.valid[1][0]);
+    XCTAssertEqual(n1.chars[1][0].code, 'L');
+    XCTAssertTrue(n1.valid[1][2]);
+    XCTAssertEqual(n1.chars[1][2].code, 'R');
+    XCTAssertTrue(n1.valid[0][1]);
+    XCTAssertEqual(n1.chars[0][1].code, 'B');
+    XCTAssertTrue(n1.valid[2][1]);
+    XCTAssertEqual(n1.chars[2][1].code, '2');
+
+    // Right neighbor skips DWC_RIGHT cell.
+    row1[2].code = DWC_RIGHT;
+    row1[2].complexChar = NO;
+    const iTermCursorNeighbors n2 = [iTermSmartCursorColor neighborsForCursorAtCoord:VT100GridCoordMake(1, 1)
+                                                                            gridSize:VT100GridSizeMake(4, 3)
+                                                                          lineSource:^const screen_char_t *(int y) {
+        return rowsPtr[y];
+    }];
+    XCTAssertTrue(n2.valid[1][2]);
+    XCTAssertEqual(n2.chars[1][2].code, 'Z');
+}
+
+- (void)testMetalCursorNeighborsScrolledBackRowMapping {
+    // 4 visible rows representing screen rows -2, -1, 0, 1 (scrolled back by 2 lines).
+    screen_char_t vis0[3] = { { .code = 's' }, { .code = 's' }, { .code = 's' } };  // screen y = -2 (scrollback)
+    screen_char_t vis1[3] = { { .code = 't' }, { .code = 't' }, { .code = 't' } };  // screen y = -1 (scrollback)
+    screen_char_t vis2[3] = { { .code = 'a' }, { .code = 'b' }, { .code = 'c' } };  // screen y = 0 (first screen row)
+    screen_char_t vis3[3] = { { .code = 'd' }, { .code = 'e' }, { .code = 'f' } };  // screen y = 1
+    const screen_char_t *vis[4] = { vis0, vis1, vis2, vis3 };
+    const screen_char_t **visPtr = vis;
+
+    // Cursor at visible row 2 (screen row 0), col 1. Above is scrollback (screen row -1 -> invalid),
+    // below is visible row 3 ('e').
+    const iTermCursorNeighbors n = iTermMetalCursorNeighbors(VT100GridCoordMake(1, 2),
+                                                             -2,
+                                                             VT100GridSizeMake(3, 2),
+                                                             4,
+                                                             ^const screen_char_t *(int i) {
+        return visPtr[i];
+    });
+    XCTAssertFalse(n.valid[0][1]);
+    XCTAssertTrue(n.valid[1][0]);
+    XCTAssertEqual(n.chars[1][0].code, 'a');
+    XCTAssertTrue(n.valid[1][2]);
+    XCTAssertEqual(n.chars[1][2].code, 'c');
+    XCTAssertTrue(n.valid[2][1]);
+    XCTAssertEqual(n.chars[2][1].code, 'e');
 }
 
 @end

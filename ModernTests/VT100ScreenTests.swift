@@ -125,6 +125,64 @@ class VT100ScreenTests: XCTestCase {
         XCTAssertTrue(session.keyReportingFlagsAtChange.isEmpty)
     }
 
+    func testLineFeedModeToggleDECRQMAndSoftReset() {
+        let screen = screen(width: 80, height: 24)
+        feed(screen, "abc\u{1b}[20h\nX")
+        XCTAssertEqual(screen.cursorX(), 2)
+        XCTAssertEqual(screen.cursorY(), 2)
+
+        session.writtenToTTY.removeAll()
+        feed(screen, "\u{1b}[20$p")
+        XCTAssertEqual(session.writtenToTTY, "\u{1b}[20;1$y")
+
+        feed(screen, "\u{1b}[!p")
+        session.writtenToTTY.removeAll()
+        feed(screen, "\u{1b}[20$p")
+        XCTAssertEqual(session.writtenToTTY, "\u{1b}[20;2$y")
+
+        feed(screen, "yz\nZ")
+        XCTAssertEqual(screen.cursorX(), 5)
+        XCTAssertEqual(screen.cursorY(), 3)
+    }
+
+    func testUntrustedCSI13tAndCSI14tAreRefused() {
+        let screen = screen(width: 80, height: 24)
+
+        withAdvancedSetting("DisablePotentiallyInsecureEscapeSequences", false) {
+            session.writtenToTTY.removeAll()
+            feed(screen, "\u{1b}[13t\u{1b}[14t")
+            XCTAssertTrue(session.writtenToTTY.contains("\u{1b}[3;"), "Expected CSI 13 t reply when trusted, got \(session.writtenToTTY)")
+            XCTAssertTrue(session.writtenToTTY.contains("\u{1b}[4;"), "Expected CSI 14 t reply when trusted, got \(session.writtenToTTY)")
+        }
+
+        withAdvancedSetting("DisablePotentiallyInsecureEscapeSequences", true) {
+            session.writtenToTTY.removeAll()
+            feed(screen, "\u{1b}[13t\u{1b}[14t")
+            XCTAssertEqual(session.writtenToTTY, "")
+        }
+    }
+
+    func testDECSCLCanRaiseConformanceAfterLoweringToVT100() {
+        let screen = screen(width: 80, height: 24)
+        // Lower to VT100 (DECSCL 61), then raise back to VT400 (DECSCL 64) and check DECRQSS.
+        feed(screen, "\u{1b}[61\"p\u{1b}[64\"p")
+        session.writtenToTTY.removeAll()
+        feed(screen, "\u{1b}P$q\"p\u{1b}\\")
+        XCTAssertTrue(session.writtenToTTY.contains("64"), "Expected VT400 DECRQSS reply, got \(session.writtenToTTY)")
+    }
+
+    func testDECSCAProtectionSurvivesSelectiveEraseAndResetsOnDECSTR() {
+        let screen = screen(width: 10, height: 4)
+        feed(screen, "\u{1b}[1\"qA\u{1b}[0\"qB\u{1b}[1;1H\u{1b}[?2J")
+        let row = screen.compactLineDump()
+        XCTAssertTrue(row.hasPrefix("A"), "Protected cell A must survive DECSED, got \(row)")
+        XCTAssertFalse(row.contains("B"), "Unprotected cell B must be erased by DECSED, got \(row)")
+
+        // Soft reset must clear protection on both terminal and screen.
+        feed(screen, "\u{1b}[!p\u{1b}[1;1H\u{1b}[2J")
+        XCTAssertFalse(screen.compactLineDump().contains("A"))
+    }
+
     private func screen(width: Int32, height: Int32) -> VT100Screen {
         let screen = VT100Screen()
         session.screen = screen
@@ -2078,6 +2136,7 @@ class FakeSession: NSObject, VT100ScreenDelegate, iTermTriggerSideEffectExecutor
     var getWorkingDirectoryCallCount = 0
     var promptDidStartCallCount = 0
     var keyReportingFlagsAtChange = [VT100TerminalKeyReportingFlags]()
+    var writtenToTTY = ""
     var screen: VT100Screen?
     var configuration = VT100MutableScreenConfiguration()
     var selection = iTermSelection()
@@ -2574,7 +2633,9 @@ class FakeSession: NSObject, VT100ScreenDelegate, iTermTriggerSideEffectExecutor
     }
     
     func screenSendReport(_ data: Data) {
-
+        if let text = String(data: data, encoding: .utf8) {
+            writtenToTTY += text
+        }
     }
 
     func screenSendTmuxOSC4Report(_ data: Data) {

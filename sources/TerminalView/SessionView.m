@@ -126,9 +126,6 @@ NSString *const SessionViewWasSelectedForInspectionNotification = @"SessionViewW
     BOOL _dim;
     BOOL _backgroundDimmed;
 
-    // Saved size for unmaximizing.
-    NSSize _savedSize;
-
     // When moving a pane, a view is put over all sessions to help the user
     // choose how to split the destination.
     SplitSelectionView *_splitSelectionView;
@@ -370,7 +367,11 @@ NSString *const SessionViewWasSelectedForInspectionNotification = @"SessionViewW
         [_toolbarView setTransparencyAlpha:[self.delegate sessionViewTransparencyAlpha]];
         [self addSubviewBelowFindView:_toolbarView];
     }
-    [self updateLayout];
+    if (presenceChanged) {
+        // Avoid a needless layout, which would briefly turn off the GPU renderer
+        // when the session's profile changes (Issue 13281).
+        [self updateLayout];
+    }
     return presenceChanged;
 }
 
@@ -1476,14 +1477,6 @@ typedef struct {
     lastResizeDate_ = [NSDate date];
 }
 
-- (void)saveFrameSize {
-    _savedSize = [self frame].size;
-}
-
-- (void)restoreFrameSize {
-    [self setFrameSize:_savedSize];
-}
-
 - (void)createSplitSelectionViewWithMode:(SplitSelectionViewMode)mode session:(id)session {
     id<SplitSelectionViewDelegate> delegate;
     switch (mode) {
@@ -1827,6 +1820,10 @@ typedef struct {
 }
 
 - (void)setProgressBarHeight:(CGFloat)progressBarHeight {
+    if (progressBarHeight == _progressBarHeight) {
+        // Avoid a needless layout when reloading a profile unchanged.
+        return;
+    }
     _progressBarHeight = progressBarHeight;
     if (_progressBar) {
         _progressBar.heightValue = progressBarHeight;
@@ -1887,6 +1884,8 @@ typedef struct {
     }
     [self updateScrollViewFrame];
     [self invalidateStatusBar];
+    // Overlays that cover the scrollview also need to make room.
+    [self updateLayout];
     return YES;
 }
 
@@ -2142,6 +2141,10 @@ typedef NS_OPTIONS(NSUInteger, iTermCornerFlags) {
 }
 
 - (CGFloat)windowCornerRadiusForActiveBorder {
+    if (!self.window) {
+        // A background tab's views aren't in a window.
+        return 0;
+    }
     // Traditional fullscreen windows have square corners
     if ([_delegate sessionViewIsInTraditionalFullScreen]) {
         return 0;

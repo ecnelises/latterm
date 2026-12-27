@@ -359,11 +359,56 @@ final class KittyStalePlacementTests: XCTestCase {
         XCTAssertNil(iTermFindKittyImageDrawForVirtualPlaceholder(controller.draws(), 0, 7),
                      "a Unicode placeholder must not resolve to a non-virtual placement")
     }
+
+    func testFileTransmissionSecurityChecks() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KittyFileSecurity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let validPNGURL = tempDir.appendingPathComponent("ok.png")
+        let pngData = try XCTUnwrap(Data(base64Encoded: redPNGBase64))
+        try pngData.write(to: validPNGURL)
+
+        let fakePNGURL = tempDir.appendingPathComponent("not-a-png.png")
+        try Data("hello world".utf8).write(to: fakePNGURL)
+
+        let (controller, delegate) = makeControllerWithDelegate()
+
+        // 1. Relative path refused.
+        let relPayload = Data("relative/ok.png".utf8).base64EncodedString()
+        controller.execute(command: KittyImageCommand("a=t,f=100,t=f,i=40;\(relPayload)")!)
+        XCTAssertTrue(delegate.reports.last?.contains("EBADF") == true)
+
+        // 2. Non-PNG format key refused for t=f.
+        let validPathPayload = Data(validPNGURL.path.utf8).base64EncodedString()
+        controller.execute(command: KittyImageCommand("a=t,f=24,t=f,i=41;\(validPathPayload)")!)
+        XCTAssertTrue(delegate.reports.last?.contains("EBADF") == true)
+
+        // 3. File lacking PNG signature refused.
+        let fakePathPayload = Data(fakePNGURL.path.utf8).base64EncodedString()
+        controller.execute(command: KittyImageCommand("a=t,f=100,t=f,i=42;\(fakePathPayload)")!)
+        XCTAssertTrue(delegate.reports.last?.contains("EBADF") == true)
+
+        // 4. Remote session refused for t=f.
+        delegate.isRemote = true
+        controller.execute(command: KittyImageCommand("a=t,f=100,t=f,i=43;\(validPathPayload)")!)
+        XCTAssertTrue(delegate.reports.last?.contains("EBADF") == true)
+
+        // 5. Local valid absolute PNG accepted.
+        delegate.isRemote = false
+        controller.execute(command: KittyImageCommand("a=T,f=100,t=f,i=44,c=2,r=1;\(validPathPayload)")!)
+        XCTAssertEqual(controller.draws().filter { $0.imageID == 44 }.count, 1)
+    }
 }
 
 private final class FakeKittyImageControllerDelegate: NSObject, KittyImageControllerDelegate {
     var placementsDidChangeCount = 0
-    func kittyImageControllerReport(message: String) {}
+    var reports: [String] = []
+    var isRemote = false
+    func kittyImageControllerReport(message: String) {
+        reports.append(message)
+    }
     func kittyImageControllerPlacementsDidChange() {
         placementsDidChangeCount += 1
     }
@@ -376,5 +421,8 @@ private final class FakeKittyImageControllerDelegate: NSObject, KittyImageContro
     }
     func kittyImageControllerScreenAbsLine() -> Int64 {
         return 0
+    }
+    func kittyImageControllerSessionIsRemote() -> Bool {
+        return isRemote
     }
 }

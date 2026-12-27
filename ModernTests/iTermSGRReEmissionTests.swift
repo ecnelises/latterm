@@ -43,7 +43,7 @@ final class iTermSGRReEmissionTests: XCTestCase {
                     "\u{1b}[1;2;3;4:3;5;7;8;9;58:12:13:14:15:16:17:18m"
         let (state, cell, attr) = render(input)
         let report = TerminalRendition.report(for: state)
-        XCTAssertEqual(report, "0;38:2:1:1:2:3;38:12:1:2:3:4:5:6;48:2:1:7:8:9;48:12:7:8:9:10:11:12;" +
+        XCTAssertEqual(report, "0;38:2::1:2:3;38:12:1:2:3:4:5:6;48:2::7:8:9;48:12:7:8:9:10:11:12;" +
                        "1;2;3;4:3;5;8;7;9;58:2:13:14:15;58:12:13:14:15:16:17:18")
         let copy = try XCTUnwrap(VT100Terminal.sgrCodes(forCharacter: cell, externalAttributes: attr))
         XCTAssertEqual(copy.array as? [String], report.components(separatedBy: ";"))

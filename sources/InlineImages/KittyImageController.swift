@@ -19,6 +19,7 @@ protocol KittyImageControllerDelegate: AnyObject {
     // Note this size is in pixels, not points.
     func kittyImageControllerCellSize() -> NSSize
     func kittyImageControllerScreenAbsLine() -> Int64
+    @objc optional func kittyImageControllerSessionIsRemote() -> Bool
 }
 
 @objc(iTermKittyImageController)
@@ -261,6 +262,8 @@ class KittyImageController: NSObject {
     }
 
     static let defaultImageCacheBudget = 320 * 1024 * 1024
+    static let maxFileTransmissionBytes = 100 * 1024 * 1024
+    static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
     // Identifier -> Image
     private var _images: LRUDictionary<UInt64, Image>
@@ -829,11 +832,35 @@ class KittyImageController: NSObject {
         return result
     }
 
+    static func fileBeginsWithPNGSignature(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: pngSignature.count),
+              header.count == pngSignature.count else {
+            return false
+        }
+        return [UInt8](header) == pngSignature
+    }
+
     func executeTransmitFile(_ command: KittyImageCommand.ImageTransmission,
                              payload: String,
                              query: Bool) -> String? {
         DLog("executeTransmitFile: id=\(command.identifier) (0x\(String(command.identifier, radix: 16))) payloadLength=\(payload.count)")
-        let fileURL = URL(fileURLWithPath: payload.base64Decoded ?? "").resolvingSymlinksInPath().standardizedFileURL.absoluteURL
+        if delegate?.kittyImageControllerSessionIsRemote?() == true {
+            RLog("executeTransmitFile: ERROR - refused in remote session")
+            return "EBADF:Remote file transmission not allowed"
+        }
+        guard command.format == .png else {
+            RLog("executeTransmitFile: ERROR - only PNG format allowed for file transmissions")
+            return "EBADF:Only PNG files are supported"
+        }
+        guard let rawPath = payload.base64Decoded, !rawPath.isEmpty, rawPath.hasPrefix("/") else {
+            RLog("executeTransmitFile: ERROR - path is not absolute")
+            return "EBADF:Invalid path"
+        }
+        let fileURL = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL.absoluteURL
         DLog("executeTransmitFile: fileURL=\(fileURL.path)")
         return handle(command: command, fileURL: fileURL, query: query)
     }
@@ -902,6 +929,17 @@ class KittyImageController: NSObject {
             guard filenameIsSafe(fileURL: fileURL) else {
                 RLog("handle(fileURL): ERROR - unsafe filename")
                 return "EBADF:Invalid path"
+            }
+            if command.medium == .file {
+                guard Self.fileBeginsWithPNGSignature(at: fileURL) else {
+                    RLog("handle(fileURL): ERROR - file is not a PNG")
+                    return "EBADF:Only PNG files are supported"
+                }
+                let sizeValues = try fileURL.resourceValues(forKeys: [.fileSizeKey])
+                if let fileSize = sizeValues.fileSize, fileSize > Self.maxFileTransmissionBytes {
+                    RLog("handle(fileURL): ERROR - file is \(fileSize) bytes, exceeding limit \(Self.maxFileTransmissionBytes)")
+                    return "EBADF:File too large"
+                }
             }
             let content = try Data(contentsOf: fileURL)
             DLog("handle(fileURL): read \(content.count) bytes from file")
