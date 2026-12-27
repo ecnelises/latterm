@@ -40,7 +40,6 @@
     BOOL isMiniaturized;
     NSRect frame;
     NSScreen* screen;
-    NSWindowController<iTermWindowController> * realWindow;
 
     // Changes the session has initiated that will be delayed and performed
     // in -[rejoin:].
@@ -70,7 +69,6 @@
     frame = [[aTerm window] frame];
     screen = [[aTerm window] screen];
     session = aSession;
-    realWindow = aTerm;
     scrollbarShouldBeVisible = [aTerm scrollbarShouldBeVisible];
     return self;
 }

@@ -186,18 +186,29 @@ final class MovePaneController: NSObject, SplitSelectionViewDelegate {
             }
         } else if moving {
             guard let previous = source.delegate as? PTYTab, let view = source.view,
-                  window.canSplitPaneVertically(vertical, withBookmark: source.profile) else { return false }
+                  let origin = previous.realParentWindow() as? PseudoTerminal,
+                  !window.inInstantReplay() else { return false }
+            let minimum = previous._minSessionSize(view, respectPinning: true)
+            guard target.canSplit(destination, vertically: vertical, minimum: minimum, moving: view) else { return false }
             target.checkInvariants("Before move")
-            withExtendedLifetime(view) {
+            let inserted = withExtendedLifetime(view) {
                 previous.remove(source)
                 let sourceIsEmpty = previous.sessions()?.isEmpty == true
-                if sourceIsEmpty { previous.realParentWindow()?.close(previous) }
-                window.splitVertically(vertical, before: before, adding: source, targetSession: destination, performSetup: false)
+                defer { if sourceIsEmpty { origin.close(previous) } }
+                guard window.splitVertically(vertical, before: before, adding: source,
+                                             targetSession: destination, performSetup: false) else {
+                    // Removal notifications can close the destination. Keep the running
+                    // session in its original window even if its old split is gone.
+                    _ = origin.insert(source, at: origin.numberOfTabs())
+                    return false
+                }
                 _ = target.fitSession(toCurrentViewSize: source)
                 target.checkInvariants("After move")
                 target.updateSessionOrdinals()
                 if !sourceIsEmpty && previous !== target { previous.updateSessionOrdinals() }
+                return true
             }
+            guard inserted else { return false }
         } else {
             target.checkInvariants("Before swap")
             target.swapSession(destination, with: source)

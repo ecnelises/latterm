@@ -226,5 +226,173 @@ extern NSString *const TERMINAL_ARRANGEMENT_LAYOUT_LOCKED;
 - (BOOL)validateTabColorMenuItem:(NSMenuItem *)item;
 - (NSAppearance *)preferredTabContextMenuAppearance;
 
+#pragma mark - Wave 22 Coordinator Bridges
+
+@property(nonatomic, assign) BOOL wasDraggedFromAnotherWindow;
+@property(nonatomic, readonly) BOOL windowNeedsInitialSize;
+@property(nonatomic, assign) BOOL excursionPrevented;
+@property(nonatomic, assign) NSInteger previousNumberOfTabs;
+@property(nonatomic, assign) BOOL liveResizeState;
+@property(nonatomic, assign) BOOL zoomingState;
+@property(nonatomic, assign) BOOL windowDidResizeFlag;
+@property(nonatomic, assign) double lastResizeTimestamp;
+@property(nonatomic, assign) iTermPercentage windowPercentage;
+@property(nonatomic, readonly) BOOL isTraditionalFullScreen;
+@property(nonatomic, readonly) BOOL isTogglingFullScreen;
+@property(nonatomic, readonly) BOOL isSuppressMakeCurrentTerminalNone;
+- (int)screenIndexAtPoint:(NSPoint)point;
+- (void)copySettingsFromTerminal:(PseudoTerminal *)other;
+- (void)refreshInstantReplay;
+- (void)restorePanesBeforeClosingTab:(PTYTab *)tab;
+- (void)storeWindowStateInRestorableSession:(iTermRestorableSession *)restorableSession;
+- (void)enableBlur:(double)radius;
+- (void)disableBlur;
+- (void)updateBackgroundImage;
+- (void)updateTabBarStyle;
+- (void)tabsDidReorder;
+- (void)notifyTmuxOfTabChange;
+- (BOOL)rootTerminalViewShouldLeaveEmptyAreaAtTop;
+- (BOOL)fittingWindowToTabsWouldCauseExcursion;
+- (void)showHiddenHotKeyWindowIfNeeded;
+- (BOOL)showCloseWindow;
+- (int)numRunningSessions;
+- (BOOL)killOrHideTmuxWindowForController:(TmuxController *)controller;
+- (BOOL)windowTitleIsVisible;
+- (void)forceUpdateTitlebarSeparator;
+- (void)resetTitleCoordinatorPreviousGridSize;
+- (void)flushTmuxPostponedTabLayoutChangeIfNeeded;
+- (NSRect)canonicalFrameForScreen:(NSScreen *)screen windowFrame:(NSRect)frame preserveSize:(BOOL)preserveSize;
+- (NSRect)screenFrameForEdgeSpanningWindows:(NSScreen *)screen;
+
+#pragma mark - Wave 26 Coordinator Bridges
+
+@property(nonatomic, assign) BOOL closingFlag;
+@property(nonatomic, assign) BOOL willCloseFlag;
+@property(nonatomic, assign) BOOL hasBeenKeySinceActivationFlag;
+@property(nonatomic, assign) BOOL windowNeedsInitialSizeFlag;
+@property(nonatomic, readonly) BOOL isSettingStyleMask;
+@property(nonatomic, readonly) iTermWindowType rawWindowType;
+@property(nonatomic, readonly) NSInteger tabViewItemsBeingAddedCount;
+@property(nonatomic, readonly) BOOL hasVisiblePopup;
+@property(nonatomic, readonly) BOOL isOpeningPopupWindow;
+@property(nonatomic, readonly) BOOL tabBarIsVisibleInTitleBarAccessory;
+@property(nonatomic, readonly) BOOL divisionViewShouldBeVisible;
+@property(nonatomic, readonly) BOOL shouldPlaceStatusBarOutsideTabview;
+@property(nonatomic, readonly) CGFloat desiredTabBarHeight;
+@property(nonatomic, readonly) NSRect traditionalFullScreenFrame;
+@property(nonatomic, readonly) NSRect maxFrameRect;
+@property(nonatomic, readonly) NSWindowStyleMask computedStyleMask;
+@property(nonatomic, readonly) NSString *titleForWindowMenu;
+@property(nonatomic, readonly) NSScrollerStyle scrollerStyleValue;
+@property(nonatomic, readonly) iTermTitlebarAccessoryNanny *titlebarAccessoryNanny;
+@property(nonatomic, readonly) iTermWindowShortcutLabelTitlebarAccessoryViewController *shortcutAccessoryViewController;
+
+- (NSTitlebarAccessoryViewController *)titleBarAccessoryTabBarViewControllerIfNeeded;
+- (NSTitlebarAccessoryViewController *)existingTitleBarAccessoryTabBarViewController;
+- (void)clearTitleBarAccessoryTabBarViewController;
+- (void)closeAllPopups;
+- (void)closeInstantReplayIfVisible;
+- (void)saveWindowPositionerState;
+- (void)notifyHotKeyWindowWillCloseIfEmpty;
+- (void)notifyHotKeyControllerOnBecomeKey;
+- (BOOL)shouldUpdatePresentationForFullscreenBecomeKey;
+- (void)autoHideHotKeyWindowsExcludingSiblingsIfNotKeyWindow:(NSWindow *)newKeyWindow;
+- (void)autoHideHotKeyWindowsExcludingSiblingsIfNotMainWindow:(NSWindow *)newMainWindow;
+- (void)notifyControllerWindowWillClose;
+- (void)updateApplicationDelegateMenuItemsOnBecomeKey;
+- (void)scheduleMakeCurrentSessionFirstResponderIfNoPreferred;
+- (void)updateWindowNumberVisibilityForAccessory;
+- (void)resetZoomIfNotLiveResizing;
+- (void)updateWindowTypeIfNeeded;
+- (void)safelySetStyleMaskValue:(NSWindowStyleMask)styleMask;
+- (void)updateProxyIconForRefresh;
+- (void)updateTouchBarForActiveSessionChange;
+- (CGFloat)heightOfTabBarInRootTerminalView;
+- (void)didFinishFullScreenTransitionFailed;
+- (NSSize)sizeOfLargestTabWithExclusionRaw:(NSUInteger)exclusion;
+- (BOOL)shouldShowPermanentFullScreenTabBar;
+- (void)returnTabBarControlViewFromAccessory:(NSTitlebarAccessoryViewController *)viewController;
+
+#pragma mark - Wave 30 Coordinator Bridges
+
+@property(nonatomic, assign) BOOL restoringWindowFlag;
+@property(nonatomic, assign) BOOL sizeLockedFlag;
+@property(nonatomic, assign) BOOL layoutLockedFlag;
+@property(nonatomic, assign) BOOL hideAfterOpeningFlag;
+@property(nonatomic, assign) BOOL suppressMakeCurrentTerminalHotkey;
+@property(nonatomic, assign) int spaceSettingValue;
+@property(nonatomic, assign) NSInteger tabViewItemsBeingAddedCountMutable;
+@property(nonatomic, readonly) BOOL titleBarShouldAppearTransparent;
+@property(nonatomic, readonly) BOOL tabBarVisibleOnTopEvenWhenOnLoan;
+@property(nonatomic, readonly) BOOL tabBarAlwaysVisible;
+@property(nonatomic, readonly) int anchoredScreenNumberValue;
+@property(nonatomic, readonly) int screenNumberFromFirstProfileValue;
+@property(nonatomic, readonly) NSRect oldWindowFrame;
+@property(nonatomic, readonly) CGFloat currentScrollbarWidth;
+@property(nonatomic, readonly) BOOL isHotkeyWindowTypeNone;
+@property(nonatomic, readonly) BOOL isWindowMaximizedValue;
+@property(nonatomic, readonly) int windowDisplayNumber;
+
+- (void)setAnchoredScreenNumberValue:(int)screenNumber;
+- (void)constrainFrameAfterDeminiaturizationIfNeeded;
+- (BOOL)sessionHasScreen:(PTYSession *)session;
+- (void)closeAutocompleteIfVisible;
+- (void)closeInstantReplayWithoutTerminating;
+- (void)closeInstantReplayCoordinator;
+- (void)willLoadArrangementInSizeHelper:(NSDictionary *)arrangement;
+- (void)populateSizeHelperInArrangement:(id)encoder;
+- (void)restoreToolbeltHidingResizesWindow:(BOOL)flag;
+- (BOOL)hidingToolbeltShouldResizeWindowValue;
+- (void)restoreArrangementFrame:(NSRect)rect windowType:(iTermWindowType)windowType arrangement:(NSDictionary *)arrangement;
+- (void)restoreArrangementTabSelection:(NSDictionary *)arrangement;
+- (void)restoreArrangementIdentityAndContents:(NSDictionary *)arrangement;
+- (void)setArrangementProfileGUIDInEncoder:(id)encoder;
+- (void)setArrangementInitialProfileInEncoder:(id)encoder;
+- (void)createDuplicateOfTabInDestination:(PTYTab *)tab destination:(PseudoTerminal *)destination;
+- (void)saveAffinitiesLaterForTab:(PTYTab *)tab;
+- (void)updateTabBarControlStyleFromTheme;
+- (void)fitWindowToTabsExcludingTmux:(BOOL)excludeTmux preservingHeight:(BOOL)preserveHeight NS_SWIFT_NAME(fitWindowToTabs(excludingTmux:preservingHeight:));
+- (void)removeTab:(PTYTab *)tab;
+- (void)setNeedsUpdateTabObjectCounts:(BOOL)needsUpdate;
+- (NSEdgeInsets)tabBarInsets;
+- (NSUInteger)indexForNewTab;
+- (BOOL)broadcastInputToSession:(PTYSession *)session fromSessionWithGUID:(NSString *)guid;
+- (BOOL)willShowTmuxWarningWhenClosingTab:(PTYTab *)tab;
+- (BOOL)tabIsAttachedTmuxTabWithSessions:(PTYTab *)tab;
+- (NSUInteger)numberOfTabsWithTmuxController:(TmuxController *)controller;
+- (void)killOrHideTmuxTab:(PTYTab *)tab;
+- (BOOL)restoreTabsFromArrangement:(NSDictionary *)arrangement
+                             named:(NSString *)arrangementName
+                          sessions:(NSArray<PTYSession *> *)sessions
+                partialAttachments:(NSDictionary *)partialAttachments
+              largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider;
+
+#pragma mark - Wave 35 Coordinator Bridges
+
+@property(nonatomic, assign) iTermPercentage windowPercentageValue;
+@property(nonatomic, readonly) NSRect forceFrameValue;
+@property(nonatomic, readonly) NSTimeInterval forceFrameUntilValue;
+@property(nonatomic, readonly) BOOL forceFrameMatchesCurrentScreenConfiguration;
+@property(nonatomic, readonly) BOOL togglingFullScreenFlag;
+@property(nonatomic, readonly) BOOL togglingLionFullScreenFlag;
+@property(nonatomic, readonly) BOOL tabBarShouldBeVisibleEvenWhenOnLoan;
+- (BOOL)confirmCloseForSessions:(NSArray<PTYSession *> *)sessions identifier:(NSString *)identifier genericName:(NSString *)genericName;
+- (void)handleFindCursorFlagsChangedWithModifierFlags:(NSUInteger)modifierFlags;
+- (void)saveTabAsWindowArrangementForTab:(PTYTab *)tab;
+- (NSDictionary *)newProfileBasedOnProfile:(NSDictionary *)originalBookmark;
+- (BOOL)confirmCloseTab:(PTYTab *)tab suppressConfirmation:(BOOL)suppressConfirmation;
+- (void)reallyDisableBlurIfNeeded;
+- (NSRect)frameFittingWindowToTabSize:(NSSize)tabSize preferredHeight:(NSNumber *)preferredHeight;
+- (void)makeCurrentSessionFirstResponder;
+- (void)openEditTabTitleWindow;
+
+#pragma mark - Wave 36 Coordinator Bridges
+
+- (void)refreshNamedMarks;
+- (void)showHideInstantReplay;
+- (void)fitNonTmuxTabsToWindow;
+- (void)notifyScreenAndMoveCoordinatorWindowDidChangeScreen;
+- (NSString *)screenConfigurationAtTimeOfForceFrameDescription;
+
 @end
 

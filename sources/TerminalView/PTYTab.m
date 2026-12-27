@@ -58,14 +58,6 @@ NSString *const iTermTabDidChangeWindowNotification = @"iTermTabDidChangeWindowN
 NSString *const iTermSessionBecameKey = @"iTermSessionBecameKey";
 NSString *const iTermCurrentSessionDidChange = @"iTermCurrentSessionDidChange";
 
-// No user output/idle alerts for a few seconds after a window is resized because there will be bogus bg activity
-const int POST_WINDOW_RESIZE_SILENCE_SEC = 5;
-
-static CGFloat WithGrainDim(BOOL isVertical, NSSize size);
-static CGFloat AgainstGrainDim(BOOL isVertical, NSSize size);
-static void SetWithGrainDim(BOOL isVertical, NSSize* dest, CGFloat value);
-static void SetAgainstGrainDim(BOOL isVertical, NSSize* dest, CGFloat value);
-
 // Constants for saved window arrangement keys.
 NSString *const TAB_ARRANGEMENT_ROOT = @"Root";
 NSString *const TAB_ARRANGEMENT_VIEW_TYPE = @"View Type";
@@ -90,52 +82,6 @@ NSString *const TAB_ARRANGEMENT_TITLE_OVERRIDE = @"Title Override";
 NSString *const TAB_GUID = @"Tab GUID";
 static NSString* TAB_ARRANGEMENT_PINNED = @"Pinned";
 
-static const BOOL USE_THIN_SPLITTERS = YES;
-
-static void SwapSize(NSSize* size) {
-    NSSize temp = *size;
-    size->height = temp.width;
-    size->width = temp.height;
-}
-
-static void SwapPoint(NSPoint* point) {
-    NSPoint temp = *point;
-    point->x = temp.y;
-    point->y = temp.x;
-}
-
-// The "grain" runs perpendicular to the splitters. An example with isVertical==YES:
-// +----------------+
-// |     |     |    |
-// |     |     |    |
-// |     |     |    |
-// +----------------+
-//
-// <------grain----->
-
-// Tab status priority is determined by StatusPrioritySettings.shared.
-// Lower values = higher priority. NSIntegerMax means no status.
-
-static CGFloat WithGrainDim(BOOL isVertical, NSSize size) {
-    return isVertical ? size.width : size.height;
-}
-
-static CGFloat AgainstGrainDim(BOOL isVertical, NSSize size) {
-    return WithGrainDim(!isVertical, size);
-}
-
-static void SetWithGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
-    if (isVertical) {
-        dest->width = value;
-    } else {
-        dest->height = value;
-    }
-}
-
-static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
-    SetWithGrainDim(!isVertical, dest, value);
-}
-
 @interface PTYTab()<iTermObject>
 @property(nonatomic, strong) NSMapTable<SessionView *, PTYSession *> *viewToSessionMap;
 @end
@@ -156,7 +102,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     __weak NSTabViewItem* tabViewItem_;
 
     __weak NSWindowController<iTermWindowController> *realParentWindow_;  // non-nil only if parent is PseudoTerminal*. Implements optional methods of protocol.
-    FakeWindow* fakeParentWindow_;  // non-nil only if parent is FakeWindow*
 
     // The tab number that is observed by TerminalTabBarView.
     int objectCount_;
@@ -164,15 +109,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     // The icon to display in the tab. Observed by TerminalTabBarView.
     NSImage* icon_;
 
-    // Whether the session is "busy". Observed by TerminalTabBarView.
-    BOOL isProcessing_;
-
-    // Does any session have new output?
-    BOOL newOutput_;
-
-    // Aggregated tab status from highest-priority session.
-    iTermSessionTabStatus *_aggregatedTabStatus;
-    BOOL _tabStatusWaitingProminent;
+    TerminalTabActivity *_activity;
 
     // The root view of this tab. May be a SolidColorView for tmux tabs or the
     // same as root_ otherwise (the normal case).
@@ -189,28 +126,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     NSSplitView* root_;
 
     TerminalPaneZoom *_paneZoom;
-
-    // If positive, then a tmux-originated resize is in progress and splitter
-    // delegates won't interfere.
-    int tmuxOriginatedResizeInProgress_;
-
-    // The tmux controller used by all sessions in this tab.
-    TmuxController *tmuxController_;
-
-    // The last tmux parse tree
-    NSMutableDictionary *parseTree_;
-    NSMutableDictionary *visibleParseTree_;
-
-    // Temporarily hidden live views (this is needed to hold a reference count).
-    NSMutableArray *hiddenLiveViews_;  // SessionView objects
+    TerminalTabTmuxCoordinator *_tmux;
 
     // This tab broadcasts to all its sessions?
     BOOL broadcasting_;
 
-    // Currently dragging a split pane in a tab that's also a tmux tab?
-    BOOL _isDraggingSplitInTmuxTab;
-
-    BOOL _resizingSplit;
     iTermSwiftyString *_tabTitleOverrideSwiftyString;
 
     NSInteger _numberOfSplitViewDragsInProgress;
@@ -223,62 +143,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     iTermVariableScope<iTermTabScope> *_variablesScope;
 
     iTermBuiltInFunctions *_methods;
-    iTermTmuxOptionMonitor *_tmuxTitleMonitor;
     BOOL _pinned;
 }
 
-@synthesize parentWindow = parentWindow_;
 @synthesize activeSession = activeSession_;
 @synthesize broadcasting = broadcasting_;
 @synthesize tabViewItem = tabViewItem_;
 @synthesize lockedSession = lockedSession_;
-
-+ (NSImage *)bellImage {
-    return [NSImage it_imageNamed:@"important" forClass:self.class];
-}
-
-+ (NSImage *)imageForNewOutputWithAppearance:(NSAppearance *)appearance {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    switch ((iTermPreferencesTabStyle)[appearance it_tabStyle:preferredStyle]) {
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_MINIMAL:
-            assert(NO);
-            
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-            return [NSImage it_imageNamed:@"NewOutput" forClass:self.class];
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return [NSImage it_imageNamed:@"NewOutputForDarkTheme" forClass:self.class];
-    }
-
-    return [NSImage it_imageNamed:@"NewOutput" forClass:self.class];
-}
-
-+ (NSImage *)idleImageWithAppearance:(NSAppearance *)appearance {
-    // There was a separate idle graphic, but I prefer NewOutput. The distinction is already drawn
-    // because a spinner is present only while new output is being received. It's still in the git
-    // repo, named "Idle.png".
-    return [self imageForNewOutputWithAppearance:appearance];
-}
-
-+ (NSImage *)deadImageWithAppearance:(NSAppearance *)appearance {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    switch ((iTermPreferencesTabStyle)[appearance it_tabStyle:preferredStyle]) {
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_MINIMAL:
-            assert(NO);
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-            return [NSImage it_imageNamed:@"dead" forClass:self.class];
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return [NSImage it_imageNamed:@"DeadForDarkTheme" forClass:self.class];
-    }
-    return [NSImage it_imageNamed:@"dead" forClass:self.class];
-}
 
 + (void)registerBuiltInFunctions {
     [iTermMoveTabToWindowBuiltInFunction registerBuiltInFunction];
@@ -301,20 +172,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                         verticalSpacing:vspace];
 }
 
-+ (NSRect)dictToFrame:(NSDictionary*)dict {
-    return NSMakeRect([[dict objectForKey:TAB_X] doubleValue],
-                      [[dict objectForKey:TAB_Y] doubleValue],
-                      [[dict objectForKey:TAB_WIDTH] doubleValue],
-                      [[dict objectForKey:TAB_HEIGHT] doubleValue]);
-}
-
-+ (NSString *)htmlNameForColor:(NSColor *)color {
-    return [NSString stringWithFormat:@"%02x%02x%02x",
-            (int) (color.redComponent * 255.0),
-            (int) (color.greenComponent * 255.0),
-            (int) (color.blueComponent * 255.0)];
-}
-
 + (NSColor *)colorForHtmlName:(NSString *)name {
     if (!name || [name length] != 6) {
         return nil;
@@ -335,23 +192,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 + (NSSize)sizeForTmuxWindowWithAffinity:(NSString *)affinity
                              controller:(TmuxController *)controller {
-    if (affinity != nil) {
-        NSSet *siblings = [controller savedAffinitiesForWindow:affinity];
-        NSSize size = [controller sizeOfSmallestWindowAmong:siblings];
-        if (size.width != INFINITY && size.height != INFINITY) {
-            return size;
-        }
-    }
-    // Creating a new window, not a new tab.
-    Profile *profile = controller.sharedProfile;
-    if (!profile) {
-        return NSMakeSize(80, 25);
-    }
-    const int columns = MIN(iTermMaxInitialSessionSize,
-                            [iTermProfilePreferences intForKey:KEY_COLUMNS inProfile:profile]);
-    const int rows = MIN(iTermMaxInitialSessionSize,
-                         [iTermProfilePreferences intForKey:KEY_ROWS inProfile:profile]);
-    return NSMakeSize(columns ?: 80, rows ?: 25);
+    return [TerminalTabTmuxCoordinator windowSizeForAffinity:affinity controller:controller];
 }
 
 #pragma mark - NSObject
@@ -369,11 +210,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         PTYTab *oldTab = (PTYTab *)[session delegate];
         if (oldTab && [oldTab tmuxWindow] >= 0) {
             self.tmuxWindow = [oldTab tmuxWindow];
-            tmuxController_ = [oldTab tmuxController];
-            parseTree_ = oldTab->parseTree_;
-            visibleParseTree_ = oldTab->visibleParseTree_;
-            [tmuxController_ changeWindow:self.tmuxWindow tabTo:self];
-            [self updateTmuxTitleMonitor];
+            [_tmux adoptStateFrom:oldTab->_tmux forTab:self];
         }
         if (parentWindow) {
             [self setParentWindow:parentWindow];
@@ -404,12 +241,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)commonInit {
+    _activity = [[TerminalTabActivity alloc] init];
+    _tmux = [[TerminalTabTmuxCoordinator alloc] init];
     _guid = [[NSUUID UUID] UUIDString];
     self.viewToSessionMap = [[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPersonality
                                                       valueOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPersonality
                                                           capacity:1];
     _tabNumberForItermSessionId = -1;
-    hiddenLiveViews_ = [[NSMutableArray alloc] init];
     _variables = [[iTermVariables alloc] initWithContext:iTermVariablesSuggestionContextTab
                                                    owner:self];
     _variables.primaryKey = @"id";
@@ -474,6 +312,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                                                       userInfo:nil];
     PtyLog(@"PTYTab dealloc");
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_tmux invalidateTitleMonitor];
     for (SessionView *aView in _paneZoom.panes) {
 
         PTYSession* aSession = [self sessionForSessionView:aView];
@@ -512,7 +351,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                                  hasFlexibleView:flexibleView_ != nil
                                          viewMap:nil
                                       sessionMap:nil
-                                  tmuxController:tmuxController_
+                                  tmuxController:_tmux.controller
                               partialAttachments:nil
                                 reservedTabGUIDs:[NSSet set]
                                          options:nil];
@@ -550,43 +389,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (BOOL)updatePaneTitles {
-    BOOL anyChange = NO;
-    const BOOL showTitles = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-    const BOOL forceTitles = showTitles && [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane];
-    NSArray *sessions = [self sessions];
-    const BOOL perPaneStatusBars = [self useSeparateStatusbarsPerPane];
-    const BOOL statusBarsOnTop = (([iTermPreferences unsignedIntegerForKey:kPreferenceKeyStatusBarPosition] == iTermStatusBarPositionTop) &&
-                                  perPaneStatusBars);
-    const BOOL anySessionHasTopStatusBar = statusBarsOnTop && [sessions anyWithBlock:^BOOL(PTYSession *session) {
-        return [iTermProfilePreferences boolForKey:KEY_SHOW_STATUS_BAR inProfile:session.profile];
-    }];
-    const BOOL shouldShowTitles = forceTitles || (showTitles && [sessions count] > 1) || anySessionHasTopStatusBar;
-    for (PTYSession *aSession in sessions) {
-        const BOOL shouldShowBottomStatusBar = (perPaneStatusBars &&
-                                                !statusBarsOnTop &&
-                                                [iTermProfilePreferences boolForKey:KEY_SHOW_STATUS_BAR
-                                                                          inProfile:aSession.profile]);
-        const BOOL changedTitle = [[aSession view] setShowTitle:shouldShowTitles
-                                     adjustScrollView:![self isTmuxTab]];
-        const BOOL changedBottomStatusBar = [aSession.view setShowBottomStatusBar:shouldShowBottomStatusBar
-                                                                 adjustScrollView:!self.isTmuxTab];
-        const BOOL changedToolbar = [aSession.view setToolbarItems:aSession.desiredToolbarItems];
-        if (changedTitle || changedBottomStatusBar || changedToolbar) {
-            if (![self isTmuxTab]) {
-                if ([self fitSessionToCurrentViewSize:aSession]) {
-                    anyChange = YES;
-                }
-            } else {
-                // Get the proper size and return yes if it should change.
-                NSSize size = [self sessionSizeForViewSize:aSession];
-                if (size.width != [aSession columns] ||
-                    size.height != [aSession rows]) {
-                    anyChange = YES;
-                }
-            }
-        }
-    }
-    return anyChange;
+    return [TerminalTabPresentation updatePaneChromeInTab:self
+                                                 sessions:[self sessions]
+                                                isTmuxTab:self.isTmuxTab
+                                           showTitlesPref:[iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles]
+                                     showTitlesSinglePane:[iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane]
+                                separateStatusBarsPerPane:[self useSeparateStatusbarsPerPane]
+                                        statusBarPosition:[iTermPreferences unsignedIntegerForKey:kPreferenceKeyStatusBarPosition]];
 }
 
 // Applies -updatePaneTitles and, if it changed a session's dimensions on a tmux tab, renegotiates
@@ -595,7 +404,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 - (void)updatePaneTitlesRenegotiatingTmuxSizeIfNeeded:(NSString *)reason {
     if ([self updatePaneTitles] && [self isTmuxTab]) {
         DLog(@"PTYTab %@ triggering windowDidResize", reason);
-        [tmuxController_ windowDidResize:realParentWindow_];
+        [_tmux.controller windowDidResize:realParentWindow_];
     }
 }
 
@@ -606,9 +415,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     if (self.isBroadcasting) {
         [[NSNotificationCenter defaultCenter] postNotificationName:iTermBroadcastDomainsDidChangeNotification object:nil];
     }
-    // The aggregated tab status is a cached copy of the winning session's
-    // status, otherwise refreshed only when a resident session changes its own
-    // status (sessionTabStatusDidChange:). A session can join or leave the tab
+    // A session can join or leave the tab
     // while already carrying a status (closed, moved between tabs, reparented
     // by a workgroup, restored from an arrangement, …) without any such change,
     // which would leave the tab showing a stale or missing status. All of those
@@ -618,18 +425,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)updateSessionOrdinals {
-    int i = 1;
-    NSArray *orderedSessions = [self orderedSessions];
-    for (PTYSession *aSession in orderedSessions) {
-        if (i < 9) {
-            aSession.view.ordinal = i++;
-        } else {
-            aSession.view.ordinal = 0;
-        }
-    }
-    if (i == 9) {
-        [(SessionView *)[[orderedSessions lastObject] view] setOrdinal:9];
-    }
+    [TerminalTabPresentation applySessionOrdinalsToSessions:[self orderedSessions]];
 }
 
 - (int)uniqueId {
@@ -659,22 +455,16 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSString *)stringByAppendingSubtitleForActiveSession:(NSString *)title {
-    NSString *subtitle = self.activeSession.subtitle ?: @"";
-    NSString *statusText = _aggregatedTabStatus.statusText;
-    if (statusText.length > 0 && iTermUserDefaults.showSessionStatusInTabSubtitle) {
-        if (subtitle.length > 0) {
-            subtitle = [NSString stringWithFormat:@"%@ \u2013 %@", statusText, subtitle];
-        } else {
-            subtitle = statusText;
-        }
-    }
-    return [NSString stringWithFormat:@"%@\n%@", title, subtitle];
+    return [TerminalTabPresentation tabBarLabelWithTitle:title
+                                                subtitle:self.activeSession.subtitle
+                                              statusText:_activity.status.statusText
+                                    showStatusInSubtitle:iTermUserDefaults.showSessionStatusInTabSubtitle];
 }
 
 - (void)_refreshLabels:(id)sender {
     if ([self activeSession]) {
         [tabViewItem_ setLabel:[self tabBarLabel]];
-        [parentWindow_ setWindowTitle];
+        [self.parentWindow setWindowTitle];
     }
 }
 
@@ -699,33 +489,14 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)updateIcon {
-    if (_aggregatedTabStatus.hasActiveStatus && _aggregatedTabStatus.hasIndicator) {
-        [self setIcon:[self tabStatusDotImage]];
-    } else if (_state & kPTYTabDeadState) {
-        [self setIcon:[PTYTab deadImageWithAppearance:self.realParentWindow.window.effectiveAppearance]];
-    } else if (_state & kPTYTabBellState) {
-        [self setIcon:[PTYTab bellImage]];
-    } else if ([iTermPreferences boolForKey:kPreferenceKeyShowNewOutputIndicator] &&
-               (_state & (kPTYTabNewOutputState))) {
-        [self setIcon:[PTYTab imageForNewOutputWithAppearance:self.realParentWindow.window.effectiveAppearance]];
-    } else if ([iTermPreferences boolForKey:kPreferenceKeyShowNewOutputIndicator] &&
-               (_state & kPTYTabIdleState)) {
-        [self setIcon:[PTYTab idleImageWithAppearance:self.realParentWindow.window.effectiveAppearance]];
-    } else {
-        [self setIcon:nil];
-    }
-}
-
-- (NSImage *)tabStatusDotImage {
-    iTermSRGBColor srgb = _aggregatedTabStatus.indicatorColor;
-    NSColor *dotColor = [NSColor colorWithSRGBRed:srgb.r green:srgb.g blue:srgb.b alpha:1];
-    BOOL isDark = [self.realParentWindow.window.effectiveAppearance
-                   bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua]] != nil;
-    return [iTermSessionTabStatus dotImageWithColor:dotColor
-                                               size:16
-                                        dotDiameter:8
-                                          prominent:_tabStatusWaitingProminent
-                                             isDark:isDark];
+    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
+    NSImage *icon = [TerminalTabPresentation iconForStatus:_activity.status
+                                                 prominent:_activity.prominent
+                                                     state:_state
+                                    showNewOutputIndicator:[iTermPreferences boolForKey:kPreferenceKeyShowNewOutputIndicator]
+                                                appearance:self.realParentWindow.window.effectiveAppearance
+                                         preferredTabStyle:preferredStyle];
+    [self setIcon:icon];
 }
 
 - (void)nameOfSession:(PTYSession *)session didChangeTo:(NSString*)newName {
@@ -735,40 +506,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)updateTabTitleForCurrentSessionName:(NSString *)newName {
-    NSString *const tmuxPrefix = [iTermAdvancedSettingsModel tmuxTitlePrefix];
-    NSString *value = self.variablesScope.tabTitleOverride;
-    if (value.length == 0) {
-        if (self.tmuxTab) {
-            NSString *tmuxWindowName = [self.variablesScope valueForVariableName:iTermVariableKeyTabTmuxWindowName];
-            if (newName.length) {
-                value = newName;
-            } else if (tmuxWindowName.length) {
-                value = [tmuxPrefix stringByAppendingString:tmuxWindowName];
-            } else {
-                // activeSession can be nil (see the non-tmux branch below).
-                value = [tmuxPrefix stringByAppendingString:self.activeSession.name ?: @""];
-            }
-        } else {
-            // Fall back to the session's name rather than storing an empty tab
-            // title, as the tmux branch above already does. newName is nil until
-            // the session's name controller first evaluates -- a freshly split
-            // pane, a tab still being built -- and an empty title would both draw
-            // a blank tab and disagree with -tabBarLabel, whose only source used
-            // to be -[PTYSession name]. Issue 13072.
-            //
-            // A session that deliberately blanks its title does not come through
-            // here: -[iTermSessionNameController valueForInvocation:withResult:error:]
-            // maps a blank result to @" ", a resolved value that is drawn as-is.
-            //
-            // -[PTYSession name] is never nil, but self.activeSession can be
-            // (-setActiveSession:nil returns early and leaves tabViewItem_ alive),
-            // and a nil value would remove tab.title from the scope and draw the
-            // literal text “(null)” in the tab bar.
-            value = newName.length ? newName : (self.activeSession.name ?: @"");
-        }
-    } else if (self.tmuxTab && ![value hasPrefix:tmuxPrefix]) {
-        value = [tmuxPrefix stringByAppendingString:value];
-    }
+    NSString *value = [TerminalTabPresentation resolvedTitleWithOverride:self.variablesScope.tabTitleOverride
+                                                             sessionName:newName
+                                                     fallbackSessionName:self.activeSession.name
+                                                                 tmuxTab:self.tmuxTab
+                                                          tmuxWindowName:[self.variablesScope valueForVariableName:iTermVariableKeyTabTmuxWindowName]
+                                                              tmuxPrefix:[iTermAdvancedSettingsModel tmuxTitlePrefix]];
     [self.variablesScope setValue:value forVariableNamed:iTermVariableKeyTabTitle];
     // Derive the label through -tabBarLabel rather than assembling it from `value`:
     // two derivations that can drift apart is how issue 13072 happened.
@@ -807,8 +550,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 - (void)didSelectTab {
     RLog(@"didSelectTab %@", self);
-    if (_tabStatusWaitingProminent) {
-        _tabStatusWaitingProminent = NO;
+    if (_activity.prominent) {
+        [_activity acknowledge];
         [self updateIcon];
     }
     [[iTermDockBadgeController sharedInstance] tabWasSelected:self];
@@ -826,7 +569,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (BOOL)sessionInitiatedResize:(PTYSession *)session width:(int)width height:(int)height {
-    return [parentWindow_ sessionInitiatedResize:session width:width height:height];
+    FakeWindow *proxy = session.liveSessionWindow ?: [self sessionSyntheticSessionFor:session].liveSessionWindow;
+    id<WindowControllerInterface> window = proxy ?: realParentWindow_;
+    return [window sessionInitiatedResize:session width:width height:height];
 }
 
 - (void)addSession:(PTYSession *)session toRestorableSession:(iTermRestorableSession *)restorableSession {
@@ -864,9 +609,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     // change: -setWindowTitle reads it, and so do the iTermSessionBecameKey
     // observers and -[PseudoTerminal tabActiveSessionDidChange], which re-renders
     // the touch bar's tab labels. Issue 13072.
-    [self updateTabTitle];
     if (changed) {
-        [parentWindow_ setWindowTitle];
+        [self updateTabPresentationAfterFocusChange];
+    } else {
+        [self updateTabTitle];
+    }
+    if (changed) {
+        [self.parentWindow setWindowTitle];
         if ([realParentWindow_ currentTab] == self) {
             // If you set a textview in a non-current tab to the first responder and
             // then close that tab, it crashes with NSTextInput calling
@@ -926,10 +675,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [[self realParentWindow] updateTabColors];
     [self recheckBlur];
 
-    if (!session.exited) {
-        DLog(@"Clear dead state");
-        [self setState:0 reset:kPTYTabDeadState];
-    }
     [[NSNotificationCenter defaultCenter] postNotificationName:iTermCurrentSessionDidChange
                                                         object:activeSession_
                                                       userInfo:nil];
@@ -963,94 +708,33 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 // Do a depth-first search for a leaf with viewId==requestedId. Returns nil if not found under 'node'.
-- (SessionView *)_recursiveSessionViewWithId:(int)requestedId atNode:(NSSplitView *)node {
-    for (NSView *v in [node subviews]) {
-        if ([v isKindOfClass:[NSSplitView class]]) {
-            SessionView *sv = [self _recursiveSessionViewWithId:requestedId atNode:(NSSplitView *)v];
-            if (sv) {
-                return sv;
-            }
-        } else {
-            SessionView *sv = (SessionView *)v;
-            if ([sv viewId] == requestedId) {
-                return sv;
-            }
+- (PTYSession *)sessionWithViewId:(int)viewId {
+    for (SessionView *pane in [TerminalSplitTree panesInRoot:root_]) {
+        if (pane.viewId == viewId) {
+            return [self sessionForSessionView:pane];
         }
     }
     return nil;
 }
 
-- (PTYSession *)sessionWithViewId:(int)viewId {
-    SessionView *sv = [self _recursiveSessionViewWithId:viewId atNode:root_];
-    return [self sessionForSessionView:sv];
-}
-
-- (NSPoint)rootRelativeOriginOfSession:(PTYSession *)session {
-    if (!self.isMaximized) {
-        return [root_ convertPoint:session.view.frame.origin
-                          fromView:session.view.superview];
-    } else {
-        return session.savedRootRelativeOrigin;
-    }
+- (TerminalPaneNavigation *)paneNavigation {
+    return [[TerminalPaneNavigation alloc] initWithRoot:root_ zoom:_paneZoom map:self.viewToSessionMap];
 }
 
 - (NSArray *)orderedSessions {
-    if ([iTermAdvancedSettingsModel navigatePanesInReadingOrder]) {
-        if (self.isMaximized) {
-            return [_paneZoom.panesInReadingOrder mapWithBlock:^id(SessionView *sessionView) {
-                return [self sessionForSessionView:sessionView];
-            }];
-        }
-        BOOL useTrueReadingOrder = !root_.isVertical;
-        return [[self sessions] sortedArrayUsingComparator:^NSComparisonResult(id obj1, id obj2) {
-            NSPoint origin1 = [self rootRelativeOriginOfSession:obj1];
-            NSPoint origin2 = [self rootRelativeOriginOfSession:obj2];
-            if (useTrueReadingOrder) {
-                // True reading order--top to bottom, then left to right.
-                if (fabs(origin1.y - origin2.y) < 1) {
-                    return [@(origin1.x) compare:@(origin2.x)];
-                } else {
-                    return [@(origin1.y) compare:@(origin2.y)];
-                }
-            } else {
-                // Inverted reading order. Left to right, then top to bottom.
-                // Generally makes more sense when the root split is vertical.
-                if (fabs(origin1.x - origin2.x) < 1) {
-                    return [@(origin1.y) compare:@(origin2.y)];
-                } else {
-                    return [@(origin1.x) compare:@(origin2.x)];
-                }
-            }
-        }];
-    } else {
-        return [[self sessions] sortedArrayUsingComparator:^NSComparisonResult(id obj1, id obj2) {
-            PTYSession *session1 = obj1;
-            PTYSession *session2 = obj2;
-            return [session1.activityCounter compare:session2.activityCounter];
+    if (![iTermAdvancedSettingsModel navigatePanesInReadingOrder]) {
+        return [TerminalPaneNavigation activityOrder:self.sessions];
+    }
+    if (_paneZoom) {
+        return [_paneZoom.panesInReadingOrder mapWithBlock:^id(SessionView *pane) {
+            return [self sessionForSessionView:pane];
         }];
     }
+    return self.paneNavigation.readingOrder;
 }
 
 - (void)setActiveSessionPreservingMaximization:(PTYSession *)session {
-    DLog(@"%@", session);
-    BOOL maximize = NO;
-    if (self.isMaximized && self.activeSession.isTmuxClient) {
-        DLog(@"Set maximize to YES");
-        maximize = YES;
-        [self.activeSession toggleTmuxZoom];
-    }
-    if (self.isMaximized) {
-        [root_ replaceSubview:[[root_ subviews] objectAtIndex:0]
-                         with:[session view]];
-    }
-    // -reveal is the only caller path and every -reveal site is an explicit
-    // user-initiated jump, so bump the per-tab activity counter (for cmd-[/]).
-    // The cross-window Open Quickly MRU ordinal is handled separately by the
-    // coalesced focused-session stamp setActiveSession: schedules.
-    [self setActiveSession:session updateActivityCounter:YES];
-    if (maximize) {
-        [self.activeSession toggleTmuxZoom];
-    }
+    [self activatePickedSession:^PTYSession *{ return session; } updateActivityCounter:YES];
 }
 
 - (BOOL)sessionBelongsToHotkeyWindow:(PTYSession *)session {
@@ -1094,22 +778,25 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)unmaximizeTemporarilyAndActivate:(PTYSession *(^)(void))sessionPicker {
-    BOOL maximize = NO;
-    if (self.isMaximized && self.activeSession.isTmuxClient) {
-        DLog(@"Set maximize to YES");
-        maximize = YES;
+    // Cycling through panes must leave their activity order intact.
+    [self activatePickedSession:sessionPicker updateActivityCounter:NO];
+}
+
+- (void)activatePickedSession:(PTYSession *(NS_NOESCAPE ^)(void))picker
+       updateActivityCounter:(BOOL)updateActivityCounter {
+    const BOOL toggleZoom = self.isMaximized && self.activeSession.isTmuxClient;
+    if (toggleZoom) {
         [self.activeSession toggleTmuxZoom];
     }
-    PTYSession *session = sessionPicker();
-    DLog(@"%@", session);
+    PTYSession *session = picker();
     if (session) {
-        if (self.isMaximized) {
-            [root_ replaceSubview:[[root_ subviews] objectAtIndex:0]
-                             with:session.view];
+        if (self.isMaximized && session.view != root_.subviews.firstObject) {
+            [root_ replaceSubview:root_.subviews.firstObject with:session.view];
+            session.view.frame = root_.bounds;
         }
-        [self setActiveSession:session updateActivityCounter:NO];
+        [self setActiveSession:session updateActivityCounter:updateActivityCounter];
     }
-    if (maximize) {
+    if (toggleZoom) {
         [self.activeSession toggleTmuxZoom];
     }
 }
@@ -1131,25 +818,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSColor *)flexibleViewColor {
-    if ([realParentWindow_ anyFullScreen] && [iTermAdvancedSettingsModel useBlackFillerColorForTmuxInFullScreen]) {
-        return [NSColor blackColor];
-    }
-
     NSColor *backgroundColor = [self.activeSession.screen.colorMap colorForKey:kColorMapBackground];
-    CGFloat components[4];
-    [backgroundColor getComponents:components];
-    CGFloat mix;
-    if (backgroundColor.brightnessComponent < 0.5) {
-        mix = 1;
-    } else {
-        mix = 0;
-    }
-    const CGFloat a = 0.1;
-    for (int i = 0; i < 3; i++) {
-        components[i] = a * mix + (1 - a) * components[i];
-    }
-    const CGFloat alpha = self.realParentWindow.useTransparency ? (1.0 - self.activeSession.transparency) : 1.0;
-    return [NSColor colorWithCalibratedRed:components[0] green:components[1] blue:components[2] alpha:alpha];
+    return [TerminalTabPresentation flexibleViewColorWithBackgroundColor:backgroundColor
+                                                            transparency:self.activeSession.transparency
+                                                         useTransparency:self.realParentWindow.useTransparency
+                                                              fullScreen:[realParentWindow_ anyFullScreen]
+                                                    useBlackInFullScreen:[iTermAdvancedSettingsModel useBlackFillerColorForTmuxInFullScreen]];
 }
 
 - (void)updateFlexibleViewColors {
@@ -1158,38 +832,25 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     }
     Profile *profile = [self.tmuxController profileForWindow:self.tmuxWindow];
     NSSize cellSize = [PTYTab cellSizeForBookmark:profile];
-    const NSSize delta = NSMakeSize(flexibleView_.frame.size.width - root_.frame.size.width,
-                                    flexibleView_.frame.size.height - root_.frame.size.height);
-    if (![realParentWindow_ anyFullScreen] &&
-        delta.width >= 0 && delta.width < cellSize.width &&
-        delta.height >= 0 && delta.height < cellSize.height) {
-        DLog(@"Root is slightly smaller than flexible view so use terminal background color for flexible view's background");
-        // Root is just slightly smaller than flexibleView, by less than the size of a character.
-        // Set flexible view's color to the default background color for tmux tabs.
-        NSColor *bgColor = [iTermProfilePreferences colorForKey:KEY_BACKGROUND_COLOR
-                                                           dark:root_.effectiveAppearance.it_isDark
-                                                        profile:profile];
-        if ([self.delegate tabShouldUseTransparency:self]) {
-            CGFloat alpha = 1.0 - [iTermProfilePreferences floatForKey:KEY_TRANSPARENCY inProfile:profile];
-            if (alpha < 1) {
-                bgColor = [bgColor colorWithAlphaComponent:alpha];
-            }
-        }
-
-
-        [flexibleView_ setColor:bgColor];
-    } else {
-        // Fullscreen, overly large flexible view, or exact size flex view.
-        [flexibleView_ setColor:[self flexibleViewColor]];
-    }
+    NSColor *color = [TerminalTabPresentation flexibleViewEffectiveColorWithRootSize:root_.frame.size
+                                                                        flexibleSize:flexibleView_.frame.size
+                                                                            cellSize:cellSize
+                                                                          fullScreen:[realParentWindow_ anyFullScreen]
+                                                                             profile:profile
+                                                                     useTransparency:[self.delegate tabShouldUseTransparency:self]
+                                                                      darkAppearance:root_.effectiveAppearance.it_isDark
+                                                                       fallbackColor:^NSColor * {
+        return [self flexibleViewColor];
+    }];
+    [flexibleView_ setColor:color];
 }
 
 - (void)setParentWindow:(NSWindowController<iTermWindowController> *)theParent {
     // Parent holds a reference to us (indirectly) so we mustn't reference it.
-    if (parentWindow_ && theParent && parentWindow_ != theParent) {
+    if (realParentWindow_ && theParent && realParentWindow_ != theParent) {
         [[NSNotificationCenter defaultCenter] postNotificationName:iTermTabDidChangeWindowNotification object:self];
     }
-    parentWindow_ = realParentWindow_ = theParent;
+    realParentWindow_ = theParent;
     [self updateFlexibleViewColors];
     for (PTYSession *session in self.sessions) {
         [session useTransparencyDidChange];
@@ -1197,8 +858,8 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     }
 }
 
-- (void)setFakeParentWindow:(FakeWindow *)theParent {
-    parentWindow_ = fakeParentWindow_ = theParent;
+- (id<WindowControllerInterface>)parentWindow {
+    return activeSession_.liveSessionWindow ?: realParentWindow_;
 }
 
 - (void)setLockedSession:(PTYSession*)lockedSession {
@@ -1234,13 +895,13 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (NSColor *)psmTabStatusSubtitleColor {
-    if (!_aggregatedTabStatus.hasActiveStatus ||
-        !_aggregatedTabStatus.hasStatusTextColor ||
-        _aggregatedTabStatus.statusText.length == 0 ||
+    if (!_activity.status.hasActiveStatus ||
+        !_activity.status.hasStatusTextColor ||
+        _activity.status.statusText.length == 0 ||
         !iTermUserDefaults.showSessionStatusInTabSubtitle) {
         return nil;
     }
-    iTermSRGBColor c = _aggregatedTabStatus.statusTextColor;
+    iTermSRGBColor c = _activity.status.statusTextColor;
     return [NSColor colorWithSRGBRed:c.r green:c.g blue:c.b alpha:1];
 }
 
@@ -1265,292 +926,66 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [_delegate tab:self didChangeIcon:anIcon];
 }
 
-- (BOOL)realIsProcessing {
-    return isProcessing_;
-}
-
 - (BOOL)isProcessing {
-    return (![iTermPreferences hideTabActivityIndicator] &&
-            isProcessing_ &&
-            ![self isForegroundTab]);
+    return _activity.processing && !self.isForegroundTab && ![iTermPreferences hideTabActivityIndicator];
 }
 
-- (void)setIsProcessing:(BOOL)aFlag {
-    if (aFlag != isProcessing_) {
-        DLog(@"Set processing flag of %@ from %@ to %@", self, @(isProcessing_), @(aFlag));
-        isProcessing_ = aFlag;
-        [_delegate tab:self didChangeProcessingStatus:self.isProcessing];
+- (NSArray<PTYSession *> *)sessionsAtEdge:(NSRectEdge)edge {
+    if (self.isMaximized) {
+        return self.activeSession ? @[self.activeSession] : @[];
     }
-}
-
-- (BOOL)anySessionIsProcessing {
-    for (PTYSession *session in self.sessions) {
-        if (session.isProcessing) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
-- (BOOL)anySessionHasNewOutput:(BOOL *)okToNotify {
-    *okToNotify = NO;
-    BOOL result = NO;
-    for (PTYSession* session in [self sessions]) {
-        if ([session newOutput]) {
-            if ([session shouldPostUserNotification]) {
-                *okToNotify = YES;
-            }
-            result = YES;
-        }
-    }
-    return result;
+    return [self.paneNavigation sessionsAtEdge:edge];
 }
 
 - (NSArray<PTYSession *> *)sessionsAtTop {
-    if (self.isMaximized) {
-        return @[self.activeSession];
-    }
-    return [self.sessions minimumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
-        const CGFloat y1 = round(NSMinY([root_ convertRect:session1.view.bounds fromView:session1.view]));
-        const CGFloat y2 = round(NSMinY([root_ convertRect:session2.view.bounds fromView:session2.view]));
-        return [@(y1) compare:@(y2)];
-    }];
+    return [self sessionsAtEdge:NSRectEdgeMinY];
 }
 
 - (NSArray<PTYSession *> *)sessionsAtLeft {
-    if (self.isMaximized) {
-        return @[self.activeSession];
-    }
-    return [self.sessions minimumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
-        const CGFloat y1 = round(NSMinX([root_ convertRect:session1.view.bounds fromView:session1.view]));
-        const CGFloat y2 = round(NSMinX([root_ convertRect:session2.view.bounds fromView:session2.view]));
-        return [@(y1) compare:@(y2)];
-    }];
+    return [self sessionsAtEdge:NSRectEdgeMinX];
 }
 
 - (NSArray<PTYSession *> *)sessionsAtRight {
-    if (self.isMaximized) {
-        return @[self.activeSession];
-    }
-    return [self.sessions maximumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
-        const CGFloat x1 = round(NSMaxX([root_ convertRect:session1.view.bounds fromView:session1.view]));
-        const CGFloat x2 = round(NSMaxX([root_ convertRect:session2.view.bounds fromView:session2.view]));
-        return [@(x1) compare:@(x2)];
-    }];
+    return [self sessionsAtEdge:NSRectEdgeMaxX];
 }
 
 - (NSArray<PTYSession *> *)sessionsAtBottom {
-    if (self.isMaximized) {
-        return @[self.activeSession];
+    return [self sessionsAtEdge:NSRectEdgeMaxY];
+}
+
+- (PTYSession *)neighborTowardEdge:(NSRectEdge)edge {
+    if (!self.activeSession) {
+        return nil;
     }
-    return [self.sessions maximumsWithComparator:^NSComparisonResult(PTYSession *_Nonnull session1, PTYSession *_Nonnull session2) {
-        const CGFloat y1 = round(NSMaxY([root_ convertRect:session1.view.bounds fromView:session1.view]));
-        const CGFloat y2 = round(NSMaxY([root_ convertRect:session2.view.bounds fromView:session2.view]));
-        return [@(y1) compare:@(y2)];
-    }];
+    return [self.paneNavigation neighborOf:self.activeSession toward:edge wrap:[iTermAdvancedSettingsModel wrapFocus]];
 }
 
-// The following adjacency code works on this thesis:
-//
-// B is adjacent-right-of A if:
-//   B != A, AND
-//   B.bottom >= A.top, AND
-//   B.top < A.bottom, AND
-//   B.left >= A.right, AND
-//   No C exists where:
-//     C != A, AND
-//     C != B, AND
-//     C.bottom >= A.top, AND
-//     C.top < A.bottom, AND
-//     C.bottom >= B.top, AND
-//     C.top < B.bottom, AND
-//     C.left >= A.right, AND
-//     C.right < B.left, AND
-//
-// To select adjacent-right-of instead of adjacent-left-of, multiply use -1*right where it says left and -1*left where it says right.
-// To select adjacent-below instead of adjacent-right-of, swap all axes.
-// To select adjacent-above instead of adjacent-right-of, first swap all axes and then use -right and -left in place of left and right.
-//
-// As an example:
-//
-// +-------+------+----+
-// |       |   X1 |    |
-// |   A   +------+ x3 |
-// |       |   X2 |    |
-// +-------+------+----+
-// |           D       |
-// +-------------------+
-//
-// X1, X2, and X3 all sit "in the projection" of A, looking right.
-// D does not and can be ignored.
-//
-// For each B in {X1, X2, X3} we check if any C sits between A and B.
-// X1 sits between A and X3, so X3 is not adjacent-right-of A.
-// X1 and X2 have no such C, so they are adjacent-right-of A.
-// We did not consider D since it isn't in the projection.
-
-- (NSArray<PTYSession *> *)sessionsSatisfying:(BOOL (^)(PTYSession *otherSession))condition {
-    return [self.sessions filteredArrayUsingBlock:^BOOL(PTYSession *anObject) {
-        return condition(anObject);
-    }];
-}
-
-- (NSArray<PTYSession *> *)sessionsInProjectionOfSession:(PTYSession *)aSession
-                                       verticalDirection:(BOOL)verticalDirection
-                                                   after:(BOOL)after {
-    NSRect aRect = [root_ convertRect:aSession.view.frame fromView:aSession.view.superview];
-    if (verticalDirection) {
-        SwapSize(&aRect.size);
-        SwapPoint(&aRect.origin);
+- (PTYSession *)selectPaneTowardEdge:(NSRectEdge)edge {
+    PTYSession *target = [self neighborTowardEdge:edge];
+    if (target) {
+        [self setActiveSessionPreservingMaximization:target];
     }
-
-    const CGFloat aTop = NSMinY(aRect);
-    const CGFloat aBottom = NSMaxY(aRect);
-    const CGFloat safetyMargin = 1;
-
-    return [self sessionsSatisfying:^BOOL(PTYSession *b) {
-        if (b == aSession) {
-            return NO;
-        }
-        NSRect bRect = [self->root_ convertRect:b.view.frame fromView:b.view.superview];
-        if (verticalDirection) {
-            SwapSize(&bRect.size);
-            SwapPoint(&bRect.origin);
-        }
-
-        const CGFloat bTop = NSMinY(bRect);
-        const CGFloat bBottom = NSMaxY(bRect);
-
-        const CGFloat bLeft = after ? NSMinX(bRect) : -NSMaxX(bRect);
-        const CGFloat aRight = after ? NSMaxX(aRect) : -NSMinX(aRect);
-
-        return (bBottom >= aTop + safetyMargin &&
-                bTop + safetyMargin < aBottom &&
-                bLeft >= aRight);
-    }];
+    return target;
 }
 
-- (NSArray<PTYSession *> *)sessionsAdjacentToSession:(PTYSession *)aSession
-                                         verticalDir:(BOOL)verticalDir
-                                               after:(BOOL)after {
-    NSArray<PTYSession *> *bCandidates = [self sessionsInProjectionOfSession:aSession verticalDirection:verticalDir after:after];
-    return [bCandidates filteredArrayUsingBlock:^BOOL(PTYSession *b) {
-        BOOL cExists = [bCandidates anyWithBlock:^BOOL(PTYSession *cCandidate) {
-            return [self session:cCandidate sitsBetween:aSession andSession:b verticalDir:verticalDir after:after];
-        }];
-        return !cExists;
-    }];
-}
-
-- (BOOL)session:(PTYSession *)c sitsBetween:(PTYSession *)a andSession:(PTYSession *)b verticalDir:(BOOL)verticalDir after:(BOOL)after {
-    if (c == a || c == b) {
-        return NO;
+- (void)swapPaneTowardEdge:(NSRectEdge)edge {
+    PTYSession *target = [self neighborTowardEdge:edge];
+    if (target) {
+        [self swapSession:self.activeSession withSession:target];
     }
-    NSRect aRect = [root_ convertRect:a.view.frame fromView:a.view.superview];
-    NSRect bRect = [root_ convertRect:b.view.frame fromView:b.view.superview];
-    NSRect cRect = [root_ convertRect:c.view.frame fromView:c.view.superview];
-
-    if (verticalDir) {
-        SwapSize(&aRect.size);
-        SwapPoint(&aRect.origin);
-
-        SwapSize(&bRect.size);
-        SwapPoint(&bRect.origin);
-
-        SwapSize(&cRect.size);
-        SwapPoint(&cRect.origin);
-    }
-
-    const CGFloat aTop = NSMinY(aRect);
-    const CGFloat aBottom = NSMaxY(aRect);
-    const CGFloat aRight = after ? NSMaxX(aRect) : -NSMinX(aRect);
-
-    const CGFloat bTop = NSMinY(bRect);
-    const CGFloat bBottom = NSMaxY(bRect);
-    const CGFloat bLeft = after ? NSMinX(bRect) : -NSMaxX(bRect);
-
-    const CGFloat cTop = NSMinY(cRect);
-    const CGFloat cBottom = NSMaxY(cRect);
-    const CGFloat cLeft = after ? NSMinX(cRect) : -NSMaxX(cRect);
-    const CGFloat cRight = after ? NSMaxX(cRect) : -NSMinX(cRect);
-
-    return (cBottom >= aTop &&
-            cTop < aBottom &&
-            cBottom >= bTop &&
-            cTop < bBottom &&
-            cLeft >= aRight &&
-            cRight < bLeft);
-}
-
-- (PTYSession *)sessionAdjacentTo:(PTYSession *)session
-                      verticalDir:(BOOL)verticalDir
-                            after:(BOOL)after {
-    NSArray<PTYSession *> *sessions = [self sessionsAdjacentToSession:session verticalDir:verticalDir after:after];
-    if (sessions.count || ![iTermAdvancedSettingsModel wrapFocus]) {
-        return [sessions maxWithComparator:^NSComparisonResult(PTYSession *a, PTYSession *b) {
-            return [a.activityCounter compare:b.activityCounter];
-        }];
-    } else {
-        sessions = [self sessionsInProjectionOfSession:session verticalDirection:verticalDir after:!after];
-        NSArray<PTYSession *> *wraparounds = [sessions minimumsWithComparator:^NSComparisonResult(PTYSession *a, PTYSession *b) {
-            NSRect aRect = [self->root_ convertRect:a.view.frame fromView:a.view.superview];
-            NSRect bRect = [self->root_ convertRect:b.view.frame fromView:b.view.superview];
-            if (verticalDir) {
-                SwapSize(&aRect.size);
-                SwapPoint(&aRect.origin);
-                SwapSize(&bRect.size);
-                SwapPoint(&bRect.origin);
-            }
-
-            const CGFloat bLeft = after ? NSMinX(bRect) : -NSMaxX(bRect);
-            const CGFloat aLeft = after ? NSMinX(aRect) : -NSMaxX(aRect);
-            return [@(aLeft) compare:@(bLeft)];
-        }];
-        return [wraparounds maxWithComparator:^NSComparisonResult(PTYSession *a, PTYSession *b) {
-            return [a.activityCounter compare:b.activityCounter];
-        }];
-    }
-}
-
-- (PTYSession*)sessionLeftOf:(PTYSession*)session {
-    return [self sessionAdjacentTo:session verticalDir:NO after:NO];
-}
-
-- (PTYSession*)sessionRightOf:(PTYSession*)session {
-    return [self sessionAdjacentTo:session verticalDir:NO after:YES];
-}
-
-- (PTYSession*)sessionAbove:(PTYSession*)session {
-    return [self sessionAdjacentTo:session verticalDir:YES after:NO];
-}
-
-- (PTYSession*)sessionBelow:(PTYSession*)session {
-    return [self sessionAdjacentTo:session verticalDir:YES after:YES];
 }
 
 - (void)updateLabelAttributes {
-    DLog(@"PTYTab updateLabelAttributes for tab %d", objectCount_);
-
-    if ([[self activeSession] exited]) {
-        // Session has terminated.
-        [self setLabelAttributesForDeadSession];
-    } else {
-        if (![self anySessionIsProcessing]) {
-            DLog(@"No session is processing");
-            // Too much time has passed since activity occurred and we're idle.
-            [self setLabelAttributesForIdleTab];
-        } else {
-            DLog(@"Some session is processing");
-            // Less than 2 seconds has passed since the last output in the session.
-            BOOL okToNotify;
-            if ([self anySessionHasNewOutput:&okToNotify]) {
-                DLog(@"Some session has new output");
-                [self setLabelAttributesForActiveTab:okToNotify];
-            }
-        }
-        // If possible, reset label attributes on this tab.
-        [self resetLabelAttributesIfAppropriate];
+    const BOOL wasProcessing = _activity.processing;
+    const PTYTabState activity = [_activity updateTab:self
+                                           foreground:self.isForegroundTab
+                                         broadcasting:realParentWindow_.broadcastMode != BROADCAST_OFF
+                                         windowResize:realParentWindow_.lastResizeTime];
+    const PTYTabState mask = kPTYTabDeadState | kPTYTabNewOutputState | kPTYTabIdleState;
+    if (wasProcessing != _activity.processing) {
+        [_delegate tab:self didChangeProcessingStatus:self.isProcessing];
     }
+    [self setState:activity reset:mask & ~activity];
 }
 
 - (void)closeSession:(PTYSession *)session {
@@ -1582,128 +1017,52 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     return _paneZoom ? _paneZoom.panes : [TerminalSplitTree panesInRoot:root_];
 }
 
-- (void)addHiddenLiveView:(SessionView *)hiddenLiveView {
-    [hiddenLiveViews_ addObject:hiddenLiveView];
-}
-
 - (void)session:(PTYSession *)synthetic setLiveSession:(PTYSession *)live {
-    [hiddenLiveViews_ addObject:live.view];
-    synthetic.liveSession = live;
-    [self setFakeParentWindow:[[FakeWindow alloc] initFromRealWindow:realParentWindow_
-                                                             session:live]];
-    [realParentWindow_.window makeFirstResponder:synthetic.mainResponder];
-    [self.viewToSessionMap setObject:live forKey:live.view];
-}
-
-- (void)setFilter:(NSString *)query inSession:(PTYSession *)oldSession {
-    // Join out of caution. I don't want oldSession changing unexpectedly during this method. setFilter:
-    // also joins out of necessity which could cause a state update.
-    [oldSession resetMode];
-    [oldSession.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        if (oldSession.filter != nil) {
-            if (query.length == 0) {
-                PTYSession *live = oldSession.liveSession;
-                oldSession.filter = nil;
-                [self.delegate tabEndSyntheticSession:oldSession];
-                [live.view.findDriver setFilterWithoutSideEffects:@""];
-            } else {
-                oldSession.filter = query;
-            }
-            return;
-        }
-        if (!query.length) {
-            return;
-        }
-        PTYSession *syntheticSession = [self.realParentWindow syntheticSessionForSession:oldSession];
-        if (!syntheticSession) {
-            RLog(@"syntheticSessionForSession:%@ returned nl", oldSession);
-            return;
-        }
-        [syntheticSession divorceAddressBookEntryFromPreferences];
-        [syntheticSession setSessionSpecificProfileValues:@{ KEY_UNLIMITED_SCROLLBACK: @YES }];
-        [syntheticSession.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-            mutableState.cursorVisible = NO;
-        }];
-        [self replaceActiveSessionWithSyntheticSession:syntheticSession];
-        syntheticSession.filter = query;
-        [syntheticSession showFilter];
-        [syntheticSession.view.findDriver setFilterWithoutSideEffects:query];
-    }];
-}
-
-- (void)replaceActiveSessionWithSyntheticSession:(PTYSession *)newSession {
-    PtyLog(@"PTYTab setDvrInSession:%p", newSession);
-    PTYSession* oldSession = [self activeSession];
-    assert(oldSession != newSession);
-
-    // Swap views between newSession and oldSession.
-    SessionView* newView = [newSession view];
-    SessionView* oldView = [oldSession view];
-    newView.frame = oldView.frame;
-    NSSplitView* parentSplit = (NSSplitView*)[oldView superview];
-    [hiddenLiveViews_ addObject:oldView];
-    [parentSplit replaceSubview:oldView with:newView];
-
-    // Keep the pane's stable arrangement ID when replay swaps its visible view.
-    [_paneZoom replacePane:oldView withPane:newView];
-
-    // NOTE: We set newView.frame to oldView.frame above. If they are equal in
-    // size then -resizeSubviewsWithOldSize: does not fire, so the synthetic
-    // session's scrollview frame is NOT re-fit to the new view here. That leaves a
-    // mismatch between the grid (rows) and the scrollview height: click hit-testing
-    // (coordForPoint:) and the userScroll=NO/YES drawing paths would be off by
-    // (rows - scrollviewHeight/lineHeight) lines, and the uncovered strip renders
-    // black. This is corrected at the end of the method by fitting the session to
-    // its view (session conforms to view; the window is left unchanged).
-    RLog(@"IR enter swap: synthetic=%p grid=%dx%d view.frame=%@ scrollview.frame=%@ | live=%p grid=%dx%d",
-         newSession, newSession.columns, newSession.rows,
-         NSStringFromRect(newView.frame), NSStringFromRect(newView.scrollview.frame),
-         oldSession, oldSession.columns, oldSession.rows);
-
-    [newSession.nameController setNeedsUpdate];
-
-    newSession.liveSession = oldSession;
-    activeSession_ = newSession;
-
-    // TODO(georgen): the hidden window can resize itself and the FakeWindow
-    // needs to pass that on to the screen. Otherwise the DVR playback into the
-    // time after cmd-d was pressed (but before the present) has the wrong
-    // window size.
-    [self setFakeParentWindow:[[FakeWindow alloc] initFromRealWindow:realParentWindow_
-                                                             session:oldSession]];
-
-    // This starts the new session's update timer
-    [newSession updateDisplayBecause:@"replacing active session with synthetic"];
-    [realParentWindow_.window makeFirstResponder:newSession.mainResponder];
-
-    // Keep the live session in self.viewToSessionMap so it doesn't get released.
-    [self.viewToSessionMap setObject:newSession forKey:newSession.view];
-
-    // The swap above set newView.frame = oldView.frame, so -resizeSubviewsWithOldSize:
-    // did not fire and newSession's grid (copied from the live session, sized for
-    // oldView's content area) was never re-fit to newView. When newView has different
-    // chrome than oldView -- e.g. the live session shows a workgroup peer-mode toolbar
-    // that the synthetic session lacks -- newView's scrollview is taller than the grid,
-    // so the uncovered strip renders black and click hit-testing is off by the row
-    // difference. Fit the session to newView (session conforms to view) so they agree.
-    // This does not resize the window; callers that want the window to conform to the
-    // session instead (e.g. instant replay) do that separately. Every synthetic-swap
-    // caller needs this, so it lives here. -fitSessionToCurrentViewSize: no-ops for tmux.
-    if (!self.isTmuxTab) {
-        [self fitSessionToCurrentViewSize:newSession];
+    // Restoring an arrangement already installed the visible pane.
+    if (!live.view || synthetic == live || synthetic.liveSession) {
+        return;
     }
-    [newView layoutContentsForNewlyActiveSession];
+    synthetic.liveSession = live;
+    [self.viewToSessionMap setObject:live forKey:live.view];
+    if (synthetic == activeSession_) {
+        [self restoreActiveSessionFirstResponder];
+    }
+}
 
-    // The -setNeedsUpdate above makes the synthetic session compute its own name,
-    // but its synchronous publish cannot reach the tab title: it lands in
-    // -nameOfSession:didChangeTo:, which drops anything that isn't from the active
-    // session, and activeSession_ was still the live session at that point. Only
-    // the dispatch_async that -setNeedsReevaluation schedules would eventually
-    // repair it, a main-queue turn later, so the tab bar could draw one frame
-    // holding the live session's title. Recompute here, now that the synthetic
-    // session is active, so entering a swap is as synchronous as leaving one.
-    // Issue 13072.
-    [self updateTabTitle];
+- (BOOL)installSyntheticSession:(PTYSession *)synthetic replacing:(PTYSession *)live {
+    return [self exchangeSession:live withSession:synthetic restoring:NO];
+}
+
+- (BOOL)showLiveSession:(PTYSession *)live inPlaceOf:(PTYSession *)synthetic {
+    return [self exchangeSession:synthetic withSession:live restoring:YES];
+}
+
+- (BOOL)exchangeSession:(PTYSession *)outgoing withSession:(PTYSession *)incoming restoring:(BOOL)restoring {
+    FakeWindow *pending = restoring ? outgoing.liveSessionWindow : nil;
+    if (!outgoing || !incoming ||
+        ![TerminalPaneReplacement exchange:outgoing withSession:incoming restoring:restoring
+                                       root:root_ zoom:_paneZoom map:self.viewToSessionMap]) {
+        DLog(@"Ignoring stale pane replacement %@ -> %@", outgoing, incoming);
+        return NO;
+    }
+    const BOOL focused = activeSession_ == outgoing;
+    if (focused) {
+        activeSession_ = incoming;
+    }
+    if (restoring) {
+        [pending rejoin:realParentWindow_];
+    } else {
+        [incoming.nameController setNeedsUpdate];
+        [incoming updateDisplayBecause:@"installing synthetic pane"];
+    }
+    [TerminalPaneReplacement refit:incoming inTab:self];
+    if (focused) {
+        [self restoreActiveSessionFirstResponder];
+        [self updateTabPresentationAfterFocusChange];
+    } else {
+        [self updateAggregatedTabStatus];
+    }
+    return YES;
 }
 
 - (int)tabNumberForItermSessionId {
@@ -1725,133 +1084,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     return i;
 }
 
-
-- (void)setDvrInSession:(PTYSession*)newSession {
-    PTYSession *oldSession = activeSession_;
-    [self replaceActiveSessionWithSyntheticSession:newSession];
-
-    // -replaceActiveSessionWithSyntheticSession: has already fit newSession's grid to
-    // its view. -setDvr: below then resizes to the recorded frame size (which adjusts
-    // the window so the replayed content fills the view).
-    [newSession setDvr:[[oldSession screen] dvr] liveSession:oldSession];
-}
-
-- (void)showLiveSession:(PTYSession*)liveSession inPlaceOf:(PTYSession*)replaySession {
-    PtyLog(@"PTYTab showLiveSession:%p", liveSession);
-    replaySession.active = NO;
-    [liveSession willRetireSyntheticSession:replaySession];
-    SessionView* oldView = [replaySession view];
-    SessionView* newView = [liveSession view];
-    NSSplitView* parentSplit = (NSSplitView*)[oldView superview];
-    RLog(@"IR exit swap (before): live=%p grid=%dx%d view.frame=%@ scrollview.frame=%@ | synthetic=%p view.frame=%@",
-         liveSession, liveSession.columns, liveSession.rows,
-         NSStringFromRect(newView.frame), NSStringFromRect(newView.scrollview.frame),
-         replaySession, NSStringFromRect(oldView.frame));
-    newView.frame = oldView.frame;
-    [parentSplit replaceSubview:oldView with:newView];
-    [hiddenLiveViews_ removeObject:newView];
-    activeSession_ = liveSession;
-
-    // As in -replaceActiveSessionWithSyntheticSession:, setting newView.frame to
-    // an equal-sized oldView.frame skips -resizeSubviewsWithOldSize:, so the live
-    // session's scrollview frame is NOT re-fit to the restored view. Unlike the
-    // peer-swap path (-sessionActivateSession:), this path does not call
-    // -fitSessionToCurrentViewSize: or -layoutContentsForNewlyActiveSession, so a
-    // stale scrollview height (off by a few lines from rows*lineHeight) survives
-    // the exit from instant replay. Log it so the mismatch is visible.
-    RLog(@"IR exit swap (after): live=%p grid=%dx%d view.frame=%@ scrollview.frame=%@",
-         liveSession, liveSession.columns, liveSession.rows,
-         NSStringFromRect(newView.frame), NSStringFromRect(newView.scrollview.frame));
-
-    [fakeParentWindow_ rejoin:realParentWindow_];
-    replaySession.liveSession = nil;
-    fakeParentWindow_ = nil;
-
-    [self.viewToSessionMap removeObjectForKey:replaySession.view];
-
-    // Keep the pane's stable arrangement ID when replay swaps its visible view.
-    [_paneZoom replacePane:oldView withPane:newView];
-
-    // The view swap above set newView.frame = oldView.frame, which usually does
-    // not change size and so does not fire -resizeSubviewsWithOldSize:. Because
-    // the synthetic and live SessionViews can have different chrome (e.g. a
-    // per-pane status bar), the live session's grid and scrollview can be left
-    // inconsistent: the scrollview height no longer matches rows*lineHeight. That
-    // makes the userScroll=NO bottommost-rect drawing disagree with the
-    // userScroll=YES scroll-position drawing, so the first click after leaving
-    // instant replay jumps the content by a few lines. Re-fit exactly as the
-    // peer-swap path (-sessionActivateSession:) does.
-    if (!self.isTmuxTab) {
-        [self fitSessionToCurrentViewSize:liveSession];
-    }
-    [liveSession.view layoutContentsForNewlyActiveSession];
-    RLog(@"IR exit swap (refit): live=%p grid=%dx%d view.frame=%@ scrollview.frame=%@",
-         liveSession, liveSession.columns, liveSession.rows,
-         NSStringFromRect(newView.frame), NSStringFromRect(newView.scrollview.frame));
-
-    // This method assigns activeSession_ directly rather than going through
-    // -setActiveSession:, so it misses that method's -updateTabTitle and the tab
-    // title would keep holding the synthetic session's. Its counterpart
-    // -replaceActiveSessionWithSyntheticSession: ends with the same call, for the
-    // same reason; entering and leaving a swap are symmetric. Issue 13072.
-    [self updateTabTitle];
-}
-
-#pragma mark - Screenshot Mode
-
-- (PTYSession *)enterScreenshotModeForSession:(PTYSession *)liveSession {
-    if (!liveSession) {
-        return nil;
-    }
-
-    // Create synthetic session
-    PTYSession *syntheticSession = [self.realParentWindow syntheticSessionForSession:liveSession];
-    if (!syntheticSession) {
-        RLog(@"syntheticSessionForSession:%@ returned nil", liveSession);
-        return nil;
-    }
-
-    const int scrollbackLines = [iTermProfilePreferences intForKey:KEY_SCROLLBACK_LINES inProfile:liveSession.profile];
-    const BOOL unlimitedScrollback = [iTermProfilePreferences boolForKey:KEY_UNLIMITED_SCROLLBACK inProfile:liveSession.profile];
-    [syntheticSession setSessionSpecificProfileValues:@{ KEY_SCROLLBACK_LINES: @(scrollbackLines),
-                                                         KEY_UNLIMITED_SCROLLBACK: @(unlimitedScrollback) }];
-
-    // Hide cursor in synthetic session
-    [syntheticSession.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal,
-                                                              VT100ScreenMutableState *mutableState,
-                                                              id<VT100ScreenDelegate> delegate) {
-        mutableState.cursorVisible = NO;
-    }];
-
-    // Copy all lines from the live session (including scrollback) to the synthetic session
-    int totalLines = liveSession.screen.numberOfLines;
-    NSRange allLines = NSMakeRange(0, totalLines);
-    [syntheticSession appendLinesInRange:allLines fromSession:liveSession];
-
-    [syntheticSession sync];
-
-    // Swap views and set up the live session reference
-    [self replaceActiveSessionWithSyntheticSession:syntheticSession];
-
-    // Mark as screenshot mode so escape doesn't exit the synthetic session
-    syntheticSession.inScreenshotMode = YES;
-
-    return syntheticSession;
-}
-
-- (void)exitScreenshotModeForSession:(PTYSession *)syntheticSession {
-    if (!syntheticSession) {
-        return;
-    }
-
-    PTYSession *liveSession = syntheticSession.liveSession;
-    if (!liveSession) {
-        RLog(@"exitScreenshotModeForSession: no live session found for %@", syntheticSession);
-        return;
-    }
-
-    [self showLiveSession:liveSession inPlaceOf:syntheticSession];
-}
 
 - (void)_dumpView:(__kindof NSView *)view withPrefix:(NSString *)prefix {
     if ([view isKindOfClass:[SessionView class]]) {
@@ -1881,7 +1113,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
     // Make scrollbars the right size and put them at the tops of their session views.
     for (PTYSession *theSession in [self sessions]) {
-        NSSize theSize = [theSession idealScrollViewSizeWithStyle:[parentWindow_ scrollerStyle]];
+        NSSize theSize = [theSession idealScrollViewSizeWithStyle:[self.parentWindow scrollerStyle]];
         [[theSession.view scrollview] setFrame:NSMakeRect(0,
                                                           0,
                                                           theSize.width,
@@ -1937,30 +1169,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [self updateUseMetal];
 }
 
-- (SessionView *)nearestNeighborOfSession:(PTYSession *)aSession {
-    NSSplitView *parentSplit = (NSSplitView*)[[aSession view] superview];
-    NSView *nearestNeighbor;
-    if ([[parentSplit subviews] count] > 1) {
-        // Do a depth-first search to find the first descendent of the neighbor that is a
-        // SessionView and make it active.
-        int theIndex = [[parentSplit subviews] indexOfObjectIdenticalTo:[aSession view]];
-        int neighborIndex = theIndex > 0 ? theIndex - 1 : theIndex + 1;
-        nearestNeighbor = [[parentSplit subviews] objectAtIndex:neighborIndex];
-        while ([nearestNeighbor isKindOfClass:[NSSplitView class]]) {
-            if ([[nearestNeighbor subviews] count] == 0) {
-                // This happens during replaceViewHierarchyWithParseTree
-                nearestNeighbor = nil;
-                break;
-            }
-            nearestNeighbor = [[nearestNeighbor subviews] objectAtIndex:0];
-        }
-    } else {
-        // The window is about to close.
-        nearestNeighbor = nil;
-    }
-    return (SessionView *)nearestNeighbor;
-}
-
 - (void)adoptSession:(PTYSession *)session {
     if (!session) {
         return;
@@ -1993,13 +1201,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         [self unmaximize];
     }
     PtyLog(@"PTYTab removeSession:%p", aSession);
-    // Grab the nearest neighbor (arbitrarily, the subview before if there is on or after if not)
-    // to make its earliest descendent that is a session active.
-    SessionView *nearestNeighbor = [self nearestNeighborOfSession:aSession];
+    SessionView *nearestNeighbor = [TerminalPaneNavigation replacementForPane:theView];
 
     // Remove the session.
     [self checkInvariants:@"Before removal"];
-    [TerminalSplitTree removeView:aSession.view inRoot:root_];
+    [TerminalSplitTree removeView:theView inRoot:root_];
     [self checkInvariants:@"After removal"];
 
     if (aSession == activeSession_) {
@@ -2016,68 +1222,25 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     [self.viewToSessionMap removeObjectForKey:theView];
 }
 
-- (BOOL)canSplitVertically:(BOOL)isVertical withSize:(NSSize)newSessionSize {
-    NSSplitView *parentSplit = (NSSplitView *)[[activeSession_ view] superview];
-    if (isVertical == [parentSplit isVertical]) {
-        // Add a child to parentSplit.
-        // This is a slightly bogus heuristic: if any sibling of the active session has a violated min
-        // size constraint then splits are no longer possible.
-        for (NSView *aView in [parentSplit subviews]) {
-            NSSize actualSize = [aView frame].size;
-            NSSize minSize;
-            if ([aView isKindOfClass:[NSSplitView class]]) {
-                NSSplitView *splitView = (NSSplitView *)aView;
-                minSize = [self _minSizeOfView:splitView respectPinning:YES];
-            } else {
-                SessionView *sessionView = (SessionView *)aView;
-                minSize = [self _minSessionSize:sessionView respectPinning:YES];
-            }
-            if (isVertical && actualSize.width < minSize.width) {
-                DLog(@"Not enough width for vertical split");
-                return NO;
-            }
-            if (!isVertical && actualSize.height < minSize.height) {
-                DLog(@"Not enough height for horizontal split");
-                return NO;
-            }
-        }
-        return YES;
-    } else {
-        // Active session will be replaced with a splitter.
-        // Another bogus heuristic: if the active session's constraints have been violated then you
-        // can't split.
-        NSSize actualSize = [[activeSession_ view] frame].size;
-        NSSize minSize = [self _minSessionSize:[activeSession_ view]
-                                respectPinning:isVertical];
-        if (isVertical && actualSize.width < minSize.width) {
-            DLog(@"Not enough width for vertical split");
-            return NO;
-        }
-        if (!isVertical && actualSize.height < minSize.height) {
-            DLog(@"Not enough height for horizontal split");
-            return NO;
-        }
-        return YES;
+- (BOOL)canSplitSession:(PTYSession *)target
+             vertically:(BOOL)vertical
+            minimumSize:(NSSize)minimum
+             movingPane:(SessionView *)movingPane {
+    if (!target.view || [self sessionForSessionView:target.view] != target) {
+        return NO;
     }
-}
-
-- (void)dumpSubviewsOf:(NSSplitView *)split {
-    for (NSView *v in [split subviews]) {
-        PtyLog(@"View %p has height %f", v, [v frame].size.height);
-    }
+    return [TerminalSplitTree canSplitPane:target.view inRoot:root_ zoom:_paneZoom vertical:vertical
+                                  minimum:minimum moving:movingPane measure:^NSSize(SessionView *pane) {
+        return [self _minSessionSize:pane respectPinning:YES];
+    }];
 }
 
 - (void)adjustSubviewsOf:(NSSplitView *)split {
-    PtyLog(@"--- adjust ---");
     if (split.subviews.count == 0) {
-        DLog(@"Split has no subviews");
         return;
     }
     [split adjustSubviews];
     [self splitView:split resizeSubviewsWithOldSize:split.frame.size];
-    PtyLog(@">>AFTER:");
-    [self dumpSubviewsOf:split];
-    PtyLog(@"<<<<<<<< end dump");
 }
 
 - (void)arrangeSplitPanesEvenly {
@@ -2086,7 +1249,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 - (void)arrangeSplitPanesEvenlyInSplitView:(NSSplitView *)splitView {
     if (self.isTmuxTab) {
-        [self arrangeTmuxSplitPanesEvenly];
+        [_tmux.controller setLayoutInWindow:self.tmuxWindow toLayout:[TerminalSplitTree tmuxLayoutForRoot:root_]];
         return;
     }
     [TerminalSplitTree arrangeEvenly:splitView didArrange:^(NSSplitView *split) {
@@ -2095,114 +1258,44 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     }];
 }
 
-- (BOOL)allSplitsAreVertical:(NSSplitView *)node {
-    if (!node.isVertical) {
-        return NO;
-    }
-    for (NSView *subview in node.subviews) {
-        NSSplitView *split = [NSSplitView castFrom:subview];
-        if (split) {
-            return NO;
-        }
-    }
-    return YES;
-}
-
-- (BOOL)allSplitsAreHorizontal:(NSSplitView *)node {
-    if (node.isVertical) {
-        return NO;
-    }
-    for (NSView *subview in node.subviews) {
-        NSSplitView *split = [NSSplitView castFrom:subview];
-        if (split) {
-            return NO;
-        }
-    }
-    return YES;
-}
-
-- (void)arrangeTmuxSplitPanesEvenly {
-    if ([self allSplitsAreVertical:root_]) {
-        [tmuxController_ setLayoutInWindow:self.tmuxWindow toLayout:@"even-horizontal"];
-    } else if ([self allSplitsAreHorizontal:root_]) {
-        [tmuxController_ setLayoutInWindow:self.tmuxWindow toLayout:@"even-vertical"];
-    } else {
-        [tmuxController_ setLayoutInWindow:self.tmuxWindow toLayout:@"tiled"];
-    }
-}
-
-- (void)splitVertically:(BOOL)isVertical
+- (BOOL)splitVertically:(BOOL)isVertical
              newSession:(PTYSession *)newSession
                  before:(BOOL)before
-          targetSession:(PTYSession *)targetSession  {
+          targetSession:(PTYSession *)targetSession {
+    SessionView *target = targetSession.view;
+    if (!target || !newSession || targetSession == newSession || [self sessionForSessionView:target] != targetSession) {
+        return NO;
+    }
     if (self.isMaximized) {
+        if (![_paneZoom idForPane:target]) {
+            return NO;
+        }
         [self unmaximize];
     }
-    PtyLog(@"PTYTab splitVertically");
-    SessionView *targetSessionView = [targetSession view];
-    NSSplitView *parentSplit = (NSSplitView*) [targetSessionView superview];
-    SessionView *newView = [[SessionView alloc] initWithFrame:[targetSessionView frame]];
-
-    // There has to be an active session, so the parent must have one child.
-    assert([[parentSplit subviews] count] != 0);
-    PtyLog(@"Before:");
-    [self dump];
     [self checkInvariants:@"Before splitting"];
-    if ([[parentSplit subviews] count] == 1) {
-        PtyLog(@"PTYTab splitVertically: one child");
-        // If the parent split has only one child then it must also be the root.
-        assert(parentSplit == root_);
-
-        // Set its orientation to vertical and add the new view.
-        [parentSplit setVertical:isVertical];
-        [parentSplit addSubview:newView
-                     positioned:before ? NSWindowBelow : NSWindowAbove
-                     relativeTo:targetSessionView];
-
-        // Resize all subviews the same size to accommodate the new view.
-        [self adjustSubviewsOf:parentSplit];
-        [self _splitViewDidResizeSubviews:parentSplit];
-    } else if ([parentSplit isVertical] != isVertical) {
-        PtyLog(@"PTYTab splitVertically parent has opposite orientation");
-        // The parent has the opposite orientation splits and has many children. We need to do this:
-        // 1. Remove the active SessionView from its parent
-        // 2. Replace it with an 'isVertical'-orientation NSSplitView
-        // 3. Add two children to the 'isVertical'-orientation NSSplitView: the active session and the new view.
-        NSSplitView* newSplit = [[PTYSplitView alloc] initWithFrame:[targetSessionView frame]];
-        if (USE_THIN_SPLITTERS) {
-            [newSplit setDividerStyle:NSSplitViewDividerStyleThin];
-        }
-        [newSplit setAutoresizesSubviews:YES];
-        [newSplit setDelegate:self];
-        [newSplit setVertical:isVertical];
-        [[targetSessionView superview] replaceSubview:targetSessionView with:newSplit];
-        [newSplit addSubview:before ? newView : targetSessionView];
-        [newSplit addSubview:before ? targetSessionView : newView];
-        [self adjustSplitSubviewSizesForPinnedSizes:newSplit];
-
-        // Resize all subviews the same size to accommodate the new view.
-        [self adjustSubviewsOf:parentSplit];
-        [newSplit adjustSubviews];
-        [self _splitViewDidResizeSubviews:newSplit];
-    } else {
-        PtyLog(@"PTYTab splitVertically multiple children");
-        // The parent has same-orientation splits and there is more than one child.
-        [parentSplit addSubview:newView
-                     positioned:before ? NSWindowBelow : NSWindowAbove
-                     relativeTo:targetSessionView];
-
-        // Resize all subviews the same size to accommodate the new view.
-        [self adjustSubviewsOf:parentSplit];
-        [self _splitViewDidResizeSubviews:parentSplit];
+    SessionView *newView = [[SessionView alloc] initWithFrame:target.frame];
+    NSSplitView *changed = [TerminalSplitTree insertPane:newView
+                                                   beside:target
+                                                   inRoot:root_
+                                                 vertical:isVertical
+                                                   before:before
+                                                 delegate:self
+                                            prepareNested:^(NSSplitView *split) {
+        [self resizeSubviewsOfSplitView:split oldSize:split.frame.size respectPinning:YES];
+    } adjust:^(NSSplitView *split) {
+        [self adjustSubviewsOf:split];
+    }];
+    if (!changed) {
+        return NO;
     }
-    PtyLog(@"After:");
-    [self dump];
+    [self _splitViewDidResizeSubviews:changed];
     newSession.delegate = self;
     newSession.view = newView;
     [self.viewToSessionMap setObject:newSession forKey:newView];
     [self checkInvariants:@"After splitting"];
     newSession.useMetal = NO;
     [self updateUseMetal];
+    return YES;
 }
 
 + (NSSize)_sessionSizeWithCellSize:(NSSize)cellSize
@@ -2212,39 +1305,14 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                        showToolbar:(BOOL)showToolbar
                         rightExtra:(CGFloat)rightExtra
                         inTerminal:(id<WindowControllerInterface>)term {
-    int rows = dimensions.height;
-    int columns = dimensions.width;
-    double charWidth = cellSize.width;
-    double lineHeight = cellSize.height;
-    NSSize size;
-    DLog(@"    calculating session size based on %dx%d cells", columns, rows);
-    DLog(@"    cell size is %@", NSStringFromSize(NSMakeSize(charWidth, lineHeight)));
-    size.width = ceil(columns * charWidth) + [iTermPreferences sideMargins] * 2;
-    size.height = rows * lineHeight + [iTermPreferences topBottomMargins] * 2;
-    DLog(@"    size for content is %@", NSStringFromSize(size));
-    BOOL hasScrollbar = [term scrollbarShouldBeVisible];
-    DLog(@"    term=%@, hasScrollbar=%@, scrollerStyle=%@, NSScroller.preferredScrollerStyle=%@", term, @(hasScrollbar), @([term scrollerStyle]), @([NSScroller preferredScrollerStyle]));
-    NSSize outerSize =
-        [PTYScrollView frameSizeForContentSize:size
-                       horizontalScrollerClass:nil
-                         verticalScrollerClass:hasScrollbar ? [PTYScroller class] : nil
-                                    borderType:NSNoBorder
-                                   controlSize:NSControlSizeRegular
-                                 scrollerStyle:[term scrollerStyle]
-                                    rightExtra:rightExtra];
-    if (showTitles) {
-        outerSize.height += [SessionView titleHeight];
-    }
-    if (showBottomStatusBar) {
-        outerSize.height += iTermGetStatusBarHeight();
-    }
-    // The per-session toolbar (e.g. the workgroups toolbar) is always at the top and
-    // steals vertical space from cells, just like the title bar and bottom status bar.
-    if (showToolbar) {
-        outerSize.height += [SessionView toolbarHeight];
-    }
-    DLog(@"session size, including space for the scrollview's decoration, is %@", NSStringFromSize(outerSize));
-    return outerSize;
+    return [TerminalSplitLayout sessionFrameSizeForCellSize:cellSize
+                                                 dimensions:dimensions
+                                                 showTitles:showTitles
+                                      bottomStatusBarHeight:showBottomStatusBar ? iTermGetStatusBarHeight() : 0
+                                                showToolbar:showToolbar
+                                                 rightExtra:rightExtra
+                                               hasScrollbar:[term scrollbarShouldBeVisible]
+                                              scrollerStyle:[term scrollerStyle]];
 }
 
 - (NSSize)_sessionSize:(SessionView *)sessionView {
@@ -2256,7 +1324,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
                         showBottomStatusBar:sessionView.showBottomStatusBar
                               showToolbar:(sessionView.toolbarReservedHeight > 0)
                                  rightExtra:session.desiredRightExtra
-                                 inTerminal:parentWindow_];
+                                 inTerminal:self.parentWindow];
 }
 
 - (NSSize)_minSessionSize:(SessionView*)sessionView respectPinning:(BOOL)respectPinning {
@@ -2264,14 +1332,14 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     const NSSize cell = NSMakeSize(session.textview.charWidth, session.textview.lineHeight);
     const NSSize size = [iTermTerminalWindowSizeHelper minimumPaneSizeForCell:cell];
 
-    BOOL hasScrollbar = [parentWindow_ scrollbarShouldBeVisible];
+    BOOL hasScrollbar = [self.parentWindow scrollbarShouldBeVisible];
     NSSize scrollViewSize =
         [PTYScrollView frameSizeForContentSize:size
                        horizontalScrollerClass:nil
                          verticalScrollerClass:hasScrollbar ? [PTYScroller class] : nil
                                     borderType:NSNoBorder
                                    controlSize:NSControlSizeRegular
-                                 scrollerStyle:[parentWindow_ scrollerStyle]
+                                 scrollerStyle:[self.parentWindow scrollerStyle]
                                     rightExtra:session.desiredRightExtra];
     if (respectPinning && sessionView.preferredWidth != nil) {
         scrollViewSize.width = sessionView.preferredWidth.doubleValue;
@@ -2312,173 +1380,24 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         [tabView_ setFrameSize:newSize];
     } else {
         PtyLog(@"PTYTab setSize:%fx%f", (float)newSize.width, (float)newSize.height);
-        [self dumpSubviewsOf:root_];
         [root_ setFrameSize:newSize];
         [self adjustSubviewsOf:root_];
         [self _splitViewDidResizeSubviews:root_];
     }
 }
 
-- (void)_drawSession:(PTYSession *)session inImage:(NSImage *)viewImage atOrigin:(NSPoint)origin {
-    NSImage *textviewImage = [session snapshot];
-
-    origin.y = [viewImage size].height - [textviewImage size].height - origin.y;
-    [viewImage lockFocus];
-    [textviewImage drawAtPoint:origin
-                      fromRect:NSZeroRect
-                     operation:NSCompositingOperationSourceOver
-                      fraction:1];
-    [viewImage unlockFocus];
-}
-
-- (void)_recursiveDrawSplit:(NSSplitView *)splitView
-                    inImage:(NSImage *)viewImage
-                   atOrigin:(NSPoint)splitOrigin {
-    NSPoint origin = splitOrigin;
-    CGFloat myHeight = [viewImage size].height;
-    BOOL first = YES;
-    for (NSView *subview in [splitView subviews]) {
-        if (first) {
-            // No divider left/above first pane.
-            first = NO;
-        } else {
-            // Draw the divider
-            [viewImage lockFocus];
-            [[splitView dividerColor] set];
-            CGFloat dx = 0;
-            CGFloat dy = 0;
-            CGFloat hx = 0;
-            CGFloat hy = 0;
-            CGFloat thickness = [splitView dividerThickness];
-            if ([splitView isVertical]) {
-                dx = thickness;
-                hy = [subview frame].size.height;
-            } else {
-                dy = thickness;
-                hx = [subview frame].size.width;
-            }
-            // flip the y coordinate for drawing
-            NSRectFill(NSMakeRect(origin.x, myHeight - origin.y - (dy + hy),
-                                  dx + hx, dy + hy));
-            [viewImage unlockFocus];
-
-            // Advance the origin past the divider.
-            origin.x += dx;
-            origin.y += dy;
-        }
-
-        if ([subview isKindOfClass:[NSSplitView class]]) {
-            [self _recursiveDrawSplit:(NSSplitView*)subview inImage:viewImage atOrigin:origin];
-        } else {
-            SessionView *sessionView = (SessionView *)subview;
-            // flip the y coordinate for drawing
-            CGFloat y = myHeight - origin.y - [subview frame].size.height;
-            [self _drawSession:[self sessionForSessionView:sessionView]
-                       inImage:viewImage
-                      atOrigin:NSMakePoint(origin.x, y)];
-        }
-        if ([splitView isVertical]) {
-            origin.x += [subview frame].size.width;
-        } else {
-            origin.y += [subview frame].size.height;
-        }
-    }
-}
-
-- (NSImage*)image:(BOOL)withSpaceForFrame {
-    PtyLog(@"PTYTab image");
-    NSRect tabFrame = [[realParentWindow_ tabBarControl] frame];
-    NSSize viewSize = [root_ frame].size;
-    CGFloat yOrigin = 0;
-    CGFloat xOrigin = 0;
-    if (withSpaceForFrame) {
-        switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-            case PSMTab_BottomTab:
-                viewSize.height += tabFrame.size.height;
-                yOrigin += tabFrame.size.height;
-                break;
-
-            case PSMTab_TopTab:
-                viewSize.height += tabFrame.size.height;
-                break;
-
-            case PSMTab_LeftTab:
-                xOrigin = tabFrame.size.width;
-                viewSize.width += tabFrame.size.width;
-                break;
-
-            case PSMTab_RightTab:
-                viewSize.width += tabFrame.size.width;
-                break;
-        }
-    }
-
-    if (viewSize.width == 0 || viewSize.height == 0) {
-        return nil;
-    }
-    NSImage* viewImage = [[NSImage alloc] initWithSize:viewSize];
-    [viewImage lockFocus];
-    [[NSColor clearColor] set];
-    NSRectFill(NSMakeRect(0, 0, viewSize.width, viewSize.height));
-    [viewImage unlockFocus];
-
-    [self _recursiveDrawSplit:root_ inImage:viewImage atOrigin:NSMakePoint(xOrigin, yOrigin)];
-
-    return viewImage;
-}
-
-- (NSSize)_recursiveRecompact:(NSSplitView *)splitView {
-    double offset = 0;
-    double maxAgainstGrain = 0;
-    double dividerThickness = [splitView dividerThickness];
-    BOOL isVertical = [splitView isVertical];
-    for (NSView *node in [splitView subviews]) {
-        if ([node isKindOfClass:[NSSplitView class]]) {
-            NSSize size = [self _recursiveRecompact:(NSSplitView *)node];
-            if (isVertical) {
-                offset += node.frame.size.width + dividerThickness;
-                [node setFrame:NSMakeRect(0, offset, size.width, size.height)];
-                maxAgainstGrain = MAX(maxAgainstGrain, size.height);
-            } else {
-                offset += node.frame.size.height + dividerThickness;
-                [node setFrame:NSMakeRect(offset, 0, size.width, size.height)];
-                maxAgainstGrain = MAX(maxAgainstGrain, size.width);
-            }
-        } else {
-            SessionView *sv = (SessionView *)node;
-            NSRect frame;
-            frame.size = [sv compactFrame];
-            if (isVertical) {
-                frame.origin.x = offset;
-                frame.origin.y = 0;
-                offset += frame.size.width + dividerThickness;
-                maxAgainstGrain = MAX(maxAgainstGrain, frame.size.height);
-            } else {
-                frame.origin.x = 0;
-                frame.origin.y = offset;
-                offset += frame.size.height + dividerThickness;
-                maxAgainstGrain = MAX(maxAgainstGrain, frame.size.width);
-            }
-            [sv setFrame:frame];
-        }
-    }
-    return (isVertical ?
-            NSMakeSize(offset - dividerThickness, maxAgainstGrain) :
-            NSMakeSize(maxAgainstGrain, offset - dividerThickness));
-}
-
 - (void)recompact {
-    NSSize size = [self _recursiveRecompact:root_];
-    DLog(@"Change size of root frame from %@ to %@", NSStringFromSize(root_.frame.size), NSStringFromSize(size));
-    [root_ setFrame:NSMakeRect(0, 0, size.width, size.height)];
+    [TerminalSplitLayout compactRoot:root_ measurePane:^NSSize(SessionView *pane) {
+        return [pane compactFrame];
+    }];
     [self fitSubviewsToRoot];
 }
 
 - (NSSize)sessionSizeForViewSize:(PTYSession *)aSession {
     PtyLog(@"PTYTab fitSessionToCurrentViewSzie");
     PtyLog(@"fitSessionToCurrentViewSize begins");
-    [aSession setScrollBarVisible:[parentWindow_ scrollbarShouldBeVisible]
-                            style:[parentWindow_ scrollerStyle]];
+    [aSession setScrollBarVisible:[self.parentWindow scrollbarShouldBeVisible]
+                            style:[self.parentWindow scrollerStyle]];
     NSSize size = [[aSession view] maximumPossibleScrollViewContentSize];
     DLog(@"Max size is %@", [NSValue valueWithSize:size]);
     const NSSize cellSize = NSMakeSize(MAX(1.0, [[aSession textview] charWidth]),
@@ -2522,10 +1441,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         PtyLog(@"PTYTab fitSessionToCurrentViewSize: noop");
         return NO;
     }
-    if (newSize.width == [aSession columns] && newSize.height == [aSession rows]) {
-        PtyLog(@"fitSessionToWindow - terminating early because session size doesn't change");
-        return NO;
-    }
 
     PtyLog(@"fitSessionToCurrentViewSize -  calling setSize:%@", VT100GridSizeDescription(newSize));
     [aSession setSize:newSize];
@@ -2542,23 +1457,6 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     return [[root_ subviews] count] > 1;
 }
 
-// Return the left/top offset of some divider from its container's origin.
-- (CGFloat)_positionOfDivider:(int)theIndex inSplitView:(NSSplitView *)splitView {
-    CGFloat p = 0;
-    NSArray<NSView *> *subviews = [splitView subviews];
-    for (int i = 0; i <= theIndex; ++i) {
-        if ([splitView isVertical]) {
-            p += [[subviews objectAtIndex:i] frame].size.width;
-        } else {
-            p += [[subviews objectAtIndex:i] frame].size.height;
-        }
-        if (i > 0) {
-            p += [splitView dividerThickness];
-        }
-    }
-    return p;
-}
-
 - (NSSize)_minSizeOfView:(NSView*)view respectPinning:(BOOL)respectPinning {
     return [TerminalSplitLayout sizeOfView:view lockedPane:nil measurePane:^NSSize(SessionView *pane) {
         return [self _minSessionSize:pane respectPinning:respectPinning];
@@ -2567,34 +1465,11 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 
 // Blur the window if any session is blurred.
 - (BOOL)blur {
-    int y = 0;
-    NSArray<PTYSession *> *sessions = [self sessions];
-    for (PTYSession *session in sessions) {
-        if ([session transparency] > 0 &&
-            [[session textview] useTransparency] &&
-            [[[session profile] objectForKey:KEY_BLUR] boolValue]) {
-            ++y;
-        }
-    }
-    return y > 0;
+    return [TerminalTabPresentation blurEnabledForSessions:[self sessions]];
 }
 
 - (double)blurRadius {
-    double sum = 0;
-    double count = 0;
-    NSArray<PTYSession *> *sessions = [self sessions];
-    for (PTYSession *session in sessions) {
-        if ([[[session profile] objectForKey:KEY_BLUR] boolValue]) {
-            sum += [[session profile] objectForKey:KEY_BLUR_RADIUS] ? [[[session profile] objectForKey:KEY_BLUR_RADIUS] floatValue] : 2.0;
-            ++count;
-        }
-    }
-    if (count > 0) {
-        return MIN(iTermMaxBlurRadius(), sum / count);
-    } else {
-        // This shouldn't actually happen, but better safe than divide by zero.
-        return 2.0;
-    }
+    return [TerminalTabPresentation blurRadiusForSessions:[self sessions] maxRadius:iTermMaxBlurRadius()];
 }
 
 - (void)recheckBlur {
@@ -2602,9 +1477,9 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
     if ([realParentWindow_ currentTab] == self &&
         ![[realParentWindow_ window] isMiniaturized]) {
         if ([self blur]) {
-            [parentWindow_ enableBlur:[self blurRadius]];
+            [self.parentWindow enableBlur:[self blurRadius]];
         } else {
-            [parentWindow_ disableBlur];
+            [self.parentWindow disableBlur];
         }
     }
 
@@ -2617,44 +1492,12 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
 }
 
 - (void)replaceWithContentsOfTab:(PTYTab *)tabToGut {
-    // Both complete trees must be visible before transferring their panes (issue 12992).
-    if (self.isMaximized) {
-        [self unmaximize];
-    }
-    if (tabToGut.isMaximized) {
-        [tabToGut unmaximize];
-    }
-    for (PTYSession *aSession in [tabToGut sessions]) {
-        aSession.delegate = self;
-    }
-    for (PTYSplitView *splitview in [TerminalSplitTree splittersInRoot:root_]) {
-        if (splitview != root_) {
-            splitview.delegate = nil;
-        }
-    }
-    for (PTYSplitView *splitview in [TerminalSplitTree splittersInRoot:tabToGut->root_]) {
-        if (splitview != tabToGut->root_) {
-            splitview.delegate = self;
-        }
-    }
-
-    while (root_.subviews.count) {
-        [root_.subviews[0] removeFromSuperview];
-    }
-    [root_ setVertical:tabToGut->root_.isVertical];
-    while (tabToGut->root_.subviews.count) {
-        [root_ addSubview:tabToGut->root_.subviews[0]];
-    }
-    for (SessionView *sessionView in tabToGut.viewToSessionMap) {
-        [self.viewToSessionMap setObject:[tabToGut.viewToSessionMap objectForKey:sessionView]
-                                  forKey:sessionView];
-    }
-    [tabToGut.viewToSessionMap removeAllObjects];
-
-    // We just absorbed another tab's sessions (and any status they carry)
-    // without going through numberOfSessionsDidChange, so recompute. tabToGut
-    // is now empty and about to be discarded, so it needs no update.
-    [self updateAggregatedTabStatus];
+    [TerminalPaneSwap replaceContentsOfTab:self
+                                   withTab:tabToGut
+                                      root:root_
+                                sourceRoot:tabToGut->root_
+                                       map:self.viewToSessionMap
+                                 sourceMap:tabToGut.viewToSessionMap];
 }
 
 - (void)enableFlexibleView {
@@ -2705,7 +1548,7 @@ static void SetAgainstGrainDim(BOOL isVertical, NSSize *dest, CGFloat value) {
         return nil;
     }
     PTYTab *theTab = [[PTYTab alloc] initWithRoot:plan.root sessions:nil];
-    theTab->tmuxController_ = tmuxController;
+    theTab->_tmux.controller = tmuxController;
     if (hasFlexible) {
         [theTab enableFlexibleView];
     }
@@ -2827,206 +1670,13 @@ NSString *const PTYTabArrangementOptionsPendingJumps = @"PTYTabArrangementOption
     return [self arrangementWithContents:contents captureMap:nil options:@{}];
 }
 
-typedef struct {
-    NSSize minimumSize;
-    NSSize maximumSize;
-} iTermSizeRange;
-
-// Private, derived parse-tree key: whether a leaf's session currently shows the per-session
-// toolbar (e.g. the workgroups toolbar). Populated by -annotateShowToolbarInTmuxParseTree: and
-// consumed by the geometry pass so that pass doesn't need the tmux controller.
-static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
-
-// Annotate each leaf with whether its session shows the per-session toolbar. Unlike titles (a
-// tab-wide pref) and bottom status bars (never present in tmux), the toolbar is per-session
-// (workgroup membership), so it can't be a single tab-wide flag. On initial creation the session
-// doesn't exist yet (sessionForWindowPane: returns nil, so toolbarReservedHeight is 0), which is correct.
-+ (void)annotateShowToolbarInTmuxParseTree:(NSMutableDictionary *)parseTree
-                            tmuxController:(TmuxController *)tmuxController {
-    switch ([[parseTree objectForKey:kLayoutDictNodeType] intValue]) {
-        case kLeafLayoutNode: {
-            const int windowPane = [parseTree[kLayoutDictWindowPaneKey] intValue];
-            PTYSession *session = [tmuxController sessionForWindowPane:windowPane];
-            parseTree[PTYTabParseTreeShowToolbarKey] = @(session.view.toolbarReservedHeight > 0);
-            break;
-        }
-        case kVSplitLayoutNode:
-        case kHSplitLayoutNode:
-            for (NSMutableDictionary *child in parseTree[kLayoutDictChildrenKey]) {
-                [self annotateShowToolbarInTmuxParseTree:child tmuxController:tmuxController];
-            }
-            break;
-    }
-}
-
-+ (iTermSizeRange)_recursiveSetSizesInTmuxParseTree:(NSMutableDictionary *)parseTree
-                                         showTitles:(BOOL)showTitles
-                                showBottomStatusBar:(BOOL)showBottomStatusBar
-                                           bookmark:(Profile *)profile
-                                         inTerminal:(NSWindowController<iTermWindowController> *)term {
-    CGFloat splitterSize = 1;  // hack: should use -[NSSplitView dividerThickness], but don't have an instance yet.
-    iTermSizeRange totalSize = { NSZeroSize, NSZeroSize };
-
-    DLog(@"recursiveSetSizesInTmuxParseTree for node:\n%@", parseTree);
-
-    BOOL isVertical = NO;
-    switch ([[parseTree objectForKey:kLayoutDictNodeType] intValue]) {
-        case kLeafLayoutNode: {
-            DLog(@"Leaf node. Compute size of session");
-            const NSSize cellSize = [self cellSizeForBookmark:profile];
-            // showToolbar reserves space for the per-session toolbar (e.g. the workgroups toolbar),
-            // which is always at the top and steals cell space. It's read from the parse tree, which
-            // -annotateShowToolbarInTmuxParseTree:tmuxController: filled in per leaf, so this geometry
-            // pass doesn't need the tmux controller. Without the reservation the SessionView would be
-            // sized to hold only the grid tmux sent, and the toolbar would overlay the top rows.
-            const NSSize size = [PTYTab _sessionSizeWithCellSize:cellSize
-                                                      dimensions:NSMakeSize([parseTree[kLayoutDictWidthKey] intValue],
-                                                                            [parseTree[kLayoutDictHeightKey] intValue])
-                                                      showTitles:showTitles
-                                             showBottomStatusBar:showBottomStatusBar
-                                                     showToolbar:[parseTree[PTYTabParseTreeShowToolbarKey] boolValue]
-                                                      rightExtra:[PTYSession desiredRightExtraForProfile:profile session:nil]
-                                                      inTerminal:term];
-            parseTree[kLayoutDictPixelWidthKey] = @(size.width);
-            parseTree[kLayoutDictPixelHeightKey] = @(size.height);
-
-            const NSSize maximumSize = NSMakeSize(size.width + cellSize.width,
-                                                  size.height + cellSize.height);
-            parseTree[kLayoutDictMaximumPixelWidthKey] = @(maximumSize.width);
-            parseTree[kLayoutDictMaximumPixelHeightKey] = @(maximumSize.height);
-            return (iTermSizeRange){ size, maximumSize };
-        }
-        case kVSplitLayoutNode:
-            isVertical = YES;
-        case kHSplitLayoutNode: {
-            BOOL isFirst = YES;
-            for (NSMutableDictionary *node in parseTree[kLayoutDictChildrenKey]) {
-                const iTermSizeRange sizeRange =
-                    [self _recursiveSetSizesInTmuxParseTree:node
-                                                 showTitles:showTitles
-                                        showBottomStatusBar:showBottomStatusBar
-                                                   bookmark:profile
-                                                 inTerminal:term];
-
-                const CGFloat splitter = isFirst ? 0 : splitterSize;
-                SetWithGrainDim(isVertical,
-                                &totalSize.minimumSize,
-                                (WithGrainDim(isVertical, totalSize.minimumSize) +
-                                 WithGrainDim(isVertical, sizeRange.minimumSize) +
-                                 splitter));
-                SetAgainstGrainDim(isVertical,
-                                   &totalSize.minimumSize,
-                                   MAX(AgainstGrainDim(isVertical, totalSize.minimumSize),
-                                       AgainstGrainDim(isVertical, sizeRange.minimumSize)));
-                SetWithGrainDim(isVertical,
-                                &totalSize.maximumSize,
-                                (WithGrainDim(isVertical, totalSize.maximumSize) +
-                                 WithGrainDim(isVertical, sizeRange.maximumSize) +
-                                 splitter));
-                SetAgainstGrainDim(isVertical,
-                                   &totalSize.maximumSize,
-                                   MAX(AgainstGrainDim(isVertical, totalSize.maximumSize),
-                                       AgainstGrainDim(isVertical, sizeRange.maximumSize)));
-                isFirst = NO;
-            }
-            parseTree[kLayoutDictPixelWidthKey] = @(totalSize.minimumSize.width);
-            parseTree[kLayoutDictPixelHeightKey] = @(totalSize.minimumSize.height);
-
-            parseTree[kLayoutDictMaximumPixelWidthKey] = @(totalSize.maximumSize.width);
-            parseTree[kLayoutDictMaximumPixelHeightKey] = @(totalSize.maximumSize.height);
-            break;
-        }
-    }
-    return totalSize;
-}
-
-+ (NSDictionary *)_recursiveArrangementForDecoratedTmuxParseTree:(NSDictionary *)parseTree
-                                                        bookmark:(Profile *)bookmark
-                                                          origin:(NSPoint)origin
-                                                activeWindowPane:(int)activeWp
-                                                  tmuxController:(TmuxController *)tmuxController
-                                                          window:(int)window {
-    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    BOOL isVertical = YES;
-    switch ([[parseTree objectForKey:kLayoutDictNodeType] intValue]) {
-        case kLeafLayoutNode: {
-            [dict setObject:VIEW_TYPE_SESSIONVIEW forKey:TAB_ARRANGEMENT_VIEW_TYPE];
-            NSRect frame;
-            frame.origin = origin;
-            frame.size.width = [[parseTree objectForKey:kLayoutDictPixelWidthKey] intValue];
-            frame.size.height = [[parseTree objectForKey:kLayoutDictPixelHeightKey] intValue];
-            [dict setObject:[PTYTab frameToDict:frame] forKey:TAB_ARRANGEMENT_SESSIONVIEW_FRAME];
-            [dict setObject:[PTYSession arrangementFromTmuxParsedLayout:parseTree
-                                                               bookmark:bookmark
-                                                         tmuxController:tmuxController
-                                                                 window:window]
-                     forKey:TAB_ARRANGEMENT_SESSION];
-            int wp = [[parseTree objectForKey:kLayoutDictWindowPaneKey] intValue];
-            [dict setObject:[NSNumber numberWithInt:wp]
-                     forKey:TAB_ARRANGEMENT_TMUX_WINDOW_PANE];
-            if (wp == activeWp) {
-                [dict setObject:[NSNumber numberWithBool:YES] forKey:TAB_ARRANGEMENT_IS_ACTIVE];
-            }
-            break;
-        }
-
-        case kHSplitLayoutNode:
-            isVertical = NO;
-            // fall through
-        case kVSplitLayoutNode: {
-            [dict setObject:VIEW_TYPE_SPLITTER forKey:TAB_ARRANGEMENT_VIEW_TYPE];
-            [dict setObject:[NSNumber numberWithBool:isVertical] forKey:SPLITTER_IS_VERTICAL];
-            NSRect frame;
-            frame.origin = origin;
-            frame.size.width = [[parseTree objectForKey:kLayoutDictPixelWidthKey] intValue];
-            frame.size.height = [[parseTree objectForKey:kLayoutDictPixelHeightKey] intValue];
-            [dict setObject:[PTYTab frameToDict:frame] forKey:TAB_ARRANGEMENT_SPLITTER_FRAME];
-
-            NSMutableArray *subviews = [NSMutableArray array];
-            NSArray *children = [parseTree objectForKey:kLayoutDictChildrenKey];
-            NSPoint childOrigin = NSZeroPoint;
-            double dividerThickness = 1;  // HACK! Don't have a splitter yet :(
-            for (NSDictionary *child in children) {
-                NSDictionary *childDict = [PTYTab _recursiveArrangementForDecoratedTmuxParseTree:child
-                                                                                        bookmark:bookmark
-                                                                                          origin:childOrigin
-                                                                                activeWindowPane:activeWp
-                                                                                  tmuxController:tmuxController
-                                                                                          window:window];
-                [subviews addObject:childDict];
-                NSRect childFrame = [PTYTab dictToFrame:[childDict objectForKey:TAB_ARRANGEMENT_SESSIONVIEW_FRAME]];
-                if (isVertical) {
-                    childOrigin.x += dividerThickness + childFrame.size.width;
-                } else {
-                    childOrigin.y += dividerThickness + childFrame.size.height;
-                }
-            }
-            [dict setObject:subviews forKey:SUBVIEWS];
-            break;
-        }
-    }
-    return dict;
-}
-
-+ (NSDictionary *)arrangementForDecoratedTmuxParseTree:(NSDictionary *)parseTree
-                                              bookmark:(Profile *)bookmark
-                                      activeWindowPane:(int)activeWp
-                                        tmuxController:(TmuxController *)tmuxController
-                                                window:(int)window {
-    NSMutableDictionary *arrangement = [NSMutableDictionary dictionary];
-    [arrangement setObject:[PTYTab _recursiveArrangementForDecoratedTmuxParseTree:parseTree
-                                                                         bookmark:bookmark
-                                                                           origin:NSZeroPoint
-                                                                 activeWindowPane:activeWp
-                                                                   tmuxController:tmuxController
-                                                                           window:window]
-                    forKey:TAB_ARRANGEMENT_ROOT];
-    return arrangement;
++ (BOOL)showTmuxTitlesForMultiplePanes:(BOOL)multiple {
+    return [TerminalTabTmuxCoordinator showPaneTitlesForMultiplePanes:multiple];
 }
 
 - (BOOL)isTmuxTab
 {
-    return tmuxController_ != nil;
+    return _tmux.isTmuxTab;
 }
 
 - (int)tmuxWindow {
@@ -3049,80 +1699,23 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     [[self realParentWindow] setWindowTitle];
     [self.variablesScope setValue:tmuxWindowName forVariableNamed:iTermVariableKeyTabTmuxWindowName];
     // In case the name change causes the title to change
-    [_tmuxTitleMonitor updateOnce];
+    [_tmux refreshTitleMonitor];
     [self updateTabTitle];
 }
 
 - (void)setTmuxFontTable:(iTermFontTable *)fontTable
                 hSpacing:(double)hs
                 vSpacing:(double)vs {
-    [self.tmuxController setTmuxFontTable:fontTable
-                                 hSpacing:hs
-                                 vSpacing:vs
-                                   window:self.tmuxWindow];
-}
-
-+ (void)setSizesInTmuxParseTree:(NSMutableDictionary *)parseTree
-                     inTerminal:(NSWindowController<iTermWindowController> *)term
-                         zoomed:(BOOL)zoomed
-                        profile:(Profile *)profile
-                 tmuxController:(TmuxController *)tmuxController {
-    NSArray *theChildren = [parseTree objectForKey:kLayoutDictChildrenKey];
-    BOOL haveMultipleSessions = ([theChildren count] > 1);
-    const BOOL perPaneTitleBarEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-    const BOOL forceTitleBar = perPaneTitleBarEnabled && [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane];
-    // TODO: I'm not sure why zoomed is taken into account here but not in
-    // other places like this that decide if titles should be shown.
-    const BOOL showTitles = forceTitleBar || (perPaneTitleBarEnabled && (zoomed || haveMultipleSessions));
-
-    // Record per-leaf toolbar state up front so the geometry pass below is a pure function of the
-    // parse tree (it reads PTYTabParseTreeShowToolbarKey rather than consulting the controller).
-    [PTYTab annotateShowToolbarInTmuxParseTree:parseTree tmuxController:tmuxController];
-
-    // Begin by decorating the tree with pixel sizes.
-    [PTYTab _recursiveSetSizesInTmuxParseTree:parseTree
-                                   showTitles:showTitles
-                          showBottomStatusBar:NO
-                                     bookmark:profile
-                                   inTerminal:term];
-}
-
-+ (NSMutableDictionary *)parseTreeWithInjectedRootSplit:(NSMutableDictionary *)parseTree
-{
-    if ([[parseTree objectForKey:kLayoutDictNodeType] intValue] == kLeafLayoutNode) {
-        // Inject a splitter at the root to follow our convention even if there is only one session.
-        NSMutableDictionary *newRoot = [NSMutableDictionary dictionary];
-        [newRoot setObject:[NSNumber numberWithInt:kVSplitLayoutNode] forKey:kLayoutDictNodeType];
-        [newRoot setObject:[NSNumber numberWithInt:0] forKey:kLayoutDictXOffsetKey];
-        [newRoot setObject:[NSNumber numberWithInt:0] forKey:kLayoutDictYOffsetKey];
-        [newRoot setObject:[parseTree objectForKey:kLayoutDictWidthKey] forKey:kLayoutDictWidthKey];
-        [newRoot setObject:[parseTree objectForKey:kLayoutDictHeightKey] forKey:kLayoutDictHeightKey];
-        [newRoot setObject:[parseTree objectForKey:kLayoutDictPixelWidthKey] forKey:kLayoutDictPixelWidthKey];
-        [newRoot setObject:[parseTree objectForKey:kLayoutDictPixelHeightKey] forKey:kLayoutDictPixelHeightKey];
-        [newRoot setObject:[NSMutableArray arrayWithObject:parseTree] forKey:kLayoutDictChildrenKey];
-        return newRoot;
-    } else {
-        return parseTree;
-    }
+    [_tmux.controller setTmuxFontTable:fontTable
+                              hSpacing:hs
+                              vSpacing:vs
+                                window:self.tmuxWindow];
 }
 
 - (void)reloadTmuxLayout {
-    BOOL shouldZoom = self.isMaximized;
-    if (self.isMaximized) {
-        DLog(@"Unmaximizing");
-        [self unmaximize];
-    }
-    [PTYTab setSizesInTmuxParseTree:parseTree_
-                         inTerminal:realParentWindow_
-                             zoomed:self.isMaximized
-                            profile:[self.tmuxController profileForWindow:self.tmuxWindow]
-                     tmuxController:self.tmuxController];
-    [self resizeViewsInViewHierarchy:root_ forNewLayout:parseTree_];
-    if (shouldZoom) {
-        [self maximizeAfterApplyingTmuxParseTree:visibleParseTree_ ?: parseTree_
-                                  tmuxController:self.tmuxController];
-    }
-    [[root_ window] makeFirstResponder:[[self activeSession] mainResponder]];
+    [_tmux reloadLayoutInTab:self
+                        root:^NSSplitView * { return self->root_; }
+                flexibleView:flexibleView_];
 }
 
 + (PTYTab *)openTabWithTmuxLayout:(NSMutableDictionary *)parseTree
@@ -3131,207 +1724,27 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
                        tmuxWindow:(int)tmuxWindow
                    tmuxController:(TmuxController *)tmuxController
                  openInBackground:(BOOL)openInBackground {
-    Profile *profile = [tmuxController profileForWindow:tmuxWindow];
-    [PTYTab setSizesInTmuxParseTree:parseTree
-                         inTerminal:term
-                             zoomed:NO
-                            profile:profile
-                     tmuxController:tmuxController];
-    parseTree = [PTYTab parseTreeWithInjectedRootSplit:parseTree];
-
-    // Grow the window to fit the tab before adding it
-    NSSize rootSize = NSMakeSize([[parseTree objectForKey:kLayoutDictPixelWidthKey] intValue],
-                                 [[parseTree objectForKey:kLayoutDictPixelHeightKey] intValue]);
-
-    RLog(@"openTabWithTmuxLayout: rootSize=%@ window frame before=%@",
-         NSStringFromSize(rootSize), NSStringFromRect([[term window] frame]));
-    [term lazyFitWindowToTabSize:rootSize cellSize:[self cellSizeForBookmark:profile]];
-    DLog(@"openTabWithTmuxLayout: window frame after=%@", NSStringFromRect([[term window] frame]));
-    // Now we can make an arrangement and restore it.
-    NSDictionary *arrangement = [PTYTab arrangementForDecoratedTmuxParseTree:parseTree
-                                                                    bookmark:profile
-                                                            activeWindowPane:0
-                                                              tmuxController:tmuxController
-                                                                      window:tmuxWindow];
-    PTYTab *theTab = [self tabWithArrangement:arrangement
-                                        named:nil
-                                   inTerminal:term
-                              hasFlexibleView:YES
-                                      viewMap:nil
-                                   sessionMap:nil
-                               tmuxController:tmuxController
-                           partialAttachments:nil
-                             reservedTabGUIDs:[NSSet set]
-                                      options:nil];
-
-    if (!theTab) {
-        return nil;
-    }
-    NSArray *theChildren = [parseTree objectForKey:kLayoutDictChildrenKey];
-    BOOL haveMultipleSessions = ([theChildren count] > 1);
-    const BOOL titlesEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-    const BOOL forceTitles = titlesEnabled && [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane];
-    const BOOL shouldShowTitles = forceTitles || (titlesEnabled && haveMultipleSessions);
-    if (shouldShowTitles) {
-        // Set the showTitle flag so recompact does not make the views too small.
-        for (PTYSession *aSession in [theTab sessions]) {
-            [aSession.view setShowTitle:YES adjustScrollView:NO];
-        }
-    }
-    // You have to update the scrollbar style before calling -appendTab: or else the calculated size
-    // of the tmux client will be wrong in fullscreen when the system is configured for legacy scrollers.
-    const BOOL hasScrollbar = [term scrollbarShouldBeVisible];
-    const NSScrollerStyle style = [term scrollerStyle];
-    for (PTYSession *session in [theTab sessions]) {
-        [session setScrollBarVisible:hasScrollbar style:style];
-    }
-    theTab.tmuxWindow = tmuxWindow;
-    theTab->parseTree_ = parseTree;
-    theTab->visibleParseTree_ = visibleParseTree;
-
-    if (parseTree[kLayoutDictTabIndex]) {
-        // Add tab at a specified index.
-        [term insertTab:theTab
-                atIndex:[parseTree[kLayoutDictTabIndex] intValue]
-       openInBackground:openInBackground];
-    } else if ([parseTree[kLayoutDictTabOpenedManually] boolValue] ||
-               [parseTree[kLayoutDictAllInitialWindowsAdded] boolValue]) {
-        [term addTabAtAutomaticallyDeterminedLocation:theTab
-                                     openInBackground:openInBackground];
-    } else {
-        [term appendTab:theTab openInBackground:openInBackground];
-    }
-    [theTab didAddToTerminal:term withArrangement:arrangement];
-    [theTab updateTmuxTitleMonitor];
-    return theTab;
+    return [TerminalTabTmuxCoordinator openTabWithLayout:parseTree
+                                           visibleLayout:visibleParseTree
+                                              inTerminal:term
+                                              tmuxWindow:tmuxWindow
+                                              controller:tmuxController
+                                        openInBackground:openInBackground
+                                          configureTrees:^(PTYTab *tab, NSMutableDictionary *tree, NSMutableDictionary *visibleTree) {
+        tab->_tmux.parseTree = tree;
+        tab->_tmux.visibleParseTree = visibleTree;
+    }];
 }
 
 - (NSSize)tmuxSize {
-    NSSize size = [self tmuxContentGridSize];
-    // pane-border-status makes tmux carve one row out of the window for the
-    // border, which it does not reflect in the layout it sends control clients.
-    // Report the window one row taller than the content fits so that after tmux
-    // takes its row the pane still matches our sessions. Without this the window
-    // would lose a row on every resize (issue 12925).
-    //
-    // Limitation: pane-border-status is per window, but in non-variable-window
-    // sessions -[PseudoTerminal tmuxCompatibleSize] takes the MIN of every tab's
-    // tmuxSize and sends one shared client size. A bordered window sharing a
-    // session with a shorter unbordered one can still be shrunk below its needed
-    // height. That is inherent to one client size across windows; variable window
-    // size (the default for modern tmux) does not have the problem.
-    if (size.height > 0 &&
-        [self.tmuxController paneBorderStatusForWindow:self.tmuxWindow] != iTermTmuxPaneBorderStatusOff) {
-        size.height += 1;
-    }
-    return size;
-}
-
-- (BOOL)_recursiveParseTree:(NSMutableDictionary *)parseTree matchesViewHierarchy:(NSView *)view {
-    LayoutNodeType layoutNodeType = [[parseTree objectForKey:kLayoutDictNodeType] intValue];
-    LayoutNodeType typeOfView;
-    if ([view isKindOfClass:[NSSplitView class]]) {
-        NSSplitView *split = (NSSplitView *) view;
-        if ([split isVertical]) {
-            typeOfView = kVSplitLayoutNode;
-        } else {
-            typeOfView = kHSplitLayoutNode;
-        }
-    } else {
-        typeOfView = kLeafLayoutNode;
-    }
-
-    if (layoutNodeType != typeOfView) {
-        return NO;
-    }
-    if (typeOfView == kLeafLayoutNode) {
-        SessionView *sessionView = (SessionView *)view;
-        PTYSession *session = [self sessionForSessionView:sessionView];
-        return session.tmuxPane == [parseTree[kLayoutDictWindowPaneKey] intValue];
-    }
-
-    NSArray *treeChildren = [parseTree objectForKey:kLayoutDictChildrenKey];
-    NSArray *subviews = [view subviews];
-    if ([treeChildren count] != [subviews count]) {
-        return NO;
-    }
-    for (int i = 0; i < treeChildren.count; i++) {
-        if (![self _recursiveParseTree:[treeChildren objectAtIndex:i]
-                  matchesViewHierarchy:[subviews objectAtIndex:i]]) {
-            return NO;
-        }
-    }
-    return YES;
-}
-
-- (BOOL)parseTree:(NSMutableDictionary *)parseTree matchesViewHierarchy:(NSView *)view {
-    DLog(@"Checking if a parse tree matches a view hierarchy.\nParse tree:\n%@\nView hierarchy:\n%@",
-         parseTree,
-         [view iterm_recursiveDescription]);
-    return [self _recursiveParseTree:parseTree matchesViewHierarchy:view];
-}
-
-// NOTE: This is only called on tmux tabs.
-// It updates the SessionView and nested PTYSplitView frames for a new layout.
-- (void)_recursiveResizeViewsInViewHierarchy:(NSView *)view
-                              forArrangement:(NSDictionary *)arrangement
-{
-    assert(arrangement);
-    [view setNeedsDisplay:YES];
-    if ([view isKindOfClass:[NSSplitView class]]) {
-        NSDictionary *frameDict = [arrangement objectForKey:TAB_ARRANGEMENT_SPLITTER_FRAME];
-        NSRect frame = [PTYTab dictToFrame:frameDict];
-        [view setFrame:frame];
-
-        int i = 0;
-        NSArray *subarrangements = [arrangement objectForKey:SUBVIEWS];
-        for (NSView *child in [view subviews]) {
-            [self _recursiveResizeViewsInViewHierarchy:child
-                                        forArrangement:[subarrangements objectAtIndex:i]];
-            i++;
-        }
-    } else {
-        SessionView *sessionView = (SessionView *)view;
-        PTYSession *theSession = [self sessionForSessionView:sessionView];
-        [theSession resizeFromArrangement:[arrangement objectForKey:TAB_ARRANGEMENT_SESSION]];
-        assert([arrangement objectForKey:TAB_ARRANGEMENT_SESSIONVIEW_FRAME]);
-        NSRect aFrame = [PTYTab dictToFrame:[arrangement objectForKey:TAB_ARRANGEMENT_SESSIONVIEW_FRAME]];
-        [sessionView setFrame:aFrame];
-        [[theSession view] updateTitleFrame];
-    }
-}
-
-- (void)recursiveAdjustSubviews:(NSSplitView *)splitView {
-    [splitView adjustSubviews];
-    for (id subview in splitView.subviews) {
-        [[NSSplitView castFrom:subview] adjustSubviews];
-    }
-}
-
-- (void)resizeViewsInViewHierarchy:(NSView *)view forNewLayout:(NSMutableDictionary *)parseTree {
-    Profile *bookmark = [[ProfileModel sharedInstance] defaultBookmark];
-    NSDictionary *arrangement = [PTYTab _recursiveArrangementForDecoratedTmuxParseTree:parseTree
-                                                                              bookmark:bookmark
-                                                                                origin:NSZeroPoint
-                                                                      activeWindowPane:[PTYTab tmuxLayoutPaneForSession:activeSession_]
-                                                                        tmuxController:nil
-                                                                                window:self.tmuxWindow];
-    ++tmuxOriginatedResizeInProgress_;
-    [realParentWindow_ beginTmuxOriginatedResize];
-    [self _recursiveResizeViewsInViewHierarchy:view forArrangement:arrangement];
-    [realParentWindow_ tmuxTabLayoutDidChange:NO tab:nil variableWindowSize:tmuxController_.variableWindowSize];
-    [realParentWindow_ endTmuxOriginatedResize];
-    --tmuxOriginatedResizeInProgress_;
-    [root_ setNeedsDisplay:YES];
-    [flexibleView_ setNeedsDisplay:YES];
+    return [TerminalTabTmuxCoordinator adjustedTmuxSizeForContentSize:[self tmuxContentGridSize]
+                                                     paneBorderStatus:[self.tmuxController paneBorderStatusForWindow:self.tmuxWindow]];
 }
 
 - (void)setRoot:(NSSplitView *)newRoot
 {
     root_ = newRoot;
-    if (USE_THIN_SPLITTERS) {
-        [root_ setDividerStyle:NSSplitViewDividerStyleThin];
-    }
+    root_.dividerStyle = NSSplitViewDividerStyleThin;
     [root_ setAutoresizesSubviews:YES];
     for (NSSplitView *split in [TerminalSplitTree splittersInRoot:root_]) {
         split.delegate = self;
@@ -3346,42 +1759,11 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (TmuxController *)tmuxController {
-    return tmuxController_;
+    return _tmux.controller;
 }
 
-- (void)installTmuxTitleMonitor {
-    assert(!_tmuxTitleMonitor);
-    if (self.tmuxWindow < 0) {
-        return;
-    }
-    __weak __typeof(self) weakSelf = self;
-    _tmuxTitleMonitor = [[iTermTmuxOptionMonitor alloc] initWithGateway:tmuxController_.gateway
-                                                                  scope:self.variablesScope
-                                                   fallbackVariableName:iTermVariableKeySessionWindowName
-                                                                 format:@"#{T:set-titles-string}"
-                                                                 target:[NSString stringWithFormat:@"@%@", @(self.tmuxWindow)]
-                                                           variableName:iTermVariableKeyTabTmuxWindowTitle
-                                                                  block:^(NSString * _Nonnull newTitle) {
-        [weakSelf tmuxTitleDidChange];
-    }];
-    [_tmuxTitleMonitor updateOnce];
-    if (self.titleOverride.length == 0) {
-        // Show the tmux window title if both the tmux option set-titles is on and the user hasn't
-        // already set a title override.
-        self.variablesScope.tabTitleOverrideFormat = [NSString stringWithFormat:@"%@\\(%@?)",
-                                                      [iTermAdvancedSettingsModel tmuxTitlePrefix],
-                                                      iTermVariableKeyTabTmuxWindowTitle];
-    }
-}
-
-- (void)tmuxTitleDidChange {
-    [self.activeSession tmuxWindowTitleDidChange];
-}
-
-- (void)uninstallTmuxTitleMonitor {
-    assert(_tmuxTitleMonitor);
-    [_tmuxTitleMonitor invalidate];
-    _tmuxTitleMonitor = nil;
+- (void)setTmuxController:(TmuxController *)tmuxController {
+    _tmux.controller = tmuxController;
 }
 
 - (NSSize)rootViewSize {
@@ -3391,335 +1773,22 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     return root_.frame.size;
 }
 
-// Adjust the parse tree to minimize "holes" by allowing sessions to grow by just under one cell in size.
-+ (NSMutableDictionary *)tweakedParseTree:(NSDictionary *)parseTree
-                        fillingRootOfSize:(NSSize)desiredSize {
-    NSMutableDictionary *dict = [parseTree mutableCopy];
-
-    const NSSize actualSize = NSMakeSize([parseTree[kLayoutDictPixelWidthKey] intValue],
-                                         [parseTree[kLayoutDictPixelHeightKey] intValue]);
-
-    BOOL isVertical = NO;
-    switch ((LayoutNodeType)[parseTree[kLayoutDictNodeType] intValue]) {
-        case kLeafLayoutNode: {
-            const NSSize maximumSize = NSMakeSize([parseTree[kLayoutDictMaximumPixelWidthKey] intValue],
-                                                  [parseTree[kLayoutDictMaximumPixelHeightKey] intValue]);
-            NSSize tweakedSize = actualSize;
-
-            if (actualSize.width < desiredSize.width) {
-                tweakedSize.width = MIN(desiredSize.width, maximumSize.width);
-            }
-            if (actualSize.height < desiredSize.height) {
-                tweakedSize.height = MIN(desiredSize.height, maximumSize.height);
-            }
-            dict[kLayoutDictPixelWidthKey] = @(tweakedSize.width);
-            dict[kLayoutDictPixelHeightKey] = @(tweakedSize.height);
-            break;
-        }
-
-        case kVSplitLayoutNode:
-            isVertical = YES;
-        case kHSplitLayoutNode: {
-            NSMutableArray *replacementChildren = [NSMutableArray array];
-            NSSize desiredGrowth = NSMakeSize(desiredSize.width - actualSize.width,
-                                              desiredSize.height - actualSize.height);
-            NSSize tweakedSize = actualSize;
-            for (NSMutableDictionary *node in parseTree[kLayoutDictChildrenKey]) {
-                // Figure out how much this node would need to grow by and set `exaggeratedSize` to that size.
-                const NSSize originalSize = NSMakeSize([node[kLayoutDictPixelWidthKey] intValue],
-                                                       [node[kLayoutDictPixelHeightKey] intValue]);
-                NSSize exaggeratedSize = originalSize;
-                if (desiredGrowth.width > 0) {
-                    exaggeratedSize.width += desiredGrowth.width;
-                }
-                if (desiredGrowth.height > 0) {
-                    exaggeratedSize.height += desiredGrowth.height;
-                }
-
-                // Create an updated node that is hopefully larger.
-                NSMutableDictionary *replacement = [self tweakedParseTree:node
-                                                        fillingRootOfSize:exaggeratedSize];
-
-                // Deduct its actual growth from the desired growth. It may take many siblings’
-                // growth to satisfy all of the desired growth.
-                const NSSize updatedSize = NSMakeSize([replacement[kLayoutDictPixelWidthKey] intValue],
-                                                      [replacement[kLayoutDictPixelHeightKey] intValue]);
-                const NSSize growth = NSMakeSize(updatedSize.width - originalSize.width,
-                                                 updatedSize.height - originalSize.height);
-                if (isVertical) {
-                    desiredGrowth.width -= growth.width;
-                    tweakedSize.width += growth.width;
-                    tweakedSize.height = MAX(tweakedSize.height, updatedSize.height);
-                } else {
-                    desiredGrowth.height -= growth.height;
-                    tweakedSize.height += growth.height;
-                    tweakedSize.width = MAX(tweakedSize.width, updatedSize.width);
-                }
-
-                [replacementChildren addObject:replacement];
-            }
-            dict[kLayoutDictChildrenKey] = replacementChildren;
-            dict[kLayoutDictPixelWidthKey] = @(tweakedSize.width);
-            dict[kLayoutDictPixelHeightKey] = @(tweakedSize.height);
-            break;
-        }
-    }
-    return dict;
-}
-
 + (int)tmuxLayoutPaneForSession:(PTYSession *)session {
     PTYSession *real = session.liveSession ?: session;
     return real.isTmuxClient ? real.tmuxPane : -1;
-}
-
-- (void)replaceViewHierarchyWithParseTree:(NSMutableDictionary *)parseTree
-                           tmuxController:(TmuxController *)tmuxController {
-    // Replacing a zoomed tree would terminate its parked panes (issue 12992).
-    ITAssertWithMessage(!self.isMaximized, @"Replacing tmux layout while maximized");
-    SessionView *nearestNeighbor = [self nearestNeighborOfSession:self.activeSession];
-
-    NSMutableDictionary *arrangement = [NSMutableDictionary dictionary];
-    parseTree = [PTYTab parseTreeWithInjectedRootSplit:parseTree];
-    if (tmuxController.variableWindowSize) {
-        parseTree = [PTYTab tweakedParseTree:parseTree fillingRootOfSize:self.rootViewSize];
-        DLog(@"Tweaked parse tree:\n%@", parseTree);
-    }
-    [arrangement setObject:[PTYTab _recursiveArrangementForDecoratedTmuxParseTree:parseTree
-                                                                         bookmark:[self.tmuxController profileForWindow:self.tmuxWindow]
-                                                                           origin:NSZeroPoint
-                                                                 activeWindowPane:[PTYTab tmuxLayoutPaneForSession:activeSession_]
-                                                                   tmuxController:tmuxController
-                                                                           window:self.tmuxWindow]
-                    forKey:TAB_ARRANGEMENT_ROOT];
-
-    // Create a map of window pane -> SessionView *
-    NSMutableDictionary<NSNumber *, SessionView *> *idMap = [NSMutableDictionary dictionary];
-    for (PTYSession *aSession in [self sessions]) {
-        const int pane = [PTYTab tmuxLayoutPaneForSession:aSession];
-        if (pane >= 0) {
-            idMap[@(pane)] = aSession.view;
-        }
-    }
-    NSArray *preexistingPanes = [[idMap allKeys] copy];
-    PTYTabRestoration *plan = [[PTYTabRestoration alloc] initWithArrangement:arrangement
-                                                                   viewMap:idMap
-                                                                sessionMap:nil];
-    if (![plan restoreInTab:self
-                     named:nil
-                objectType:[realParentWindow_ numberOfTabs] ? iTermTabObject : iTermWindowObject
-        partialAttachments:nil
-                   options:nil]) {
-        return;
-    }
-    NSSplitView *newRoot = plan.root;
-    PTYSession *activeSession = plan.activeSession;
-    if (activeSession) {
-        [self setActiveSession:activeSession];
-    }
-
-    // All sessions that remain in this tab have had their parentage changed so
-    // -[sessions] returns only the ones that are to be terminated.
-    NSArray *sessionsToTerminate = [self sessions];
-
-    // Swap in the new root split view.
-    [self setRoot:newRoot];
-
-    // Terminate sessions that were removed from this tab.
-    for (PTYSession *aSession in sessionsToTerminate) {
-        [aSession terminate];
-    }
-
-    if (!activeSession) {
-        NSArray *sessions = [self sessions];
-        if ([sessions count]) {
-            PTYSession *session = nil;
-            if (nearestNeighbor) {
-                session = [self sessionForSessionView:nearestNeighbor];
-            }
-            if (!session) {
-                session = sessions.firstObject;
-            }
-            [self setActiveSession:session];
-        }
-    }
-
-    const BOOL perPaneTitleBarEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-    const BOOL forceTitleBar = perPaneTitleBarEnabled && [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane];
-    const BOOL haveMultipleSessions = self.sessions.count > 1;
-    const BOOL showTitles = forceTitleBar || (perPaneTitleBarEnabled && haveMultipleSessions);
-
-    const BOOL hasScrollbar = [realParentWindow_ scrollbarShouldBeVisible];
-    const NSScrollerStyle scrollerStyle = [realParentWindow_ scrollerStyle];
-    for (PTYSession *aSession in [self sessions]) {
-        NSNumber *n = @([PTYTab tmuxLayoutPaneForSession:aSession]);
-        if (![preexistingPanes containsObject:n]) {
-            // This is a new pane so register it.
-            [tmuxController_ registerSession:aSession
-                                    withPane:[aSession tmuxPane]
-                                    inWindow:self.tmuxWindow];
-            [aSession setTmuxController:tmuxController_];
-            // Sync scrollbar/right-extra state so timestamps and gutter
-            // panels get their reserved space. +openTabWithTmuxLayout: does
-            // this for new tabs; it was missed here for in-place layout
-            // updates (i.e. tmux-driven splits in an existing tab).
-            [aSession setScrollBarVisible:hasScrollbar style:scrollerStyle];
-        }
-        [aSession.view setShowTitle:showTitles adjustScrollView:NO];
-        [aSession.view setShowBottomStatusBar:NO adjustScrollView:NO];
-    }
-    [self fitSubviewsToRoot];
-    [self numberOfSessionsDidChange];
-    ++tmuxOriginatedResizeInProgress_;
-
-    if (tmuxController.variableWindowSize) {
-        [realParentWindow_ tmuxTabLayoutDidChange:YES tab:self variableWindowSize:tmuxController_.variableWindowSize];
-    } else {
-        [realParentWindow_ beginTmuxOriginatedResize];
-        [realParentWindow_ tmuxTabLayoutDidChange:YES tab:self variableWindowSize:tmuxController_.variableWindowSize];
-        [realParentWindow_ endTmuxOriginatedResize];
-    }
-    --tmuxOriginatedResizeInProgress_;
-    [realParentWindow_ setDimmingForSessions];
-}
-
-- (void)maximizeAfterApplyingTmuxParseTree:(NSMutableDictionary *)parseTree tmuxController:(TmuxController *)tmuxController {
-    DLog(@"Maximizing");
-    [self maximize];
-
-    NSMutableDictionary *maximizedParseTree = [self maximizedLayoutForParseTree:parseTree];
-    [PTYTab setSizesInTmuxParseTree:maximizedParseTree
-                         inTerminal:realParentWindow_
-                             zoomed:YES
-                            profile:[tmuxController profileForWindow:self.tmuxWindow]
-                     tmuxController:tmuxController];
-    DLog(@"PTYTab maximizeAfterApplyingTmuxParseTree using width of %@", parseTree[kLayoutDictMaximumPixelWidthKey]);
-    [self resizeViewsInViewHierarchy:root_ forNewLayout:maximizedParseTree];
-    DLog(@"After resizing views in maximize, root_.width=%f, flexibleView_.width=%f",
-          root_.frame.size.width, flexibleView_.frame.size.width);
-    [self fitSubviewsToRoot];
-}
-
-// For tmux pre-2.2, the passed-in layout will include the full tree with all sessions when zoomed.
-// The approach below is to construct a fake parse tree with a single session whose size
-// equals that of the window. See issue 5233.
-//
-// For tmux 2.2 and later, the passed-in layout will include only the zoomed session. See issue 10249.
-- (NSMutableDictionary *)maximizedLayoutForParseTree:(NSDictionary *)parseTree {
-    NSMutableDictionary *child = [@{
-        kLayoutDictWidthKey: parseTree[kLayoutDictWidthKey],
-        kLayoutDictHeightKey: parseTree[kLayoutDictHeightKey],
-        kLayoutDictNodeType: @(kLeafLayoutNode),
-        kLayoutDictWindowPaneKey: @(self.activeSession.tmuxPane),
-        kLayoutDictXOffsetKey: @0,
-        kLayoutDictYOffsetKey: @0,
-    } mutableCopy];
-    NSMutableDictionary *tree = [@{ kLayoutDictChildrenKey: @[ child ],
-               kLayoutDictWidthKey: parseTree[kLayoutDictWidthKey],
-               kLayoutDictHeightKey: parseTree[kLayoutDictHeightKey],
-               kLayoutDictNodeType: @(kVSplitLayoutNode),
-               kLayoutDictXOffsetKey: @0,
-               kLayoutDictYOffsetKey: @0,
-            } mutableCopy];
-    // This synthetic tree is built from the uncorrected root (window) height, so
-    // apply the same pane-border-status correction the normal leaf path gets;
-    // otherwise a zoomed pane is a row too tall (issue 12925).
-    return [[TmuxLayoutParser sharedInstance]
-        parseTree:tree
-        adjustedForPaneBorderStatus:[self.tmuxController paneBorderStatusForWindow:self.tmuxWindow]];
 }
 
 - (void)setTmuxLayout:(NSMutableDictionary *)parseTree
         visibleLayout:(NSMutableDictionary *)visibleParseTree
        tmuxController:(TmuxController *)tmuxController
                zoomed:(NSNumber *)zoomed {
-    DLog(@"setTmuxLayout:tmuxController:%@zoomed:%@", tmuxController, zoomed);
-    BOOL shouldZoom = self.isMaximized;
-    if (self.isMaximized) {
-        DLog(@"Unmaximizing");
-        [self unmaximize];
-    }
-    if (zoomed) {
-        shouldZoom = zoomed.boolValue;
-    }
-    [PTYTab setSizesInTmuxParseTree:parseTree
-                         inTerminal:realParentWindow_
-                             zoomed:shouldZoom
-                            profile:[tmuxController profileForWindow:self.tmuxWindow]
-                     tmuxController:tmuxController];
-    DLog(@"Parse tree including sizes:\n%@", parseTree);
-    if ([self parseTree:parseTree matchesViewHierarchy:root_]) {
-        DLog(@"Parse tree matches the root's view hierarchy.");
-        if (tmuxController.variableWindowSize) {
-            parseTree = [PTYTab tweakedParseTree:parseTree fillingRootOfSize:[self rootViewSize]];
-            DLog(@"Tweaked parse tree:\n%@", parseTree);
-        }
-        DLog(@"PTYTab setTmuxLayout %@ visible parse tree yielding width of %@px. Will resize views. root_ width before=%f, flexibleView_ width before=%f",
-             visibleParseTree ? @"with" : @"without",
-             parseTree[kLayoutDictMaximumPixelWidthKey],
-             root_.frame.size.width,
-             flexibleView_.frame.size.width);
-        [self resizeViewsInViewHierarchy:root_ forNewLayout:parseTree];
-        [self fitSubviewsToRoot];
-    } else {
-        DLog(@"Parse tree does not match the root's view hierarchy.");
-        if ([[self realParentWindow] inInstantReplay]) {
-            [[self realParentWindow] showHideInstantReplay];
-        }
-        [self replaceViewHierarchyWithParseTree:parseTree
-                                 tmuxController:tmuxController];
-        shouldZoom = NO;
-    }
-    [self updateFlexibleViewColors];
-    [[root_ window] makeFirstResponder:[[self activeSession] mainResponder]];
-    parseTree_ = parseTree;
-    visibleParseTree_ = visibleParseTree;
-
-    [self activateJuniorSession];
-
-    if (shouldZoom) {
-        [self maximizeAfterApplyingTmuxParseTree:visibleParseTree ?: parseTree
-                                  tmuxController:tmuxController];
-    }
-    [realParentWindow_ tabDidChangeTmuxLayout:self];
-}
-
-// Find a session that is not "senior" to a tmux pane getting split by the user and make it
-// active.
-- (void)activateJuniorSession {
-    DLog(@"activateJuniorSession");
-    BOOL haveSenior = NO;
-    for (PTYSession *aSession in self.sessions) {
-        if (aSession.sessionIsSeniorToTmuxSplitPane) {
-            haveSenior = YES;
-            DLog(@"Found a senior session");
-            break;
-        }
-    }
-    if (!haveSenior) {
-        // Just a layout change, not a user-driven split.
-        DLog(@"No senior session found");
-        return;
-    }
-
-    // Find a non-senior pane.
-    PTYSession *newSession = nil;
-    for (PTYSession *aSession in self.sessions) {
-        if (!aSession.sessionIsSeniorToTmuxSplitPane) {
-            newSession = aSession;
-            DLog(@"Found a junior session");
-            break;
-        }
-    }
-    if (newSession) {
-        DLog(@"Activate junior session");
-        [self setActiveSession:newSession];
-    }
-
-    // Reset the flag so layout changes in the future because of resizing, dragging a split pane
-    // divider, etc. won't change active session.
-    for (PTYSession *aSession in self.sessions) {
-        aSession.sessionIsSeniorToTmuxSplitPane = NO;
-    }
+    [_tmux applyLayout:parseTree
+         visibleLayout:visibleParseTree
+            controller:tmuxController
+                zoomed:zoomed
+                 inTab:self
+                  root:^NSSplitView * { return self->root_; }
+          flexibleView:flexibleView_];
 }
 
 - (BOOL)updatedTmuxLayoutRequiresAdjustment {
@@ -3727,30 +1796,11 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         DLog(@"Not too large because there is no flexible view");
         return NO;
     }
-    if ([iTermAdvancedSettingsModel disableTmuxWindowResizing]) {
-        const CGFloat dx = root_.frame.size.width - flexibleView_.frame.size.width;
-        const CGFloat dy = root_.frame.size.height - flexibleView_.frame.size.height;
-        const NSSize cellSize = [PTYTab cellSizeForBookmark:[self.tmuxController profileForWindow:self.tmuxWindow]];
-        DLog(@"updatedTmuxLayoutRequiresAdjustment: dx=%@ dy=%@ cellSize=%@ root.frame=%@ flexibleView.frame=%@",
-             @(dx), @(dy), NSStringFromSize(cellSize), NSStringFromRect(root_.frame),
-             NSStringFromRect(flexibleView_.frame));
-        if (dx > 0 || fabs(dx) >= cellSize.width) {
-            DLog(@"updatedTmuxLayoutRequiresAdjustment: YES");
-            return YES;
-        }
-        if (dy > 0 || fabs(dy) >= cellSize.height) {
-            DLog(@"updatedTmuxLayoutRequiresAdjustment: YES");
-            return YES;
-        }
-
-        DLog(@"updatedTmuxLayoutRequiresAdjustment: NO");
-        return NO;
-    }
-    DLog(@"updatedTmuxLayoutRequiresAdjustment: Using too-large check only. root %@ has size %@ vs flexible view %@ with size %@",
-         root_, NSStringFromSize(root_.frame.size),
-         flexibleView_, NSStringFromSize(flexibleView_.frame.size));
-    return (root_.frame.size.width > flexibleView_.frame.size.width ||
-            root_.frame.size.height > flexibleView_.frame.size.height);
+    const NSSize cellSize = [PTYTab cellSizeForBookmark:[_tmux.controller profileForWindow:self.tmuxWindow]];
+    return [TerminalTabTmuxCoordinator requiresLayoutAdjustmentForRootSize:root_.frame.size
+                                                              flexibleSize:flexibleView_.frame.size
+                                                                  cellSize:cellSize
+                                                     disableWindowResizing:[iTermAdvancedSettingsModel disableTmuxWindowResizing]];
 }
 
 - (BOOL)isMaximized {
@@ -3793,16 +1843,9 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 
 - (void)maximize {
     RLog(@"maximize %@", self);
-    for (PTYSession *session in [self sessions]) {
-        session.savedRootRelativeOrigin = [self rootRelativeOriginOfSession:session];
-    }
-
     ITAssertWithMessage(!_paneZoom, @"Pane is already maximized");
     SessionView *temp = activeSession_.view;
-    NSArray<SessionView *> *readingOrder = [[self orderedSessions] mapWithBlock:^id(PTYSession *session) {
-        return session.view;
-    }];
-    _paneZoom = [[TerminalPaneZoom alloc] initWithPane:temp readingOrder:readingOrder capture:^NSDictionary *(NSMutableDictionary *map) {
+    _paneZoom = [[TerminalPaneZoom alloc] initWithPane:temp root:root_ capture:^NSDictionary *(NSMutableDictionary *map) {
         return [self arrangementWithContents:NO captureMap:map options:@{}];
     }];
     if (!_paneZoom) {
@@ -3826,51 +1869,8 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     }
     [realParentWindow_ invalidateRestorableState];
 
-    if ([self isTmuxTab]) {
-        DLog(@"Is a tmux tab");
-        // Resize the session (VT100Screen, etc.) to the size of the tmux window.
-        VT100GridSize gridSize;
-        if (visibleParseTree_) {
-            gridSize = VT100GridSizeMake([visibleParseTree_[kLayoutDictWidthKey] intValue],
-                                         [visibleParseTree_[kLayoutDictHeightKey] intValue]);
-        } else {
-            gridSize = VT100GridSizeMake([parseTree_[kLayoutDictWidthKey] intValue],
-                                         [parseTree_[kLayoutDictHeightKey] intValue]);
-        }
-        // These are the root (window) height, but a zoomed pane fills the window
-        // and so loses the pane-border-status row like any edge pane (issue 12925).
-        if (gridSize.height > 1 &&
-            [self.tmuxController paneBorderStatusForWindow:self.tmuxWindow] != iTermTmuxPaneBorderStatusOff) {
-            gridSize.height -= 1;
-        }
-        [self resizeSession:self.activeSession toSize:gridSize];
-
-        // Resize the scroll view
-        [self fitSubviewsToRoot];
-
-        // Resize the SessionView
-        [self resizeMaximizedTmuxSessionView:self.activeSession.view toGridSize:gridSize];
-    }
-}
-
-- (void)resizeMaximizedTmuxSessionView:(SessionView *)sessionView toGridSize:(VT100GridSize)gridSize {
-    DLog(@"resize view %@ to grid size %@", sessionView, VT100GridSizeDescription(gridSize));
-    const BOOL perPanelTitleBarsEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-    // Don't need to check kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane because this is not
-    // contingent on the number of panes. Maximized panes always get a titlebar.
-    const BOOL showTitles = perPanelTitleBarsEnabled;
-    NSSize size = [PTYTab _sessionSizeWithCellSize:[PTYTab cellSizeForBookmark:[self.tmuxController profileForWindow:self.tmuxWindow]]
-                                        dimensions:NSMakeSize(gridSize.width, gridSize.height)
-                                        showTitles:showTitles
-                               showBottomStatusBar:NO
-                                     showToolbar:(sessionView.toolbarReservedHeight > 0)
-                                        rightExtra:sessionView.desiredRightExtra
-                                        inTerminal:self.realParentWindow];
-    NSRect frame = {
-        .origin = sessionView.frame.origin,
-        .size = size
-    };
-    sessionView.frame = frame;
+    [_tmux resizeMaximizedPaneInTab:self];
+    [self updateUseMetal];
 }
 
 - (void)unmaximize {
@@ -3884,6 +1884,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     [self setRoot:newRoot];
 
     _paneZoom = nil;
+    [self updateUseMetal];
 
     [[root_ window] makeFirstResponder:[activeSession_ mainResponder]];
     [realParentWindow_ invalidateRestorableState];
@@ -3909,160 +1910,36 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
                                              by:direction
                                           apply:apply
                                            step:^CGFloat(NSSplitView *split, NSInteger divider) {
-        return [self stepForMovementOfDividerIndex:divider ofSplitView:split];
+        return [[[TerminalSplitDivider alloc] initWithSplit:split index:divider] stepInTab:self];
     }];
 }
 
 - (void)swapSession:(PTYSession *)existing withBuriedSession:(PTYSession *)buried {
-    RLog(@"swapSession:%@ withBuriedSession:%@", existing, buried);
-    if (((PTYTab *)existing.delegate)->lockedSession_) {
-        DLog(@"Existing or both is locked");
-        return;
-    }
-    if (existing.isTmuxClient || buried.isTmuxClient) {
-        DLog(@"tmux");
-        return;
-    }
-    const BOOL wasMaximized = self.isMaximized;
-    if (self.isMaximized) {
-        // A buried pane may replace a hidden sibling. Restore the live tree before the swap.
-        DLog(@"Unmaximize before peer swap");
-        [self unmaximize];
-    }
-    [buried disinter];
-    PTYSplitView *splitView = (PTYSplitView *)existing.view.superview;
-    const NSUInteger index = [splitView.subviews indexOfObject:existing.view];
-    buried.view.frame = existing.view.frame;
-    [existing.view removeFromSuperview];
-    [splitView insertSubview:buried.view atIndex:index];
-    buried.delegate = self;
-    [self setActiveSession:buried];
-    [splitView adjustSubviews];
-    [self updatePaneTitles];
-    for (PTYSession *session in self.sessions) {
-        [self fitSessionToCurrentViewSize:session];
-    }
-    [self.viewToSessionMap setObject:buried forKey:buried.view];
-    [buried didMoveSession];
-    [self updateSessionOrdinals];
-
-    // Count-preserving membership change (see swapSession:withSession:): recompute
-    // so the buried session's status replaces the one that just left the tab.
-    [self updateAggregatedTabStatus];
-
-    [[iTermBuriedSessions sharedInstance] swapSession:existing withBuriedSession:buried];
-
-    if (wasMaximized) {
-        // Re-maximize so the peer swap is transparent: -maximize uses
-        // activeSession_ as its target, which is now the just-swapped-in
-        // peer, so the user keeps their maximized layout with the new
-        // peer in the maximized slot.
-        DLog(@"Re-maximize after peer swap");
-        [self maximize];
-    }
+    [TerminalPaneSwap swapSession:existing
+                withBuriedSession:buried
+                            inTab:self
+                              map:self.viewToSessionMap];
 }
 
 - (void)swapSession:(PTYSession *)session1 withSession:(PTYSession *)session2 {
-    RLog(@"swapSession:%@ withSession:%@", session1, session2);
-    assert(session1.delegate == self);
-    if (self.isMaximized) {
-        [self unmaximize];
+    PTYTab *otherTab = (PTYTab *)session2.delegate;
+    [TerminalPaneSwap swapSession:session1
+                      withSession:session2
+                            inTab:self
+                              map:self.viewToSessionMap
+                         otherTab:otherTab
+                         otherMap:otherTab.viewToSessionMap];
+}
+
+- (void)updateTabPresentationAfterFocusChange {
+    if (_paneZoom) {
+        [self updateUseMetal];
     }
-    if (session2.delegate.hasMaximizedPane) {
-        [session2.delegate unmaximize];
-    }
-
-    if (((PTYTab *)session1.delegate)->lockedSession_ || ((PTYTab *)session2.delegate)->lockedSession_) {
-        DLog(@"One or both is locked");
-        return;
-    }
-    if (session1.isTmuxClient &&
-        session2.isTmuxClient &&
-        session1.tmuxController == session2.tmuxController) {
-        DLog(@"Use tmux to swap");
-        [session1.tmuxController swapPane:session1.tmuxPane withPane:session2.tmuxPane];
-        return;
-    }
-    if ([session1 isTmuxClient] ||
-        [session2 isTmuxClient] ||
-        [session1 isTmuxGateway] ||
-        [session2 isTmuxGateway]) {
-        return;
-    }
-
-    RLog(@"Before swap, %@ has superview %@ and %@ has superview %@",
-         session1.view, session1.view.superview,
-         session2.view, session2.view.superview);
-
-    PTYTab *session1Tab = (PTYTab *)session1.delegate;
-    PTYTab *session2Tab = (PTYTab *)session2.delegate;
-
-    PTYSplitView *session1Superview = (PTYSplitView *)session1.view.superview;
-    NSUInteger session1Index = [[session1Superview subviews] indexOfObject:session1.view];
-    PTYSplitView *session2Superview = (PTYSplitView *)session2.view.superview;
-    NSUInteger session2Index = [[session2Superview subviews] indexOfObject:session2.view];
-
-    session1Superview.delegate = nil;
-    session2Superview.delegate = nil;
-    if (session1Superview == session2Superview) {
-        [session1Superview swapSubview:session1.view withSubview:session2.view];
-    } else {
-        [session1.view removeFromSuperview];
-        [session2.view removeFromSuperview];
-        NSRect temp = session1.view.frame;
-        session1.view.frame = session2.view.frame;
-        session2.view.frame = temp;
-        [session1Superview insertSubview:session2.view atIndex:session1Index];
-        [session2Superview insertSubview:session1.view atIndex:session2Index];
-    }
-    session1Superview.delegate = session1Tab;
-    session2Superview.delegate = session2Tab;
-
-    session1.delegate = session2Tab;
-    session2.delegate = session1Tab;
-
-    [session1Tab setActiveSession:session2];
-    [session2Tab setActiveSession:session1];
-
-    [session1Superview adjustSubviews];
-    [session2Superview adjustSubviews];
-
-    [session1Tab updatePaneTitles];
-    [session2Tab updatePaneTitles];
-
-    for (PTYTab *aTab in @[ session1Tab, session2Tab ]) {
-          for (PTYSession *aSession in aTab.sessions) {
-              [aTab fitSessionToCurrentViewSize:aSession];
-          }
-    }
-
-    [session1Tab fitSessionToCurrentViewSize:session1];
-    [session2Tab fitSessionToCurrentViewSize:session2];
-
-    DLog(@"After swap, %@ has superview %@ and %@ has superview %@",
-         session1.view, session1.view.superview,
-         session2.view, session2.view.superview);
-
-    // Update the sessions maps.
-    [session1Tab.viewToSessionMap removeObjectForKey:session1.view];
-    [session2Tab.viewToSessionMap removeObjectForKey:session2.view];
-
-    [session1Tab.viewToSessionMap setObject:session2 forKey:session2.view];
-    [session2Tab.viewToSessionMap setObject:session1 forKey:session1.view];
-
-    [session1 didMoveSession];
-    [session2 didMoveSession];
-
-    [session1Tab updateSessionOrdinals];
-    [session2Tab updateSessionOrdinals];
-
-    // A swap changes which sessions belong to each tab without changing either
-    // tab's session count, so numberOfSessionsDidChange (where the aggregated
-    // status is normally recomputed) isn't called. Recompute on both tabs so a
-    // swapped session's status (e.g. "waiting") follows it to its new tab
-    // instead of being stranded on the old one.
-    [session1Tab updateAggregatedTabStatus];
-    [session2Tab updateAggregatedTabStatus];
+    // Publish the new pane’s title and status together before focus observers run.
+    [_activity updateStatusForTab:self];
+    [self updateTabTitle];
+    [self updateIcon];
+    [_delegate tabDidChangeTabStatus:self];
 }
 
 - (void)updateTabTitle {
@@ -4082,32 +1959,15 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (NSString *)tmuxPerTabSetting {
-    NSString *format = self.variablesScope.tabTitleOverrideFormat;
-    if (format == nil) {
-        return nil;
-    }
-    // key=value&key=value&...
-    // Semicolon is reserved. Don't use it.
-    return [NSString stringWithFormat:@"%@=%@", @"t", [format base64EncodedWithEncoding:NSUTF8StringEncoding]];
+    return [TerminalTabPresentation encodeTmuxPerTabSettingWithTitleOverrideFormat:self.variablesScope.tabTitleOverrideFormat];
 }
 
 - (void)setPerTabSettings:(NSString *)setting {
     DLog(@"SET per-tab settings %@ for %@", setting, self);
-    NSArray<NSString *> *parts = [setting componentsSeparatedByString:@"&"];
-    for (NSString *part in parts) {
-        iTermTuple<NSString *, NSString *> *kvp = [part it_stringBySplittingOnFirstSubstring:@"="];
-        if (!kvp) {
-            continue;
-        }
-        if ([kvp.firstObject isEqualToString:@"t"]) {
-            // t=[base64-encoded title override format]
-            NSString *titleOverride = [kvp.secondObject stringByBase64DecodingStringWithEncoding:NSUTF8StringEncoding];
-            if (titleOverride.length > 0) {
-                if (![NSObject object:titleOverride isEqualToObject:self.variablesScope.tabTitleOverrideFormat]) {
-                    self.variablesScope.tabTitleOverrideFormat = titleOverride;
-                }
-            }
-        }
+    NSString *titleOverride = [TerminalTabPresentation decodeTmuxPerTabTitleOverrideFromSetting:setting];
+    if (titleOverride.length > 0 &&
+        ![NSObject object:titleOverride isEqualToObject:self.variablesScope.tabTitleOverrideFormat]) {
+        self.variablesScope.tabTitleOverrideFormat = titleOverride;
     }
 }
 
@@ -4189,41 +2049,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     RLog(@"%@: draggingWillBeginOfSplit:%@", self, @(splitterIndex));
     _numberOfSplitViewDragsInProgress++;
     DLog(@"%@ split drags in progress", @(_numberOfSplitViewDragsInProgress));
-    if (![self isTmuxTab]) {
-        // Don't care for non-tmux tabs.
-        return;
-    }
-    // Dragging looks a lot better if we turn on resizing subviews temporarily.
-    _isDraggingSplitInTmuxTab = YES;
-    [tmuxController_.gateway pauseTokenExecution];
-}
-
-- (NSArray<PTYSession *> *)sessionsUnderView:(NSView *)parent {
-    if ([parent isKindOfClass:[SessionView class]]) {
-        SessionView *sessionView = (SessionView *)parent;
-        return @[ [self sessionForSessionView:sessionView] ];
-    }
-    if ([parent isKindOfClass:[PTYSplitView class]]) {
-        PTYSplitView *splitView = (PTYSplitView *)parent;
-        return [splitView.subviews flatMapWithBlock:^NSArray *(__kindof NSView *child) {
-            return [self sessionsUnderView:child];
-        }];
-    }
-    // You shouldn't get here.
-    return @[];
-}
-
-- (NSArray<PTYSession *> *)sessionsAdjacentToSplitter:(int)splitterIndex
-                                                   of:(PTYSplitView *)splitView {
-    if (splitterIndex < 0 || splitterIndex >= splitView.subviews.count) {
-        return @[];
-    }
-    NSArray<PTYSession *> *before = [self sessionsUnderView:splitView.subviews[splitterIndex]];
-    if (splitterIndex + 1 >= splitView.subviews.count) {
-        return before;
-    }
-    NSArray<PTYSession *> *after = [self sessionsUnderView:splitView.subviews[splitterIndex + 1]];
-    return [before arrayByAddingObjectsFromArray:after];
+    [_tmux beginSplitDrag];
 }
 
 - (void)splitView:(PTYSplitView *)splitView
@@ -4232,87 +2058,37 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     RLog(@"%@: draggingDidEndOfSplit:%@", self, @(splitterIndex));
     _numberOfSplitViewDragsInProgress--;
     DLog(@"%@ split drags in progress", @(_numberOfSplitViewDragsInProgress));
-    for (PTYSession *session in [self sessionsAdjacentToSplitter:splitterIndex of:splitView]) {
+    TerminalSplitDivider *divider = [[TerminalSplitDivider alloc] initWithSplit:splitView index:splitterIndex];
+    NSArray<PTYSession *> *neighbors = [divider sessionsInTab:self];
+    for (PTYSession *session in neighbors) {
         DLog(@"session did resize: %@", session);
         [[NSNotificationCenter defaultCenter] postNotificationName:PTYSessionDidResizeNotification object:session];
     }
-    if (![self isTmuxTab]) {
-        // Don't care for non-tmux tabs.
-        return;
-    }
-    _isDraggingSplitInTmuxTab = NO;
-    [tmuxController_.gateway unpauseTokenExecution];
-    // Find a session view adjacent to the moved splitter.
-    NSArray *subviews = [splitView subviews];
-    NSView *theView = [subviews uncheckedObjectAtIndex:splitterIndex];  // the view right of or below the dragged splitter.
-    if (theView) {
-        while ([theView isKindOfClass:[NSSplitView class]]) {
-            NSSplitView *subSplitView = (NSSplitView *)theView;
-            theView = [[subSplitView subviews] objectAtIndex:0];
-        }
-        SessionView *sessionView = (SessionView *)theView;
-        PTYSession *session = [self sessionForSessionView:sessionView];
-        
-        // Determine the number of characters moved
-        NSSize cellSize = [PTYTab cellSizeForBookmark:[self.tmuxController profileForWindow:self.tmuxWindow]];
-        int amount;
-        if (pxMoved.width) {
-            amount = pxMoved.width / cellSize.width;
-        } else {
-            amount = pxMoved.height / cellSize.height;
-        }
-        
-        // Ask the tmux server to perform the move and we'll update our layout when
-        // it finishes.
-        if (amount != 0) {
-            [tmuxController_ windowPane:[session tmuxPane]
-                              resizedBy:amount
-                           horizontally:[splitView isVertical]];
-        }
-    }
-    [self updateUseMetal];
+    [_tmux endSplitDragInSplitView:splitView divider:divider pixelsMoved:pxMoved tab:self];
 }
 
-// Prevent any session from becoming smaller than its minimum size because of
-// a divider's movement.
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMin ofSubviewAt:(NSInteger)dividerIndex {
-    if (tmuxOriginatedResizeInProgress_) {
-        // Whoever's doing the resizing is responsible for making everything
-        // perfect.
-        return proposedMin;
+- (CGFloat)boundForSplit:(NSSplitView *)split
+                 divider:(NSInteger)index
+                 minimum:(BOOL)minimum
+                proposed:(CGFloat)proposed {
+    if (_tmux.isOriginatedResizeInProgress) {
+        return proposed;
     }
-    PtyLog(@"PTYTab constrainMin:%f divider:%d", (float)proposedMin, (int)dividerIndex);
-    CGFloat dim;
-    NSSize minSize = [self _minSizeOfView:[[splitView subviews] objectAtIndex:dividerIndex]
-                           respectPinning:YES];
-    if ([splitView isVertical]) {
-        dim = minSize.width;
-    } else {
-        dim = minSize.height;
+    TerminalSplitDivider *divider = [[TerminalSplitDivider alloc] initWithSplit:split index:index];
+    if (!divider) {
+        return proposed;
     }
-    return [self _positionOfDivider:dividerIndex-1 inSplitView:splitView] + dim;
+    return [divider boundForMinimum:minimum measure:^NSSize(NSView *view) {
+        return [self _minSizeOfView:view respectPinning:YES];
+    }];
 }
 
-// Prevent any session from becoming smaller than its minimum size because of
-// a divider's movement.
-- (CGFloat)splitView:(NSSplitView *)splitView
-    constrainMaxCoordinate:(CGFloat)proposedMax
-               ofSubviewAt:(NSInteger)dividerIndex {
-    if (tmuxOriginatedResizeInProgress_) {
-        // Whoever's doing the resizing is responsible for making everything
-        // perfect.
-        return proposedMax;
-    }
-    PtyLog(@"PTYTab constrainMax:%f divider:%d", (float)proposedMax, (int)dividerIndex);
-    CGFloat dim;
-    NSSize minSize = [self _minSizeOfView:[[splitView subviews] objectAtIndex:dividerIndex+1]
-                           respectPinning:YES];
-    if ([splitView isVertical]) {
-        dim = minSize.width;
-    } else {
-        dim = minSize.height;
-    }
-    return [self _positionOfDivider:dividerIndex+1 inSplitView:splitView] - dim - [splitView dividerThickness];
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMin ofSubviewAt:(NSInteger)index {
+    return [self boundForSplit:splitView divider:index minimum:YES proposed:proposedMin];
+}
+
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMax ofSubviewAt:(NSInteger)index {
+    return [self boundForSplit:splitView divider:index minimum:NO proposed:proposedMax];
 }
 
 // Called after a splitter has been resized. This adjusts session sizes appropriately,
@@ -4340,14 +2116,13 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)splitViewWillResizeSubviews:(NSNotification *)notification {
-    _resizingSplit = YES;
     [self updateUseMetal];
 }
 
 // Inform sessions about their new sizes. This is called after views have finished
 // being resized.
 - (void)splitViewDidResizeSubviews:(NSNotification *)aNotification {
-    if (tmuxOriginatedResizeInProgress_) {
+    if (_tmux.isOriginatedResizeInProgress) {
         // Whoever's doing the resizing is responsible for making everything
         // perfect.
         return;
@@ -4359,106 +2134,29 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
     PtyLog(@"splitViewDidResizeSubviews notification received. new height is %lf", [root_ frame].size.height);
     NSSplitView* splitView = [aNotification object];
     [self _splitViewDidResizeSubviews:splitView];
-    _resizingSplit = NO;
     [self updateUseMetal];
 }
 
 // This is the implementation of splitViewDidResizeSubviews. The delegate method isn't called when
 // views are added or adjusted, so we often have to call this ourselves.
 - (void)_splitViewDidResizeSubviews:(NSSplitView*)splitView {
-    PtyLog(@"_splitViewDidResizeSubviews running");
-    for (NSView* subview in [splitView subviews]) {
-        if ([subview isKindOfClass:[SessionView class]]) {
-            PTYSession* session = [self sessionForSessionView:(SessionView*)subview];
-            if (session) {
-                PtyLog(@"splitViewDidResizeSubviews - view is %fx%f, ignore=%d", [subview frame].size.width, [subview frame].size.height, (int)[session ignoreResizeNotifications]);
-                if (![session ignoreResizeNotifications]) {
-                    PtyLog(@"splitViewDidResizeSubviews - adjust session %p", session);
-                    [self fitSessionToCurrentViewSize:session];
-                }
-            }
-        } else {
-            [self _splitViewDidResizeSubviews:(NSSplitView*)subview];
+    for (SessionView *pane in [TerminalSplitTree panesInRoot:splitView]) {
+        PTYSession *session = [self sessionForSessionView:pane];
+        if (session && !session.ignoreResizeNotifications) {
+            PtyLog(@"splitViewDidResizeSubviews - adjust session %p to %@", session, NSStringFromSize(pane.frame.size));
+            [self fitSessionToCurrentViewSize:session];
         }
     }
 }
 
-- (void)adjustSplitSubviewSizesForPinnedSizes:(NSSplitView *)splitView {
-    if (!splitView.vertical) {
-        return;
-    }
-    NSArray<SessionView *> *sessionViews = [splitView.subviews mapWithBlock:^id _Nullable(__kindof NSView * _Nonnull anObject) {
-        return [SessionView castFrom:anObject];
-    }];
-    if ([sessionViews allWithBlock:^BOOL(SessionView *sessionView) {
-        return sessionView.preferredWidth != nil;
-    }]) {
-        return;
-    }
-    [self resizeSubviewsOfSplitView:splitView oldSize:splitView.frame.size respectPinning:YES];
-}
-
-- (CGFloat)_recursiveStepSize:(__kindof NSView *)theView wantWidth:(BOOL)wantWidth {
-    if ([theView isKindOfClass:[SessionView class]]) {
-        SessionView *sessionView = theView;
-        if (wantWidth) {
-            return [[[self sessionForSessionView:sessionView] textview] charWidth];
-        } else {
-            return [[[self sessionForSessionView:sessionView] textview] lineHeight];
-        }
-    } else {
-        CGFloat maxStep = 0;
-        for (NSView *subview in [theView subviews]) {
-            CGFloat step = [self _recursiveStepSize:subview wantWidth:wantWidth];
-            maxStep = MAX(maxStep, step);
-        }
-        return maxStep;
-    }
-}
-
-- (CGFloat)stepForMovementOfDividerIndex:(NSInteger)dividerIndex
-                             ofSplitView:(NSSplitView *)splitView {
-    NSArray<NSView *> *subviews = [splitView subviews];
-    NSView *childBefore = subviews[dividerIndex];
-    NSView *childAfter = subviews[dividerIndex + 1];
-    CGFloat beforeStep = [self _recursiveStepSize:childBefore wantWidth:[splitView isVertical]];
-    CGFloat afterStep = [self _recursiveStepSize:childAfter wantWidth:[splitView isVertical]];
-    CGFloat step = MAX(beforeStep, afterStep);
-    return step;
-}
-
-// Make splitters jump by char widths/line heights. If there is a difference,
-// pick the largest on either side of the divider.
 - (CGFloat)splitView:(NSSplitView *)splitView
         constrainSplitPosition:(CGFloat)proposedPosition
                    ofSubviewAt:(NSInteger)dividerIndex {
-    if (tmuxOriginatedResizeInProgress_) {
+    if (_tmux.isOriginatedResizeInProgress) {
         return proposedPosition;
     }
-    PtyLog(@"PTYTab splitView:constraintSplitPosition%f divider:%d case ", (float)proposedPosition, (int)dividerIndex);
-    NSArray<NSView *> *subviews = [splitView subviews];
-    if (dividerIndex < 0 ||
-        subviews.count < dividerIndex + 2) {
-        DLog(@"Have %@ subviews. Aborting.", @(subviews.count));
-        return proposedPosition;
-    }
-
-    const CGFloat step = [self stepForMovementOfDividerIndex:dividerIndex ofSplitView:splitView];
-    NSView *const childBefore = splitView.subviews[dividerIndex];
-    NSRect beforeRect = [childBefore frame];
-    CGFloat originalPosition;
-    if ([splitView isVertical]) {
-        originalPosition = beforeRect.origin.x + beforeRect.size.width;
-    } else {
-        originalPosition = beforeRect.origin.y + beforeRect.size.height;
-    }
-    CGFloat diff = fabs(proposedPosition - originalPosition);
-    int chars = diff / step;
-    CGFloat allowedDiff = chars * step;
-    if (proposedPosition < originalPosition) {
-        allowedDiff *= -1;
-    }
-    return originalPosition + allowedDiff;
+    TerminalSplitDivider *divider = [[TerminalSplitDivider alloc] initWithSplit:splitView index:dividerIndex];
+    return divider ? [divider snappedPosition:proposedPosition step:[divider stepInTab:self]] : proposedPosition;
 }
 
 - (BOOL)sessionIsActiveInTab:(PTYSession *)session {
@@ -4482,200 +2180,14 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 
 #pragma mark - Private
 
-- (void)setLabelAttributesForDeadSession {
-    DLog(@"Session is dead");
-    [self setState:kPTYTabDeadState reset:0];
-
-    if (isProcessing_) {
-        [self setIsProcessing:NO];
-    }
-}
-
-- (BOOL)_windowResizedRecently {
-    NSDate *lastResize = [realParentWindow_ lastResizeTime];
-    double elapsed = [[NSDate date] timeIntervalSinceDate:lastResize];
-    return elapsed < 2;
-}
-
-- (void)setLabelAttributesForIdleTab {
-    BOOL isBackgroundTab = [[tabViewItem_ tabView] selectedTabViewItem] != [self tabViewItem];
-    if ([self isProcessing]) {
-        [self setIsProcessing:NO];  // This triggers KVO in PSMTabBarCell
-    }
-
-    BOOL allSessionsWithNewOutputAreIdle = YES;
-    BOOL anySessionHasNewOutput = NO;
-    for (PTYSession *session in [self sessions]) {
-        if ([session newOutput]) {
-            DLog(@"%@ has new output", self);
-            // Got new output
-            anySessionHasNewOutput = YES;
-
-            if (session.isIdle &&
-                [[NSDate date] timeIntervalSinceDate:[SessionView lastResizeDate]] > POST_WINDOW_RESIZE_SILENCE_SEC) {
-                // Idle after new output
-
-                // See if a notification should be posted.
-                if (!session.havePostedIdleNotification && [session shouldPostUserNotification]) {
-                    NSString *theDescription =
-                        [NSString stringWithFormat:NSLocalizedString(@"Session “%@” in tab #%d became idle.", @"User notification"),
-                            [[session name] removingHTMLFromTabTitleIfNeeded],
-                            [self tabNumber]];
-                    if ([iTermProfilePreferences boolForKey:KEY_SEND_IDLE_ALERT inProfile:session.profile]) {
-                        [[iTermNotificationController sharedInstance] notify:NSLocalizedString(@"Idle", @"User notification")
-                                                         withDescription:theDescription
-                                                             windowIndex:[session screenWindowIndex]
-                                                                tabIndex:[session screenTabIndex]
-                                                               viewIndex:[session screenViewIndex]];
-                    }
-                    session.havePostedIdleNotification = YES;
-                    session.havePostedNewOutputNotification = NO;
-                }
-            } else {
-                allSessionsWithNewOutputAreIdle = NO;
-            }
-        }
-    }
-
-    // Update state
-    if (isBackgroundTab) {
-        if (anySessionHasNewOutput) {
-            if (allSessionsWithNewOutputAreIdle) {
-                DLog(@"Tab is idle");
-                [self setState:kPTYTabIdleState reset:kPTYTabNewOutputState];
-            }
-        } else {
-            // No new output (either we got foregrounded or nothing has happened to a background tab)
-            DLog(@"Clear idle & new output state");
-            [self setState:0 reset:(kPTYTabIdleState | kPTYTabNewOutputState)];
-        }
-    }
-}
-
-- (void)setLabelAttributesForActiveTab:(BOOL)notify {
-    BOOL isBackgroundTab = [[tabViewItem_ tabView] selectedTabViewItem] != [self tabViewItem];
-    [self setIsProcessing:[self anySessionIsProcessing] && ![self isForegroundTab]];
-
-    if (![[self activeSession] havePostedNewOutputNotification] &&
-        [[self realParentWindow] broadcastMode] == BROADCAST_OFF &&
-        notify &&
-        [[NSDate date] timeIntervalSinceDate:[SessionView lastResizeDate]] > POST_WINDOW_RESIZE_SILENCE_SEC) {
-        if ([iTermProfilePreferences boolForKey:KEY_SEND_NEW_OUTPUT_ALERT inProfile:self.activeSession.profile]) {
-            [[iTermNotificationController sharedInstance] notify:NSLocalizedString(@"New Output", @"User notification")
-                                             withDescription:[NSString stringWithFormat:NSLocalizedString(@"New output was received in “%@”, tab #%d.", @"User notification"),
-                                                              [[[self activeSession] name] removingHTMLFromTabTitleIfNeeded],
-                                                              [self tabNumber]]
-                                                 windowIndex:[[self activeSession] screenWindowIndex]
-                                                    tabIndex:[[self activeSession] screenTabIndex]
-                                                   viewIndex:[[self activeSession] screenViewIndex]];
-        }
-        [[self activeSession] setHavePostedNewOutputNotification:YES];
-        [[self activeSession] setHavePostedIdleNotification:NO];
-    }
-
-    if ([self _windowResizedRecently]) {
-        // Reset new output flag for all sessions because it may have been caused by an app
-        // redrawing itself in response to the window resizing.
-        for (PTYSession* session in [self sessions]) {
-            [session setNewOutput:NO];
-        }
-    } else if (isBackgroundTab) {
-        DLog(@"Background tab has new output");
-        [self setState:kPTYTabNewOutputState reset:kPTYTabIdleState];
-    }
-}
-
-- (void)resetLabelAttributesIfAppropriate {
-    DLog(@"resetLabelAttributesIfAppropriate");
-    BOOL amProcessing = [self isProcessing];
-    BOOL shouldResetLabel = NO;
-    for (PTYSession *aSession in [self sessions]) {
-        if (!amProcessing &&
-            !aSession.havePostedNewOutputNotification &&
-            !aSession.newOutput) {
-            // Avoid calling the potentially expensive -shouldPostUserNotification if there's
-            // nothing to do here, which is normal.
-            continue;
-        }
-        if (![aSession shouldPostUserNotification]) {
-            [aSession setHavePostedNewOutputNotification:NO];
-            shouldResetLabel = YES;
-        }
-    }
-    if (shouldResetLabel && [self isForegroundTab]) {
-        DLog(@"Reset label");
-        [self setIsProcessing:NO];
-        [self setState:0 reset:(kPTYTabIdleState |
-                                kPTYTabNewOutputState |
-                                kPTYTabDeadState)];
-    }
-}
-
-// Note this is a notification handler
 - (void)updateUseMetal {
-    DLog(@"begin");
-    const BOOL powerOK = [[iTermPowerManager sharedInstance] metalAllowed];
-    __block iTermMetalUnavailableReason sessionReason = iTermMetalUnavailableReasonNone;
-    NSArray<PTYSession *> *nonHiddenSessions = [self.sessions filteredArrayUsingBlock:^BOOL(PTYSession *session) {
-        if (!self.isMaximized) {
-            // Invisible sessions in a maximized tab aren't in the view hierarchy and so will always
-            // say Metal is disallowed.
-            return YES;
-        }
-        return session == self.activeSession;
-    }];
-    const BOOL allSessionsAllowMetal = [nonHiddenSessions allWithBlock:^BOOL(PTYSession *anObject) {
-        return [anObject metalAllowed:&sessionReason];
-    }];
-    const BOOL allSessionsIdle = (allSessionsAllowMetal &&
-                                  [iTermAdvancedSettingsModel disableMetalWhenIdle] &&
-                                  [self.sessions allWithBlock:^BOOL(PTYSession *anObject) {
-        return anObject.idleForMetal;
-    }]);
-
-    iTermMetalUnavailableReason reason = iTermMetalUnavailableReasonNone;
-    BOOL allowed = NO;
-    if (self.realParentWindow.windowIsAnimatingSize) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonWindowResizing;
-    } else if (!powerOK) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonDisconnectedFromPower;
-    } else if (!allSessionsAllowMetal) {
-        _metalUnavailableReason = sessionReason;
-    } else if (allSessionsIdle) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonIdle;
-    } else if (![_delegate tabCanUseMetal:self reason:&reason]) {
-        _metalUnavailableReason = reason;
-    } else if (_bounceMetal) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonScreensChanging;
-    } else if ([self.delegate tabIsSwiping]) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonSwipingBetweenTabs;
-    } else {
-        _metalUnavailableReason = iTermMetalUnavailableReasonNone;
-        allowed = YES;
-    }
-    const BOOL foregroundTab = [self isForegroundTab];
-    if (!foregroundTab) {
-        _metalUnavailableReason = iTermMetalUnavailableReasonTabInactive;
-    }
-    BOOL useMetal = NO;
-    if (allowed && foregroundTab) {
-        useMetal = [nonHiddenSessions allWithBlock:^BOOL(PTYSession *session) {
-            return [session willEnableMetal];
-        }];
-        if (!useMetal) {
-            DLog(@"Not enabling metal. A session failed in willEnableMetal.");
-            _metalUnavailableReason = iTermMetalUnavailableReasonContextAllocationFailure;
-        }
-    }
-    DLog(@"_metalUnavailableReason = %@", iTermMetalUnavailableReasonDescription(_metalUnavailableReason));
-    [self.sessions enumerateObjectsUsingBlock:^(PTYSession * _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {
-        if (self.isMaximized) {
-            obj.useMetal = useMetal && (obj == self.activeSession);
-            return;
-        }
-        obj.useMetal = useMetal;
-    }];
-    [_delegate tab:self didSetMetalEnabled:useMetal];
+    const BOOL enabled = [TerminalWindowTabChromeCoordinator updateMetalForTab:self
+                                                                   foreground:self.isForegroundTab
+                                                                     resizing:realParentWindow_.windowIsAnimatingSize
+                                                                     bouncing:_bounceMetal
+                                                                       reason:&_metalUnavailableReason];
+    DLog(@"Metal availability: %@", iTermMetalUnavailableReasonDescription(_metalUnavailableReason));
+    [_delegate tab:self didSetMetalEnabled:enabled];
 }
 
 - (void)metalSettingsDidChange:(NSNotification *)notification {
@@ -4683,7 +2195,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)tmuxDidFetchSetTitlesStringOption:(NSNotification *)notification {
-    if (notification.object != tmuxController_) {
+    if (notification.object != _tmux.controller) {
         return;
     }
 
@@ -4700,31 +2212,13 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)preferenceDidChange:(iTermPreferenceDidChangeNotification *)notification {
-    static NSSet<NSString *> *keysAffectingMetal;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        keysAffectingMetal = [[NSSet alloc] initWithArray:@[ kPreferenceKeyUseMetal ]];
-    });
-    if ([keysAffectingMetal containsObject:notification.key]) {
+    if ([notification.key isEqualToString:kPreferenceKeyUseMetal]) {
         [self updateUseMetal];
     }
 }
 
 - (void)updateTmuxTitleMonitor {
-    if (!self.isTmuxTab) {
-        return;
-    }
-    if (tmuxController_.shouldSetTitles) {
-        if (_tmuxTitleMonitor) {
-            return;
-        }
-        [self installTmuxTitleMonitor];
-    } else {
-        if (!_tmuxTitleMonitor) {
-            return;
-        }
-        [self uninstallTmuxTitleMonitor];
-    }
+    [_tmux updateTitleMonitorForTab:self];
 }
 
 - (void)bounceMetal {
@@ -4740,24 +2234,11 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 // TODO: Move the rest of the delegate methods here.
 
 - (BOOL)sessionTabHasMultipleDistinctTabColors {
-    NSString *firstColor = nil;
-    for (PTYSession *session in [self sessions]) {
-        NSColor *tabColor = session.tabColor;
-        if (!tabColor) {
-            continue;
-        }
-        NSString *hex = tabColor.srgbHexString;
-        if (!firstColor) {
-            firstColor = hex;
-        } else if (![firstColor isEqualToString:hex]) {
-            return YES;
-        }
-    }
-    return NO;
+    return [TerminalTabPresentation hasMultipleDistinctTabColorsInSessions:[self sessions]];
 }
 
 - (BOOL)sessionBelongsToTmuxTabWhoseSplitsAreBeingDragged {
-    return _isDraggingSplitInTmuxTab;
+    return _tmux.isDraggingSplit;
 }
 
 - (BOOL)sessionBelongsToTabWhoseSplitsAreBeingDragged {
@@ -4838,30 +2319,12 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (VT100GridSize)sessionTmuxSizeWithProfile:(Profile *)profile {
-    // See discussion in issue 11810.
-    const iTermOpenTmuxWindowsMode openWindowsMode = [iTermPreferences intForKey:kPreferenceKeyOpenTmuxWindowsIn];
-    const BOOL useExistingWindowSize = (openWindowsMode == kOpenTmuxWindowsAsNativeTabsInExistingWindow);
-    DLog(@"useExistingWindowSize=%@ useTmuxProfile=%@", @(useExistingWindowSize), @([iTermPreferences useTmuxProfile]));
-    if ([iTermPreferences useTmuxProfile] && !useExistingWindowSize) {
-        DLog(@"Return size from profile %@", profile);
-        return VT100GridSizeMake([iTermProfilePreferences intForKey:KEY_COLUMNS inProfile:profile],
-                                 [iTermProfilePreferences intForKey:KEY_ROWS inProfile:profile]);
-    } else {
-        NSSize frameSize = tabView_.frame.size;
-        DLog(@"Compute size from frame %@", NSStringFromSize(frameSize));
-        PTYSession *anySession = self.sessions.firstObject;
-
-        NSSize contentSize = [PTYScrollView contentSizeForFrameSize:frameSize
-                                            horizontalScrollerClass:nil
-                                              verticalScrollerClass:[realParentWindow_ scrollbarShouldBeVisible] ? [[anySession.view.scrollview verticalScroller] class] : nil
-                                                         borderType:anySession.view.scrollview.borderType
-                                                        controlSize:NSControlSizeRegular
-                                                      scrollerStyle:anySession.view.scrollview.scrollerStyle
-                                                         rightExtra:[PTYSession desiredRightExtraForProfile:profile session:anySession]];
-        NSSize cellSize = [PTYTab cellSizeForBookmark:profile];
-        return VT100GridSizeMake((contentSize.width - [iTermPreferences sideMargins] * 2) / cellSize.width,
-                                 (contentSize.height - [iTermPreferences topBottomMargins] * 2) / cellSize.height);
-    }
+    return [TerminalTabTmuxCoordinator sessionGridSizeForProfile:profile
+                                                 openWindowsMode:[iTermPreferences intForKey:kPreferenceKeyOpenTmuxWindowsIn]
+                                                  useTmuxProfile:[iTermPreferences useTmuxProfile]
+                                                       frameSize:tabView_.frame.size
+                                                    firstSession:self.sessions.firstObject
+                                                scrollbarVisible:[realParentWindow_ scrollbarShouldBeVisible]];
 }
 
 - (void)sessionUpdateMetalAllowed {
@@ -4890,7 +2353,7 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
         RLog(@"Declining to dup tmux tab");
         return;
     }
-    [parentWindow_ createDuplicateOfTab:self];
+    [self.parentWindow createDuplicateOfTab:self];
 }
 
 - (BOOL)sessionShouldAutoClose:(PTYSession *)session {
@@ -4969,11 +2432,11 @@ static NSString *const PTYTabParseTreeShowToolbarKey = @"iTerm2ShowToolbar";
 }
 
 - (void)sessionDidReportSelectedTmuxPane:(PTYSession *)session {
-    [_tmuxTitleMonitor updateOnce];
+    [_tmux refreshTitleMonitor];
 }
 
 - (void)sessionDidUpdatePaneTitle:(PTYSession *)session {
-    [_tmuxTitleMonitor updateOnce];
+    [_tmux refreshTitleMonitor];
 }
 
 - (void)sessionDidChangeDesiredToolbarItems:(PTYSession *)session {
@@ -5074,64 +2537,11 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (iTermSessionTabStatus *)aggregatedTabStatus {
-    return _aggregatedTabStatus;
-}
-
-- (BOOL)tabStatusWaitingProminent {
-    return _tabStatusWaitingProminent;
+    return _activity.status;
 }
 
 - (void)updateAggregatedTabStatus {
-    iTermStatusPrioritySettings *settings = [iTermStatusPrioritySettings shared];
-    PTYSession *winner = nil;
-    // Lower priority value = higher priority. NSIntegerMax = no status.
-    NSInteger winnerPriority = NSIntegerMax;
-
-    // The focused (visible) pane takes precedence: whenever it has a status it
-    // drives the tab subtitle, even if a sibling split pane holds a
-    // higher-priority status. This keeps the subtitle in sync with the pane the
-    // user is looking at instead of letting a background idle/waiting pane
-    // override it on rank. Only when the focused pane has no status do we fall
-    // back to the highest-priority status among the other panes so the subtitle
-    // isn't empty. Peers that time-share a pane are not in -sessions (only the
-    // swapped-in peer is), so a buried peer never competes here regardless.
-    PTYSession *active = self.activeSession;
-    if (active.tabStatus.hasActiveStatus) {
-        winner = active;
-        winnerPriority = [settings priorityFor:active.tabStatus.statusText];
-    } else {
-        for (PTYSession *session in [self sessions]) {
-            if (!session.tabStatus.hasActiveStatus) {
-                continue;
-            }
-            NSInteger priority = [settings priorityFor:session.tabStatus.statusText];
-            if (priority < winnerPriority) {
-                winner = session;
-                winnerPriority = priority;
-            }
-        }
-    }
-
-    NSInteger oldPriority = NSIntegerMax;
-    if (_aggregatedTabStatus.hasActiveStatus) {
-        oldPriority = [settings priorityFor:_aggregatedTabStatus.statusText];
-    }
-
-    if (winner) {
-        _aggregatedTabStatus = [winner.tabStatus copyStatus];
-    } else {
-        [_aggregatedTabStatus clear];
-    }
-
-    // Update prominent flag — prominent when entering highest priority.
-    if (winnerPriority == 0) {
-        if (oldPriority != 0) {
-            _tabStatusWaitingProminent = YES;
-        }
-    } else {
-        _tabStatusWaitingProminent = NO;
-    }
-
+    [_activity updateStatusForTab:self];
     [self updateIcon];
     [self _refreshLabels:nil];
     [_delegate tabDidChangeTabStatus:self];
@@ -5142,9 +2552,13 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (PTYSession *)sessionSyntheticSessionFor:(PTYSession *)live {
-    for (PTYSession *session in self.sessions) {
-        if (session.liveSession == live) {
-            return session;
+    // A screenshot can sit above a filter. Return the immediate owner
+    // so a resize stays deferred until its own live session returns.
+    for (PTYSession *pane in self.sessions) {
+        for (PTYSession *session = pane; session.liveSession; session = session.liveSession) {
+            if (session.liveSession == live) {
+                return session;
+            }
         }
     }
     return nil;
@@ -5162,20 +2576,7 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (VT100ScreenProgress)progress {
-    const VT100ScreenProgress activeProgress = self.activeSession.screen.progress;
-    if (VT100ScreenProgressIsVisible(activeProgress)) {
-        return activeProgress;
-    }
-    for (PTYSession *session in self.sessions) {
-        if (session == self.activeSession) {
-            continue;
-        }
-        const VT100ScreenProgress progress = session.screen.progress;
-        if (VT100ScreenProgressIsVisible(progress)) {
-            return progress;
-        }
-    }
-    return VT100ScreenProgressStopped;
+    return [TerminalTabPresentation aggregatedProgressWithActive:self.activeSession sessions:self.sessions];
 }
 
 - (void)session:(PTYSession *)session progressDidChange:(VT100ScreenProgress)progress {
@@ -5185,42 +2586,11 @@ backgroundColor:(NSColor *)backgroundColor {
 - (void)sessionActivateSession:(PTYSession *)sessionToActivate
                     amongPeers:(PTYSessionPeerPort *)peerPort
                    moveToolbar:(BOOL)moveToolbar {
-    RLog(@"sessionActivateSession: activate=%p moveToolbar=%d", sessionToActivate, moveToolbar);
-    for (PTYSession *visiblePeer in [self sessions]) {
-        if (visiblePeer != sessionToActivate && [visiblePeer sessionBelongsToPeers:peerPort]) {
-            DLog(@"found visiblePeer=%p to swap", visiblePeer);
-            // TODO: Ensure self.activeSession is buriable (not synthetic) - if it is synthetic we need to replace it with the live session before burial
-            if (moveToolbar) {
-                [visiblePeer moveToolbarTo:sessionToActivate];
-            }
-            DLog(@"before swapSession: activate.view.frame=%@ scrollview.frame=%@",
-                 NSStringFromRect(sessionToActivate.view.frame),
-                 NSStringFromRect(sessionToActivate.view.scrollview.frame));
-            [self swapSession:visiblePeer withBuriedSession:sessionToActivate];
-            DLog(@"after swapSession: activate.view.frame=%@ scrollview.frame=%@",
-                 NSStringFromRect(sessionToActivate.view.frame),
-                 NSStringFromRect(sessionToActivate.view.scrollview.frame));
-            break;
-        }
-    }
-    if ([self.sessions containsObject:sessionToActivate]) {
-        [self setActiveSession:sessionToActivate];
-    }
-    // Update layout for toolbar
-    DLog(@"before updatePaneTitles");
-    [self updatePaneTitles];
-    DLog(@"after updatePaneTitles: activate.view.frame=%@ scrollview.frame=%@ grid=%dx%d",
-         NSStringFromRect(sessionToActivate.view.frame),
-         NSStringFromRect(sessionToActivate.view.scrollview.frame),
-         sessionToActivate.columns, sessionToActivate.rows);
-    if (!self.isTmuxTab) {
-        const BOOL fit = [self fitSessionToCurrentViewSize:sessionToActivate];
-        DLog(@"fitSessionToCurrentViewSize returned %d (grid is now %dx%d)",
-             fit, sessionToActivate.columns, sessionToActivate.rows);
-    }
-    [sessionToActivate.view layoutContentsForNewlyActiveSession];
-    DLog(@"end sessionActivateSession: scrollview.frame=%@",
-         NSStringFromRect(sessionToActivate.view.scrollview.frame));
+    [TerminalPaneSwap activatePeer:sessionToActivate
+                        amongPeers:peerPort
+                       moveToolbar:moveToolbar
+                             inTab:self
+                               map:self.viewToSessionMap];
 }
 
 - (NSScriptObjectSpecifier *)objectSpecifier {
@@ -5264,29 +2634,15 @@ backgroundColor:(NSColor *)backgroundColor {
 
 - (void)selectPaneInDirectionWithCompletion:(void (^)(id, NSError *))completion
                                   direction:(NSString *)direction {
-    PTYSession *activeSession = [self activeSession];
-    PTYSession *session;
-    if ([direction isEqualToString:@"left"]) {
-        session = [self sessionLeftOf:activeSession];
-    } else if ([direction isEqualToString:@"right"]) {
-        session = [self sessionRightOf:activeSession];
-    } else if ([direction isEqualToString:@"above"]) {
-        session = [self sessionAbove:activeSession];
-    } else if ([direction isEqualToString:@"below"]) {
-        session = [self sessionBelow:activeSession];
-    } else {
+    NSNumber *edge = [TerminalTabPresentation edgeForDirectionName:direction];
+    if (!edge) {
         NSError *error = [NSError errorWithDomain:@"com.iterm2.select-pane-in-direction"
                                              code:0
                                          userInfo:@{ NSLocalizedDescriptionKey: @"Invalid direction. Should be left, right, above or below." }];
         completion(nil, error);
         return;
     }
-    if (!session) {
-        completion(nil, nil);
-        return;
-    }
-    [self setActiveSession:session];
-    completion(session.guid, nil);
+    completion([self selectPaneTowardEdge:edge.unsignedIntegerValue].guid, nil);
 }
 
 - (iTermVariableScope *)objectScope {

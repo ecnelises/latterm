@@ -435,4 +435,109 @@ final class TerminalWindowRestorationCoordinatorTests: XCTestCase {
         XCTAssertFalse(terminal.restorableStateDecodePending)
         XCTAssertEqual(completions, 1)
     }
+
+    func testDuplicateSessionPolicyLocalWorkingDirectoryDivorcesProfile() {
+        let base: [AnyHashable: Any] = [KEY_GUID: "orig-guid"]
+        let result = TerminalWindowDuplicateSessionPolicy.duplicatedProfile(
+            from: base,
+            hasSSHIdentity: false,
+            sshSequence: [],
+            scopePath: nil,
+            currentLocalWorkingDirectory: "/tmp/work",
+            isDivorced: false,
+            uuidGenerator: { "new-guid" }
+        )
+        XCTAssertNil(result.pendingJumps)
+        XCTAssertEqual(result.profile[KEY_CUSTOM_DIRECTORY] as? String, "Yes")
+        XCTAssertEqual(result.profile[KEY_WORKING_DIRECTORY] as? String, "/tmp/work")
+        XCTAssertEqual(result.profile[KEY_ORIGINAL_GUID] as? String, "orig-guid")
+        XCTAssertEqual(result.profile[KEY_GUID] as? String, "new-guid")
+    }
+
+    func testDuplicateSessionPolicySSHIntegrationAndEmptySequenceDoesNotCrash() {
+        let base: [AnyHashable: Any] = [KEY_GUID: "ssh-guid"]
+        let result = TerminalWindowDuplicateSessionPolicy.duplicatedProfile(
+            from: base,
+            hasSSHIdentity: true,
+            sshSequence: [],
+            scopePath: "/home/alice",
+            currentLocalWorkingDirectory: nil,
+            isDivorced: false,
+            uuidGenerator: { "dup-guid" }
+        )
+        XCTAssertEqual(result.pendingJumps?.count, 0)
+        XCTAssertEqual(result.profile[KEY_CUSTOM_DIRECTORY] as? String, kProfilePreferenceInitialDirectoryCustomValue)
+        XCTAssertEqual(result.profile[KEY_WORKING_DIRECTORY] as? String, "/home/alice")
+        XCTAssertEqual(result.profile[KEY_GUID] as? String, "dup-guid")
+    }
+
+    func testDuplicateSessionPolicyUnchangedNonDivorcedKeepsOriginalGUID() {
+        let base: [AnyHashable: Any] = [KEY_GUID: "same-guid"]
+        let result = TerminalWindowDuplicateSessionPolicy.duplicatedProfile(
+            from: base,
+            hasSSHIdentity: false,
+            sshSequence: [],
+            scopePath: nil,
+            currentLocalWorkingDirectory: nil,
+            isDivorced: false,
+            uuidGenerator: { "unused-guid" }
+        )
+        XCTAssertEqual(result.profile[KEY_GUID] as? String, "same-guid")
+        XCTAssertNil(result.profile[KEY_ORIGINAL_GUID])
+    }
+
+    // MARK: - Wave 19
+
+    func testTabCreationPoliciesObjectTypeLayoutLockCommandOverrideAndDirectoryRecycling() {
+        XCTAssertEqual(TerminalWindowRestorationCoordinator.tabCreationObjectType(existingTabCount: 0), .windowObject)
+        XCTAssertEqual(TerminalWindowRestorationCoordinator.tabCreationObjectType(existingTabCount: 2), .tabObject)
+
+        XCTAssertTrue(TerminalWindowRestorationCoordinator.canCreateTab(layoutLocked: true, objectType: .windowObject))
+        XCTAssertFalse(TerminalWindowRestorationCoordinator.canCreateTab(layoutLocked: true, objectType: .tabObject))
+        XCTAssertTrue(TerminalWindowRestorationCoordinator.canCreateTab(layoutLocked: false, objectType: .tabObject))
+
+        let base: [AnyHashable: Any] = [KEY_GUID: "g"]
+        XCTAssertEqual(TerminalWindowRestorationCoordinator.profileForTabCreation(base, command: nil)[KEY_CUSTOM_COMMAND] as? String, nil)
+        let withCmd = TerminalWindowRestorationCoordinator.profileForTabCreation(base, command: "htop")
+        XCTAssertEqual(withCmd[KEY_CUSTOM_COMMAND] as? String, kProfilePreferenceCommandTypeCustomValue)
+        XCTAssertEqual(withCmd[KEY_COMMAND_LINE] as? String, "htop")
+
+        XCTAssertNil(TerminalWindowRestorationCoordinator.directoryRecyclingSession(currentSession: nil))
+    }
+
+    func testSplitPanePoliciesTabColorFocusAndDivorceInheritance() {
+        let own = NSColor.red
+        let inherited = NSColor.blue
+        XCTAssertEqual(TerminalSplitTree.resolvedSplitTabColor(newSessionTabColor: own, inheritedTabColor: inherited), own)
+        XCTAssertEqual(TerminalSplitTree.resolvedSplitTabColor(newSessionTabColor: nil, inheritedTabColor: inherited), inherited)
+        XCTAssertNil(TerminalSplitTree.resolvedSplitTabColor(newSessionTabColor: nil, inheritedTabColor: nil))
+
+        XCTAssertTrue(TerminalSplitTree.shouldFocusNewSplitPane(isTargetActiveInCurrentTab: true, focusFollowsMouse: false, focusNewSplitPaneWithFocusFollowsMouse: false))
+        XCTAssertFalse(TerminalSplitTree.shouldFocusNewSplitPane(isTargetActiveInCurrentTab: true, focusFollowsMouse: true, focusNewSplitPaneWithFocusFollowsMouse: false))
+        XCTAssertTrue(TerminalSplitTree.shouldFocusNewSplitPane(isTargetActiveInCurrentTab: true, focusFollowsMouse: true, focusNewSplitPaneWithFocusFollowsMouse: true))
+        XCTAssertFalse(TerminalSplitTree.shouldFocusNewSplitPane(isTargetActiveInCurrentTab: false, focusFollowsMouse: false, focusNewSplitPaneWithFocusFollowsMouse: true))
+
+        XCTAssertTrue(TerminalSplitTree.shouldInheritDivorceOnSplit(hasSessionProfileBookmark: true, targetIsDivorced: true))
+        XCTAssertFalse(TerminalSplitTree.shouldInheritDivorceOnSplit(hasSessionProfileBookmark: true, targetIsDivorced: false))
+        XCTAssertFalse(TerminalSplitTree.shouldInheritDivorceOnSplit(hasSessionProfileBookmark: false, targetIsDivorced: true))
+    }
+
+    func testBroadcastCommandPromptSpecAndTargetResolution() throws {
+        let clearSpec = PseudoTerminal.broadcastCommandPromptSpec(command: .clear, broadcastCount: 3)
+        XCTAssertEqual(clearSpec.action, "Clear")
+        XCTAssertEqual(clearSpec.identifier, "NoSyncClearAllBroadcast")
+        XCTAssertEqual(clearSpec.actions, ["Clear All", "Clear Current Session Only", "Cancel"])
+        XCTAssertTrue(clearSpec.title.contains("3 sessions"))
+
+        let resetSpec = PseudoTerminal.broadcastCommandPromptSpec(command: .reset, broadcastCount: 2)
+        XCTAssertEqual(resetSpec.action, "Reset")
+        XCTAssertEqual(resetSpec.identifier, "NoSyncResetAllBroadcast")
+
+        let s1 = try XCTUnwrap(PTYSession(synthetic: true))
+        let s2 = try XCTUnwrap(PTYSession(synthetic: true))
+        XCTAssertEqual(PseudoTerminal.resolvedBroadcastTargets(selection: .kiTermWarningSelection0, broadcastSessions: [s1, s2], currentSession: s1), [s1, s2])
+        XCTAssertEqual(PseudoTerminal.resolvedBroadcastTargets(selection: .kiTermWarningSelection1, broadcastSessions: [s1, s2], currentSession: s2), [s2])
+        XCTAssertEqual(PseudoTerminal.resolvedBroadcastTargets(selection: .kiTermWarningSelection1, broadcastSessions: [s1, s2], currentSession: nil), [])
+        XCTAssertEqual(PseudoTerminal.resolvedBroadcastTargets(selection: .kiTermWarningSelection2, broadcastSessions: [s1, s2], currentSession: s1), [])
+    }
 }

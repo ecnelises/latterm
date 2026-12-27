@@ -143,4 +143,13 @@ final class PTYSessionComposerCoordinatorTests: XCTestCase {
             "\u{15}ls -la\n"
         )
     }
+
+    func testComposerPrefixUserDataRequiresPromptText() {
+        XCTAssertNil(PTYSessionComposerCoordinator.composerPrefixUserData(promptText: nil, detectedByTrigger: true))
+
+        let line = ScreenCharArray()
+        let userData = PTYSessionComposerCoordinator.composerPrefixUserData(promptText: [line], detectedByTrigger: true)
+        XCTAssertEqual((userData?[PTYSessionComposerPrefixUserDataKeyPrompt] as? [ScreenCharArray])?.count, 1)
+        XCTAssertEqual(userData?[PTYSessionComposerPrefixUserDataKeyDetectedByTrigger] as? Bool, true)
+    }
 }

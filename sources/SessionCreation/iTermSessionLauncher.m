@@ -313,11 +313,14 @@
         case iTermOpenStyleVerticalSplit:
         case iTermOpenStyleHorizontalSplit:
             if (windowController.numberOfTabs > 0) {
-                [windowController splitVertically:_style == iTermOpenStyleVerticalSplit
-                                           before:NO
-                                    addingSession:session
-                                    targetSession:windowController.currentSession
-                                     performSetup:YES];
+                if (![windowController splitVertically:_style == iTermOpenStyleVerticalSplit
+                                                before:NO
+                                         addingSession:session
+                                         targetSession:windowController.currentSession
+                                          performSetup:YES]) {
+                    completion(nil, NO);
+                    return;
+                }
                 break;
             } else {
                 // FALL THROUGH - create a new tab
@@ -402,11 +405,14 @@
     }
     PTYSession *session = [windowController.sessionFactory newSessionWithProfile:profile
                                                                           parent:nil];
-    [windowController splitVertically:vertical
-                               before:NO
-                        addingSession:session
-                        targetSession:windowController.currentSession
-                         performSetup:YES];
+    if (![windowController splitVertically:vertical
+                                    before:NO
+                             addingSession:session
+                             targetSession:windowController.currentSession
+                              performSetup:YES]) {
+        completion(nil, NO);
+        return;
+    }
     [windowController.sessionFactory launchPreparedSession:session
                                                objectType:self.objectType
                                                  inWindow:windowController

@@ -106,3 +106,56 @@ import Cocoa
         queueAnnouncement(announcement, identifier: identifier)
     }
 }
+
+extension PTYSession {
+    @objc(hasAnnouncementWithIdentifier:)
+    func hasAnnouncement(withIdentifier identifier: String) -> Bool {
+        swiftState.announcementCoordinator.hasAnnouncement(withIdentifier: identifier)
+    }
+
+    @objc(dismissAnnouncementWithIdentifier:)
+    func dismissAnnouncement(withIdentifier identifier: String) {
+        swiftState.announcementCoordinator.dismissAnnouncement(withIdentifier: identifier)
+    }
+
+    @objc(queueAnnouncement:identifier:)
+    func queueAnnouncement(_ announcement: iTermAnnouncementViewController, identifier: String) {
+        swiftState.announcementCoordinator.queueAnnouncement(announcement, identifier: identifier)
+    }
+
+    @objc(removeAnnouncementWithIdentifier:)
+    func removeAnnouncement(withIdentifier identifier: String) {
+        swiftState.announcementCoordinator.removeAnnouncement(withIdentifier: identifier)
+    }
+
+    @objc(announcementWithIdentifier:)
+    func announcement(withIdentifier identifier: String) -> iTermAnnouncementViewController? {
+        swiftState.announcementCoordinator.announcement(withIdentifier: identifier)
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(setCompletion:inAnnouncement:identifier:)
+    func setCompletion(
+        _ completion: @escaping (Int32) -> Void,
+        inAnnouncement announcement: iTermAnnouncementViewController,
+        identifier: String
+    ) {
+        swiftState.announcementCoordinator.setCompletion(
+            completion,
+            in: announcement,
+            identifier: identifier
+        )
+    }
+
+    @objc(showSimpleWarningAnnouncment:identifier:)
+    func showSimpleWarningAnnouncment(_ message: String, identifier: String) {
+        let announcement = iTermAnnouncementViewController.announcement(
+            withTitle: message,
+            style: .warning,
+            withActions: ["OK"],
+            completion: { _ in }
+        )
+        queueAnnouncement(announcement, identifier: identifier)
+    }
+}

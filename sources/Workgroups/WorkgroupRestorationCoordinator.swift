@@ -267,7 +267,7 @@ final class WorkgroupRestorationCoordinator: NSObject {
                    iTermWorkgroupRestoration.modeInhibitsRelaunch(cfg.mode) {
                     options = [PTYSessionArrangementOptionsInhibitRelaunch: true]
                 }
-                guard let session = PTYSession(
+                guard let session = PTYSession.session(
                     fromArrangement: arrangement,
                     named: nil,
                     in: view,

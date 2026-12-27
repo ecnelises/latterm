@@ -111,4 +111,54 @@ import Cocoa
             session.screenSendReport(data)
         }
     }
+
+    @objc(screenDidAddMark:alert:completion:)
+    func screenDidAddMark(_ newMark: iTermMarkProtocol, alert: Bool, completion: (() -> Void)?) {
+        guard let session else { return }
+        session.updateNavigationPosition(for: newMark)
+        if let command = session.swiftState.inputQueueCoordinator.dequeueNextCommand() {
+            session.sendCommand(command)
+        }
+        session.deliverMarkAlert(
+            newMark,
+            requested: alert,
+            suspended: temporarilySuspendOffscreenMarkAlerts,
+            rearm: { [weak session] in
+                session?.enableOffscreenMarkAlertsIfNeeded()
+            },
+            completion: completion ?? {}
+        )
+    }
+}
+
+extension PTYSession {
+    @objc func enclosingTabWillBeDeselected() {
+        DLog("enclosingTabWillBeDeselected \(self)")
+        swiftState.alertCoordinator.syncIfAlertingOnOffscreenMarks()
+    }
+
+    @objc func enclosingTabDidBecomeSelected() {
+        DLog("enclosingTabDidBecomeSelected \(self)")
+        swiftState.alertCoordinator.syncIfAlertingOnOffscreenMarks()
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(alertOnMarksinOffscreenSessionsDidChange:)
+    func alertOnMarksinOffscreenSessionsDidChange(_ notification: Notification) {
+        DLog("alertOnMarksinOffscreenSessionsDidChange for \(self)")
+        swiftState.alertCoordinator.alertOnMarksInOffscreenSessionsDidChange()
+    }
+
+    @objc(windowDidMiniaturize:)
+    func windowDidMiniaturize(_ notification: Notification) {
+        DLog("windowDidMiniaturize for \(self)")
+        swiftState.alertCoordinator.syncIfAlertingOnOffscreenMarks()
+    }
+
+    @objc(activeSpaceDidChange:)
+    func activeSpaceDidChange(_ notification: Notification) {
+        DLog("activeSpaceDidChange for \(self)")
+        swiftState.alertCoordinator.syncIfAlertingOnOffscreenMarks()
+    }
 }

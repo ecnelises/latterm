@@ -96,9 +96,9 @@ final class TmuxSplitGridSizeTests: XCTestCase {
         fixture.window.layoutIfNeeded()
         let controller = try XCTUnwrap(TmuxController(gateway: nil, clientName: "split-grid-size-test",
                                                       profile: first.profile, profileModel: nil))
-        tab.setValue(controller, forKey: "tmuxController_")
+        tab.setTmuxController(controller)
         defer {
-            tab.setValue(nil, forKey: "tmuxController_")
+            tab.setTmuxController(nil)
             TmuxControllerRegistry.sharedInstance().setController(nil, forClient: controller.clientName)
         }
         for variable in [false, true] {

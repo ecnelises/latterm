@@ -37,6 +37,8 @@
 
 @property (weak) id<PTYSplitViewDelegate> delegate;
 
++ (CGFloat)dividerThicknessWithDefault:(CGFloat)fallback;
+
 - (NSArray<PTYSplitViewDividerInfo *> *)transitiveDividerLocationsVertical:(BOOL)vertical;
 
 - (instancetype)initWithFrame:(NSRect)frame uniqueIdentifier:(NSString *)identifier;

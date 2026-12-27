@@ -1,5 +1,33 @@
 import AppKit
 
+/// Accumulates child frames in the parent's coordinates, never using stale view
+/// frames. A divider belongs between siblings, not after the final child.
+struct SplitGeometry {
+    let vertical: Bool
+    let divider: CGFloat
+    private(set) var size = NSSize.zero
+    private var hasChild = false
+
+    init(vertical: Bool, divider: CGFloat) {
+        self.vertical = vertical
+        self.divider = divider
+    }
+
+    @discardableResult
+    mutating func append(_ child: NSSize) -> NSRect {
+        let gap = hasChild ? divider : 0
+        hasChild = true
+        if vertical {
+            let x = size.width + gap
+            size = NSSize(width: x + child.width, height: max(size.height, child.height))
+            return NSRect(origin: NSPoint(x: x, y: 0), size: child)
+        }
+        let y = size.height + gap
+        size = NSSize(width: max(size.width, child.width), height: y + child.height)
+        return NSRect(origin: NSPoint(x: 0, y: y), size: child)
+    }
+}
+
 /// Measures the live split tree using the caller's preferred or minimum pane sizes.
 @MainActor
 @objc(TerminalSplitLayout)
@@ -225,5 +253,58 @@ extension TerminalSplitLayout {
             origin += length + split.dividerThickness
         }
         return true
+    }
+}
+
+extension TerminalSplitLayout {
+    /// Measure bottom-up, then assign frames parent-first. Resizing an NSSplitView
+    /// can automatically move its children, so their final positions must be set last.
+    @objc(compactRoot:measurePane:)
+    static func compact(_ root: NSSplitView, measurePane: (SessionView) -> NSSize) {
+        var frames = [(view: NSView, frame: NSRect)]()
+        func measure(_ view: NSView) -> NSSize {
+            if let pane = view as? SessionView { return measurePane(pane) }
+            guard let split = view as? NSSplitView else { return view.frame.size }
+            var geometry = SplitGeometry(vertical: split.isVertical, divider: split.dividerThickness)
+            for child in split.subviews {
+                let index = frames.count
+                frames.append((child, .zero))
+                let size = measure(child)
+                frames[index].frame = geometry.append(size)
+            }
+            return geometry.size
+        }
+        let size = measure(root)
+        root.frame = NSRect(origin: .zero, size: size)
+        for (view, frame) in frames { view.frame = frame }
+    }
+
+    @objc(sessionFrameSizeForCellSize:dimensions:showTitles:bottomStatusBarHeight:showToolbar:rightExtra:hasScrollbar:scrollerStyle:)
+    static func sessionFrameSize(cellSize: NSSize,
+                                 dimensions: NSSize,
+                                 showTitles: Bool,
+                                 bottomStatusBarHeight: CGFloat,
+                                 showToolbar: Bool,
+                                 rightExtra: CGFloat,
+                                 hasScrollbar: Bool,
+                                 scrollerStyle: NSScroller.Style) -> NSSize {
+        let contentWidth = ceil(dimensions.width * cellSize.width) + CGFloat(iTermPreferences.sideMargins()) * 2
+        let contentHeight = dimensions.height * cellSize.height + CGFloat(iTermPreferences.topBottomMargins()) * 2
+        var outerSize = PTYScrollView.frameSize(forContentSize: NSSize(width: contentWidth, height: contentHeight),
+                                                horizontalScrollerClass: nil,
+                                                verticalScrollerClass: hasScrollbar ? PTYScroller.self : nil,
+                                                borderType: .noBorder,
+                                                controlSize: .regular,
+                                                scrollerStyle: scrollerStyle,
+                                                rightExtra: rightExtra)
+        if showTitles {
+            outerSize.height += SessionView.titleHeight()
+        }
+        outerSize.height += bottomStatusBarHeight
+        // The per-session toolbar is always at the top and steals vertical space from cells.
+        if showToolbar {
+            outerSize.height += SessionView.toolbarHeight()
+        }
+        return outerSize
     }
 }

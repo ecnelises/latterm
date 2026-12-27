@@ -75,7 +75,7 @@ public protocol MainViewControllerDelegate {
 }
 
 @objc(BFPMainViewController)
-public class MainViewController: NSViewController, NSTextFieldDelegate, TableViewControllerDelegate {
+public class MainViewController: NSViewController, NSSearchFieldDelegate, TableViewControllerDelegate {
     @IBOutlet public weak var tableView: FontListTableView!
     @IBOutlet public weak var searchField: NSSearchField!
     var desiredWidth: CGFloat {
@@ -108,21 +108,100 @@ public class MainViewController: NSViewController, NSTextFieldDelegate, TableVie
     public var tableViewController: TableViewController?
 
     init() {
-        super.init(nibName: "MainViewController", bundle: FontPickerResources.bundle)
+        super.init(nibName: nil, bundle: nil)
     }
 
     override init(nibName nibNameOrNil: NSNib.Name?, bundle nibBundleOrNil: Bundle?) {
-        super.init(nibName: "MainViewController", bundle: FontPickerResources.bundle)
+        super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
     }
 
+    public override func loadView() {
+        let rootView = NSView(frame: NSRect(x: 0, y: 0, width: 497, height: 272))
+        rootView.autoresizingMask = [.width, .height]
+
+        let searchField = NSSearchField(frame: NSRect(x: 7, y: 242, width: 483, height: 22))
+        searchField.wantsLayer = true
+        searchField.bezelStyle = .roundedBezel
+        searchField.usesSingleLineMode = true
+        searchField.isEditable = true
+        searchField.isSelectable = true
+        searchField.delegate = self
+        searchField.autoresizingMask = [.width, .minYMargin]
+        rootView.addSubview(searchField)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 497, height: 236))
+        scrollView.borderType = .bezelBorder
+        scrollView.autohidesScrollers = true
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.usesPredominantAxisScrolling = false
+        scrollView.horizontalLineScroll = 19
+        scrollView.horizontalPageScroll = 10
+        scrollView.verticalLineScroll = 19
+        scrollView.verticalPageScroll = 10
+        scrollView.autoresizingMask = [.width, .height]
+
+        let tableView = FontListTableView(frame: NSRect(x: 0, y: 0, width: 495, height: 234))
+        tableView.headerView = nil
+        tableView.allowsExpansionToolTips = true
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        tableView.allowsColumnReordering = false
+        tableView.allowsColumnResizing = false
+        tableView.allowsMultipleSelection = false
+        tableView.allowsTypeSelect = false
+        tableView.rowSizeStyle = .default
+        tableView.intercellSpacing = NSSize(width: 0, height: 2)
+        tableView.backgroundColor = .controlBackgroundColor
+        tableView.gridColor = .gridColor
+        tableView.autoresizingMask = [.width, .height]
+
+        let checkmarkColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("checkmark"))
+        checkmarkColumn.width = 21
+        checkmarkColumn.minWidth = 21
+        checkmarkColumn.maxWidth = 21
+        tableView.addTableColumn(checkmarkColumn)
+
+        let fontNameColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("fontname"))
+        fontNameColumn.width = 302
+        fontNameColumn.minWidth = 40
+        fontNameColumn.maxWidth = 1000
+        tableView.addTableColumn(fontNameColumn)
+
+        let starColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("star"))
+        starColumn.width = 21
+        starColumn.minWidth = 21
+        starColumn.maxWidth = 21
+        tableView.addTableColumn(starColumn)
+
+        scrollView.documentView = tableView
+        rootView.addSubview(scrollView)
+
+        self.searchField = searchField
+        self.tableView = tableView
+        self.view = rootView
+    }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        if tableViewController == nil, let tableView = tableView {
+            tableViewController = TableViewController(tableView: tableView, delegate: self)
+            if let name = fontFamilyName {
+                tableViewController?.select(name: name)
+            }
+        }
+    }
+
     public override func awakeFromNib() {
-        tableViewController = TableViewController(tableView: tableView, delegate: self)
-        if let name = fontFamilyName {
-            tableViewController?.select(name: name)
+        super.awakeFromNib()
+        if tableViewController == nil, let tableView = tableView {
+            tableViewController = TableViewController(tableView: tableView, delegate: self)
+            if let name = fontFamilyName {
+                tableViewController?.select(name: name)
+            }
         }
     }
 

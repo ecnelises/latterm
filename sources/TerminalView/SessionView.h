@@ -244,7 +244,6 @@ typedef NS_ENUM(NSUInteger, iTermSessionViewFindDriver) {
 @property (nonatomic) CGFloat progressBarHeight;
 @property (nonatomic, copy, nullable) NSString *progressBarColorScheme;
 @property (nonatomic, readonly, nullable) SessionTitleView *title;
-@property (nonatomic) NSSize savedSize;
 
 // Returns YES if the toolbar's presence changed (meaning the session's usable
 // height changed and the tab should refit).
@@ -279,8 +278,6 @@ typedef NS_ENUM(NSUInteger, iTermSessionViewFindDriver) {
 - (void)updateDim;
 - (void)updateColors;
 - (void)updateActivePaneBorder;
-- (void)saveFrameSize;
-- (void)restoreFrameSize;
 - (void)setSplitSelectionMode:(SplitSelectionMode)mode move:(BOOL)move session:(nullable id)session;
 - (BOOL)setShowTitle:(BOOL)value adjustScrollView:(BOOL)adjustScrollView;
 - (BOOL)showTitle;

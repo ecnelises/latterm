@@ -38,6 +38,22 @@ final class MovePaneControllerTests: XCTestCase {
         XCTAssertEqual(source.view?.progressBarHeight, 12)
     }
 
+    func testOversizedDropKeepsSourceAttachedAndDestinationIntact() throws {
+        let destination = try XCTUnwrap(fixture.terminal.currentSession())
+        let target = try XCTUnwrap(destination.delegate as? PTYTab)
+        let source = fixture.addTab()
+        let original = try XCTUnwrap(source.delegate as? PTYTab)
+        let view = try XCTUnwrap(source.view)
+        view.preferredWidth = NSNumber(value: Double(target.realRootView.bounds.width + 1))
+        controller.movePane(source)
+        XCTAssertFalse(controller.drop(in: destination, half: .eastHalf, at: .zero))
+        XCTAssertTrue(source.delegate === original)
+        XCTAssertTrue(source.view === view)
+        XCTAssertTrue(view.isDescendant(of: original.realRootView))
+        XCTAssertEqual(original.sessions(), [source])
+        XCTAssertEqual(target.sessions(), [destination])
+    }
+
     func testCancelAndRejectedDropLeaveBothTabsAvailableForNextMove() throws {
         let destination = try XCTUnwrap(fixture.terminal.currentSession())
         let source = fixture.addTab()

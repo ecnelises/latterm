@@ -612,3 +612,75 @@ final class PTYSessionMetalCoordinator: NSObject, iTermMetalGlueDelegate {
         }
     }
 }
+
+extension PTYSession {
+    @objc(metalAllowed:)
+    func metalAllowed(_ reason: UnsafeMutablePointer<iTermMetalUnavailableReason>?) -> Bool {
+        swiftState.metalCoordinator.metalAllowed(reason)
+    }
+
+    @objc func willEnableMetal() -> Bool {
+        swiftState.metalCoordinator.willEnableMetal()
+    }
+
+    @objc func updateMetalDriver() {
+        swiftState.metalCoordinator.updateMetalDriver()
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(applyMetalEnabledToView:)
+    func applyMetalEnabled(toView useMetal: Bool) {
+        if let view {
+            attachMetalGlueDataSource(to: view, useMetal: useMetal)
+        }
+        if !useMetal {
+            textview?.suppressDrawing = false
+            view?.setSuppressLegacyDrawing(false)
+            updateWrapperAlpha(forMetalEnabled: false)
+        }
+    }
+
+    @objc(updateWrapperAlphaForMetalEnabled:)
+    func updateWrapperAlpha(forMetalEnabled useMetal: Bool) {
+        if useMetal {
+            view?.scrollview.contentView.alphaValue = (textview?.shouldBeAlphaedOut == true) ? 0.0 : 1.0
+        } else {
+            view?.scrollview.contentView.alphaValue = 1.0
+        }
+    }
+
+    @objc func metalGlueContext() -> CGContext? {
+        swiftState.metalCoordinator.metalGlueContext()
+    }
+
+    @objc func metalGlueContextDoubleWidth() -> CGContext? {
+        swiftState.metalCoordinator.metalGlueContextDoubleWidth()
+    }
+
+    @objc func metalGlueBackgroundImage() -> iTermImageWrapper? {
+        swiftState.metalCoordinator.metalGlueBackgroundImage()
+    }
+
+    @objc func metalGlueBackgroundImageMode() -> iTermBackgroundImageMode {
+        swiftState.metalCoordinator.metalGlueBackgroundImageMode()
+    }
+
+    @objc func metalGlueBackgroundImageBlend() -> CGFloat {
+        swiftState.metalCoordinator.metalGlueBackgroundImageBlend()
+    }
+
+    @objc(metalGlueDidDrawFrameAndNeedsRedraw:)
+    func metalGlueDidDrawFrameAndNeedsRedraw(_ redrawAsap: Bool) {
+        swiftState.metalCoordinator.metalGlueDidDrawFrameAndNeedsRedraw(redrawAsap)
+    }
+
+    @objc(metalClipViewWillScroll:)
+    func metalClipViewWillScroll(_ notification: Notification) {
+        if useMetal,
+           let contentView = textview?.enclosingScrollView?.contentView,
+           (notification.object as AnyObject?) === contentView {
+            textview?.shiftTrackingChildWindows()
+        }
+    }
+}

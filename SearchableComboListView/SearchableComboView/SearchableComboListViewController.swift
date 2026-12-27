@@ -58,13 +58,7 @@ class SearchableComboListViewController: NSViewController {
 
     init(groups: [SearchableComboViewGroup]) {
         self.groups = groups
-        #if SWIFT_PACKAGE
-        let resourceBundle = Bundle.module
-        #else
-        // The standalone Xcode demo still builds this source as a framework.
-        let resourceBundle = Bundle(for: SearchableComboListViewController.self)
-        #endif
-        super.init(nibName: "SearchableComboView", bundle: resourceBundle)
+        super.init(nibName: nil, bundle: nil)
     }
 
     override init(nibName nibNameOrNil: NSNib.Name?, bundle nibBundleOrNil: Bundle?) {
@@ -75,13 +69,102 @@ class SearchableComboListViewController: NSViewController {
         preconditionFailure()
     }
 
+    override func loadView() {
+        let rootView = SearchableComboContentView(frame: NSRect(x: 0, y: 0, width: 497, height: 272))
+        rootView.autoresizingMask = [.width, .height]
+
+        let visualEffectView = SearchableComboVibrantVisualEffectView(
+            frame: NSRect(x: 0, y: 0, width: 497, height: 272)
+        )
+        visualEffectView.blendingMode = .behindWindow
+        visualEffectView.material = .menu
+        visualEffectView.state = .active
+        visualEffectView.autoresizingMask = [.width, .height]
+        rootView.addSubview(visualEffectView)
+
+        let searchField = SearchableComboListSearchField(
+            frame: NSRect(x: 1, y: 250, width: 495, height: 22)
+        )
+        searchField.wantsLayer = true
+        searchField.focusRingType = .none
+        searchField.bezelStyle = .roundedBezel
+        searchField.usesSingleLineMode = true
+        searchField.isEditable = true
+        searchField.isSelectable = true
+        searchField.delegate = self
+        searchField.searchableComboListSearchFieldDelegate = self
+        searchField.autoresizingMask = [.width, .minYMargin]
+        rootView.addSubview(searchField)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 1, y: 0, width: 495, height: 242))
+        scrollView.borderType = .bezelBorder
+        scrollView.drawsBackground = false
+        scrollView.contentView.drawsBackground = false
+        scrollView.autohidesScrollers = true
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.usesPredominantAxisScrolling = false
+        scrollView.horizontalLineScroll = 19
+        scrollView.horizontalPageScroll = 10
+        scrollView.verticalLineScroll = 19
+        scrollView.verticalPageScroll = 10
+        scrollView.autoresizingMask = [.width, .height]
+
+        let tableView = SearchableComboTableView(
+            frame: NSRect(x: 0, y: 0, width: 493, height: 240)
+        )
+        tableView.headerView = nil
+        tableView.allowsExpansionToolTips = true
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        tableView.allowsColumnReordering = false
+        tableView.allowsColumnResizing = false
+        tableView.allowsMultipleSelection = false
+        tableView.allowsTypeSelect = false
+        tableView.rowSizeStyle = .default
+        tableView.intercellSpacing = NSSize(width: 0, height: 2)
+        tableView.backgroundColor = .controlBackgroundColor
+        tableView.gridColor = .gridColor
+        tableView.autoresizingMask = [.width, .height]
+
+        let checkmarkColumn = NSTableColumn(
+            identifier: NSUserInterfaceItemIdentifier("searchableComboViewCheckmark")
+        )
+        checkmarkColumn.width = 16
+        checkmarkColumn.minWidth = 16
+        checkmarkColumn.maxWidth = 16
+        tableView.addTableColumn(checkmarkColumn)
+
+        let labelColumn = NSTableColumn(
+            identifier: NSUserInterfaceItemIdentifier("searchableComboViewLabel")
+        )
+        labelColumn.width = 432
+        labelColumn.minWidth = 40
+        labelColumn.maxWidth = 1000
+        tableView.addTableColumn(labelColumn)
+
+        scrollView.documentView = tableView
+        rootView.addSubview(scrollView)
+
+        self.visualEffectView = visualEffectView
+        self.searchField = searchField
+        self.tableView = tableView
+        self.view = rootView
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        if tableViewController == nil, let tableView = tableView {
+            tableViewController = SearchableComboTableViewController(tableView: tableView, groups: groups)
+            tableViewController?.delegate = self
+        }
+    }
+
     public override func awakeFromNib() {
-        tableViewController = SearchableComboTableViewController(tableView: tableView, groups: groups)
-        tableViewController?.delegate = self
-        tableView?.enclosingScrollView?.hasHorizontalScroller = false
-        visualEffectView.blendingMode = .behindWindow;
-        visualEffectView.material = .menu;
-        visualEffectView.state = .active;
+        super.awakeFromNib()
+        if tableViewController == nil, let tableView = tableView {
+            tableViewController = SearchableComboTableViewController(tableView: tableView, groups: groups)
+            tableViewController?.delegate = self
+        }
     }
 
     func item(withTag tag: Int) -> SearchableComboViewItem? {
@@ -121,7 +204,7 @@ class SearchableComboListViewController: NSViewController {
     }
 }
 
-extension SearchableComboListViewController: NSTextFieldDelegate {
+extension SearchableComboListViewController: NSSearchFieldDelegate {
     @objc(controlTextDidChange:)
     public func controlTextDidChange(_ obj: Notification) {
         let previouslySelectedItem = tableViewController?.selectedItem

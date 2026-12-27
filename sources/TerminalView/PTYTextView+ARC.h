@@ -71,7 +71,7 @@ iTermURLActionHelperDelegate>
 
 - (void)presentCommandInfoForMark:(id<VT100ScreenMarkReading>)mark
                absoluteLineNumber:(long long)absoluteLineNumber
-                             date:(NSDate *)date
+                             date:(nullable NSDate *)date
                             point:(NSPoint)locationInWindow;
 
 #pragma mark - Mouse Cursor

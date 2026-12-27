@@ -111,6 +111,20 @@ final class SplitPaneStaleTargetTests: XCTestCase {
         assertRefused(events, in: terminal)
     }
 
+    func testPinningTargetDuringDirectoryLookupLeavesNoRoomForNewPane() throws {
+        let (terminal, target) = try makeTerminal()
+        defer { terminal.window?.close() }
+        let events = split(in: terminal, target: target)
+        let resolve = try XCTUnwrap(target.resolve)
+        target.resolve = nil
+        let view = try XCTUnwrap(target.view)
+        let tab = try XCTUnwrap(terminal.currentTab())
+        view.preferredWidth = NSNumber(value: Double(tab.realRootView.bounds.width))
+        resolve("/tmp")
+        assertRefused(events, in: terminal)
+        XCTAssertTrue(tab.activeSession === target)
+    }
+
     func testCancellationWhilePromptingRemovesOnlyTheProvisionalPane() throws {
         let (terminal, target) = try makeTerminal()
         defer { terminal.window?.close() }

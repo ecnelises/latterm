@@ -182,4 +182,135 @@ final class WindowArrangementGeometry: NSObject {
         encoder.setObject(savedWindowType.rawValue, forKey: TERMINAL_ARRANGEMENT_SAVED_WINDOW_TYPE)
         encoder.setObject([percentage.width, percentage.height], forKey: TERMINAL_ARRANGEMENT_WINDOW_TYPE_PERCENTAGE)
     }
+
+    struct ArrangementPreviewLayout {
+        let tabsRect: NSRect
+        let tabRects: [NSRect]
+        let contentRect: NSRect
+        let toolbeltRect: NSRect?
+    }
+
+    static func previewLayout(windowRect rect: NSRect,
+                              tabCount: Int,
+                              tabPosition: PSMTabPosition,
+                              hasToolbelt: Bool) -> ArrangementPreviewLayout? {
+        guard tabCount > 0 else { return nil }
+        let kLeftTabPreviewWidth: CGFloat = 20
+        var tabsRect = NSRect(x: rect.origin.x + 1, y: rect.origin.y, width: rect.size.width - 2, height: 10)
+        var step = NSSize(width: min(20, floor((rect.size.width - 2) / CGFloat(tabCount))), height: 6)
+        var tabSize = NSSize.zero
+        switch tabPosition {
+        case .bottomTab:
+            tabsRect.origin.y += rect.size.height - 10
+            step.height = 0
+            tabSize = NSSize(width: step.width - 2, height: 8)
+        case .topTab:
+            step.height = 0
+            tabSize = NSSize(width: step.width - 2, height: 8)
+        case .leftTab, .rightTab:
+            tabsRect.size.width = kLeftTabPreviewWidth
+            if tabPosition == .rightTab {
+                tabsRect.origin.x = rect.maxX - kLeftTabPreviewWidth - 1
+            }
+            tabsRect.size.height = rect.size.height
+            step.width = 0
+            tabSize = NSSize(width: kLeftTabPreviewWidth - 2, height: 4)
+        @unknown default:
+            step.height = 0
+            tabSize = NSSize(width: step.width - 2, height: 8)
+        }
+
+        var tabRects = [NSRect]()
+        var tabRect = NSRect(x: tabsRect.origin.x + 1,
+                             y: tabsRect.origin.y + 1,
+                             width: tabSize.width,
+                             height: tabSize.height)
+        for _ in 0..<tabCount {
+            if tabRect.maxY > rect.maxY || tabRect.maxX > rect.maxX {
+                break
+            }
+            tabRects.append(tabRect)
+            tabRect.origin.x += step.width
+            tabRect.origin.y += step.height
+        }
+
+        var contentRect = NSRect(x: rect.origin.x + 1,
+                                 y: rect.origin.y,
+                                 width: rect.size.width - 2,
+                                 height: rect.size.height - 11)
+        switch tabPosition {
+        case .bottomTab:
+            break
+        case .topTab:
+            contentRect.origin.y += 10
+        case .leftTab:
+            contentRect.origin.x += kLeftTabPreviewWidth
+            contentRect.size.width -= kLeftTabPreviewWidth
+            contentRect.size.height += 10
+        case .rightTab:
+            contentRect.size.width -= kLeftTabPreviewWidth
+            contentRect.size.height += 10
+        @unknown default:
+            contentRect.origin.y += 10
+        }
+
+        var toolbeltRect: NSRect?
+        if hasToolbelt {
+            let toolbeltWidth = Int(rect.size.width * 0.1)
+            toolbeltRect = NSRect(x: rect.origin.x + rect.size.width - CGFloat(toolbeltWidth),
+                                  y: rect.origin.y,
+                                  width: CGFloat(toolbeltWidth) - 1,
+                                  height: rect.size.height)
+        }
+
+        return ArrangementPreviewLayout(tabsRect: tabsRect,
+                                        tabRects: tabRects,
+                                        contentRect: contentRect,
+                                        toolbeltRect: toolbeltRect)
+    }
+
+    @MainActor
+    @objc(drawArrangementPreview:screenFrames:dark:)
+    static func drawArrangementPreview(_ terminalArrangement: NSDictionary,
+                                       screenFrames frames: [NSValue],
+                                       dark: Bool) {
+        let geometry = WindowArrangementGeometry(arrangement: terminalArrangement)
+        let screens = NSScreen.screens
+        let count = min(screens.count, frames.count)
+        guard count > 0 else { return }
+        let index = geometry.screenIndex >= 0 && geometry.screenIndex < count ? Int(geometry.screenIndex) : 0
+        let rect = geometry.previewFrame(screen: screens[index].frame, in: frames[index].rectValue)
+
+        NSColor.black.set()
+        rect.fill()
+        NSColor.gray.set()
+        rect.frame()
+
+        guard let tabs = terminalArrangement[TERMINAL_ARRANGEMENT_TABS] as? [NSDictionary],
+              !tabs.isEmpty else { return }
+        let tabPosition = PSMTabPosition(rawValue: iTermPreferences.int(forKey: kPreferenceKeyTabPosition)) ?? .topTab
+        let hasToolbelt = (terminalArrangement[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] as? NSNumber)?.boolValue ?? false
+        guard let layout = previewLayout(windowRect: rect,
+                                         tabCount: tabs.count,
+                                         tabPosition: tabPosition,
+                                         hasToolbelt: hasToolbelt) else { return }
+
+        NSColor.controlAccentColor.set()
+        layout.tabsRect.fill()
+
+        NSColor.darkGray.set()
+        for tabRect in layout.tabRects {
+            tabRect.fill()
+        }
+
+        if let firstTab = tabs.first as? [AnyHashable: Any] {
+            PTYTab.drawArrangementPreview(firstTab, frame: layout.contentRect, dark: dark)
+        }
+        if let toolbeltRect = layout.toolbeltRect {
+            NSColor.white.set()
+            toolbeltRect.fill()
+            NSColor.black.set()
+            toolbeltRect.frame()
+        }
+    }
 }

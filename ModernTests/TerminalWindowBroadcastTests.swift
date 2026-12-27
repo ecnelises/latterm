@@ -14,7 +14,7 @@ final class TerminalWindowBroadcastTests: XCTestCase {
     private func addRecorder(to target: PTYSession, in terminal: PseudoTerminal) throws -> RecordingPane {
         let pane = try XCTUnwrap(RecordingPane(synthetic: false))
         pane.profile = target.profile
-        terminal.splitVertically(true, before: false, adding: pane, targetSession: target, performSetup: true)
+        XCTAssertTrue(terminal.splitVertically(true, before: false, adding: pane, targetSession: target, performSetup: true))
         return pane
     }
 

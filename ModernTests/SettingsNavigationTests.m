@@ -28,6 +28,7 @@
 
 @interface NSView (ProfileWorkspaceTests)
 - (void)selectWorkspaceTask:(NSString *)identifier;
+- (void)showSessionProfiles;
 - (BOOL)revealWorkspaceEditor:(NSView *)control;
 @end
 
@@ -152,6 +153,13 @@
 @interface SettingsNavigationTests : XCTestCase
 @end
 @implementation SettingsNavigationTests
+
+- (NSTabViewItem *)tabWithIdentifier:(NSString *)identifier inPanel:(PreferencePanel *)panel {
+    NSTabView *tabs = [panel valueForKey:@"_tabView"];
+    NSInteger index = [tabs indexOfTabViewItemWithIdentifier:identifier];
+    XCTAssertNotEqual(index, NSNotFound);
+    return index == NSNotFound ? nil : [tabs tabViewItemAtIndex:index];
+}
 
 - (void)testProfileInspectorRestoresOnlyTheSelectedProfileAndRevealsItsEditor {
     PreferencePanel *panel = [PreferencePanel sharedInstance];
@@ -377,7 +385,7 @@
             // Activation immediately detaches _scrim while its view fades.
             // Check durable navigation/scroll state rather than animation state.
             NSTabView *tabs = [panel valueForKey:@"_tabView"];
-            return tabs.selectedTabViewItem == [panel valueForKey:@"_advancedTabViewItem"] && panel.window.visible;
+            return tabs.selectedTabViewItem == [self tabWithIdentifier:@"advanced" inPanel:panel] && panel.window.visible;
         }];
         [self expectationForPredicate:revealed evaluatedWithObject:panel handler:nil];
         [self waitForExpectationsWithTimeout:windowTransitionTimeout handler:nil];
@@ -778,7 +786,7 @@
     NSTabView *tabs = [appearance tabView];
     NSView *theme = [appearance valueForKey:@"_tabStyle"];
     @try {
-        [[panel valueForKey:@"_tabView"] selectTabViewItem:[panel valueForKey:@"_appearanceTabViewItem"]];
+        [[panel valueForKey:@"_tabView"] selectTabViewItem:[self tabWithIdentifier:@"appearance" inPanel:panel]];
         [window setContentSize:NSMakeSize(1040, 720)];
         [window.contentView layoutSubtreeIfNeeded];
         NSRect initial = [theme convertRect:theme.bounds toView:tabs.tabViewItems.firstObject.view];
@@ -904,7 +912,8 @@
     XCTAssertEqual(navigation.count, 8);
     XCTAssertEqual(pages.count, 8);
     XCTAssertEqual([NSSet setWithArray:[pages valueForKey:@"identifier"]].count, 8);
-    XCTAssertEqualObjects([NSSet setWithArray:navigation], [NSSet setWithArray:tabs.tabViewItems]);
+    XCTAssertEqualObjects(navigation, tabs.tabViewItems);
+    XCTAssertEqualObjects([navigation valueForKey:@"identifier"], [pages valueForKey:@"identifier"]);
     XCTAssertEqual(table.numberOfRows, 12);
     XCTAssertTrue(window.styleMask & NSWindowStyleMaskFullSizeContentView);
     XCTAssertTrue(window.titlebarAppearsTransparent);
@@ -937,8 +946,7 @@
     XCTAssertEqualObjects([sidebar valueForKey:@"selectedIndex"], @0);
     [panel showProfilesTabView:nil];
     ProfilePreferencesViewController *profiles = [panel valueForKey:@"_profilesViewController"];
-    [profiles invalidateSavedSize];
-    [profiles resizeWindowForCurrentTabAnimated:NO];
+    [panel resizeWindowForTabViewItem:tabs.selectedTabViewItem animated:NO];
     XCTAssertEqualObjects([sidebar valueForKey:@"selectedIndex"], @2);
     [window.contentView layoutSubtreeIfNeeded];
     NSView *workspace = [self descendantWithIdentifier:@"ProfileWorkspaceHost" inView:profiles.view];
@@ -996,7 +1004,7 @@
     [sidebar setValue:[^(id page) { callbacks++; } copy] forKey:@"onSelect"];
     [panel showMouseTabView:nil];
     XCTAssertEqualObjects([sidebar valueForKey:@"selectedIndex"], @5);
-    XCTAssertEqual(tabs.selectedTabViewItem, [panel valueForKey:@"_mouseTabViewItem"]);
+    XCTAssertEqual(tabs.selectedTabViewItem, [self tabWithIdentifier:@"pointer" inPanel:panel]);
     XCTAssertEqual(callbacks, 0);
     [sidebar setValue:original forKey:@"onSelect"];
     [panel close];
@@ -1008,10 +1016,71 @@
     XCTAssertNil([panel valueForKey:@"_settingsSidebar"]);
     XCTAssertFalse(panel.window.toolbar.visible);
     NSTabView *tabs = [panel valueForKey:@"_tabView"];
+    XCTAssertEqual(tabs.numberOfTabViewItems, 1);
+    XCTAssertEqual([[panel valueForKey:@"_settingsPages"] count], 1u);
+    XCTAssertNil([panel valueForKey:@"_generalPreferencesViewController"]);
+    XCTAssertNil([PreferencePanel visibleSessionEditor]);
     XCTAssertEqual(tabs.selectedTabViewItem, [panel valueForKey:@"_profilesTabViewItem"]);
     XCTAssertEqualObjects([panel valueForKey:@"preferencePanelNavigationWidth"], @0);
     [self verifyProfilePagesFitInWindow:panel];
     [panel close];
+}
+
+- (void)testSessionEditorRevealsProfileActionsAndReturnsToNameOnExplicitOpen {
+    ProfileModel *model = [ProfileModel sessionsInstance];
+    NSMutableDictionary *profile = [[[ProfileModel sharedInstance] defaultProfile] mutableCopy];
+    NSString *guid = [ProfileModel freshGuid];
+    profile[KEY_ORIGINAL_GUID] = profile[KEY_GUID];
+    profile[KEY_GUID] = guid;
+    profile[KEY_NAME] = @"Session Editor Test";
+    [model addBookmark:profile];
+    PreferencePanel *panel = [PreferencePanel sessionsInstance];
+    @try {
+        [panel openToProfileWithGuid:guid selectGeneralTab:NO tmux:NO scope:nil showWindow:NO];
+        XCTAssertNil([PreferencePanel visibleSessionEditor]);
+        XCTAssertEqualObjects(panel.currentProfileGuid, guid);
+        ProfilePreferencesViewController *profiles = [panel valueForKey:@"_profilesViewController"];
+        NSView *root = profiles.view;
+        id general = [profiles valueForKey:@"_generalViewController"];
+        NSView *list = [general valueForKey:@"profiles"];
+        NSButton *copy = [general valueForKey:@"copySettingsToProfile"];
+        NSTextField *name = [general valueForKey:@"profileNameFieldForEditCurrentSession"];
+        [root selectWorkspaceTask:@"appearance"];
+        [root showSessionProfiles];
+        [panel.window.contentView layoutSubtreeIfNeeded];
+        XCTAssertEqualObjects([root valueForKey:@"selectedWorkspaceTask"], @"launch");
+        XCTAssertEqual(list.window, panel.window);
+        XCTAssertFalse(list.hiddenOrHasHiddenAncestor);
+        XCTAssertGreaterThan(NSHeight(list.bounds), 150);
+        XCTAssertEqual(copy.target, profiles);
+        XCTAssertTrue(copy.enabled);
+        XCTAssertEqual(copy.window, panel.window);
+        [root selectWorkspaceTask:@"input"];
+        [panel openToProfileWithGuid:guid selectGeneralTab:NO tmux:NO scope:nil showWindow:NO];
+        XCTAssertEqualObjects([root valueForKey:@"selectedWorkspaceTask"], @"input");
+        [panel openToProfileWithGuid:guid selectGeneralTab:YES tmux:NO scope:nil showWindow:YES];
+        [panel.window.contentView layoutSubtreeIfNeeded];
+        XCTAssertEqual([PreferencePanel visibleSessionEditor], panel);
+        XCTAssertEqualObjects([root valueForKey:@"selectedWorkspaceTask"], @"launch");
+        XCTAssertEqual(name.window, panel.window);
+        XCTAssertFalse(name.hiddenOrHasHiddenAncestor);
+        XCTAssertEqualObjects(name.stringValue, profile[KEY_NAME]);
+        XCTAssertEqual(panel.window.firstResponder, name.currentEditor);
+        XCTAssertNotNil(name.currentEditor);
+        const NSRect originalFrame = panel.window.frame;
+        for (NSNumber *width in @[@820, @1280]) {
+            [panel.window setContentSize:NSMakeSize(width.doubleValue, 780)];
+            [panel.window.contentView layoutSubtreeIfNeeded];
+            NSRect frame = [list convertRect:list.bounds toView:root];
+            XCTAssertEqualWithAccuracy(NSMinX(frame), NSWidth(root.bounds) - NSMaxX(frame), 2);
+            [self attachSettingsWindow:panel.window name:[NSString stringWithFormat:@"Edit Session %@", width]];
+        }
+        [panel.window setFrame:originalFrame display:NO];
+    } @finally {
+        [panel close];
+        [model removeProfileWithGuid:guid];
+    }
+    XCTAssertNil([PreferencePanel visibleSessionEditor]);
 }
 
 - (void)testSearchRevealsProfileSettingAndSidebarDismissesHighlight {
@@ -1438,7 +1507,7 @@
                 XCTAssertTrue(NSEqualRects(tabs.selectedTabViewItem.view.frame, tabs.contentRect),
                               @"%@ page %@ should fill %@", navigation[index].label,
                               NSStringFromRect(tabs.selectedTabViewItem.view.frame), NSStringFromRect(tabs.contentRect));
-                if (navigation[index] == [panel valueForKey:@"_advancedTabViewItem"]) {
+                if (navigation[index] == [self tabWithIdentifier:@"advanced" inPanel:panel]) {
                     id advanced = [panel valueForKey:@"_advancedViewController"];
                     NSTableView *settings = [advanced valueForKey:@"_tableView"];
                     NSScrollView *scroll = settings.enclosingScrollView;
@@ -1504,7 +1573,7 @@
     NSString *originalQuery = search.stringValue;
     NSControlStateValue originalState = exclude.state;
     @try {
-        [tabs selectTabViewItem:[panel valueForKey:@"_advancedTabViewItem"]];
+        [tabs selectTabViewItem:[self tabWithIdentifier:@"advanced" inPanel:panel]];
         exclude.state = NSControlStateValueOff;
         search.stringValue = @"";
         [advanced advancedSettingsDidChange:nil];
@@ -2314,7 +2383,7 @@
         XCTAssertEqualWithAccuracy(NSMaxX(bindingButtons[3].frame), NSMaxX(bindingsScroll.frame), 1);
 
         // Actions & Snippets trailing buttons align flush with their scroll views.
-        [[panel valueForKey:@"_tabView"] selectTabViewItem:[panel valueForKey:@"_shortcutsTabViewItem"]];
+        [[panel valueForKey:@"_tabView"] selectTabViewItem:[self tabWithIdentifier:@"shortcuts" inPanel:panel]];
         [window.contentView layoutSubtreeIfNeeded];
         id shortcuts = [panel valueForKey:@"_shortcutsViewController"];
         for (NSString *key in @[@"_actionsViewController", @"_snippetsViewController"]) {
@@ -2332,7 +2401,7 @@
         }
 
         // Expert settings Exclude Defaults checkbox hugs the right margin flush with the table.
-        [[panel valueForKey:@"_tabView"] selectTabViewItem:[panel valueForKey:@"_advancedTabViewItem"]];
+        [[panel valueForKey:@"_tabView"] selectTabViewItem:[self tabWithIdentifier:@"advanced" inPanel:panel]];
         [window.contentView layoutSubtreeIfNeeded];
         id adv = [panel valueForKey:@"_advancedViewController"];
         NSButton *exclude = [adv valueForKey:@"_excludeDefaults"];

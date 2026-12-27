@@ -9,7 +9,7 @@ extension PTYSession {
             let line = self.textview?.absoluteScrollPosition ?? 0
             let mark = VT100ScreenMark()
             mark.name = name
-            guard state.add(mark, onLine: line, singleLine: false) != nil else {
+            guard state.addMark(mark, onLine: line, singleLine: false) != nil else {
                 self.currentMarkOrNotePosition = nil
                 return
             }

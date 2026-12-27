@@ -84,31 +84,108 @@ import Cocoa
     }
 
     @MainActor
+    private func makeSelectTabSubmenu(for tabView: NSTabView) -> NSMenu {
+        let tabMenu = NSMenu(title: "")
+        for (index, item) in tabView.tabViewItems.enumerated() {
+            let selectItem = NSMenuItem(
+                title: "\(item.label) #\(index + 1)",
+                action: NSSelectorFromString("selectTab:"),
+                keyEquivalent: ""
+            )
+            selectItem.representedObject = item.identifier
+            selectItem.target = tabView
+            tabMenu.addItem(selectItem)
+        }
+        return tabMenu
+    }
+
+    @MainActor
+    @objc(populateTerminalContextMenu:)
+    func populateTerminalContextMenu(_ menu: NSMenu?) {
+        guard let menu, let terminal else {
+            return
+        }
+        var nextIndex = 0
+        menu.insertItem(
+            withTitle: NSLocalizedString("New Window", comment: "Context menu"),
+            action: nil,
+            keyEquivalent: "",
+            at: nextIndex
+        )
+        nextIndex += 1
+        menu.insertItem(
+            withTitle: NSLocalizedString("New Tab", comment: "Context menu"),
+            action: nil,
+            keyEquivalent: "",
+            at: nextIndex
+        )
+        nextIndex += 1
+
+        if let tabView = terminal.contentView?.tabView, tabView.numberOfTabViewItems > 1 {
+            let selectItem = menu.insertItem(
+                withTitle: NSLocalizedString("Select", comment: "Context menu"),
+                action: nil,
+                keyEquivalent: "",
+                at: nextIndex
+            )
+            menu.setSubmenu(makeSelectTabSubmenu(for: tabView), for: selectItem)
+            nextIndex += 1
+        }
+
+        menu.insertItem(.separator(), at: nextIndex)
+
+        let windowBookmarksMenu = NSMenu()
+        iTermController.sharedInstance()?.addBookmarks(
+            to: windowBookmarksMenu,
+            supermenu: menu,
+            with: NSSelectorFromString("newSessionInWindowAtIndex:"),
+            openAllSelector: NSSelectorFromString("newSessionsInNewWindow:"),
+            startingAt: 0
+        )
+        if let newWindowItem = menu.item(at: 0) {
+            menu.setSubmenu(windowBookmarksMenu, for: newWindowItem)
+        }
+
+        let tabBookmarksMenu = NSMenu()
+        iTermController.sharedInstance()?.addBookmarks(
+            to: tabBookmarksMenu,
+            supermenu: menu,
+            with: NSSelectorFromString("newSessionInTabAtIndex:"),
+            openAllSelector: NSSelectorFromString("newSessionsInWindow:"),
+            startingAt: 0
+        )
+        if let newTabItem = menu.item(at: 1) {
+            menu.setSubmenu(tabBookmarksMenu, for: newTabItem)
+        }
+    }
+
+    @objc(tabsToCloseForCloseOthersInTabs:keepingTab:)
+    static func tabsToCloseForCloseOthers(in tabs: [PTYTab], keeping target: PTYTab?) -> [PTYTab] {
+        tabs.filter { $0 !== target && !$0.isPinned }
+    }
+
+    @objc(tabsToCloseToRightInTabs:keepingTab:)
+    static func tabsToCloseToRight(in tabs: [PTYTab], keeping target: PTYTab?) -> [PTYTab] {
+        guard let target, let index = tabs.firstIndex(where: { $0 === target }) else {
+            return []
+        }
+        return tabs.dropFirst(index + 1).filter { !$0.isPinned }
+    }
+
+    @MainActor
     private func buildMenuOnMainActor(for tabViewItem: NSTabViewItem, terminal: PseudoTerminal) -> NSMenu {
         let rootMenu = NSMenu()
         rootMenu.appearance = terminal.preferredTabContextMenuAppearance()
 
         let tabView = terminal.contentView?.tabView
         let tabCount = tabView?.numberOfTabViewItems ?? 0
-        if tabCount > 1, let items = tabView?.tabViewItems {
-            let tabMenu = NSMenu(title: "")
-            for (index, item) in items.enumerated() {
-                let title = "\(item.label) #\(index + 1)"
-                let selectItem = NSMenuItem(
-                    title: title,
-                    action: NSSelectorFromString("selectTab:"),
-                    keyEquivalent: ""
-                )
-                selectItem.representedObject = item.identifier
-                selectItem.target = tabView
-                tabMenu.addItem(selectItem)
-            }
+        if tabCount > 1, let tabView {
             let submenuItem = rootMenu.addItem(
                 withTitle: NSLocalizedString("Select", comment: "Menu item title"),
                 action: nil,
                 keyEquivalent: ""
             )
-            rootMenu.setSubmenu(tabMenu, for: submenuItem)
+            rootMenu.setSubmenu(makeSelectTabSubmenu(for: tabView), for: submenuItem)
             rootMenu.addItem(.separator())
         }
 

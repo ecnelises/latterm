@@ -18,14 +18,12 @@
 #import "iTermSessionHotkeyController.h"
 
 @interface PTYSession () <
-PTYSessionBackgroundImageTarget,
 PTYSessionBellOutput,
 PTYSessionLaunchContext,
 PTYSessionMouseReportingOutput,
 SessionTitleTarget,
 PTYSessionTerminalKeyModeTarget,
 iTermHotKeyNavigableSession,
-iTermImmutableColorMapDelegate,
 iTermObject,
 iTermSessionViewDelegate,
 PSMPUAFontProvider,

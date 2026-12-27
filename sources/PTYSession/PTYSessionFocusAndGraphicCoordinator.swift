@@ -254,3 +254,41 @@ import Cocoa
         }
     }
 }
+
+extension PTYSession {
+    @objc(performBlockWithoutFocusReporting:)
+    func performBlockWithoutFocusReporting(_ block: () -> Void) {
+        swiftState.focusAndGraphicCoordinator.performBlockWithoutFocusReporting(block)
+    }
+
+    @objc(incrementDisableFocusReporting:)
+    func incrementDisableFocusReporting(_ delta: Int) {
+        swiftState.focusAndGraphicCoordinator.incrementDisableFocusReporting(delta)
+    }
+
+    @objc(setFocused:)
+    func setFocused(_ focused: Bool) {
+        swiftState.focusAndGraphicCoordinator.setFocused(focused)
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(shouldShowTabGraphicForProfile:)
+    func shouldShowTabGraphic(forProfile profile: [AnyHashable: Any]) -> Bool {
+        swiftState.focusAndGraphicCoordinator.shouldShowTabGraphic(forProfile: profile)
+    }
+
+    @objc(tabGraphicForProfile:)
+    func tabGraphic(forProfile profile: [AnyHashable: Any]) -> NSImage? {
+        swiftState.focusAndGraphicCoordinator.tabGraphic(forProfile: profile)
+    }
+
+    @objc func customIconImage() -> NSImage? {
+        swiftState.focusAndGraphicCoordinator.customIconImage()
+    }
+
+    @objc(customIconImageForProfile:)
+    func customIconImage(forProfile profile: [AnyHashable: Any]) -> NSImage? {
+        swiftState.focusAndGraphicCoordinator.customIconImage(forProfile: profile)
+    }
+}

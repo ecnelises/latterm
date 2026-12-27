@@ -628,4 +628,161 @@ final class PTYSessionComposerCoordinator: NSObject, iTermComposerManagerDelegat
     func composerManagerCursorColor(_ composerManager: iTermComposerManager) -> NSColor? {
         return session?.textview?.colorMap.color(forKey: kColorMapCursor)
     }
+
+    // MARK: - Wave 21: Auto Composer Reveal
+
+    static func composerPrefixUserData(
+        promptText: [ScreenCharArray]?,
+        detectedByTrigger: Bool
+    ) -> [AnyHashable: Any]? {
+        guard let promptText else {
+            return nil
+        }
+        return [
+            PTYSessionComposerPrefixUserDataKeyPrompt: promptText,
+            PTYSessionComposerPrefixUserDataKeyDetectedByTrigger: NSNumber(value: detectedByTrigger)
+        ]
+    }
+
+    @objc(revealAutoComposerWithPrompt:)
+    func revealAutoComposer(withPrompt promptText: [ScreenCharArray]) {
+        guard let session else {
+            return
+        }
+        it_assert(session.isInitializationFinished)
+        DLog("Reveal auto composer. isAutoComposer <- YES")
+        let manager = session.composerManager
+        manager.isAutoComposer = true
+        let prompt = session.kernedAttributedString(forScreenChars: promptText, elideDefaultBackgroundColor: true)
+        manager.revealMakingFirstResponder(session.textViewOrComposerIsFirstResponder())
+        DLog("revealing auto composer")
+        let lastMark = session.screen.lastPromptMark()
+        let userData = Self.composerPrefixUserData(
+            promptText: lastMark?.promptText,
+            detectedByTrigger: lastMark?.promptDetectedByTrigger ?? false
+        )
+        if userData != nil, let prompt {
+            DLog("Set prefix to \(prompt.string)")
+        }
+        manager.setPrefix(prompt, userData: userData)
+    }
+}
+
+extension PTYSession {
+    @objc func compose() {
+        swiftState.composerCoordinator.compose()
+    }
+
+    @objc(setOrAppendComposerString:)
+    func setOrAppendComposerString(_ string: String?) {
+        let command = composerManager.contents + (string ?? "")
+        swiftState.composerCoordinator.setCommand(command, forceLarge: false)
+    }
+
+    @objc func haveAutoComposer() -> Bool {
+        swiftState.composerCoordinator.haveAutoComposer()
+    }
+
+    @objc func updateAutoComposerSeparatorVisibility() {
+        swiftState.composerCoordinator.updateAutoComposerSeparatorVisibility()
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc func dismissComposerIfEmpty() {
+        DLog("dismissComposerIfEmpty called on \(Thread.current)")
+        if composerManager.isEmpty {
+            DLog("dismissComposerifEmpty calling dismissAnimated")
+            composerManager.dismiss(animated: false)
+        }
+        DLog("dismissComposerIfEmpty returning")
+    }
+
+    @objc(autoComposerDidChange:)
+    func autoComposerDidChange(_ notification: Notification) {
+        sync()
+    }
+
+    @objc(revealAutoComposerWithPrompt:)
+    func revealAutoComposer(withPrompt promptText: [ScreenCharArray]) {
+        swiftState.composerCoordinator.revealAutoComposer(withPrompt: promptText)
+    }
+
+    @objc func makeComposerFirstResponderIfAllowed() {
+        if !copyMode {
+            makeDropDownComposerFirstResponder()
+        }
+    }
+
+    @objc(kernedAttributedStringForScreenChars:elideDefaultBackgroundColor:)
+    func kernedAttributedString(
+        forScreenChars promptText: [ScreenCharArray],
+        elideDefaultBackgroundColor: Bool
+    ) -> NSMutableAttributedString? {
+        guard let prompt = attributedString(
+            forScreenChars: promptText,
+            elideDefaultBackgroundColor: elideDefaultBackgroundColor
+        ) else {
+            return nil
+        }
+        if let textview {
+            let kern = NSMutableAttributedString.kern(for: "W", toHaveWidth: textview.charWidth, with: textview.fontTable.asciiFont.font)
+            prompt.addAttributes([.kern: kern], range: NSRange(location: 0, length: prompt.length))
+        }
+        return prompt
+    }
+}
+
+// MARK: - Wave 32 Composer Lifecycle
+
+extension PTYSessionComposerCoordinator {
+    @objc(screenRevealComposerWithPrompt:)
+    func screenRevealComposer(withPrompt prompt: [ScreenCharArray]) {
+        guard let session else { return }
+        session.promptStateAllowsAutoComposerFlag = true
+        guard iTermPreferences.bool(forKey: kPreferenceAutoComposer) else {
+            return
+        }
+        if session.isInitializationFinished {
+            if !haveAutoComposer() {
+                session.resetComposerManager()
+                revealAutoComposer(withPrompt: prompt)
+            }
+        } else {
+            session.desiredComposerPrompt = prompt
+        }
+    }
+
+    @objc func screenDismissComposer() {
+        guard let session else { return }
+        session.promptStateAllowsAutoComposerFlag = false
+        if session.isInitializationFinished {
+            session.dismissComposerManagerNotAnimated()
+        } else {
+            session.desiredComposerPrompt = nil
+        }
+        session.textview?.requestDelegateRedraw()
+    }
+
+    @objc(screenAppendStringToComposer:)
+    func screenAppendStringToComposer(_ string: String) {
+        guard let session, haveAutoComposer() else { return }
+        DLog("Append to composer: \(string)")
+        session.insertText(intoComposerManager: string)
+        session.setComposerHaveShellProvidedText(true)
+    }
+
+    @objc func updateAutoComposerFrame() {
+        guard let session else { return }
+        if session.composerManagerDropDownVisible && session.composerManagerIsAutoComposer {
+            session.updateComposerManagerFrame()
+        }
+    }
+
+    @objc func closeComposer() -> Bool {
+        guard let session, !session.composerManagerIsAutoComposer else {
+            return false
+        }
+        return session.dismissComposerManager()
+    }
 }

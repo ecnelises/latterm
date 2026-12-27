@@ -12,8 +12,7 @@ let package = Package(
         .target(
             name: "SearchableComboListView",
             path: "SearchableComboView",
-            exclude: ["Info.plist", "SearchableComboListView.h"],
-            resources: [.process("SearchableComboView.xib")]
+            exclude: ["Info.plist", "SearchableComboListView.h"]
         )
     ]
 )

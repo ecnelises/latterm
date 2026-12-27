@@ -211,7 +211,8 @@ extension ProfilesGeneralPreferencesViewController {
                                    }),
                     ProfileFormRow(
                         label: subtitleLabel,
-                        content: .custom(hostedViews: [tallTabBarRequestView]) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: [tallTabBarRequestView]) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             let subviews = self.tallTabBarRequestView.subviews
                             let label = subviews.compactMap { $0 as? NSTextField }.first
                             let button = subviews.compactMap { $0 as? NSButton }.first
@@ -279,7 +280,8 @@ extension ProfilesGeneralPreferencesViewController {
                                    content: .single(sendTextAtStart, fillsWidth: true, minWidth: 140, maxWidth: .greatestFiniteMagnitude)),
                     ProfileFormRow(
                         label: directoryLabel,
-                        content: .custom(hostedViews: [initialDirectoryType, customDirectory, editAdvancedConfigButton]) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: [initialDirectoryType, customDirectory, editAdvancedConfigButton]) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             let matrixSize = self.initialDirectoryType.fittingSize
                             let naturalMatrixW = (self.initialDirectoryType.cells.map { ceil($0.cellSize.width) }.max() ?? 160) + 8
                             let matrixW = min(availableWidth, max(132, naturalMatrixW))
@@ -363,29 +365,10 @@ extension ProfilesGeneralPreferencesViewController {
             ProfileSectionCard(
                 title: ProfilePageHelpers.localizedSection("Switch or Copy Profile"),
                 rows: [
-                    ProfileFormRow(
-                        content: .custom(hostedViews: [profiles, copySettingsToProfile, copyProfileToSession]) { x, availableWidth, y, _ in
-                            let listH: CGFloat = 210
-                            self.profiles.frame = NSRect(x: x, y: y, width: availableWidth, height: listH)
-                            var cursorY = y + listH + 10
-                            let btn1 = ProfileFormMeasurement.measureControl(self.copySettingsToProfile, maxWidth: availableWidth)
-                            let btn2 = ProfileFormMeasurement.measureControl(self.copyProfileToSession, maxWidth: availableWidth)
-                            let gap: CGFloat = 8
-                            if btn1.width + gap + btn2.width <= availableWidth {
-                                let rowH = max(btn1.height, btn2.height)
-                                self.copySettingsToProfile.frame = NSRect(x: x, y: cursorY, width: btn1.width, height: rowH)
-                                self.copyProfileToSession.frame = NSRect(x: x + btn1.width + gap, y: cursorY, width: btn2.width, height: rowH)
-                                cursorY += rowH
-                            } else {
-                                self.copySettingsToProfile.frame = NSRect(x: x, y: cursorY, width: btn1.width, height: btn1.height)
-                                cursorY += btn1.height + 6
-                                self.copyProfileToSession.frame = NSRect(x: x, y: cursorY, width: btn2.width, height: btn2.height)
-                                cursorY += btn2.height
-                            }
-                            return cursorY - y
-                        },
-                        fullCardWidth: true
-                    )
+                    ProfileFormRow(content: .single(profiles, fillsWidth: true, minWidth: 140, maxWidth: .greatestFiniteMagnitude),
+                                   fullCardWidth: true),
+                    ProfileFormRow(content: .wrappingLine([.natural(copySettingsToProfile), .natural(copyProfileToSession)]),
+                                   fullCardWidth: true)
                 ]
             ),
             ProfileSectionCard(
@@ -494,7 +477,8 @@ extension ProfilesColorsPreferencesViewController {
                 title: ProfilePageHelpers.sectionTitle(from: ansiColorsSectionLabel, fallback: "ANSI Colors"),
                 rows: [
                     ProfileFormRow(
-                        content: .custom(hostedViews: ansiHostedViews) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: ansiHostedViews) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             let nameColW: CGFloat = 78
                             let wellW: CGFloat = 44
                             let wellH: CGFloat = 22
@@ -630,7 +614,8 @@ extension ProfilesTextPreferencesViewController {
                 title: ProfilePageHelpers.localizedSection("Language & Fallback Fonts"),
                 rows: [
                     ProfileFormRow(
-                        content: .custom(hostedViews: [languageFontRulesEditorView, manageCharacterFontsButton]) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: [languageFontRulesEditorView, manageCharacterFontsButton]) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             guard let editor = self.languageFontRulesEditorView as? LanguageFontRulesEditorView else {
                                 return 28
                             }
@@ -760,7 +745,8 @@ extension ProfilesWindowPreferencesViewController {
                                        return !self.backgroundImageFolderIntervalField.isHidden
                                    }),
                     ProfileFormRow(
-                        content: .custom(hostedViews: [backgroundImagePreview]) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: [backgroundImagePreview]) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             let h: CGFloat = 76
                             let w = min(availableWidth, 360)
                             self.backgroundImagePreview.frame = NSRect(x: x, y: y, width: w, height: h)
@@ -793,7 +779,8 @@ extension ProfilesWindowPreferencesViewController {
                     ProfileFormRow(content: .single(customTabTitle, fillsWidth: true, minWidth: 160, maxWidth: .greatestFiniteMagnitude)),
                     ProfileFormRow(
                         label: newWindowsSizeLabel,
-                        content: .custom(hostedViews: sizeHostedViews) { x, availableWidth, y, _ in
+                        content: .custom(hostedViews: sizeHostedViews) { [weak self] x, availableWidth, y, _ in
+                            guard let self else { return 0 }
                             var flowViews: [NSView] = []
                             if !self.columnsField.isHidden { flowViews.append(self.columnsField) }
                             if !self.percentageWidthField.isHidden { flowViews.append(self.percentageWidthField) }

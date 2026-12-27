@@ -62,12 +62,12 @@ final class DefaultWorkgroupSessionSpawner: WorkgroupSessionSpawner {
         let factory = windowController.sessionFactory!
         let newSession = factory.newSession(withProfile: profile, parent: parent)
         let args = Self.splitArguments(settings)
-        windowController.splitVertically(
+        guard windowController.splitVertically(
             args.isVertical,
             before: args.before,
             adding: newSession,
             targetSession: parent,
-            performSetup: true)
+            performSetup: true) else { return nil }
         Self.applySplitLocation(settings: settings,
                                 newSession: newSession,
                                 targetSession: parent)

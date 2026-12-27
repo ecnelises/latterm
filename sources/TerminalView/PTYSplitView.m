@@ -99,12 +99,16 @@
     _dead = YES;
 }
 
-- (CGFloat)dividerThickness {
-    CGFloat customWidth = [iTermAdvancedSettingsModel splitPaneDividerWidth];
++ (CGFloat)dividerThicknessWithDefault:(CGFloat)fallback {
+    const CGFloat customWidth = [iTermAdvancedSettingsModel splitPaneDividerWidth];
     if (customWidth > 0) {
         return MIN(customWidth, 5.0);
     }
-    return [super dividerThickness];
+    return fallback;
+}
+
+- (CGFloat)dividerThickness {
+    return [PTYSplitView dividerThicknessWithDefault:super.dividerThickness];
 }
 
 - (NSColor *)dividerColor {

@@ -87,6 +87,42 @@ import AppKit
         NotificationCenter.default.post(name: Notification.Name(kSessionProfileDidChange), object: guid)
     }
 
+    @objc(saveLocaleChoice:remember:fromArrangement:arrangementName:originalProfile:model:)
+    static func saveLocaleChoice(
+        _ localeVars: [AnyHashable: Any]?,
+        remember: Bool,
+        fromArrangement: Bool,
+        arrangementName: String?,
+        originalProfile: Profile?,
+        model: ProfileModel?
+    ) {
+        guard remember else {
+            return
+        }
+        let lang = localeVars?["LANG"] as? String
+        let isCustomChoice = (localeVars != nil && lang != nil)
+        let isMinimalChoice = (localeVars == nil && lang == nil)
+        guard isCustomChoice || isMinimalChoice else {
+            return
+        }
+        if fromArrangement {
+            if let arrangementName {
+                let terminalArrangements = (WindowArrangements.arrangement(withName: arrangementName) ?? [])
+                    .compactMap { $0 as? [AnyHashable: Any] }
+                let repaired = terminalArrangements.compactMap {
+                    PseudoTerminal.repairedArrangement($0, settingCustomLocale: lang)
+                }
+                WindowArrangements.setArrangement(repaired, withName: arrangementName)
+                NotificationCenter.default.post(
+                    name: Notification.Name(kSessionProfileDidChange),
+                    object: originalProfile?[KEY_GUID]
+                )
+            }
+        } else if let originalProfile, let model {
+            setCustomLocale(lang, in: originalProfile, model: model)
+        }
+    }
+
     @objc(repairArrangement:customLocale:)
     static func repair(arrangement: NSDictionary, customLocale: String?) -> NSDictionary {
         guard let sharedModel = ProfileModel.sharedInstance(), let sessionModel = ProfileModel.sessionsInstance() else { return arrangement }
@@ -151,5 +187,106 @@ import AppKit
             return [enableKey: false]
         }
         return [:]
+    }
+
+    // MARK: - Locale Prompt & Validation (Wave 16)
+
+    @MainActor
+    @objc(checkForSuspiciousLocale:encoding:guid:window:)
+    static func checkForSuspiciousLocale(
+        _ lang: String?,
+        encoding: UInt,
+        guid: String?,
+        window: NSWindow?
+    ) -> Bool {
+        guard PTYSessionLocalePolicy.isSuspiciousNonUTF8Locale(
+            lang: lang,
+            encoding: String.Encoding(rawValue: encoding)
+        ) else {
+            return true
+        }
+        let sheetParent = iTermLocalePrompt.sheetParent(for: window)
+        if sheetParent == nil {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        let selection = iTermWarning.show(
+            withTitle: "Warning! This profile uses a custom locale that doesn't use UTF-8 as its character encoding, but your profile *is* using UTF-8. This can cause error messages and non-ASCII text to appear wrong.",
+            actions: ["Change Locale", "Keep This Locale"],
+            accessory: nil,
+            identifier: PTYSessionLocalePolicy.utf8MismatchWarningIdentifier(guid: guid),
+            silenceable: .kiTermWarningTypePermanentlySilenceable,
+            heading: "Wrong Encoding Detected",
+            window: sheetParent
+        )
+        return selection == .kiTermWarningSelection1
+    }
+
+    @MainActor
+    @objc(promptForLocaleWithEncoding:arrangementName:fromArrangement:originalProfile:window:model:)
+    static func promptForLocale(
+        encoding: UInt,
+        arrangementName: String?,
+        fromArrangement: Bool,
+        originalProfile: [AnyHashable: Any]?,
+        window: NSWindow?,
+        model: ProfileModel?
+    ) -> [String: String]? {
+        let prompt = iTermLocalePrompt(encoding: encoding)
+        if fromArrangement, let arrangementName {
+            prompt.arrangementName = arrangementName
+        }
+        let isDynamic = (originalProfile?[KEY_DYNAMIC_PROFILE] as? NSNumber)?.boolValue ?? false
+        if !PTYSessionLocalePolicy.shouldAllowRemember(
+            isDynamicProfile: isDynamic,
+            fromArrangement: fromArrangement,
+            arrangementName: arrangementName
+        ) {
+            DLog("Disable remember")
+            prompt.allowRemember = false
+        }
+        let profileName = (originalProfile?[KEY_NAME] as? String) ?? "(Unnamed profile)"
+        let guid = originalProfile?[KEY_GUID] as? String
+        var localeVars: [String: String]?
+        while true {
+            localeVars = prompt.requestLocaleFromUser(
+                profileName: profileName,
+                window: window,
+                cancelUsesC: true
+            )
+            if checkForSuspiciousLocale(localeVars?["LANG"], encoding: encoding, guid: guid, window: window) {
+                break
+            }
+        }
+        DLog("updated localeVars=\(String(describing: localeVars))")
+        saveLocaleChoice(
+            localeVars,
+            remember: prompt.remember,
+            fromArrangement: fromArrangement,
+            arrangementName: arrangementName,
+            originalProfile: originalProfile,
+            model: model
+        )
+        return localeVars
+    }
+}
+
+enum PTYSessionLocalePolicy {
+    static func isSuspiciousNonUTF8Locale(lang: String?, encoding: String.Encoding) -> Bool {
+        guard let lang else {
+            return false
+        }
+        return encoding == .utf8 && !lang.contains("UTF-8")
+    }
+
+    static func shouldAllowRemember(
+        isDynamicProfile: Bool,
+        fromArrangement: Bool,
+        arrangementName: String?
+    ) -> Bool {
+        !(isDynamicProfile || (arrangementName == nil && fromArrangement))
+    }
+
+    static func utf8MismatchWarningIdentifier(guid: String?) -> String {
+        "NoSyncUTF8Mismatch_\(guid ?? "")"
     }
 }

@@ -92,11 +92,8 @@ final class TerminalWindowTestFixture {
     @discardableResult
     func split(_ target: PTYSession, vertically: Bool) -> PTYSession {
         let session = makeSession()
-        terminal.splitVertically(vertically,
-                                 before: false,
-                                 adding: session,
-                                 targetSession: target,
-                                 performSetup: true)
+        XCTAssertTrue(terminal.splitVertically(vertically, before: false, adding: session,
+                                               targetSession: target, performSetup: true))
         return session
     }
 

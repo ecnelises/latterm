@@ -204,4 +204,116 @@ final class PTYSessionNaggingCoordinatorTests: XCTestCase {
         let keptBookmark = untouched[SESSION_ARRANGEMENT_BOOKMARK] as? [AnyHashable: Any]
         XCTAssertEqual(keptBookmark?[KEY_GUID] as? String, "keep-profile")
     }
+
+    func testShouldOfferTouchIDForSudoGuardsEveryExclusion() {
+        XCTAssertTrue(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true,
+            jobName: "sudo",
+            isSingleUseSession: false,
+            commandLine: "sudo ls",
+            lastCommand: "ls",
+            tmuxMode: TMUX_NONE,
+            hasConductor: false,
+            isRemoteHost: false,
+            biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: false, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "ssh", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: true,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: "bash install-touchid-sudo.sh", lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: "./install-touchid-sudo.sh", tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_CLIENT,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: true, isRemoteHost: false, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: true, biometricAvailable: true
+        ))
+        XCTAssertFalse(PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: true, jobName: "sudo", isSingleUseSession: false,
+            commandLine: nil, lastCommand: nil, tmuxMode: TMUX_NONE,
+            hasConductor: false, isRemoteHost: false, biometricAvailable: false
+        ))
+    }
+
+    func testDownloadConfirmationPromptFormatting() {
+        let inlineUnknown = PTYSessionNaggingPolicy.downloadConfirmationPrompt(
+            name: "cat.png",
+            size: -1,
+            formattedSize: nil,
+            displayInline: true
+        )
+        XCTAssertEqual(inlineUnknown.heading, "Allow Terminal-Initiated Display?")
+        XCTAssertEqual(
+            inlineUnknown.title,
+            "The terminal has initiated display of a file named “cat.png” of unknown size. Allow it?"
+        )
+
+        let transferKnown = PTYSessionNaggingPolicy.downloadConfirmationPrompt(
+            name: "archive.tar",
+            size: 1024,
+            formattedSize: "1 KB",
+            displayInline: false
+        )
+        XCTAssertEqual(transferKnown.heading, "Allow Terminal-Initiated Download?")
+        XCTAssertEqual(
+            transferKnown.title,
+            "The terminal has initiated transfer of a file named “archive.tar” of size 1 KB. Download it?"
+        )
+    }
+
+    func testDECRQCRAPromptVisibilityAndSelectionMapping() {
+        XCTAssertTrue(PTYSessionNaggingCoordinator.shouldShowDECRQCRAPrompt(storedPreference: nil))
+        XCTAssertTrue(PTYSessionNaggingCoordinator.shouldShowDECRQCRAPrompt(storedPreference: "not-a-number"))
+        XCTAssertFalse(PTYSessionNaggingCoordinator.shouldShowDECRQCRAPrompt(storedPreference: NSNumber(value: true)))
+        XCTAssertFalse(PTYSessionNaggingCoordinator.shouldShowDECRQCRAPrompt(storedPreference: NSNumber(value: false)))
+
+        XCTAssertEqual(PTYSessionNaggingCoordinator.decrqcraDisableValue(forSelection: 0), false)
+        XCTAssertEqual(PTYSessionNaggingCoordinator.decrqcraDisableValue(forSelection: 1), true)
+        XCTAssertNil(PTYSessionNaggingCoordinator.decrqcraDisableValue(forSelection: -1))
+        XCTAssertNil(PTYSessionNaggingCoordinator.decrqcraDisableValue(forSelection: -2))
+    }
+
+    func testBigDownloadAndCannotDisconnectSSHMessagesUseCurlyQuotes() {
+        XCTAssertEqual(
+            PTYSessionNaggingCoordinator.bigDownloadWarningTitle(name: "archive.tar", formattedLimit: "1 GB"),
+            "The download “archive.tar” is larger than 1 GB. Continue?"
+        )
+        XCTAssertEqual(
+            PTYSessionNaggingCoordinator.cannotDisconnectSSHTitle(minimumPythonVersion: "3.7", hostname: nil),
+            "Advanced SSH features are unavailable because Python 3.7 or later was not found on remote host"
+        )
+        XCTAssertEqual(
+            PTYSessionNaggingCoordinator.cannotDisconnectSSHTitle(minimumPythonVersion: "3.7", hostname: "box"),
+            "Advanced SSH features are unavailable because Python 3.7 or later was not found on box"
+        )
+    }
 }

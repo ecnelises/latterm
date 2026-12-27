@@ -210,7 +210,13 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
     func testMaximizationKeepsTreeOrderDistinctFromReadingOrder() throws {
         let panes = (0..<3).map { _ in SessionView(frame: .zero) }
         let readingOrder = [panes[2], panes[0], panes[1]]
-        let zoom = try XCTUnwrap(TerminalPaneZoom(pane: panes[0], readingOrder: readingOrder) { map in
+        let root = NSSplitView(frame: .zero)
+        panes.forEach(root.addSubview)
+        root.isVertical = true
+        for (index, pane) in readingOrder.enumerated() {
+            pane.frame = NSRect(x: index * 10, y: 0, width: 9, height: 20)
+        }
+        let zoom = try XCTUnwrap(TerminalPaneZoom(pane: panes[0], root: root) { map in
             for (index, pane) in panes.enumerated() { map[NSNumber(value: index)] = pane }
             return [TAB_ARRANGEMENT_ROOT: [TAB_ARRANGEMENT_VIEW_TYPE: VIEW_TYPE_SPLITTER]]
         })
@@ -220,6 +226,8 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
         zoom.replace(panes[0], with: replacement)
         XCTAssertEqual(zoom.panes, [replacement, panes[1], panes[2]])
         XCTAssertEqual(zoom.panesInReadingOrder, [panes[2], replacement, panes[1]])
+        XCTAssertTrue(zoom.savedFrames.first?.0 === replacement)
+        XCTAssertEqual(zoom.savedFrames.first?.1.origin.x, 10)
     }
 
     func testLiveAndMaximizedLayoutsEncodeTheSameHierarchy() throws {
@@ -263,7 +271,7 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
         for (index, session) in sessions.enumerated() {
             XCTAssertTrue(ids[index] as? SessionView === session.view)
             let pane = try XCTUnwrap(session.view)
-            XCTAssertEqual(pane.savedSize, pane.frame.size)
+            XCTAssertEqual(iTermSplitTreeRebuilder.frameFromDict(leaves[index][kFrame]), pane.frame)
         }
 
         // Saved geometry survives a resize while session contents reflect the current session.
@@ -498,11 +506,8 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
         XCTAssertEqual((view as! SessionView).frame, leafFrame)
     }
 
-    /// When an arrangementID match exists in idMap (the maximize-restoration
-    /// path), that SessionView is returned. The arrangement-ID lookup short-
-    /// circuits before the tmux-pane lookup, so the leaf's frame is preserved
-    /// via restoreFrameSize rather than being overwritten from the
-    /// arrangement frame.
+    /// The saved slot owns the geometry, even when a different view occupied
+    /// that slot at capture time.
     func testRecycleViaArrangementID() {
         let recycled = SessionView(frame: NSRect(x: 5, y: 5, width: 50, height: 25))
         // TAB_ARRANGEMENT_ID values are NSNumber (assigned via idMap.count
@@ -520,6 +525,7 @@ final class iTermPTYTabRecursiveRestoreSplittersTests: XCTestCase {
             revivedSessions: nil)
 
         XCTAssertTrue(view === recycled, "expected recycle via arrangement ID")
+        XCTAssertEqual(view.frame, NSRect(x: 0, y: 0, width: 100, height: 100))
     }
 
     /// Splitter unique ID is propagated to the constructed PTYSplitView.

@@ -17,7 +17,7 @@ final class SettingsProfilesView: NSView {
     private weak var tabs: NSTabView?
     private weak var addButton: NSButton?
     private weak var removeButton: NSButton?
-    private weak var copyButton: NSButton?
+    private weak var sessionProfileList: ProfileListView?
     private weak var actions: NSPopUpButton?
     private var observers: [NSObjectProtocol] = []
     private var refreshScheduled = false
@@ -49,7 +49,7 @@ final class SettingsProfilesView: NSView {
         state.onRemove = { [weak self] in self?.sendButton(self?.removeButton) }
         state.onDuplicate = { [weak self] in self?.sendMenuAction("duplicateProfile:") }
         state.onDefault = { [weak self] in self?.sendMenuAction("setAsDefault:") }
-        state.onCopy = { [weak self] in self?.sendButton(self?.copyButton) }
+        state.onShowProfiles = { [weak self] in self?.showSessionProfiles() }
         for name in [Notification.Name.reloadAddressBook, Notification.Name(kReloadAllProfiles),
                      .profileWasDeleted, Notification.Name(kPreferencePanelDidUpdateProfileFields)] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -62,9 +62,6 @@ final class SettingsProfilesView: NSView {
         super.didAddSubview(subview)
         guard subview.accessibilityIdentifier() != "ProfileWorkspaceHost",
               subview.accessibilityIdentifier() != "ProfileControllerStorage" else { return }
-        if let button = subview as? NSButton, button.action.map(NSStringFromSelector) == "copyToProfile:" {
-            copyButton = button
-        }
         store(subview)
     }
     private func store(_ view: NSView) {
@@ -88,18 +85,22 @@ final class SettingsProfilesView: NSView {
                                      detailsWrapper: NSView, tabView: NSTabView,
                                      noProfileSelectedView: NSView, toggleTagsButton: NSButton,
                                      addButton: NSButton, removeButton: NSButton,
-                                     actionsPopup: NSPopUpButton, copyToProfileButton: NSButton?) {
+                                     actionsPopup: NSPopUpButton, sessionProfileList: ProfileListView) {
         self.profileList = profileList
         self.model = model
         tabs = tabView
         self.addButton = addButton
         self.removeButton = removeButton
         actions = actionsPopup
-        copyButton = copyToProfileButton
+        self.sessionProfileList = sessionProfileList
         [profileList, detailsWrapper, tabView, noProfileSelectedView, toggleTagsButton,
          addButton, removeButton, actionsPopup].forEach(store)
-        if let copyToProfileButton { store(copyToProfileButton) }
         refresh()
+    }
+
+    @objc func showSessionProfiles() {
+        guard editingSession, let sessionProfileList else { return }
+        _ = revealWorkspaceEditor(sessionProfileList)
     }
 
     private func scheduleRefresh() {

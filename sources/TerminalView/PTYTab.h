@@ -10,7 +10,6 @@
 #import "PTYTabDelegate.h"
 #import "WindowControllerInterface.h"
 
-@class FakeWindow;
 @protocol iTermTabScope;
 @class iTermVariables;
 @class iTermVariableScope;
@@ -155,11 +154,11 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 - (NSRect)absoluteFrame;
 - (int)indexOfSessionView:(SessionView*)sessionView;
 
-- (void)setFakeParentWindow:(FakeWindow*)theParent;
-
 - (BOOL)isForegroundTab;
 - (NSSize)sessionSizeForViewSize:(PTYSession *)aSession;
 - (BOOL)fitSessionToCurrentViewSize:(PTYSession*)aSession;
+- (BOOL)resizeSession:(PTYSession *)aSession toSize:(VT100GridSize)newSize;
+- (NSSize)rootViewSize;
 // Fit session views to scroll views.
 // This is useful for a tmux tab where scrollviews sizes are not tightly coupled to the
 // SessionView size because autoresizing is turned off. When something changes, such as
@@ -171,20 +170,13 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 
 // Should show busy indicator in tab?
 - (BOOL)isProcessing;
-- (BOOL)realIsProcessing;
-- (void)setIsProcessing:(BOOL)aFlag;
 - (void)terminateAllSessions;
 - (NSArray *)windowPanes;
 - (NSArray<SessionView *> *)sessionViews;
-- (void)setFilter:(NSString *)query inSession:(PTYSession *)oldSession;
-- (void)replaceActiveSessionWithSyntheticSession:(PTYSession *)newSession;
+- (BOOL)installSyntheticSession:(PTYSession *)synthetic
+                      replacing:(PTYSession *)live NS_SWIFT_NAME(install(_:replacing:));
+- (BOOL)showLiveSession:(PTYSession *)live inPlaceOf:(PTYSession *)synthetic;
 - (void)unmaximizeTemporarilyAndActivate:(PTYSession *(^)(void))sessionPicker;
-- (void)setDvrInSession:(PTYSession*)newSession;
-- (void)showLiveSession:(PTYSession*)liveSession inPlaceOf:(PTYSession*)replaySession;
-
-// Screenshot mode: creates synthetic session for interactive redaction selection
-- (PTYSession *)enterScreenshotModeForSession:(PTYSession *)liveSession;
-- (void)exitScreenshotModeForSession:(PTYSession *)syntheticSession;
 
 - (BOOL)hasMultipleSessions;
 - (NSSize)size;
@@ -192,23 +184,19 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 - (NSSize)currentSize;
 - (NSSize)minSize;
 - (void)setSize:(NSSize)newSize;
-- (PTYSession*)sessionLeftOf:(PTYSession*)session;
-- (PTYSession*)sessionRightOf:(PTYSession*)session;
-- (PTYSession*)sessionAbove:(PTYSession*)session;
-- (PTYSession*)sessionBelow:(PTYSession*)session;
-- (BOOL)canSplitVertically:(BOOL)isVertical withSize:(NSSize)newSessionSize;
-- (NSImage*)image:(BOOL)withSpaceForFrame;
+- (PTYSession *)selectPaneTowardEdge:(NSRectEdge)edge;
+- (void)swapPaneTowardEdge:(NSRectEdge)edge;
+- (BOOL)canSplitSession:(PTYSession *)target
+             vertically:(BOOL)vertical
+            minimumSize:(NSSize)minimum
+             movingPane:(SessionView *)movingPane NS_SWIFT_NAME(canSplit(_:vertically:minimum:moving:));
 - (BOOL)blur;
 - (double)blurRadius;
 
 - (NSSize)_minSessionSize:(SessionView*)sessionView respectPinning:(BOOL)respectPinning;
 - (NSSize)_sessionSize:(SessionView*)sessionView;
 
-// If the active session's parent splitview has:
-//   only one child: make its orientation vertical and add a new subview.
-//   more than one child and a vertical orientation: add a new subview and return it.
-//   more than one child and a horizontal orientation: add a new split subview with vertical orientation and add a sessionview subview to it and return that sessionview.
-- (void)splitVertically:(BOOL)isVertical
+- (BOOL)splitVertically:(BOOL)isVertical
              newSession:(PTYSession *)newSession
                  before:(BOOL)before
           targetSession:(PTYSession*)targetSession;
@@ -234,9 +222,9 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 - (BOOL)updatePaneTitles;
 - (void)updateSessionOrdinals;
 
-- (void)resizeViewsInViewHierarchy:(NSView *)view
-                      forNewLayout:(NSMutableDictionary *)parseTree;
 - (void)reloadTmuxLayout;
+- (void)setTmuxWindow:(int)window;
+- (void)updateTmuxTitleMonitor;
 // Size we are given the current layout
 
 - (void)setTmuxLayout:(NSMutableDictionary *)parseTree
@@ -246,6 +234,7 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 // Returns true if the tmux layout is too large for the window to accommodate.
 - (BOOL)updatedTmuxLayoutRequiresAdjustment;
 - (TmuxController *)tmuxController;
+- (void)setTmuxController:(TmuxController *)tmuxController;
 
 - (void)setTmuxFontTable:(iTermFontTable *)fontTable
                 hSpacing:(double)hs
@@ -280,6 +269,8 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 // Update icons in tab.
 - (void)updateIcon;
 
+- (void)updateAggregatedTabStatus;
+
 - (void)checkInvariants:(NSString *)when;
 - (void)setTmuxWindowName:(NSString *)tmuxWindowName;
 
@@ -292,7 +283,7 @@ extern NSString *const PTYTabArrangementOptionsPendingJumps;
 // Recursively distributes available space evenly across siblings of the
 // given split view. Operates on the live hierarchy without needing
 // arrangement-frame pre-computation. Short-circuits to
-// `arrangeTmuxSplitPanesEvenly` for tmux integration tabs.
+// a server-side layout command for tmux integration tabs.
 - (void)arrangeSplitPanesEvenlyInSplitView:(NSSplitView *)splitView;
 
 // Fit each session view to its scroll view. Used after view hierarchy

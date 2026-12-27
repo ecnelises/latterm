@@ -265,3 +265,128 @@ import Cocoa
         return monitor.lastValue ?? ""
     }
 }
+
+enum PTYSessionTmuxFontSyncPolicy {
+    static func shouldApplyFontUpdate(exited: Bool,
+                                      isTmuxClient: Bool,
+                                      matchesController: Bool,
+                                      variableWindowSize: Bool,
+                                      notificationWindow: Int32,
+                                      sessionWindow: Int32) -> Bool {
+        guard !exited && isTmuxClient && matchesController else {
+            return false
+        }
+        if !variableWindowSize {
+            return true
+        }
+        return notificationWindow == sessionWindow
+    }
+}
+
+extension PTYSession {
+    private static var fontChangeNotificationInProgress = false
+
+    @objc(synchronizeTmuxFonts:)
+    func synchronizeTmuxFonts(_ notification: Notification) {
+        guard let args = notification.object as? [Any],
+              args.count >= 5,
+              let fontTable = args[0] as? FontTable,
+              let hSpacing = args[1] as? NSNumber,
+              let vSpacing = args[2] as? NSNumber,
+              let tmuxWindow = args[4] as? NSNumber else {
+            return
+        }
+        let controller = args[3] as? TmuxController
+        let shouldApply = PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: exited,
+            isTmuxClient: isTmuxClient,
+            matchesController: controller === tmuxController,
+            variableWindowSize: controller?.variableWindowSize ?? false,
+            notificationWindow: tmuxWindow.int32Value,
+            sessionWindow: delegate?.tmuxWindow() ?? -1
+        )
+        if shouldApply {
+            textview?.setFontTable(
+                fontTable,
+                horizontalSpacing: hSpacing.doubleValue,
+                verticalSpacing: vSpacing.doubleValue
+            )
+        }
+    }
+
+    @objc func notifyTmuxFontChange() {
+        guard !Self.fontChangeNotificationInProgress, let textview else {
+            return
+        }
+        Self.fontChangeNotificationInProgress = true
+        let fontTable = textview.fontTable
+        let payload: [Any] = [
+            fontTable as Any,
+            NSNumber(value: textview.horizontalSpacing),
+            NSNumber(value: textview.verticalSpacing),
+            tmuxController as Any? ?? NSNull(),
+            NSNumber(value: delegate?.tmuxWindow() ?? -1)
+        ]
+        NotificationCenter.default.post(name: Notification.Name("kTmuxFontChanged"), object: payload)
+        Self.fontChangeNotificationInProgress = false
+        delegate?.setTmuxFontTable(
+            textview.fontTable,
+            hSpacing: textview.horizontalSpacing,
+            vSpacing: textview.verticalSpacing
+        )
+        NotificationCenter.default.post(name: Notification.Name(kPTYSessionTmuxFontDidChange), object: self)
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(profileSessionNameDidEndEditing:)
+    func profileSessionNameDidEndEditing(_ notification: Notification) {
+        if let theGuid = notification.object as? String {
+            swiftState.tmuxMonitorCoordinator.profileSessionNameDidEndEditing(guid: theGuid)
+        }
+    }
+
+    @objc(sessionHotkeyDidChange:)
+    func sessionHotkeyDidChange(_ notification: Notification) {
+        guard let theGuid = notification.object as? String,
+              isTmuxClient,
+              theGuid == (profile?[KEY_GUID] as? String) else {
+            return
+        }
+        let bookmark = ProfileModel.sessionsInstance()?.bookmark(withGuid: theGuid)
+        let dict = iTermProfilePreferences.object(forKey: KEY_SESSION_HOTKEY, inProfile: bookmark ?? [:]) as? [AnyHashable: Any]
+        tmuxController?.setHotkeyForWindowPane(tmuxPane, to: dict)
+    }
+
+    @objc(applicationWillTerminate:)
+    func applicationWillTerminate(_ notification: Notification) {
+        tmuxDetach()
+    }
+
+    @objc func toggleTmuxZoom() {
+        tmuxController?.toggleZoom(forPane: tmuxPane)
+    }
+
+    @objc func toggleTmuxPaused() {
+        if tmuxPaused {
+            setSessionTmuxPaused(false, allowAutomaticUnpause: false)
+        } else {
+            tmuxController?.pausePanes([NSNumber(value: tmuxPane)])
+        }
+    }
+
+    @objc(isCompatibleWith:)
+    func `is`(compatibleWith otherSession: PTYSession) -> Bool {
+        PTYSessionTerminalPolicyCoordinator.sessionsAreCompatible(
+            lhsTmuxMode: tmuxMode,
+            lhsTmuxController: tmuxController,
+            rhsTmuxMode: otherSession.tmuxMode,
+            rhsTmuxController: otherSession.tmuxController
+        )
+    }
+
+    @objc(setSessionTmuxMode:)
+    func setSessionTmuxMode(_ tmuxMode: PTYSessionTmuxMode) {
+        setTmuxModeValue(tmuxMode)
+    }
+}

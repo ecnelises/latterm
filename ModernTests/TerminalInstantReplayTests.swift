@@ -274,3 +274,124 @@ final class TerminalInstantReplayTests: XCTestCase {
         XCTAssertTrue(decoder.frame?.metadata.first?.isEmpty == true)
     }
 }
+
+extension TerminalInstantReplayTests {
+    func testClosingScreenshotInBackgroundPreservesFocusedPaneAndWindow() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let left = try XCTUnwrap(tab.activeSession)
+        let right = fixture.split(left, vertically: true)
+        tab.activeSession = left
+        let screenshot = try XCTUnwrap(tab.enterScreenshotMode(for: left))
+        XCTAssertTrue(screenshot.live === left)
+        XCTAssertTrue(screenshot.inScreenshotMode)
+        XCTAssertFalse(tab.parentWindow === terminal)
+        tab.activeSession = right
+        let responder = fixture.window.firstResponder
+        XCTAssertTrue(tab.parentWindow === terminal)
+        tab.exitScreenshotMode(for: screenshot)
+        XCTAssertTrue(tab.activeSession === right)
+        XCTAssertTrue(fixture.window.firstResponder === responder)
+        XCTAssertTrue(tab.parentWindow === terminal)
+        XCTAssertEqual(tab.sessions(), [left, right])
+        XCTAssertNil(screenshot.live)
+        XCTAssertFalse(screenshot.inScreenshotMode)
+        tab.exitScreenshotMode(for: screenshot)
+        XCTAssertTrue(tab.activeSession === right)
+    }
+
+    func testTwoSyntheticPanesHaveIndependentWindowProxiesAndRestoreByIdentity() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let left = try XCTUnwrap(tab.activeSession)
+        let right = fixture.split(left, vertically: true)
+        let replay = TerminalInstantReplay(terminal: terminal)
+        tab.activeSession = left
+        let a = try XCTUnwrap(replay.makeSyntheticSession(for: left))
+        XCTAssertTrue(tab.install(a, replacing: left))
+        let leftWindow = try XCTUnwrap(tab.parentWindow)
+        tab.activeSession = right
+        let b = try XCTUnwrap(replay.makeSyntheticSession(for: right))
+        XCTAssertTrue(tab.install(b, replacing: right))
+        let rightWindow = try XCTUnwrap(tab.parentWindow)
+        XCTAssertFalse(leftWindow === rightWindow)
+        XCTAssertFalse(replay.restore(right, replacing: a))
+        XCTAssertTrue(a.live === left)
+        XCTAssertTrue(b.live === right)
+        XCTAssertTrue(replay.restore(left, replacing: a))
+        XCTAssertTrue(tab.parentWindow === rightWindow)
+        XCTAssertTrue(tab.activeSession === b)
+        XCTAssertFalse(replay.restore(left, replacing: a))
+        XCTAssertTrue(replay.restore(right, replacing: b))
+        XCTAssertTrue(tab.parentWindow === terminal)
+        XCTAssertEqual(tab.sessions(), [left, right])
+    }
+
+    func testRestoringParkedPaneChangesOnlyItsZoomSlot() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let left = try XCTUnwrap(tab.activeSession)
+        let right = fixture.split(left, vertically: true)
+        tab.activeSession = right
+        let controller = TerminalInstantReplay(terminal: terminal)
+        let synthetic = try XCTUnwrap(controller.makeSyntheticSession(for: left))
+        XCTAssertTrue(tab.install(synthetic, replacing: left))
+        XCTAssertTrue(tab.activeSession === right)
+        tab.maximize()
+        XCTAssertTrue(controller.restore(left, replacing: synthetic))
+        XCTAssertTrue(tab.isMaximized)
+        XCTAssertTrue(tab.activeSession === right)
+        XCTAssertTrue(tab.realRootView.subviews.first === right.view)
+        XCTAssertEqual(tab.sessions(), [left, right])
+        tab.unmaximize()
+        XCTAssertEqual(tab.sessions(), [left, right])
+        XCTAssertTrue(left.view?.isDescendant(of: tab.realRootView) == true)
+    }
+
+    func testClosingTabUnwindsScreenshotOverFilter() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let live = try XCTUnwrap(tab.activeSession)
+        tab.setFilter("hello", in: live)
+        let filtered = try XCTUnwrap(tab.activeSession)
+        let screenshot = try XCTUnwrap(tab.enterScreenshotMode(for: filtered))
+        XCTAssertTrue(screenshot.live === filtered)
+        XCTAssertTrue(live.delegate?.sessionSyntheticSession(for: live) === filtered)
+        TerminalInstantReplay(terminal: terminal).restorePanesBeforeClosing(tab)
+        XCTAssertEqual(tab.sessions(), [live])
+        XCTAssertTrue(tab.activeSession === live)
+        XCTAssertTrue(tab.parentWindow === terminal)
+        XCTAssertNil(filtered.filter)
+        XCTAssertNil(filtered.live)
+        XCTAssertNil(screenshot.live)
+        XCTAssertFalse(screenshot.inScreenshotMode)
+    }
+
+    func testFilterTargetsInactivePaneAndRestoresWithoutChangingFocus() throws {
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let terminal = fixture.terminal
+        let tab = try XCTUnwrap(terminal.currentTab())
+        let left = try XCTUnwrap(tab.activeSession)
+        let right = fixture.split(left, vertically: true)
+        tab.activeSession = right
+        tab.setFilter("hello", in: left)
+        let filtered = try XCTUnwrap(tab.sessions()?.first)
+        XCTAssertTrue(filtered.live === left)
+        XCTAssertEqual(filtered.filter, "hello")
+        XCTAssertTrue(tab.activeSession === right)
+        tab.setFilter("hello world", in: filtered)
+        XCTAssertEqual(filtered.filter, "hello world")
+        tab.setFilter(nil, in: filtered)
+        XCTAssertEqual(tab.sessions(), [left, right])
+        XCTAssertTrue(tab.activeSession === right)
+    }
+}

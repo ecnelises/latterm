@@ -116,7 +116,7 @@ final class SessionHandoffTests: XCTestCase {
             let pane = try XCTUnwrap(ServerPane(synthetic: false))
             pane.profile = target.profile
             pane.endpoint = identifier(pid)
-            terminal.splitVertically(pid == 41, before: false, adding: pane, targetSession: target, performSetup: true)
+            XCTAssertTrue(terminal.splitVertically(pid == 41, before: false, adding: pane, targetSession: target, performSetup: true))
             return pane
         }
         let visible = try split(first, 41)

@@ -33,26 +33,10 @@
 #import "iTermDynamicProfileManager.h"
 #import "iTermProfilePreferences.h"
 #import "iTermProfilePreferencesTabViewWrapperView.h"
-#import "iTermSizeRememberingView.h"
 #import "iTermUserDefaults.h"
 #import "iTermVariableScope.h"
 #import "iTermWarning.h"
 
-@interface NSWindow(LazyHacks)
-- (void)safeMakeFirstResponder:(id)view;
-@end
-
-@implementation NSWindow(LazyHacks)
-
-- (void)safeMakeFirstResponder:(NSView *)view {
-    if (view.window == self) {
-        [self makeFirstResponder:view];
-    }
-}
-
-@end
-
-static const CGFloat kExtraMarginBetweenWindowBottomAndTabViewForEditCurrentSessionMode = 7;
 NSString *const kProfileSessionNameDidEndEditing = @"kProfileSessionNameDidEndEditing";
 NSString *const kProfileSessionHotkeyDidChange = @"kProfileSessionHotkeyDidChange";
 
@@ -82,9 +66,6 @@ NSString *const kProfileSessionHotkeyDidChange = @"kProfileSessionHotkeyDidChang
 
     // < Tags button
     IBOutlet NSButton *_toggleTagsButton;
-
-    // Copy current (divorced) settings to profile.
-    IBOutlet NSButton *_copyToProfileButton;
 
     // General tab view controller
     IBOutlet ProfilesGeneralPreferencesViewController *_generalViewController;
@@ -121,10 +102,7 @@ NSString *const kProfileSessionHotkeyDidChange = @"kProfileSessionHotkeyDidChang
 
     IBOutlet NSView *_noProfileSelectedView;
 
-    CGFloat _minWidth;
-
     BulkCopyProfilePreferencesWindowController *_bulkCopyController;
-    NSRect _desiredFrame;
     BOOL _needsWarning;
     BOOL _initialized;
 }
@@ -379,7 +357,7 @@ NSString *const kProfileSessionHotkeyDidChange = @"kProfileSessionHotkeyDidChang
                                    addButton:_addProfileButton
                                 removeButton:_removeProfileButton
                                 actionsPopup:_otherActionsPopup
-                         copyToProfileButton:_copyToProfileButton];
+                         sessionProfileList:_generalViewController.profiles];
 
     Profile *profile = [self selectedProfile];
     if (profile) {
@@ -430,18 +408,15 @@ NSString *const kProfileSessionHotkeyDidChange = @"kProfileSessionHotkeyDidChang
 }
 
 - (void)layoutSubviewsForEditCurrentSessionMode {
-    [iTermSettingsProfilesView castFrom:self.view].editingSession = YES;
     (void)[_generalViewController setVisibilityForHiddenModeEnclosures:YES
                                             sharedProfilesEnclosures:YES
                                                          tabViewItem:_generalTab];
     [_generalViewController.internalState removeAllObjects];
 
     _profilesListView.hidden = YES;
-    self.view.autoresizesSubviews = YES;
     _otherActionsPopup.hidden = YES;
     _addProfileButton.hidden = YES;
     _removeProfileButton.hidden = YES;
-    _copyToProfileButton.hidden = NO;
     _toggleTagsButton.hidden = YES;
     [_generalViewController layoutSubviewsForEditCurrentSessionMode];
     _generalTab.view = _generalViewController.view;
@@ -547,16 +522,17 @@ andEditComponentWithIdentifier:(NSString *)identifier
     }
     if (selectGeneralTab && !self.view.window.attachedSheet) {
         [_tabView selectTabViewItem:_generalTab];
+        iTermSettingsProfilesView *workspace = [iTermSettingsProfilesView castFrom:self.view];
+        NSTextField *name = workspace.editingSession ? _generalViewController.profileNameFieldForEditCurrentSession :
+                                                      _generalViewController.profileNameField;
+        if ([workspace revealWorkspaceEditor:name]) {
+            NSWindow *window = self.view.window;
+            [window.contentView layoutSubtreeIfNeeded];
+            if (name.window == window && !name.hiddenOrHasHiddenAncestor) {
+                [window makeFirstResponder:name];
+            }
+        }
     }
-    // Use safeMakeFirstResponder in case the profile name is not visible at the time it is called.
-    // Prevents an annoying message threatening a crash that never comes.
-    [self.view.window performSelector:@selector(safeMakeFirstResponder:)
-                           withObject:_generalViewController.profileNameFieldForEditCurrentSession
-                           afterDelay:0];
-}
-
-- (void)resizeWindowForCurrentTabAnimated:(BOOL)animated {
-    [self resizeWindowForTabViewItem:_tabView.selectedTabViewItem animated:animated];
 }
 
 #pragma mark - ProfileListViewDelegate
@@ -710,93 +686,6 @@ andEditComponentWithIdentifier:(NSString *)identifier
     [self updateProfileHeading];
     [[iTermSettingsProfilesView castFrom:self.view] reloadProfilesSidebar];
     [_terminalViewController updateLocaleDescription];
-}
-
-- (void)resizeWindowForTabViewItem:(NSTabViewItem *)tabViewItem animated:(BOOL)animated {
-    if (self.preferencePanel) {
-        [self.preferencePanel preferencePanelSetContentSize:NSZeroSize];
-        return;
-    }
-    iTermSizeRememberingView *theView = [iTermSizeRememberingView castFrom:[tabViewItem view]];
-    if (theView) {
-        [self resizeWindowForView:theView animated:animated];
-    } else {
-        DLog(@"%@ is %@", tabViewItem.identifier, tabViewItem.view);
-    }
-}
-
-- (void)resizeWindowForView:(iTermSizeRememberingView *)theView animated:(BOOL)animated {
-    if (self.preferencePanel) {
-        // The profile library stays fixed while the category document scrolls.
-        [self.preferencePanel preferencePanelSetContentSize:NSZeroSize];
-        return;
-    }
-    NSWindow *window = self.view.window;
-    // Measure the existing hierarchy so sidebar, profile list, session editing,
-    // and AppKit tab insets all contribute their actual widths. The wrapper
-    // owns the tab frame and can be narrower than the tab's minimum size.
-    const NSSize baseSize = [theView isKindOfClass:[iTermSizeRememberingView class]] ? theView.originalSize : theView.bounds.size;
-    const CGFloat tabInsets = NSWidth(_tabView.bounds) - NSWidth(_tabView.contentRect);
-    CGFloat preferredWidth = baseSize.width + tabInsets;
-    if ([NSScroller preferredScrollerStyle] == NSScrollerStyleLegacy) {
-        preferredWidth += [NSScroller scrollerWidthForControlSize:NSControlSizeRegular
-                                                   scrollerStyle:NSScrollerStyleLegacy];
-    }
-    NSView *container = self.preferencePanel.preferencePanelContentView ?: window.contentView;
-    const CGFloat surroundingWidth = NSWidth(container.bounds) - NSWidth(_tabViewWrapperView.bounds);
-    const CGFloat contentWidth = surroundingWidth + MAX(579, preferredWidth);
-
-    // Other margins are easy.
-    const CGFloat kDistanceFromContentTopToTabViewItemTop = 36;
-    const CGFloat kDistanceFromContentBottomToWindowBottom = 16;
-    const CGFloat spaceAbove = kDistanceFromContentTopToTabViewItemTop;
-    CGFloat spaceBelow = kDistanceFromContentBottomToWindowBottom;
-    if ([iTermSettingsProfilesView castFrom:self.view].editingSession) {
-        spaceBelow += kExtraMarginBetweenWindowBottomAndTabViewForEditCurrentSessionMode;
-    }
-
-    // Compute the size of the content within the window.
-    NSSize contentSize = NSMakeSize(contentWidth, spaceAbove + baseSize.height + spaceBelow);
-
-    if (self.preferencePanel) {
-        [self.preferencePanel preferencePanelSetContentSize:contentSize];
-        return;
-    }
-
-    // Compute a window frame with the new size that preserves the top left coordinate.
-    NSPoint windowTopLeft = NSMakePoint(NSMinX(window.frame), NSMaxY(window.frame));
-    NSRect frame = [window frameRectForContentRect:NSMakeRect(windowTopLeft.x, 0, contentSize.width, contentSize.height)];
-    frame.origin.y = windowTopLeft.y - frame.size.height;
-    frame.size.width = MAX([self.preferencePanel preferencePanelMinimumWidth] ?: iTermPreferencePanelGetWindowMinimumWidth(NO),
-                           frame.size.width);
-
-    if (NSEqualRects(_desiredFrame, frame)) {
-        return;
-    }
-    if (!animated) {
-        _desiredFrame = NSZeroRect;
-        [window setFrame:frame display:YES];
-        return;
-    }
-
-    // Animated
-    _desiredFrame = frame;
-    NSTimeInterval duration = [window animationResizeTime:frame];
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = duration;
-        [window.animator setFrame:frame display:YES];
-    } completionHandler:^{
-        self->_desiredFrame = NSZeroRect;
-        NSRect rect = frame;
-        rect.size.width += 1;
-        [window setFrame:rect display:YES];
-        rect.size.width -= 1;
-        [window setFrame:rect display:YES];
-    }];
-}
-
-- (void)invalidateSavedSize {
-    _desiredFrame = NSZeroRect;
 }
 
 #pragma mark - Actions
@@ -1278,12 +1167,6 @@ andEditComponentWithIdentifier:(NSString *)identifier
 
 - (ProfileModel *)profilePreferencesCurrentModel {
     return [_delegate profilePreferencesModel];
-}
-
-- (void)profilePreferencesContentViewSizeDidChange:(iTermSizeRememberingView *)view {
-    if (_tabView.selectedTabViewItem.view == view ){
-        [self resizeWindowForView:view animated:YES];
-    }
 }
 
 - (BOOL)editingTmuxSession {

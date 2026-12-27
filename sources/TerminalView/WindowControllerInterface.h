@@ -423,13 +423,11 @@ typedef NS_ENUM(NSInteger, BroadcastMode) {
 // inserted either before (left/above) or after (right/below) the target
 // session. If performSetup is set, then setupSession:withSize: is
 // called.
-- (void)splitVertically:(BOOL)isVertical
+- (BOOL)splitVertically:(BOOL)isVertical
                  before:(BOOL)before
           addingSession:(PTYSession*)newSession
           targetSession:(PTYSession*)targetSession
            performSetup:(BOOL)performSetup;
-// Indicates if the current session can be split.
-- (BOOL)canSplitPaneVertically:(BOOL)isVertical withBookmark:(Profile*)theBookmark;
 
 // Indicates if this a hotkey window.
 - (BOOL)isHotKeyWindow;

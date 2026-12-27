@@ -22,7 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
-        let importingWindowController = ImportingWindowController(windowNibName: "ImportingWindowController")
+        let importingWindowController = ImportingWindowController()
         NSApp.activate(ignoringOtherApps: true)
         importingWindowController.window?.makeKeyAndOrderFront(nil)
         importingWindowController.setStatus("Starting")

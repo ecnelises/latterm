@@ -226,6 +226,156 @@ final class PTYSessionWave5CoordinatorTests: XCTestCase {
         XCTAssertTrue(PTYSessionViewLayoutPolicy.selectionScrollAllowed(disabledInAltScreen: true, isAltScreen: true, isScrolledToBottom: false))
         XCTAssertFalse(PTYSessionViewLayoutPolicy.selectionScrollAllowed(disabledInAltScreen: true, isAltScreen: true, isScrolledToBottom: true))
     }
+
+    func testWave25ViewLayoutPolicies() {
+        let grid = PTYSessionViewLayoutPolicy.initialGridSize(
+            contentSize: NSSize(width: 650, height: 392),
+            sideMargins: 5,
+            topBottomMargins: 4,
+            charWidth: 8,
+            lineHeight: 16
+        )
+        XCTAssertEqual(grid.width, 80)
+        XCTAssertEqual(grid.height, 24)
+
+        let legacyFrame = PTYSessionViewLayoutPolicy.legacyViewFrame(
+            bottomMarginHeight: 6,
+            textViewWidth: 640,
+            lineHeight: 16,
+            screenHeight: 24
+        )
+        XCTAssertEqual(legacyFrame, NSRect(x: 0, y: 6, width: 640, height: 384))
+
+        XCTAssertTrue(PTYSessionViewLayoutPolicy.shouldUpdateSubviewsFramesAutomatically(isTmuxClient: false, splitsBeingDragged: true))
+        XCTAssertTrue(PTYSessionViewLayoutPolicy.shouldUpdateSubviewsFramesAutomatically(isTmuxClient: true, splitsBeingDragged: false))
+        XCTAssertFalse(PTYSessionViewLayoutPolicy.shouldUpdateSubviewsFramesAutomatically(isTmuxClient: true, splitsBeingDragged: true))
+
+        let rel = PTYSessionViewLayoutPolicy.normalizedFlippedRelativeFrame(
+            viewRect: NSRect(x: 100, y: 50, width: 200, height: 100),
+            containerBounds: NSRect(x: 0, y: 0, width: 400, height: 200)
+        )
+        XCTAssertEqual(rel, CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+
+        XCTAssertNil(PTYSessionViewLayoutPolicy.resizedWrapperFrameIfNeeded(
+            currentTextViewFrame: NSRect(x: 0, y: 4, width: 500, height: 200),
+            desiredHeight: 200.4,
+            topBottomMargins: 4,
+            minimumWrapperHeight: 100
+        ))
+        XCTAssertEqual(
+            PTYSessionViewLayoutPolicy.resizedWrapperFrameIfNeeded(
+                currentTextViewFrame: NSRect(x: 0, y: 4, width: 500, height: 200),
+                desiredHeight: 220,
+                topBottomMargins: 4,
+                minimumWrapperHeight: 250
+            ),
+            NSRect(x: 0, y: 4, width: 500, height: 250)
+        )
+        XCTAssertEqual(
+            PTYSessionViewLayoutPolicy.resizedWrapperFrameIfNeeded(
+                currentTextViewFrame: NSRect(x: 0, y: 4, width: 500, height: 200),
+                desiredHeight: 260,
+                topBottomMargins: 4,
+                minimumWrapperHeight: 250
+            ),
+            NSRect(x: 0, y: 4, width: 500, height: 264)
+        )
+
+        XCTAssertNil(PTYSessionViewLayoutPolicy.tmuxPauseMenuTitle(isTmuxClient: false, pauseModeEnabled: true, isTmuxPaused: false))
+        XCTAssertNil(PTYSessionViewLayoutPolicy.tmuxPauseMenuTitle(isTmuxClient: true, pauseModeEnabled: false, isTmuxPaused: false))
+        XCTAssertEqual(PTYSessionViewLayoutPolicy.tmuxPauseMenuTitle(isTmuxClient: true, pauseModeEnabled: true, isTmuxPaused: false), "Pause tmux Pane")
+        XCTAssertEqual(PTYSessionViewLayoutPolicy.tmuxPauseMenuTitle(isTmuxClient: true, pauseModeEnabled: true, isTmuxPaused: true), "Unpause tmux Pane")
+
+        XCTAssertFalse(PTYSessionViewLayoutPolicy.shouldScrollToNewTopLine(userScroll: false, newTop: 5))
+        XCTAssertFalse(PTYSessionViewLayoutPolicy.shouldScrollToNewTopLine(userScroll: true, newTop: -1))
+        XCTAssertTrue(PTYSessionViewLayoutPolicy.shouldScrollToNewTopLine(userScroll: true, newTop: 0))
+    }
+
+    func testWave29ResizeGracePeriodAndMenuItemParsingPolicies() {
+        XCTAssertTrue(PTYSessionTerminalPolicyCoordinator.haveResizedRecently(now: 10.125, lastResize: 10.0, gracePeriod: 0.25))
+        XCTAssertFalse(PTYSessionTerminalPolicyCoordinator.haveResizedRecently(now: 10.25, lastResize: 10.0, gracePeriod: 0.25))
+        XCTAssertFalse(PTYSessionTerminalPolicyCoordinator.haveResizedRecently(now: 10.5, lastResize: 10.0, gracePeriod: 0.25))
+
+        let titleOnly = PTYSessionTerminalPolicyCoordinator.parseMenuItemSelection("Copy")
+        XCTAssertEqual(titleOnly.title, "Copy")
+        XCTAssertNil(titleOnly.identifier)
+
+        let withID = PTYSessionTerminalPolicyCoordinator.parseMenuItemSelection("Copy\nedit.copy")
+        XCTAssertEqual(withID.title, "Copy")
+        XCTAssertEqual(withID.identifier, "edit.copy")
+    }
+
+    func testWave32SelectionTruncationProgressTransitionAndAutoComposerPolicies() {
+        let short = PTYSessionViewBridgeCoordinator.truncatedSelectionVariable(from: "hello", maxBytes: 10)
+        XCTAssertEqual(short.value, "hello")
+        XCTAssertEqual(short.fullLength, 5)
+
+        let truncated = PTYSessionViewBridgeCoordinator.truncatedSelectionVariable(from: "abcdef", maxBytes: 3)
+        XCTAssertEqual(truncated.value, "abc")
+        XCTAssertEqual(truncated.fullLength, 6)
+
+        let empty = PTYSessionViewBridgeCoordinator.truncatedSelectionVariable(from: nil, maxBytes: 5)
+        XCTAssertEqual(empty.value, "")
+        XCTAssertEqual(empty.fullLength, 0)
+
+        let unchanged = PTYSessionViewBridgeCoordinator.progressBarTransition(
+            previous: .stopped, current: .stopped, hasTrigger: true
+        )
+        XCTAssertFalse(unchanged.didChange)
+        XCTAssertFalse(unchanged.shouldFireTrigger)
+
+        let appeared = PTYSessionViewBridgeCoordinator.progressBarTransition(
+            previous: .stopped, current: .indeterminate, hasTrigger: true
+        )
+        XCTAssertTrue(appeared.didChange)
+        XCTAssertTrue(appeared.shouldFireTrigger)
+        XCTAssertTrue(appeared.appeared)
+
+        let disappearedNoTrigger = PTYSessionViewBridgeCoordinator.progressBarTransition(
+            previous: .indeterminate, current: .stopped, hasTrigger: false
+        )
+        XCTAssertTrue(disappearedNoTrigger.didChange)
+        XCTAssertFalse(disappearedNoTrigger.shouldFireTrigger)
+        XCTAssertFalse(disappearedNoTrigger.appeared)
+
+        XCTAssertTrue(PTYSessionViewBridgeCoordinator.shouldAllowAutoComposer(
+            preferenceEnabled: true, promptStateAllows: true
+        ))
+        XCTAssertFalse(PTYSessionViewBridgeCoordinator.shouldAllowAutoComposer(
+            preferenceEnabled: false, promptStateAllows: true
+        ))
+        XCTAssertFalse(PTYSessionViewBridgeCoordinator.shouldAllowAutoComposer(
+            preferenceEnabled: true, promptStateAllows: false
+        ))
+    }
+
+    func testWave37InitialSessionScopeValuesAndCreationTimeFormatting() {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 27
+        components.hour = 13
+        components.minute = 45
+        components.second = 9
+        let date = Calendar.current.date(from: components)!
+        XCTAssertEqual(PTYSessionLifecycle.formattedCreationTimeString(from: date), "20261227_134509")
+
+        let values = PTYSessionLifecycle.initialSessionScopeValues(
+            creationDate: date,
+            autoLogID: 4242,
+            guid: "guid-123",
+            homeDirectory: "/Users/test"
+        )
+        XCTAssertEqual(values.count, 8)
+        XCTAssertEqual(values[iTermVariableKeySessionCreationTimeString] as? String, "20261227_134509")
+        XCTAssertEqual(values[iTermVariableKeySessionAutoLogID] as? String, "4242")
+        XCTAssertEqual(values[iTermVariableKeySessionID] as? String, "guid-123")
+        XCTAssertEqual(values[iTermVariableKeySessionSelection] as? String, "")
+        XCTAssertEqual(values[iTermVariableKeySessionSelectionLength] as? Int, 0)
+        XCTAssertEqual(values[iTermVariableKeySessionShowingAlternateScreen] as? Bool, false)
+        XCTAssertEqual(values[iTermVariableKeySessionHomeDirectory] as? String, "/Users/test")
+        XCTAssertEqual(values[iTermVariableKeySSHIntegrationLevel] as? Int, 0)
+    }
 }
 
 private final class FindPanelView: SessionView {

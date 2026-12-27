@@ -37,6 +37,16 @@ enum SplitTreeRebuilderError: Error {
 @objc(iTermSplitTreeRebuilder)
 class iTermSplitTreeRebuilder: NSObject {
 
+    /// The same splitter configuration serves interactive splits, saved layouts
+    /// and layout transactions. The outer split keeps its identity on insertion.
+    static func makeSplit(frame: NSRect, vertical: Bool, identifier: String = UUID().uuidString) -> PTYSplitView {
+        let split = PTYSplitView(frame: frame, uniqueIdentifier: identifier)!
+        split.dividerStyle = .thin
+        split.autoresizesSubviews = true
+        split.isVertical = vertical
+        return split
+    }
+
     /// Maximization uses numeric pane IDs. Older callers can also match
     /// sessions by GUID and collect the sessions whose views were reused.
     @objc(buildSplitterTreeForArrangement:idMap:sessionMap:revivedSessions:)
@@ -74,11 +84,7 @@ class iTermSplitTreeRebuilder: NSObject {
             guard children.count >= 2 else {
                 throw SplitTreeRebuilderError.emptyLayout
             }
-            let splitter = PTYSplitView(frame: frame, uniqueIdentifier: UUID().uuidString)!
-            if iTermSplitTreeRebuilder.useThinSplitters {
-                splitter.dividerStyle = .thin
-            }
-            splitter.isVertical = vertical
+            let splitter = makeSplit(frame: frame, vertical: vertical)
             for child in children {
                 let childView = try buildTree(layoutTree: child, frame: .zero, idMap: idMap)
                 splitter.addSubview(childView)
@@ -125,11 +131,7 @@ class iTermSplitTreeRebuilder: NSObject {
         } else {
             // A single-leaf layout still needs a wrapping splitter so the
             // tab always has an NSSplitView root.
-            let wrapper = PTYSplitView(frame: outerFrame, uniqueIdentifier: UUID().uuidString)!
-            if iTermSplitTreeRebuilder.useThinSplitters {
-                wrapper.dividerStyle = .thin
-            }
-            wrapper.isVertical = true
+            let wrapper = makeSplit(frame: outerFrame, vertical: true)
             wrapper.addSubview(builtView)
             newRoot = wrapper
         }
@@ -215,13 +217,8 @@ class iTermSplitTreeRebuilder: NSObject {
                                       resolver: iTermLeafResolver) -> NSSplitView {
         let frame = frameFromDict(arrangement[TAB_ARRANGEMENT_SPLITTER_FRAME])
         let identifier = (arrangement[TAB_ARRANGEMENT_SPLITTER_ID] as? String) ?? UUID().uuidString
-        let splitter = PTYSplitView(frame: frame, uniqueIdentifier: identifier)!
-        if iTermSplitTreeRebuilder.useThinSplitters {
-            splitter.dividerStyle = .thin
-        }
-        let isVertical = (arrangement[SPLITTER_IS_VERTICAL] as? NSNumber)?.boolValue ?? false
-        splitter.isVertical = isVertical
-
+        let vertical = (arrangement[SPLITTER_IS_VERTICAL] as? NSNumber)?.boolValue ?? false
+        let splitter = makeSplit(frame: frame, vertical: vertical, identifier: identifier)
         let subviews = arrangement[SUBVIEWS] as? [[String: Any]] ?? []
         for subArrangement in subviews {
             let subView = buildSplitterTree(arrangement: subArrangement, resolver: resolver)
@@ -233,26 +230,22 @@ class iTermSplitTreeRebuilder: NSObject {
     // Validation and tree construction must agree on which pane will move.
     // A matching saved ID takes precedence over the current tmux pane number.
     static func reusableView(in node: [String: Any],
-                             map: [NSNumber: SessionView]?) -> (view: SessionView, restoreSize: Bool)? {
+                             map: [NSNumber: SessionView]?) -> SessionView? {
         guard let map else { return nil }
-        if let id = node[TAB_ARRANGEMENT_ID] as? NSNumber, let pane = map[id] { return (pane, true) }
-        if let id = node[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] as? NSNumber, let pane = map[id] { return (pane, false) }
+        if let id = node[TAB_ARRANGEMENT_ID] as? NSNumber, let pane = map[id] { return pane }
+        if let id = node[TAB_ARRANGEMENT_TMUX_WINDOW_PANE] as? NSNumber, let pane = map[id] { return pane }
         return nil
     }
 
-    static func resolveLeaf(in node: [String: Any], recycled: (view: SessionView, restoreSize: Bool)?,
+    static func resolveLeaf(in node: [String: Any], recycled: SessionView?,
                             revived: PTYSession?) -> SessionView {
         let frame = frameFromDict(node[TAB_ARRANGEMENT_SESSIONVIEW_FRAME])
-        guard let view = recycled?.view ?? revived?.view else { return SessionView(frame: frame) }
-        if recycled?.restoreSize == true {
-            view.restoreFrameSize()
-        } else {
-            view.frame = frame
-        }
+        guard let view = recycled ?? revived?.view else { return SessionView(frame: frame) }
+        // A zoomed pane can have moved to the root or been replaced by replay.
+        // Restore both its origin and size in the original parent’s coordinates.
+        view.frame = frame
         return view
     }
-
-    private static let useThinSplitters = true
 
     static func frameFromDict(_ value: Any?) -> NSRect {
         guard let dict = value as? [String: Any] else {

@@ -71,4 +71,42 @@ final class PTYSessionActivityAndCadenceCoordinatorTests: XCTestCase {
         XCTAssertGreaterThan(coordinator.lastUserInput, 0)
         XCTAssertLessThan(coordinator.timeSinceLastUserInput(), .infinity)
     }
+
+    func testDisplayActiveAndExecutorOutputPolicies() {
+        XCTAssertFalse(PTYSessionActivityAndCadenceCoordinator.shouldRemainActiveAfterDisplayUpdate(
+            somethingIsBlinking: false, transientTitle: false, animationPlaying: false
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldRemainActiveAfterDisplayUpdate(
+            somethingIsBlinking: true, transientTitle: false, animationPlaying: false
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldRemainActiveAfterDisplayUpdate(
+            somethingIsBlinking: false, transientTitle: true, animationPlaying: false
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldRemainActiveAfterDisplayUpdate(
+            somethingIsBlinking: false, transientTitle: false, animationPlaying: true
+        ))
+
+        XCTAssertFalse(PTYSessionActivityAndCadenceCoordinator.shouldRecordNewOutputFromExecutor(
+            bytesExecuted: 0, timeSinceLastJiggle: 1.0
+        ))
+        XCTAssertFalse(PTYSessionActivityAndCadenceCoordinator.shouldRecordNewOutputFromExecutor(
+            bytesExecuted: 10, timeSinceLastJiggle: 0.25
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldRecordNewOutputFromExecutor(
+            bytesExecuted: 10, timeSinceLastJiggle: 0.26
+        ))
+
+        XCTAssertFalse(PTYSessionActivityAndCadenceCoordinator.shouldMarkProcessInfoNeedsUpdate(
+            bytesExecuted: 0, titleRootPID: 100, jobName: "vim"
+        ))
+        XCTAssertFalse(PTYSessionActivityAndCadenceCoordinator.shouldMarkProcessInfoNeedsUpdate(
+            bytesExecuted: 10, titleRootPID: 0, jobName: ""
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldMarkProcessInfoNeedsUpdate(
+            bytesExecuted: 10, titleRootPID: 42, jobName: nil
+        ))
+        XCTAssertTrue(PTYSessionActivityAndCadenceCoordinator.shouldMarkProcessInfoNeedsUpdate(
+            bytesExecuted: 10, titleRootPID: 0, jobName: "vim"
+        ))
+    }
 }

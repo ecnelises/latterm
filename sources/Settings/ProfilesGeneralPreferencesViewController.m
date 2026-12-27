@@ -452,7 +452,6 @@ static NSString *const iTermProfilePreferencesUpdateSessionName = @"iTermProfile
                                                                              delegate:self];
 
     self.editSessionTitleLabel = [iTermSettingsControlFactory rightAlignedLabelWithTitle:@"Session Title:"];
-    self.editSessionTitleLabel.identifier = @"debug";
     _titleSettingsForEditCurrentSession = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 280, 25) pullsDown:YES];
     _titleSettingsForEditCurrentSession.target = self;
     _titleSettingsForEditCurrentSession.action = @selector(settingChanged:);
@@ -472,7 +471,7 @@ static NSString *const iTermProfilePreferencesUpdateSessionName = @"iTermProfile
                                                             action:nil
                                                           delegate:self];
 
-    _profiles = [[ProfileListView alloc] initWithFrame:NSMakeRect(0, 0, 530, 200)];
+    _profiles = [[ProfileListView alloc] initWithFrame:NSMakeRect(0, 0, 530, 210)];
     _profiles.delegate = self;
     _copySettingsToProfile = [iTermSettingsControlFactory pushButtonWithTitle:@"Copy Current Settings to Selected Profile"
                                                                        target:self.delegate
@@ -910,6 +909,7 @@ static NSString *const iTermProfilePreferencesUpdateSessionName = @"iTermProfile
         [weakSelf toggleLock];
     };
     [self updateLockImage];
+    [self profileTableSelectionDidChange:_profiles];
     [self installEditSessionLayout];
 }
 

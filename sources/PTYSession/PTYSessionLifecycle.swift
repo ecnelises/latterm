@@ -319,6 +319,246 @@ extension PTYSession {
     }
 }
 
+extension PTYSessionLifecycle {
+    // MARK: - Wave 21: Restart, Replace Shell, Bury & Terminate
+
+    enum BuryAction: Equatable {
+        case ignoreSynthetic
+        case hideTmuxWindow(Int32)
+        case unbindOffscreenPeer
+        case moveToBackground
+    }
+
+    static func shouldTerminateBeUndoable(
+        isTmuxClient: Bool,
+        restarting: Bool,
+        synthetic: Bool,
+        applicationIsQuitting: Bool
+    ) -> Bool {
+        return !isTmuxClient && !restarting && !synthetic && !applicationIsQuitting
+    }
+
+    static func remainingSessionsCountAfterRemovingSelf(
+        sessionCount: Int,
+        containsSelf: Bool
+    ) -> Int {
+        return max(0, sessionCount - (containsSelf ? 1 : 0))
+    }
+
+    static func buryAction(
+        synthetic: Bool,
+        isTmuxClient: Bool,
+        hasDelegate: Bool,
+        tmuxWindow: Int32
+    ) -> BuryAction {
+        if synthetic {
+            return .ignoreSynthetic
+        }
+        if isTmuxClient {
+            return hasDelegate ? .hideTmuxWindow(tmuxWindow) : .ignoreSynthetic
+        }
+        if !hasDelegate {
+            return .unbindOffscreenPeer
+        }
+        return .moveToBackground
+    }
+
+    static func shouldUpdateLaunchCommandForRestart(
+        isRestartable: Bool,
+        command: String?
+    ) -> Bool {
+        return isRestartable && (command?.isEmpty == false)
+    }
+
+    @MainActor
+    @objc(restartSessionWithCommand:)
+    func restartSession(withCommand command: String?) {
+        guard let session else {
+            return
+        }
+        guard session.isRestartable() else {
+            DLog("restartSessionWithCommand: session \(session) is not restartable, ignoring")
+            return
+        }
+        if Self.shouldUpdateLaunchCommandForRestart(isRestartable: true, command: command),
+           let command {
+            session.swiftState.launchProgram?.command = command
+        }
+        restartSession()
+    }
+
+    @MainActor
+    @objc func restartSession() {
+        guard let session else {
+            return
+        }
+        DLog("Restart session \(session)")
+        it_assert(session.isRestartable())
+        session.setArchiveFlag(false)
+        session.naggingController.willRecycleSession()
+        session.swiftState.terminalUpload.discard()
+
+        session.clearConductorForRestart()
+        session.shell.sshIntegrationActive = false
+
+        if awaitingRestoration {
+            session.setExitedSilently(true)
+        }
+        if session.exited {
+            replaceTerminatedShellWithNewInstance()
+        } else {
+            restarting = true
+            session.shell.kill(with: .force)
+        }
+    }
+
+    @objc func replaceTerminatedShellWithNewInstance() {
+        guard let session else {
+            return
+        }
+        it_assert(session.isRestartable())
+        it_assert(session.exited)
+        RLog("  replaceTerminatedShellWithNewInstance: exited <- NO")
+        session.setExitedState(false)
+        session.swiftState.logging.stop()
+
+        guard let freshShell = PTYTask() else {
+            it_fatalError("Failed to allocate replacement PTYTask")
+        }
+        session.assignFreshShell(freshShell, withGUID: UUID().uuidString)
+        freshShell.winSizeController.set(
+            size: session.screen.size,
+            viewSize: session.screen.viewSize,
+            scaleFactor: session.swiftState.viewBridgeCoordinator.backingScaleFactor()
+        )
+        session.resetForRelaunch()
+        if let program = session.swiftState.launchProgram {
+            session.startProgram(
+                program.command ?? "",
+                ssh: session.sshProfileStateActive,
+                environment: program.environment,
+                customShell: program.customShell,
+                isUTF8: program.utf8?.boolValue ?? false,
+                substitutions: program.substitutions,
+                arrangement: nil,
+                fromArrangement: false
+            ) { [weak session] ok in
+                if ok, let session {
+                    session.delegate?.sessionDidRestart(session)
+                }
+            }
+        }
+        session.naggingController.willRecycleSession()
+        DLog("  replaceTerminatedShellWithNewInstance: return with terminalEnabled=\(session.screen.terminalEnabled)")
+    }
+
+    static func unavailableWorkingDirectoryMessage(for path: String?) -> String? {
+        guard let path, !path.isEmpty else {
+            return nil
+        }
+        return "The directory “\(path)” is unavailable. Started in home directory instead."
+    }
+
+    @MainActor
+    @objc func burySession() {
+        guard let session else {
+            return
+        }
+        RLog("Bury \(session)")
+        let action = Self.buryAction(
+            synthetic: session.isSyntheticSession,
+            isTmuxClient: session.isTmuxClient,
+            hasDelegate: session.delegate != nil,
+            tmuxWindow: session.delegate?.tmuxWindow() ?? -1
+        )
+        switch action {
+        case .ignoreSynthetic:
+            DLog("Attempt to bury while synthetic or detached tmux")
+        case .hideTmuxWindow(let window):
+            DLog("Is tmux")
+            session.tmuxController?.hideWindow(window)
+        case .unbindOffscreenPeer:
+            session.unbindBackgroundTextView()
+        case .moveToBackground:
+            _ = session.moveToBackground()
+        }
+    }
+
+    @MainActor
+    @objc func terminateSession() {
+        guard let session else {
+            return
+        }
+        RLog("terminate called from \(Thread.callStackSymbols)")
+        if session.textview?.isFindingCursor == true {
+            session.textview?.endFindCursor()
+        }
+        warnIfShortLived()
+        let delegate = session.delegate
+        if session.tmuxMode == TMUX_CLIENT {
+            let tmuxWindow = delegate?.tmuxWindow() ?? -1
+            it_assert(tmuxWindow >= 0)
+            session.tmuxController?.deregisterWindow(
+                tmuxWindow,
+                windowPane: session.tmuxPane,
+                session: session
+            )
+            let tabSessions = delegate?.sessions() ?? []
+            let remaining = Self.remainingSessionsCountAfterRemovingSelf(
+                sessionCount: tabSessions.count,
+                containsSelf: tabSessions.contains { $0 === session }
+            )
+            if remaining == 0 {
+                RLog("Last session in tab closed. Check if the client has changed size")
+                session.tmuxController?.fitLayoutToWindows()
+            }
+            session.swiftState.tmuxMonitorCoordinator.invalidateAll()
+        } else if session.tmuxMode == TMUX_GATEWAY {
+            session.tmuxController?.detach()
+            session.swiftState.tmuxState.gateway = nil
+        }
+        let undoable = Self.shouldTerminateBeUndoable(
+            isTmuxClient: session.isTmuxClient,
+            restarting: restarting,
+            synthetic: session.isSyntheticSession,
+            applicationIsQuitting: iTermController.sharedInstance()?.applicationIsQuitting ?? false
+        )
+        session.setSessionTmuxMode(TMUX_NONE)
+        session.swiftState.tmuxState.hideAfterTmuxWindowOpens = false
+        session.tmuxController = nil
+        _ = session.genericScope.setValue(nil, forVariableNamed: iTermVariableKeySessionTmuxClientName)
+        _ = session.genericScope.setValue(nil, forVariableNamed: iTermVariableKeySessionTmuxPaneTitle)
+
+        MovePaneController.sharedInstance().exitMovePaneMode()
+        session.finishTerminationPreClose()
+        session.live?.terminate()
+
+        RLog("  terminate: exited = YES")
+        session.setExitedState(true)
+        session.closeTask(undoable: undoable)
+        session.removeFromHotkeyController()
+
+        DispatchQueue.main.async { [weak session] in
+            session?.updateDisplayBecause("terminate session")
+        }
+
+        session.clearTabStatus()
+        NotificationCenter.default.post(name: .iTermSessionWillTerminate, object: session)
+        delegate?.remove(session)
+
+        let screen = session.screen
+        screen.delegate = nil
+        screen.intervalTreeObserver = nil
+        screen.terminalEnabled = false
+        if session.view?.findDriverDelegate === session {
+            session.view?.findDriverDelegate = nil
+        }
+
+        delegate?.realParentWindow()?.sessionDidTerminate(session)
+        session.delegate = nil
+    }
+}
+
 extension VT100ScreenMutableState {
     /// Restore the full SGR, including true color, reverse video and dark variants.
     func withMessageColors(terminal: VT100Terminal, foreground: NSColor? = nil, body: () -> Void) {
@@ -347,8 +587,9 @@ extension VT100ScreenMutableState {
         let message = " \(custom.isEmpty ? text : custom) "
         let divider = iTermAdvancedSettingsModel.sessionEndMessageDividerCharacter() ?? ""
         func cells(_ string: String) -> Int32 {
-            (string as NSString).screenWidth(withAmbiguousIsDoubleWidth: config.treatAmbiguousCharsAsDoubleWidth,
-                                             unicodeVersion: config.unicodeVersion, normalization: config.normalization)
+            (string as NSString).screenWidth(withAmbiguousIsDoubleWidth: config?.treatAmbiguousCharsAsDoubleWidth ?? false,
+                                             unicodeVersion: config?.unicodeVersion ?? 9,
+                                             normalization: config?.normalization ?? .none)
         }
         let dividerWidth = max(1, cells(divider))
         func pad(_ space: Int32) {
@@ -366,5 +607,444 @@ extension VT100ScreenMutableState {
             pad(width - cursorX + 1)
             appendCarriageReturnLineFeed()
         }
+    }
+}
+
+extension PTYSession {
+    @objc func showUnavailableWorkingDirectoryNoticeIfNeeded() {
+        guard let message = PTYSessionLifecycle.unavailableWorkingDirectoryMessage(
+            for: unavailableWorkingDirectory
+        ) else {
+            return
+        }
+        unavailableWorkingDirectory = nil
+        screen.mutateAsynchronously { _, mutableState, _ in
+            mutableState.appendBannerMessage(message)
+        }
+    }
+
+    @objc func restoreAfterUndo() {
+        if !shell.hasBrokenPipe() {
+            setExitedState(false)
+        } else if sessionIsRestartable {
+            offerTaskLifecycleRestart()
+        }
+        disinter()
+        screen.terminalEnabled = true
+        screen.delegate = self
+        if iTermAdvancedSettingsModel.showLocationsInScrollbar() &&
+            iTermAdvancedSettingsModel.showMarksInScrollbar() {
+            screen.intervalTreeObserver = swiftState.displayCoordinator
+        }
+        shell.paused = false
+        view?.findDriverDelegate = self
+        if let profile {
+            updateSessionHotkey(forProfile: profile)
+        }
+    }
+
+    // MARK: - Wave 32 Lifecycle & Terminal State Actions
+
+    @objc func cleanUpAfterBrokenPipe() {
+        setExitedValue(true)
+        swiftState.logging.stop()
+        clearTabStatusBridge()
+        resetTabStatusObject()
+        NotificationCenter.default.post(name: NSNotification.Name.PTYSessionTerminated, object: self)
+        NotificationCenter.default.post(name: NSNotification.Name(kCurrentSessionDidChange), object: nil)
+        delegate?.updateLabelAttributes()
+    }
+
+    @objc func releaseClosedTextView() {
+        textview?.dataSource = nil
+        textview?.delegate = nil
+        textview?.removeFromSuperview()
+        if view?.searchResultsMinimapViewDelegate === textview?.findOnPageHelper {
+            view?.searchResultsMinimapViewDelegate = nil
+        }
+        textview = nil
+        attachMetalGlue(to: nil)
+    }
+
+    @objc func jumpToLocationWhereCurrentStatusChanged() {
+        let overflow = screen.totalScrollbackOverflow()
+        let absLine = keyLabelStatusChangedAbsLine
+        if absLine >= overflow {
+            let line = Int32(absLine - overflow)
+            textview?.scrollLineNumberRange(intoView: VT100GridRangeMake(line, 1))
+            textview?.highlightMark(onLine: line, hasErrorCode: false)
+        }
+    }
+
+    @objc func popWindowTitle() {
+        if let title = popNameControllerWindowTitle() {
+            windowTitle = title
+        }
+    }
+
+    @objc func popIconTitle() {
+        if let name = popNameControllerIconTitle() {
+            setIconName(name)
+        } else {
+            resetIconName()
+        }
+    }
+
+    @objc(setUntrustedIconName:)
+    func setUntrustedIconName(_ theName: String?) {
+        setIconName(TerminalSessionTitles.literal(theName))
+        deferEnablingSessionNameTitleComponentBridge()
+    }
+
+    @objc func userInitiatedReset() {
+        resetMode()
+        swiftState.hostHistory.removeAll()
+        screen.performBlock(joinedThreads: { terminal, _, _ in
+            terminal?.reset(for: .userRequest)
+        })
+        swiftState.activityAndCadenceCoordinator.updateDisplayBecause("reset terminal")
+    }
+
+    @objc func resetForRelaunch() {
+        resetTaskLifecycleExecDidFail()
+        screen.performBlock(joinedThreads: { terminal, _, _ in
+            terminal?.resetForRelaunch()
+        })
+    }
+
+    @objc func clearBuffer() {
+        resetMode()
+        screen.performBlock(joinedThreads: { [weak self] _, mutableState, _ in
+            guard let self else { return }
+            mutableState.clearBufferWithoutTriggersSavingPrompt(true)
+            if self.isTmuxClient {
+                self.tmuxController?.clearHistory(forWindowPane: self.tmuxPane)
+            }
+            if iTermAdvancedSettingsModel.jiggleTTYSizeOnClearBuffer() {
+                self.jiggle()
+            }
+            self.view?.scrollview.ptyVerticalScroller()?.userScroll = false
+        })
+    }
+
+    @objc func clearScrollbackBuffer() {
+        resetMode()
+        screen.performBlock(joinedThreads: { _, mutableState, _ in
+            mutableState.clearScrollbackBuffer()
+        })
+        if isTmuxClient {
+            tmuxController?.clearHistory(forWindowPane: tmuxPane)
+        }
+    }
+
+    @objc func doAntiIdle() {
+        if swiftState.activityAndCadenceCoordinator.shouldSendAntiIdle(
+            isTmuxGateway: isTmuxGateway,
+            antiIdlePeriod: antiIdlePeriodValue,
+            gracePeriod: 0.1
+        ) {
+            let byte = UInt8(truncatingIfNeeded: antiIdleCodeValue)
+            writeLatin1EncodedDataBridge(Data([byte]), broadcastAllowed: false, reporting: false)
+            swiftState.activityAndCadenceCoordinator.lastInput = Date.timeIntervalSinceReferenceDate
+        }
+    }
+
+    @objc func wantsContentChangedNotification() -> Bool {
+        !(existingTailFindController?.isPerformingContinuousTailFind ?? false) &&
+            !(view?.findViewIsHidden ?? true) &&
+            (screen.searchEngine()?.hasRequest ?? false)
+    }
+}
+
+// MARK: - Wave 37 Pure Policies & Helpers
+
+extension PTYSessionLifecycle {
+    static func formattedCreationTimeString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        return formatter.string(from: date)
+    }
+
+    static func initialSessionScopeValues(
+        creationDate: Date,
+        autoLogID: UInt32,
+        guid: String,
+        homeDirectory: String
+    ) -> [String: Any] {
+        return [
+            iTermVariableKeySessionCreationTimeString: formattedCreationTimeString(from: creationDate),
+            iTermVariableKeySessionAutoLogID: String(autoLogID),
+            iTermVariableKeySessionID: guid,
+            iTermVariableKeySessionSelection: "",
+            iTermVariableKeySessionSelectionLength: 0,
+            iTermVariableKeySessionShowingAlternateScreen: false,
+            iTermVariableKeySessionHomeDirectory: homeDirectory,
+            iTermVariableKeySSHIntegrationLevel: 0
+        ]
+    }
+
+    @MainActor
+    @objc(startCommand:customShell:environment:isUTF8:substitutions:context:ssh:arrangement:fromArrangement:completion:)
+    func startCommand(
+        _ command: String,
+        customShell: String?,
+        environment: [AnyHashable: Any]?,
+        isUTF8: Bool,
+        substitutions: [AnyHashable: Any]?,
+        context: PTYSessionLaunchContext,
+        ssh: Bool,
+        arrangement: String?,
+        fromArrangement: Bool,
+        completion: ((Bool) -> Void)?
+    ) {
+        let program = PTYSessionArrangementProgram(
+            command: command,
+            customShell: customShell,
+            environment: environment,
+            isUTF8: isUTF8,
+            substitutions: substitutions
+        )
+        start(
+            program,
+            context: context,
+            ssh: ssh,
+            arrangement: arrangement,
+            fromArrangement: fromArrangement,
+            completion: completion
+        )
+    }
+}
+
+// MARK: - Wave 37 PTYSession Lifecycle & Setup Extensions
+
+extension PTYSession {
+    @objc(configureInitialVariablesScopeWithAutoLogID:guid:)
+    func configureInitialVariablesScope(autoLogID: UInt32, guid: String) {
+        let values = PTYSessionLifecycle.initialSessionScopeValues(
+            creationDate: swiftState.activityAndCadenceCoordinator.creationDate,
+            autoLogID: autoLogID,
+            guid: guid,
+            homeDirectory: NSHomeDirectory()
+        )
+        for (key, value) in values {
+            genericScope.setValue(value, forVariableNamed: key)
+        }
+    }
+
+    @objc(registerSessionNotificationsWithMetalClipViewWillScroll:tmuxFontChanged:)
+    func registerSessionNotifications(metalClipViewWillScroll: String, tmuxFontChanged: String) {
+        let center = NotificationCenter.default
+        let registrations: [(selector: String, name: Notification.Name)] = [
+            ("coprocessChanged", .coprocessStatusChange),
+            ("foregroundJobAncestorsDidChange:", LocalProcessCache.ancestorsDidChange),
+            ("sessionContentsChanged:", Notification.Name("iTermTabContentsChanged")),
+            ("synchronizeTmuxFonts:", Notification.Name(tmuxFontChanged)),
+            ("terminalFileShouldStop:", .terminalFileShouldStop),
+            ("profileSessionNameDidEndEditing:", Notification.Name(kProfileSessionNameDidEndEditing)),
+            ("sessionHotkeyDidChange:", Notification.Name(kProfileSessionHotkeyDidChange)),
+            ("applicationWillTerminate:", Notification.Name(iTermApplicationWillTerminate)),
+            ("savedArrangementWasRepaired:", Notification.Name(PTYSessionDidRepairSavedArrangement)),
+            ("windowWillStartLiveResize:", NSWindow.willStartLiveResizeNotification),
+            ("windowDidEndLiveResize:", NSWindow.didEndLiveResizeNotification),
+            ("tmuxWillKillWindow:", Notification.Name(iTermTmuxControllerWillKillWindow)),
+            ("applicationDidResignActive:", NSApplication.didResignActiveNotification),
+            ("refreshTerminal:", .refreshTerminal),
+            ("metalClipViewWillScroll:", Notification.Name(metalClipViewWillScroll)),
+            ("alertOnMarksinOffscreenSessionsDidChange:", .iTermDidToggleAlertOnMarksInOffscreenSessions),
+            ("windowDidMiniaturize:", Notification.Name("iTermWindowWillMiniaturize")),
+            ("autoComposerDidChange:", .iTermAutoComposerDidChange),
+            ("broadcastDomainsDidChange:", .iTermBroadcastDomainsDidChange),
+            ("graphicSourceDidReload:", .iTermGraphicSourceDidReload),
+            ("themeDidChange:", iTermPreferences.tabStyleDidChangeNotification)
+        ]
+        for entry in registrations {
+            center.addObserver(self,
+                               selector: NSSelectorFromString(entry.selector),
+                               name: entry.name,
+                               object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: NSSelectorFromString("activeSpaceDidChange:"),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc func didFinishInitialization() {
+        DLog("didFinishInitialization")
+        pollDirectoryTracker()
+        markInitializationFinished()
+        if genericScope.value(forVariableName: iTermVariableKeySessionUsername) == nil {
+            genericScope.setValue(NSUserName(), forVariableNamed: iTermVariableKeySessionUsername)
+        }
+        if genericScope.value(forVariableName: iTermVariableKeySessionHostname) == nil {
+            let name = Host.fullyQualifiedDomainName()
+            if genericScope.value(forVariableName: iTermVariableKeySessionHostname) == nil {
+                genericScope.setValue(name, forVariableNamed: iTermVariableKeySessionHostname)
+            }
+        }
+        if let prompt = desiredComposerPrompt {
+            DLog("Delayed reveal of prompt")
+            desiredComposerPrompt = nil
+            screenRevealComposer(withPrompt: prompt)
+        }
+    }
+
+    @objc(takeStatusBarViewControllerFrom:)
+    func takeStatusBarViewController(from donorSession: PTYSession) {
+        swiftState.statusBarCoordinator.takeViewController(from: donorSession.swiftState.statusBarCoordinator)
+    }
+
+    @objc(willRetireSyntheticSession:)
+    func willRetireSyntheticSession(_ syntheticSession: PTYSession) {
+        takeStatusBarViewController(from: syntheticSession)
+    }
+
+    @objc(irAdvance:)
+    func irAdvance(_ direction: Int32) {
+        PTYSessionReplay.advance(direction, in: self)
+    }
+
+    @objc(checkRestoredDirectory:arrangement:)
+    func checkRestoredDirectory(_ path: String, arrangement: String) {
+        guard arrangementGUIDValue != nil else {
+            return
+        }
+        let token = currentTaskLifecycleToken()
+        iTermSlowOperationGateway.sharedInstance().checkIfDirectoryExists(path) { [weak self] exists in
+            guard let self, !exists, !self.exited, self.isCurrentTaskLifecycleToken(token) else {
+                return
+            }
+            self.arrangement(withName: arrangement, hasBadPWD: path)
+        }
+    }
+
+    @objc func close() {
+        delegate?.sessionClose(self)
+    }
+
+    @objc func discardTaskInput() {
+        swiftState.discardTaskInput()
+        shell.pendingHighSurrogate = 0
+        pasteHelper?.abort()
+        swiftState.terminalUpload.discard()
+        screenFileReceiptEndedUnexpectedly()
+    }
+
+    @objc(savedArrangementWasRepaired:)
+    func savedArrangementWasRepaired(_ notification: Notification) {
+        guard let object = notification.object as? NSObject,
+              object.isEqual(naggingController.missingSavedArrangementProfileGUID),
+              let newProfile = notification.userInfo?["new profile"] as? [AnyHashable: Any] else {
+            return
+        }
+        remarryProfileOverridesWithNilOriginal()
+        profile = newProfile
+        setPreferencesFromAddressBookEntry(newProfile)
+        naggingController.didRepairSavedArrangement()
+    }
+
+    @objc(terminalFileShouldStop:)
+    func terminalFileShouldStop(_ notification: Notification) {
+        let obj = notification.object as AnyObject?
+        if let download = activeFileDownload, let obj, obj === download {
+            abortFileDownload()
+        } else if let obj {
+            swiftState.terminalUpload.stopIfCurrent(obj)
+        }
+    }
+
+    @objc func unbindBackgroundTextView() {
+        textview?.dataSource = nil
+        textview?.delegate = nil
+    }
+
+    @objc func moveToBackground() -> Bool {
+        guard canMoveToBackground else {
+            return false
+        }
+        return iTermBuriedSessions.sharedInstance().detach(self) { [weak self] in
+            guard let self else { return }
+            self.unbindBackgroundTextView()
+            self.removeFromDelegateAndClearDelegate()
+        }
+    }
+
+    @objc(startTmuxMode:)
+    func startTmuxMode(_ dcsID: String) {
+        guard tmuxMode == TMUX_NONE else {
+            return
+        }
+        setTmuxControllerFromGateway(openTmuxGateway(dcsID))
+        nameController.formattingDescriptorDidChange()
+    }
+
+    @objc func unhookSSHConductor() {
+        swiftState.sshCoordinator.unhookSSHConductor()
+    }
+
+    @objc func resetMode() {
+        modeHandler.mode = .default
+    }
+
+    // Wave 37 Batch 3 computed readonly properties
+    @objc var restorableSession: iTermRestorableSession {
+        let restorable = iTermRestorableSession()
+        delegate?.add(self, to: restorable)
+        return restorable
+    }
+
+    @objc var shouldPostUserNotification: Bool {
+        shouldPostBackgroundSessionNotification
+    }
+
+    @objc var logging: Bool {
+        swiftState.logging.enabled
+    }
+
+    @objc var tmuxPaused: Bool {
+        swiftState.tmuxState.paused
+    }
+
+    @objc var isTmuxGateway: Bool {
+        tmuxMode == TMUX_GATEWAY
+    }
+
+    @objc(tmuxGatewaySession) var tmuxGateway: PTYSession? {
+        if isTmuxGateway {
+            return self
+        }
+        if !isTmuxClient {
+            return nil
+        }
+        return tmuxController?.gateway?.delegate as? PTYSession
+    }
+
+    @objc var sshIdentity: SSHIdentity? {
+        conductor?.sshIdentity
+    }
+
+    @objc var sshCommandLineSequence: [SSHReconnectionInfoObjC]? {
+        guard let conductor else { return nil }
+        var sequence: [SSHReconnectionInfoObjC] = []
+        var current: Conductor? = conductor
+        while let node = current {
+            sequence.insert(node.reconnectionInfo, at: 0)
+            current = node.parent
+        }
+        return sequence
+    }
+
+    @objc var hasCoprocess: Bool {
+        shell.hasCoprocess
+    }
+
+    @objc var tty: String? {
+        shell.tty
+    }
+
+    @objc var genericView: NSView? {
+        view
     }
 }

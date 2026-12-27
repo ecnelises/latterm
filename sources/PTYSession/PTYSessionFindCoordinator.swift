@@ -118,6 +118,14 @@ enum PTYSessionFilterPolicy {
         session.resetMode()
         DLog("\(session): setFilter:\(newFilter ?? "nil")")
 
+        // The driver may already have unsubscribed on dismissal. The query
+        // still marks the pane as filtered until the tab handles that dismissal.
+        guard let newFilter else {
+            currentFilter = nil
+            clearAsyncFilterSubscription()
+            return
+        }
+
         session.view?.updateFindDriver()
         session.view?.createFindDriverIfNeeded()
         guard let findDriver = session.view?.findDriver else {
@@ -132,17 +140,6 @@ enum PTYSessionFilterPolicy {
                                                    requestedMode: findDriver.filterMode,
                                                    hasActiveAsyncFilter: true) {
             DLog("\(session): Filter unchanged, returning early")
-            return
-        }
-
-        guard let newFilter else {
-            if let existingAsyncFilter = asyncFilter {
-                DLog("Nuke existing filter \(existingAsyncFilter)")
-                existingAsyncFilter.cancel()
-                session.live?.swiftState.contentPublisher.unsubscribe(existingAsyncFilter)
-                currentFilter = nil
-                asyncFilter = nil
-            }
             return
         }
 
@@ -338,5 +335,54 @@ enum PTYSessionFilterPolicy {
 
     @objc func findDriverCurrentIndex() -> Int {
         return session?.textview?.findOnPageHelper.currentIndex ?? 0
+    }
+}
+
+// MARK: - Wave 29 Swift Implementations
+
+extension PTYSession {
+    @objc func findWithSelection() {
+        swiftState.findCoordinator.findWithSelection()
+    }
+
+    @objc func showFindPanel() {
+        view?.showFindUI()
+    }
+
+    @objc func showFilter() {
+        view?.showFilter()
+    }
+
+    @objc(convertVisibleSearchResultsToContentNavigationShortcutsWithAction:clearOnEnd:)
+    func convertVisibleSearchResultsToContentNavigationShortcuts(
+        with action: iTermContentNavigationAction,
+        clearOnEnd: Bool
+    ) {
+        textview?.convertVisibleSearchResultsToContentNavigationShortcuts(with: action, clearOnEnd: clearOnEnd)
+    }
+
+    @objc func searchNext() {
+        swiftState.findCoordinator.searchNext()
+    }
+
+    @objc func searchPrevious() {
+        swiftState.findCoordinator.searchPrevious()
+    }
+
+    @objc func takeFocus() {
+        swiftState.findCoordinator.findViewControllerMakeDocumentFirstResponder()
+    }
+
+    @objc(setFilterProgress:)
+    func setFilterProgress(_ progress: Double) {
+        swiftState.findCoordinator.setFilterProgress(progress)
+    }
+
+    @objc(sessionContentsChanged:)
+    func sessionContentsChanged(_ notification: Notification) {
+        if (notification.object as AnyObject?) === self,
+           delegate?.sessionBelongsToVisibleTab() == true {
+            tailFindController().contentDidChange()
+        }
     }
 }

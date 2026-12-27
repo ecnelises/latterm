@@ -231,4 +231,63 @@ final class PTYSessionTabColorResetTests: XCTestCase {
         ]
         XCTAssertEqual(PTYSessionProfilePalette.colorFgBg(profile: profile, keyProfile: profile, dark: true), "14;3")
     }
+
+    func testTabColorChannelReplacementPreservesOtherChannelsAndDefaultsFromNil() {
+        let fromNilRed = PTYSessionColorOverrides.tabColorByReplacingRed(0.5, in: nil)
+        XCTAssertEqual(fromNilRed.redComponent, 0.5, accuracy: 0.001)
+        XCTAssertEqual(fromNilRed.greenComponent, 0, accuracy: 0.001)
+        XCTAssertEqual(fromNilRed.blueComponent, 0, accuracy: 0.001)
+        XCTAssertEqual(fromNilRed.alphaComponent, 1, accuracy: 0.001)
+
+        let withGreen = PTYSessionColorOverrides.tabColorByReplacingGreen(0.75, in: fromNilRed)
+        XCTAssertEqual(withGreen.redComponent, 0.5, accuracy: 0.001)
+        XCTAssertEqual(withGreen.greenComponent, 0.75, accuracy: 0.001)
+        XCTAssertEqual(withGreen.blueComponent, 0, accuracy: 0.001)
+
+        let withBlue = PTYSessionColorOverrides.tabColorByReplacingBlue(0.25, in: withGreen)
+        XCTAssertEqual(withBlue.redComponent, 0.5, accuracy: 0.001)
+        XCTAssertEqual(withBlue.greenComponent, 0.75, accuracy: 0.001)
+        XCTAssertEqual(withBlue.blueComponent, 0.25, accuracy: 0.001)
+    }
+
+    func testProfileColorResetChangesIncludesOnlyOverriddenKeysAndUsesNSNullForMissing() {
+        let darkKey = "Foreground Color" + COLORS_DARK_MODE_SUFFIX
+        let lightKey = "Background Color" + COLORS_LIGHT_MODE_SUFFIX
+        let originalColor: [String: Any] = ["Red Component": 0.2]
+        let changes = PTYSessionColorOverrides.profileColorResetChanges(
+            baseKeys: ["Foreground Color", "Background Color"],
+            overriddenKeys: [darkKey, lightKey],
+            originalProfile: [darkKey: originalColor]
+        )
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual((changes[darkKey] as? [String: Any])?["Red Component"] as? Double, 0.2)
+        XCTAssertTrue(changes[lightKey] is NSNull)
+    }
+
+    func testProfileColorsSnapshotResolvesDarkAndLightAmendedKeys() {
+        let prev: [AnyHashable: Any] = [
+            KEY_USE_SEPARATE_COLORS_FOR_LIGHT_AND_DARK_MODE: true,
+            KEY_USE_SELECTED_TEXT_COLOR + COLORS_DARK_MODE_SUFFIX: false
+        ]
+        let next: [AnyHashable: Any] = [
+            KEY_USE_SEPARATE_COLORS_FOR_LIGHT_AND_DARK_MODE: true,
+            KEY_USE_SELECTED_TEXT_COLOR + COLORS_DARK_MODE_SUFFIX: true,
+            KEY_HARMONIZE_256_COLORS + COLORS_DARK_MODE_SUFFIX: true,
+            KEY_MINIMUM_CONTRAST + COLORS_DARK_MODE_SUFFIX: 0.4,
+            KEY_USE_ACTIVE_PANE_BORDER + COLORS_DARK_MODE_SUFFIX: true,
+            KEY_SMART_CURSOR_COLOR + COLORS_DARK_MODE_SUFFIX: true
+        ]
+        let snapshot = PTYSessionColorOverrides.profileColorsSnapshot(
+            forProfile: next,
+            previousProfile: prev,
+            dark: true
+        )
+        XCTAssertTrue(snapshot.harmonize)
+        XCTAssertTrue(snapshot.selectedTextColorChanged)
+        XCTAssertTrue(snapshot.willUseSelectedTextColor)
+        XCTAssertTrue(snapshot.useActivePaneBorder)
+        XCTAssertTrue(snapshot.smartCursorColor)
+        XCTAssertEqual(snapshot.minimumContrast, 0.4, accuracy: 0.001)
+        XCTAssertEqual(snapshot.minimumContrastKey, KEY_MINIMUM_CONTRAST + COLORS_DARK_MODE_SUFFIX)
+    }
 }

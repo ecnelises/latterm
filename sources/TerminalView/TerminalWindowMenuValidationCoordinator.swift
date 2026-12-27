@@ -348,4 +348,49 @@ import Cocoa
             return true
         }
     }
+
+    @objc(windowStyleSelectionForTargetType:previousPercentage:)
+    static func windowStyleSelection(
+        for targetType: iTermWindowType,
+        previousPercentage: iTermPercentage
+    ) -> TerminalWindowStyleSelectionResult {
+        var percentage = iTermPercentage(width: -1, height: -1)
+        var force = false
+        switch targetType {
+        case .WINDOW_TYPE_TOP_PERCENTAGE, .WINDOW_TYPE_BOTTOM_PERCENTAGE:
+            force = (previousPercentage.width != 100)
+            percentage.width = 100
+        case .WINDOW_TYPE_LEFT_PERCENTAGE, .WINDOW_TYPE_RIGHT_PERCENTAGE:
+            force = (previousPercentage.height != 100)
+            percentage.height = 100
+        case .WINDOW_TYPE_NORMAL,
+             .WINDOW_TYPE_TRADITIONAL_FULL_SCREEN,
+             .WINDOW_TYPE_LION_FULL_SCREEN,
+             .WINDOW_TYPE_BOTTOM_CELLS,
+             .WINDOW_TYPE_TOP_CELLS,
+             .WINDOW_TYPE_LEFT_CELLS,
+             .WINDOW_TYPE_RIGHT_CELLS,
+             .WINDOW_TYPE_NO_TITLE_BAR,
+             .WINDOW_TYPE_COMPACT,
+             .WINDOW_TYPE_ACCESSORY,
+             .WINDOW_TYPE_MAXIMIZED,
+             .WINDOW_TYPE_COMPACT_MAXIMIZED,
+             .WINDOW_TYPE_CENTERED:
+            break
+        @unknown default:
+            it_assert(false, "Unexpected window type \(targetType.rawValue)")
+        }
+        return TerminalWindowStyleSelectionResult(percentage: percentage, forceCanonicalize: force)
+    }
+}
+
+@objc final class TerminalWindowStyleSelectionResult: NSObject {
+    @objc let percentage: iTermPercentage
+    @objc let forceCanonicalize: Bool
+
+    init(percentage: iTermPercentage, forceCanonicalize: Bool) {
+        self.percentage = percentage
+        self.forceCanonicalize = forceCanonicalize
+        super.init()
+    }
 }

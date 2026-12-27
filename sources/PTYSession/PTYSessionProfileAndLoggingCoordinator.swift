@@ -80,6 +80,41 @@ enum PTYSessionTabStatusNotificationPolicy {
     }
 }
 
+enum PTYSessionBellNotificationPolicy {
+    static func shouldSendNotification(flagChanged: Bool,
+                                       bellOn: Bool,
+                                       keyIsARepeat: Bool,
+                                       shouldPostUserNotification: Bool,
+                                       sendBellAlertEnabled: Bool) -> Bool {
+        return flagChanged && bellOn && !keyIsARepeat && shouldPostUserNotification && sendBellAlertEnabled
+    }
+
+    static func notificationDescription(sessionName: String, tabNumber: Int32) -> String {
+        let format = NSLocalizedString("Session “%@” in tab #%d rang the bell.", comment: "User notification")
+        return String(format: format, sessionName, tabNumber)
+    }
+}
+
+enum PTYSessionConfigurationPolicy {
+    static func composerDesiredRows(autoComposerEnabled: Bool,
+                                    promptAllowsAutoComposer: Bool,
+                                    desiredHeight: CGFloat,
+                                    lineHeight: CGFloat) -> NSNumber? {
+        guard autoComposerEnabled && promptAllowsAutoComposer && lineHeight > 0 else {
+            return nil
+        }
+        return NSNumber(value: max(1, Int(desiredHeight / lineHeight)))
+    }
+}
+
+enum PTYSessionProfileSettingRevealPolicy {
+    static func shouldUseSessionsPreferencePanel(isDivorced: Bool,
+                                                 overridesStatusBarLayout: Bool,
+                                                 overridesShowStatusBar: Bool) -> Bool {
+        return isDivorced && (overridesStatusBarLayout || overridesShowStatusBar)
+    }
+}
+
 @objc final class PTYSessionProfileAndLoggingCoordinator: NSObject,
     iTermAutomaticProfileSwitcherDelegate,
     iTermSessionNameControllerDelegate,
@@ -456,5 +491,262 @@ enum PTYSessionTabStatusNotificationPolicy {
             }
         )
         session.queueAnnouncement(announcement, identifier: UUID().uuidString)
+    }
+
+    @objc(setBell:)
+    func setBell(_ flag: Bool) {
+        guard let session else { return }
+        let changed = (flag != session.sessionBellFlag)
+        guard changed else { return }
+        session.setSessionBellFlag(flag)
+        session.delegate?.setBell(flag)
+        let shouldNotify = PTYSessionBellNotificationPolicy.shouldSendNotification(
+            flagChanged: changed,
+            bellOn: flag,
+            keyIsARepeat: session.textview?.keyIsARepeat ?? false,
+            shouldPostUserNotification: session.shouldPostUserNotification,
+            sendBellAlertEnabled: iTermProfilePreferences.bool(
+                forKey: KEY_SEND_BELL_ALERT,
+                inProfile: session.profile ?? [:]
+            )
+        )
+        if shouldNotify {
+            let cleanedName = (session.name as NSString).removingHTMLFromTabTitleIfNeeded()
+            let tabNumber = session.delegate?.tabNumber() ?? 0
+            let description = PTYSessionBellNotificationPolicy.notificationDescription(
+                sessionName: cleanedName,
+                tabNumber: tabNumber
+            )
+            iTermNotificationController.sharedInstance()?.notify(
+                NSLocalizedString("Bell", comment: "User notification"),
+                withDescription: description,
+                windowIndex: session.screenWindowIndex(),
+                tabIndex: session.screenTabIndex(),
+                viewIndex: session.screenViewIndex()
+            )
+        }
+    }
+}
+
+extension PTYSession {
+    @objc func updateConfigurationFields() {
+        guard let config = mutableScreenConfig else { return }
+        var dirty = config.updateSession(
+            guid: guid,
+            unicodeVersion: swiftState.terminalPolicyCoordinator.unicodeVersion,
+            doubleWidth: treatAmbiguousWidthAsDoubleWidth,
+            tmux: isTmuxClient,
+            logging: swiftState.logging.enabled,
+            alert: shouldAlertForConfiguration(),
+            publishing: swiftState.contentPublisher.hasSubscribers
+        )
+        dirty = updateTerminalWindowConfiguration(config) || dirty
+        dirty = config.updatePermissions(
+            printing: printerCanPrintWithoutRequest,
+            clearScrollback: sessionClearScrollbackAllowed,
+            osc52: sessionSupportsOSC52
+        ) || dirty
+        let digest = (textview?.keyboardHandler.dictionaryValue as? [AnyHashable: Any]) ?? [:]
+        dirty = config.updateTerminfo(digest: digest) { [weak self] keyCode, flags, characters in
+            self?.string(forKeyCode: keyCode,
+                         flags: flags,
+                         characters: characters,
+                         charactersIgnoringModifiers: characters) ?? ""
+        } || dirty
+        let dark = MainActor.assumeIsolated { NSApp.effectiveAppearance.it_isDark }
+        if swiftState.alertCoordinator.profileDidChange || config.darkMode != dark {
+            applyProfile(toScreenConfig: config, dark: dark)
+            swiftState.alertCoordinator.profileDidChange = false
+            dirty = true
+        }
+        let autoComposer = iTermPreferences.bool(forKey: kPreferenceAutoComposer)
+        let rows = PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: autoComposer,
+            promptAllowsAutoComposer: promptStateAllowsAutoComposer,
+            desiredHeight: composerManager.desiredHeight,
+            lineHeight: textview?.lineHeight ?? 0
+        )
+        dirty = config.updateComposer(enabled: autoComposer, desiredRows: rows) || dirty
+        if dirty {
+            config.isDirty = true
+        }
+    }
+
+    @objc(revealProfileSettingWithKey:)
+    func revealProfileSetting(withKey key: String) {
+        let useSessionsPanel = PTYSessionProfileSettingRevealPolicy.shouldUseSessionsPreferencePanel(
+            isDivorced: isDivorced,
+            overridesStatusBarLayout: profileOverridesContainsKey(KEY_STATUS_BAR_LAYOUT),
+            overridesShowStatusBar: profileOverridesContainsKey(KEY_SHOW_STATUS_BAR)
+        )
+        let panel: PreferencePanel?
+        let targetGUID: String?
+        if useSessionsPanel {
+            panel = PreferencePanel.sessionsInstance()
+            targetGUID = profile?[KEY_GUID] as? String
+        } else {
+            panel = PreferencePanel.sharedInstance()
+            targetGUID = originalProfile?[KEY_GUID] as? String
+        }
+        guard let targetGUID else { return }
+        panel?.openToProfile(withGuid: targetGUID, key: key)
+        panel?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc(setProfile:preservingName:adjustWindow:)
+    func setProfile(_ newProfile: [AnyHashable: Any],
+                    preservingName preserveName: Bool,
+                    adjustWindow: Bool) {
+        DLog("Set profile to\n\(newProfile)")
+        syncCheckingTriggers(.fullLines)
+        selectProfileOverrides(newProfile, preservingName: preserveName, adjustWindow: adjustWindow)
+        if preserveName {
+            genericScope.setValuesFrom([
+                iTermVariableKeySessionProfileName: newProfile[KEY_NAME] ?? NSNull()
+            ])
+            return
+        }
+        profileDidChange(toProfileWithName: (newProfile[KEY_NAME] as? String) ?? "")
+        DLog("Done setting profile of \(self)")
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc func logStop() {
+        swiftState.logging.stop()
+    }
+
+    // MARK: - Wave 37 Swift Implementations
+
+    @objc(profileDidChangeToProfileWithName:)
+    func profileDidChange(toProfileWithName name: String) {
+        profileNameDidChange(to: name)
+    }
+
+    @objc(setPreferencesFromAddressBookEntry:)
+    func setPreferencesFromAddressBookEntry(_ aePrefs: [AnyHashable: Any]) {
+        modeHandler.mode = .default
+        screen.performBlock(joinedThreads: { terminal, _, _ in
+            guard let terminal else { return }
+            self.reallySetPreferences(fromAddressBookEntry: aePrefs, terminal: terminal)
+        })
+    }
+
+    @objc(setProfile:preservingName:)
+    func setProfile(_ newProfile: [AnyHashable: Any], preservingName: Bool) {
+        setProfile(newProfile, preservingName: preservingName, adjustWindow: true)
+    }
+
+    @objc(setSessionSpecificProfileValues:)
+    func setSessionSpecificProfileValues(_ newValues: [AnyHashable: Any]) {
+        setSessionSpecificProfileValues(newValues, reload: true)
+    }
+
+    @objc(setIconName:)
+    func setIconName(_ theName: String?) {
+        DLog("Assign to autoNameFormat <- \(String(describing: theName))")
+        genericScope.setValuesFrom([
+            iTermVariableKeySessionAutoNameFormat: theName ?? NSNull(),
+            iTermVariableKeySessionIconName: theName ?? NSNull()
+        ])
+        swiftState.tmuxMonitorCoordinator.updateTitleMonitorOnce()
+        swiftState.tmuxMonitorCoordinator.tmuxForegroundJobMonitor()?.updateOnce()
+        swiftState.titleRefresh.dirty = true
+    }
+
+    @objc var windowTitle: String? {
+        get { nameController.presentationWindowTitle }
+        set {
+            genericScope.setValue(newValue, forVariableNamed: iTermVariableKeySessionWindowName)
+            swiftState.titleRefresh.dirty = true
+            swiftState.tmuxMonitorCoordinator.updateTitleMonitorOnce()
+            swiftState.tmuxMonitorCoordinator.tmuxForegroundJobMonitor()?.updateOnce()
+        }
+    }
+
+    @objc func pushWindowTitle() {
+        nameController.pushWindowTitle()
+    }
+
+    @objc func pushIconTitle() {
+        nameController.pushIconTitle()
+    }
+
+    @objc(setEncoding:terminal:)
+    func setEncoding(_ encoding: UInt, terminal: VT100Terminal) {
+        terminal.encoding = encoding
+    }
+
+    @objc(setUnicodeVersion:)
+    func setUnicodeVersion(_ version: Int) {
+        swiftState.terminalPolicyCoordinator.unicodeVersion = version
+        tmuxController?.unicodeVersion = version
+        NotificationCenter.default.post(name: .iTermUnicodeVersionDidChange, object: nil)
+    }
+
+    @objc(launchCoprocessWithCommand:mute:)
+    func launchCoprocess(withCommand command: String, mute: Bool) {
+        // The coprocess command line can carry arguments/credentials; keep it out of the ring.
+        RLog("Launch coprocess with command \(String(describing: RLogRedact(command, NSNumber(value: command.count)))). Mute=\(mute)")
+        let env = environmentForNewJob(fromEnvironment: environment,
+                                       substitutions: swiftState.launchProgram?.substitutions,
+                                       arrangement: nil,
+                                       fromArrangement: false,
+                                       sshConfiguration: nil)
+        let coprocess = MainActor.assumeIsolated {
+            Coprocess.launch(command: command, environment: env as? [String: String])
+        }
+        guard let coprocess else {
+            return
+        }
+        coprocess.delegate = swiftState.profileAndLoggingCoordinator
+        coprocess.mute = mute
+        shell.coprocess = coprocess
+        textview?.requestDelegateRedraw()
+    }
+
+    @objc func logStart() {
+        SavePanel.showLog(window: delegate?.realParentWindow()?.window) { [weak self] filename, append, style in
+            guard let self else { return }
+            self.swiftState.logging.start(at: filename,
+                                          style: style,
+                                          append: NSNumber(value: append),
+                                          program: self.swiftState.launchProgram?.command)
+        }
+    }
+
+    @objc(boundVariableDidChange:value:)
+    func boundVariableDidChange(_ key: String, value: Any?) {
+        swiftState.profileAndLoggingCoordinator.boundVariableDidChange(key, value: value)
+    }
+
+    @objc func jobPidDidChange() {
+        swiftState.focusAndGraphicCoordinator.jobPidDidChange()
+    }
+
+    @objc(graphicSourceDidReload:)
+    func graphicSourceDidReload(_ notification: Notification) {
+        swiftState.focusAndGraphicCoordinator.graphicSourceDidReload()
+    }
+
+    // Wave 37 Batch 3 computed readonly properties
+    @objc var justProfile: [AnyHashable: Any] {
+        profile ?? [:]
+    }
+
+    @objc var statusBarViewController: iTermStatusBarViewController? {
+        swiftState.statusBarCoordinator.viewController
+    }
+
+    @objc var environment: [AnyHashable: Any]? {
+        swiftState.launchProgram?.environment
+    }
+
+    @objc var childJobNameTuples: [iTermTuple<NSString, NSString>] {
+        swiftState.terminalPolicyCoordinator.childJobNameTuples()
+    }
+
+    @objc var hasNontrivialJob: Bool {
+        swiftState.terminalPolicyCoordinator.hasNontrivialJob()
     }
 }

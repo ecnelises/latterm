@@ -28,16 +28,12 @@ PTYAnnotationDelegate,
 PTYTriggerEvaluatorDelegate,
 VT100GridDelegate,
 VT100InlineImageHelperDelegate,
-iTermColorMapDelegate,
 iTermEchoProbeDelegate,
 iTermEventuallyConsistentIntervalTreeSideEffectPerformer,
 iTermKittyImageControllerDelegate,
 iTermLineBufferDelegate,
 iTermMarkDelegate,
-iTermPathSnifferDelegate,
 iTermPromptStateMachineDelegate,
-iTermStatFileProtocol,
-iTermTemporaryDoubleBufferedGridControllerDelegate,
 iTermTokenExecutorDelegate,
 iTermTriggerCallbackScheduler,
 iTermTriggerSession,
@@ -76,7 +72,6 @@ iTermTriggerScopeProvider> {
 @property (nonatomic) long long restoredCursorAbsLine;
 @property (nonatomic) int restoredGridHeight;
 @property (nonatomic) int restoredCursorOffsetFromPreferred;
-- (long long)absLineOfCursor;
 
 @property (atomic) BOOL hadCommand;
 // This is a class variable because there is a single mutation queue. If that queue gets locked up
@@ -149,12 +144,6 @@ iTermTriggerScopeProvider> {
 - (void)didSendReport:(id<VT100ScreenDelegate>)delegate;
 
 - (void)executePostTriggerActions;
-- (void)performBlockWithoutTriggers:(void (^)(void))block;
-- (void)movePromptUnderComposerIfNeeded;
 - (iTermBlockMark *)mutableBlockMarkWithID:(NSString *)blockID;
-
-// Refresh _bottommostFoldAbsLine from the interval tree. Call after any event that adds, removes, or
-// repositions folds in the grid (fold create/unfold, the fold-preserving scroll, reflow).
-- (void)recomputeBottommostFoldAbsLine;
 
 @end

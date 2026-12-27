@@ -214,6 +214,103 @@ enum PTYSessionBadgePolicy {
     func popupKeyDown(_ event: NSEvent) {
         session?.textview?.keyDown(with: event)
     }
+
+    // MARK: - Selection Opening (Wave 13)
+
+    static func selectionLineNumber(
+        firstSubSelectionStartY: Int64?,
+        liveRangeStartY: Int64,
+        totalScrollbackOverflow: Int64
+    ) -> Int32? {
+        let absLine = firstSubSelectionStartY ?? liveRangeStartY
+        guard absLine >= totalScrollbackOverflow,
+              absLine - totalScrollbackOverflow <= Int64(Int32.max) else {
+            return nil
+        }
+        return Int32(absLine - totalScrollbackOverflow)
+    }
+
+    static func isValidSemanticHistoryFilename(_ rawFilename: String?) -> Bool {
+        guard let rawFilename else {
+            return false
+        }
+        return rawFilename.replacingOccurrences(of: "//", with: "/") != "/"
+    }
+
+    @objc(openSelectionWithURLFallback:)
+    func openSelection(urlFallback: @escaping (String) -> Void) {
+        guard let session,
+              let textview = session.textview,
+              let selection = textview.selection else {
+            return
+        }
+        let screen = session.screen
+        let firstSubY = selection.allSubSelections.first?.absRange.coordRange.start.y
+        guard let lineNumber = Self.selectionLineNumber(
+            firstSubSelectionStartY: firstSubY,
+            liveRangeStartY: selection.liveRange.coordRange.start.y,
+            totalScrollbackOverflow: screen.totalScrollbackOverflow()
+        ) else {
+            return
+        }
+
+        let workingDirectory = screen.workingDirectory(onLine: lineNumber)
+        guard let selectedText = textview.selectedText, !selectedText.isEmpty else {
+            DLog("Beep: no selection")
+            NSSound.beep()
+            return
+        }
+        open(selectedText, workingDirectory: workingDirectory, urlFallback: urlFallback)
+    }
+
+    @objc(openSelectionString:workingDirectory:urlFallback:)
+    func open(
+        _ selection: String,
+        workingDirectory: String?,
+        urlFallback: @escaping (String) -> Void
+    ) {
+        guard let textview = session?.textview,
+              let semanticHistoryController = textview.semanticHistoryController else {
+            urlFallback(selection)
+            return
+        }
+        let rawFilename = semanticHistoryController.pathOfExistingFileFound(
+            withPrefix: selection,
+            suffix: "",
+            workingDirectory: workingDirectory,
+            charsTakenFromPrefix: nil,
+            charsTakenFromSuffix: nil,
+            trimWhitespace: true
+        )
+        if Self.isValidSemanticHistoryFilename(rawFilename), let rawFilename {
+            var lineNumber: NSString?
+            var columnNumber: NSString?
+            let cleanedUp = semanticHistoryController.cleanedUpPath(
+                fromPath: rawFilename,
+                suffix: nil,
+                workingDirectory: workingDirectory,
+                extractedLineNumber: &lineNumber,
+                columnNumber: &columnNumber
+            )
+            textview.openSemanticHistoryPath(
+                cleanedUp,
+                orRawFilename: rawFilename,
+                fragment: nil,
+                workingDirectory: workingDirectory,
+                lineNumber: lineNumber as String?,
+                columnNumber: columnNumber as String?,
+                prefix: selection,
+                suffix: "",
+                completion: { ok in
+                    if !ok {
+                        urlFallback(selection)
+                    }
+                }
+            )
+            return
+        }
+        urlFallback(selection)
+    }
 }
 
 extension PTYSession: iTermPopupWindowPresenter {
@@ -232,5 +329,43 @@ extension PTYSession: iTermPopupWindowPresenter {
 
     public func popupWindowOriginRectInScreenCoords() -> NSRect {
         popupHost()?.popupWindowHostingInsertionPointFrameInScreenCoordinates() ?? textViewCursorFrameInScreenCoords()
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc func openSelection() {
+        swiftState.interactionCoordinator.openSelection { [weak self] string in
+            self?.tryOpenString(asURL: string)
+        }
+    }
+
+    @objc(open:workingDirectory:)
+    func open(_ selection: String, workingDirectory: String?) {
+        swiftState.interactionCoordinator.open(
+            selection,
+            workingDirectory: workingDirectory
+        ) { [weak self] string in
+            self?.tryOpenString(asURL: string)
+        }
+    }
+
+    @objc(openURL:)
+    func open(_ url: URL) {
+        NSWorkspace.shared.it_open(url)
+    }
+
+    @objc func addNoteAtCursor() {
+        addAnnotationAtCursor()
+    }
+
+    @objc func addNoteToSelection() {
+        textview?.addNote()
+    }
+
+    @objc(removeNamedMark:)
+    func removeNamedMark(_ genericMark: iTermGenericNamedMarkReading) {
+        if let mark = genericMark as? VT100ScreenMarkReading {
+            screen.removeNamedMark(mark)
+        }
     }
 }

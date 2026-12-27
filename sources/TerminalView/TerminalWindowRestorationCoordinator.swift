@@ -428,4 +428,302 @@ import AppKit
         }
         terminal.ptyWindow()?.setRestoreState(lastArrangement as NSDictionary?)
     }
+
+    // MARK: - Duplicate Session & Tab Arrangement (Wave 15)
+
+    @MainActor
+    @objc func duplicateCurrentSession() {
+        guard let terminal,
+              let session = terminal.currentSession(),
+              let currentTab = terminal.currentTab() else {
+            return
+        }
+        let result = TerminalWindowDuplicateSessionPolicy.duplicatedProfile(
+            from: session.profile ?? [:],
+            hasSSHIdentity: session.sshIdentity != nil,
+            sshSequence: session.sshCommandLineSequence ?? [],
+            scopePath: session.genericScope.value(forVariableName: iTermVariableKeySessionPath) as? String,
+            currentLocalWorkingDirectory: session.currentLocalWorkingDirectory,
+            isDivorced: session.isDivorced
+        )
+        RLog("Will use profile:\n\(result.profile)")
+        let tabArrangement = currentTab.arrangement(
+            withOnlySession: session,
+            profile: result.profile,
+            saveProgram: false,
+            pendingJumps: result.pendingJumps
+        )
+        guard let tabArrangement else {
+            return
+        }
+        terminal.openTab(
+            tabArrangement,
+            named: "Unnamed arrangement",
+            hasFlexibleView: false,
+            viewMap: nil,
+            sessionMap: nil,
+            partialAttachments: nil,
+            options: nil
+        )
+    }
+
+    @MainActor
+    @objc(createDuplicateOfTab:inTerminal:)
+    func createDuplicate(of theTab: PTYTab, in destinationTerminal: PseudoTerminal?) {
+        guard let terminal else {
+            return
+        }
+        if let destinationTerminal {
+            guard let arrangement = theTab.arrangementForDuplication() else {
+                return
+            }
+            destinationTerminal.openTab(
+                arrangement,
+                named: nil,
+                hasFlexibleView: theTab.isTmuxTab,
+                viewMap: nil,
+                sessionMap: nil,
+                partialAttachments: nil,
+                options: [PTYSessionArrangementOptionsForDuplication: true]
+            )
+            return
+        }
+        let copyOfTab = theTab.copy() as! PTYTab
+        copyOfTab.updatePaneTitles()
+        iTermSessionLauncher.launchBookmark(
+            terminal.currentSession()?.profile,
+            in: nil,
+            style: .tab,
+            withURL: nil,
+            hotkeyWindowType: .none,
+            makeKey: true,
+            canActivate: true,
+            respectTabbingMode: false,
+            index: nil,
+            command: nil,
+            makeSession: { _, term, makeSessionCompletion in
+                let sessions = copyOfTab.sessions() ?? []
+                for session in sessions {
+                    session.ignoreResizeNotifications = true
+                }
+                copyOfTab.setReportIdealSizeAsCurrent(true)
+                term.append(copyOfTab)
+                term.fitWindowToTabs()
+                copyOfTab.setReportIdealSizeAsCurrent(false)
+                for session in sessions {
+                    session.ignoreResizeNotifications = false
+                }
+                makeSessionCompletion(copyOfTab.activeSession)
+            },
+            didMakeSession: nil,
+            completion: nil
+        )
+    }
+
+    @objc(saveTabAsWindowArrangement:)
+    func saveTabAsWindowArrangement(makeArrangement: () -> [AnyHashable: Any]) {
+        let arrangement = makeArrangement()
+        WindowArrangements.name { name in
+            if let name {
+                WindowArrangements.setArrangement([arrangement], withName: name)
+            }
+        }
+    }
+
+    // MARK: - Wave 19: Tab Creation & Bookmark Reload
+
+    static func tabCreationObjectType(existingTabCount: Int) -> iTermObjectType {
+        return existingTabCount == 0 ? .windowObject : .tabObject
+    }
+
+    static func canCreateTab(layoutLocked: Bool, objectType: iTermObjectType) -> Bool {
+        return !(layoutLocked && objectType == .tabObject)
+    }
+
+    static func profileForTabCreation(
+        _ profile: [AnyHashable: Any],
+        command: String?
+    ) -> [AnyHashable: Any] {
+        guard let command else {
+            return profile
+        }
+        var copy = profile
+        copy[KEY_CUSTOM_COMMAND] = kProfilePreferenceCommandTypeCustomValue
+        copy[KEY_COMMAND_LINE] = command
+        return copy
+    }
+
+    static func directoryRecyclingSession(currentSession: PTYSession?) -> PTYSession? {
+        guard let currentSession else {
+            return nil
+        }
+        return currentSession.isTmuxClient ? currentSession.tmuxGateway : currentSession
+    }
+
+    @objc func sessionForDirectoryRecycling() -> PTYSession? {
+        let currentSession = iTermController.sharedInstance()?.currentTerminal?.currentSession()
+        return Self.directoryRecyclingSession(currentSession: currentSession)
+    }
+
+    @objc(asyncCreateTabWithProfile:withCommand:environment:tabIndex:didMakeSession:completion:)
+    func asyncCreateTab(
+        profile: [AnyHashable: Any],
+        command: String?,
+        environment: [AnyHashable: Any]?,
+        tabIndex: NSNumber?,
+        didMakeSession: ((PTYSession?) -> Void)?,
+        completion: ((PTYSession?, Bool) -> Void)?
+    ) {
+        guard let currentSession = sessionForDirectoryRecycling() else {
+            let newSession = createTab(
+                profile: profile,
+                command: command,
+                environment: environment,
+                tabIndex: tabIndex,
+                previousDirectory: nil,
+                parent: nil,
+                completion: completion
+            )
+            didMakeSession?(newSession)
+            return
+        }
+        let identity = (profile as NSDictionary).sshIdentity
+        currentSession.initialDirectoryForNewSession(sshIdentity: identity) { [weak self, weak currentSession] pwd in
+            RLog("Got local pwd so I can create a tab: \(pwd ?? "")")
+            guard let self else {
+                return
+            }
+            let newSession = self.createTab(
+                profile: profile,
+                command: command,
+                environment: environment,
+                tabIndex: tabIndex,
+                previousDirectory: pwd,
+                parent: currentSession,
+                completion: completion
+            )
+            didMakeSession?(newSession)
+        }
+    }
+
+    @objc(createTabWithProfile:withCommand:environment:tabIndex:previousDirectory:parent:completion:)
+    func createTab(
+        profile: [AnyHashable: Any],
+        command: String?,
+        environment: [AnyHashable: Any]?,
+        tabIndex: NSNumber?,
+        previousDirectory: String?,
+        parent: PTYSession?,
+        completion: ((PTYSession?, Bool) -> Void)?
+    ) -> PTYSession? {
+        guard let terminal else {
+            return nil
+        }
+        let existingTabCount = terminal.contentView?.tabView?.numberOfTabViewItems ?? 0
+        let objectType = Self.tabCreationObjectType(existingTabCount: existingTabCount)
+        guard Self.canCreateTab(layoutLocked: terminal.layoutLocked, objectType: objectType) else {
+            RLog("Layout is locked, refusing to add a tab")
+            completion?(nil, false)
+            return nil
+        }
+        let resolvedProfile = Self.profileForTabCreation(profile, command: command)
+        guard let factory = terminal.sessionFactory else {
+            return nil
+        }
+        let session = factory.newSession(withProfile: resolvedProfile, parent: parent)
+        terminal.add(session, inTabAtIndex: tabIndex)
+        factory.launchSession(
+            session,
+            objectType: objectType,
+            in: terminal,
+            previousDirectory: previousDirectory,
+            environment: environment,
+            ready: nil,
+            completion: completion
+        )
+        if terminal.numberOfTabs() == 1 {
+            terminal.customizeCollectionBehavior(forProfile: resolvedProfile)
+        }
+        return session
+    }
+
+    @objc func reloadBookmarks() {
+        guard let terminal else {
+            return
+        }
+        let tabs = terminal.tabs() ?? []
+        for tab in tabs {
+            tab.deferFontChanges = true
+        }
+        for session in terminal.allSessions() ?? [] {
+            let oldName = session.profile?[KEY_NAME] as? String
+            if session.reloadProfile() {
+                terminal.tab(for: session)?.recheckBlur()
+                let newName = session.profile?[KEY_NAME] as? String
+                if newName != oldName {
+                    session.profileNameDidChange(to: newName ?? "")
+                }
+                SessionEditorCoordinator.refresh(session)
+            }
+            session.updateStatusBarStyle()
+        }
+        for tab in tabs {
+            tab.deferFontChanges = false
+            tab.updatePaneTitles()
+        }
+        terminal.finishReloadBookmarksHotKeyAndToolbelt()
+    }
+}
+
+enum TerminalWindowDuplicateSessionPolicy {
+    struct DuplicatedProfileResult {
+        let profile: [AnyHashable: Any]
+        let pendingJumps: [SSHReconnectionInfoObjC]?
+    }
+
+    static func duplicatedProfile(
+        from baseProfile: [AnyHashable: Any],
+        hasSSHIdentity: Bool,
+        sshSequence: [SSHReconnectionInfoObjC],
+        scopePath: String?,
+        currentLocalWorkingDirectory: String?,
+        isDivorced: Bool,
+        uuidGenerator: () -> String = { UUID().uuidString }
+    ) -> DuplicatedProfileResult {
+        var profile = baseProfile
+        var pendingJumps: [SSHReconnectionInfoObjC]? = nil
+
+        if hasSSHIdentity {
+            if (profile[KEY_CUSTOM_COMMAND] as? String) == kProfilePreferenceCommandTypeSSHValue {
+                if let initialDir = sshSequence.first?.initialDirectory {
+                    profile[KEY_CUSTOM_DIRECTORY] = "Yes"
+                    profile[KEY_WORKING_DIRECTORY] = initialDir
+                }
+            } else if let first = sshSequence.first {
+                profile[KEY_CUSTOM_COMMAND] = kProfilePreferenceCommandTypeSSHValue
+                profile[KEY_COMMAND_LINE] = first.sshargs
+                if let initialDir = first.initialDirectory {
+                    profile[KEY_CUSTOM_DIRECTORY] = "Yes"
+                    profile[KEY_WORKING_DIRECTORY] = initialDir
+                }
+            }
+            pendingJumps = sshSequence
+            if let pwd = scopePath {
+                profile[KEY_CUSTOM_DIRECTORY] = kProfilePreferenceInitialDirectoryCustomValue
+                profile[KEY_WORKING_DIRECTORY] = pwd
+            }
+        } else if let localDir = currentLocalWorkingDirectory {
+            profile[KEY_CUSTOM_DIRECTORY] = "Yes"
+            profile[KEY_WORKING_DIRECTORY] = localDir
+        }
+
+        if isDivorced || !(profile as NSDictionary).isEqual(to: baseProfile) {
+            if !isDivorced && profile[KEY_ORIGINAL_GUID] == nil {
+                profile[KEY_ORIGINAL_GUID] = profile[KEY_GUID]
+            }
+            profile[KEY_GUID] = uuidGenerator()
+        }
+
+        return DuplicatedProfileResult(profile: profile, pendingJumps: pendingJumps)
+    }
 }

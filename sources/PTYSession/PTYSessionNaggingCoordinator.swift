@@ -44,6 +44,61 @@ struct PTYSessionNaggingPolicy {
                                            hasRawCommand: Bool) -> Bool {
         return mode == .codeReview && hasRawCommand
     }
+
+    static func shouldOfferTouchIDForSudo(
+        isPasswordInput: Bool,
+        jobName: String?,
+        isSingleUseSession: Bool,
+        commandLine: String?,
+        lastCommand: String?,
+        tmuxMode: PTYSessionTmuxMode,
+        hasConductor: Bool,
+        isRemoteHost: Bool,
+        biometricAvailable: Bool
+    ) -> Bool {
+        guard isPasswordInput,
+              jobName == "sudo",
+              !isSingleUseSession,
+              !(commandLine?.contains("install-touchid-sudo.sh") ?? false),
+              !(lastCommand?.contains("install-touchid-sudo.sh") ?? false),
+              tmuxMode == TMUX_NONE,
+              !hasConductor,
+              !isRemoteHost,
+              biometricAvailable else {
+            return false
+        }
+        return true
+    }
+
+    static func downloadConfirmationPrompt(
+        name: String,
+        size: Int,
+        formattedSize: String?,
+        displayInline: Bool
+    ) -> (heading: String, title: String) {
+        let sizeDescription = (size < 0) ? "unknown size" : "size \(formattedSize ?? "")"
+        if displayInline {
+            return (
+                heading: "Allow Terminal-Initiated Display?",
+                title: "The terminal has initiated display of a file named “\(name)” of \(sizeDescription). Allow it?"
+            )
+        }
+        return (
+            heading: "Allow Terminal-Initiated Download?",
+            title: "The terminal has initiated transfer of a file named “\(name)” of \(sizeDescription). Download it?"
+        )
+    }
+}
+
+@objc final class PTYSessionDownloadConfirmationPrompt: NSObject {
+    @objc let heading: String
+    @objc let title: String
+
+    init(heading: String, title: String) {
+        self.heading = heading
+        self.title = title
+        super.init()
+    }
 }
 
 /// Tracks originating arrangement metadata and caches arrangement profile repair availability.
@@ -464,5 +519,170 @@ final class PTYSessionNaggingCoordinator: NSObject, iTermNaggingControllerDelega
 
     func naggingControllerAssignProfile(toSession arrangementName: String, guid: String) {
         changeProfileInArrangementNamed(arrangementName, guid: guid) { _ in }
+    }
+
+    @objc(shouldOfferTouchIDForSudoWithPasswordInput:jobName:isSingleUseSession:commandLine:lastCommand:tmuxMode:hasConductor:isRemoteHost:biometricAvailable:)
+    static func shouldOfferTouchIDForSudo(
+        isPasswordInput: Bool,
+        jobName: String?,
+        isSingleUseSession: Bool,
+        commandLine: String?,
+        lastCommand: String?,
+        tmuxMode: PTYSessionTmuxMode,
+        hasConductor: Bool,
+        isRemoteHost: Bool,
+        biometricAvailable: Bool
+    ) -> Bool {
+        PTYSessionNaggingPolicy.shouldOfferTouchIDForSudo(
+            isPasswordInput: isPasswordInput,
+            jobName: jobName,
+            isSingleUseSession: isSingleUseSession,
+            commandLine: commandLine,
+            lastCommand: lastCommand,
+            tmuxMode: tmuxMode,
+            hasConductor: hasConductor,
+            isRemoteHost: isRemoteHost,
+            biometricAvailable: biometricAvailable
+        )
+    }
+
+    @objc(downloadConfirmationPromptForName:size:displayInline:)
+    static func downloadConfirmationPrompt(
+        name: String,
+        size: Int,
+        displayInline: Bool
+    ) -> PTYSessionDownloadConfirmationPrompt {
+        let formatted = size < 0 ? nil : NSString.it_formatBytes(Double(size))
+        let result = PTYSessionNaggingPolicy.downloadConfirmationPrompt(
+            name: name,
+            size: size,
+            formattedSize: formatted,
+            displayInline: displayInline
+        )
+        return PTYSessionDownloadConfirmationPrompt(heading: result.heading, title: result.title)
+    }
+
+    // MARK: - Wave 13 Warnings & Announcements
+
+    static let decrqcraUserDefaultsKey = "NoSyncDisableDECRQCRA"
+
+    static func shouldShowDECRQCRAPrompt(storedPreference: Any?) -> Bool {
+        (storedPreference as? NSNumber) == nil
+    }
+
+    static func decrqcraDisableValue(forSelection selection: Int32) -> Bool? {
+        switch selection {
+        case 0:
+            return false
+        case 1:
+            return true
+        default:
+            return nil
+        }
+    }
+
+    @objc(handleDECRQCRAAttemptWithQueueAnnouncement:)
+    static func handleDECRQCRAAttempt(
+        queueAnnouncement: (iTermAnnouncementViewController, String) -> Void
+    ) {
+        let ud = iTermUserDefaults.userDefaults()
+        guard shouldShowDECRQCRAPrompt(storedPreference: ud.object(forKey: decrqcraUserDefaultsKey)) else {
+            return
+        }
+        let announcement = iTermAnnouncementViewController.announcement(
+            withTitle: "An app tried to read screen contents with DECRQCRA. Enable this feature?",
+            style: .question,
+            withActions: ["Yes", "No"],
+            completion: { selection in
+                if let disable = decrqcraDisableValue(forSelection: selection) {
+                    iTermAdvancedSettingsModel.setNoSyncDisableDECRQCRA(disable)
+                }
+            }
+        )
+        queueAnnouncement(announcement, decrqcraUserDefaultsKey)
+    }
+
+    static func bigDownloadWarningTitle(name: String, formattedLimit: String) -> String {
+        "The download “\(name)” is larger than \(formattedLimit). Continue?"
+    }
+
+    @objc(confirmBigDownloadNamed:canExceedSize:window:)
+    static func confirmBigDownload(named name: String, canExceedSize limit: Int, window: NSWindow?) -> Bool {
+        let identifier = "NoSyncAllowBigDownload"
+        let formattedLimit = NSString.it_formatBytes(Double(limit))
+        let selection = iTermWarning.show(
+            withTitle: bigDownloadWarningTitle(name: name, formattedLimit: formattedLimit),
+            actions: ["Allow", "Deny"],
+            accessory: nil,
+            identifier: identifier,
+            silenceable: .kiTermWarningTypePermanentlySilenceable,
+            heading: "Allow Large File Download?",
+            window: window
+        )
+        return selection == .kiTermWarningSelection0
+    }
+
+    @objc(confirmDownloadAllowedNamed:size:displayInline:promptIfBig:inputQueue:window:)
+    static func confirmDownloadAllowed(
+        named name: String,
+        size: Int,
+        displayInline: Bool,
+        promptIfBig: UnsafeMutablePointer<ObjCBool>,
+        inputQueue: PTYSessionInputQueueCoordinator,
+        window: NSWindow?
+    ) -> Bool {
+        // Both confirmation dialogs run a nested event loop. An approval belongs
+        // only to the task that initiated the download.
+        let generation = inputQueue.generation
+        let identifier = "NoSyncSuppressDownloadConfirmation"
+        promptIfBig.pointee = true
+        let wasSilenced = iTermWarning.identifierIsSilenced(identifier)
+        let prompt = downloadConfirmationPrompt(
+            name: name,
+            size: size,
+            displayInline: displayInline
+        )
+        let selection = iTermWarning.show(
+            withTitle: prompt.title,
+            actions: ["Yes", "No"],
+            accessory: nil,
+            identifier: identifier,
+            silenceable: .kiTermWarningTypePermanentlySilenceable,
+            heading: prompt.heading,
+            window: window
+        )
+        let allow = selection == .kiTermWarningSelection0 && inputQueue.acceptsInput(for: generation)
+        DLog("allow=\(allow)")
+        if allow && wasSilenced && size > VT100ScreenBigFileDownloadThreshold {
+            promptIfBig.pointee = false
+            return confirmBigDownload(
+                named: name,
+                canExceedSize: VT100ScreenBigFileDownloadThreshold,
+                window: window
+            ) && inputQueue.acceptsInput(for: generation)
+        }
+        return allow
+    }
+
+    static func cannotDisconnectSSHTitle(minimumPythonVersion: String, hostname: String?) -> String {
+        "Advanced SSH features are unavailable because Python \(minimumPythonVersion) or later was not found on \(hostname ?? "remote host")"
+    }
+
+    @MainActor
+    @objc(showCannotDisconnectSSHWarningForHostname:window:)
+    static func showCannotDisconnectSSHWarning(forHostname hostname: String?, window: NSWindow?) {
+        let title = cannotDisconnectSSHTitle(
+            minimumPythonVersion: Conductor.minimumPythonVersionForFramer,
+            hostname: hostname
+        )
+        iTermWarning.show(
+            withTitle: title,
+            actions: ["OK"],
+            accessory: nil,
+            identifier: nil,
+            silenceable: .kiTermWarningTypePersistent,
+            heading: "Can’t Disconnect",
+            window: window
+        )
     }
 }

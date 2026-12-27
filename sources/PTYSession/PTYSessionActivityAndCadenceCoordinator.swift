@@ -160,4 +160,126 @@ import Cocoa
         }
         session?.swiftState.findCoordinator.refreshSearchAfterResize()
     }
+
+    // MARK: - Wave 21: Display & Executor Updates
+
+    static func shouldRemainActiveAfterDisplayUpdate(
+        somethingIsBlinking: Bool,
+        transientTitle: Bool,
+        animationPlaying: Bool
+    ) -> Bool {
+        return somethingIsBlinking || transientTitle || animationPlaying
+    }
+
+    static func shouldRecordNewOutputFromExecutor(
+        bytesExecuted: Int,
+        timeSinceLastJiggle: TimeInterval
+    ) -> Bool {
+        return bytesExecuted > 0 && timeSinceLastJiggle > 0.25
+    }
+
+    static func shouldMarkProcessInfoNeedsUpdate(
+        bytesExecuted: Int,
+        titleRootPID: pid_t,
+        jobName: String?
+    ) -> Bool {
+        return bytesExecuted > 0 && (titleRootPID > 0 || (jobName?.isEmpty == false))
+    }
+
+    @MainActor
+    @objc(updateDisplayBecause:)
+    func updateDisplayBecause(_ reason: String) {
+        guard let session else {
+            return
+        }
+        DLog("updateDisplayBecause:\(reason) \(session.cadenceController)")
+        if recordUpdateAndShouldRefreshMetal(useMetal: session.useMetal) {
+            session.saveUpdateDisplayCadenceLog()
+        }
+        timerRunning = true
+
+        DLog("Session \(session) calling refresh")
+        let somethingIsBlinking = session.textview?.refresh() ?? false
+
+        if !session.isTmuxGateway {
+            session.delegate?.updateLabelAttributes()
+        }
+
+        if session.delegate?.sessionIsActive(inTab: session) == true {
+            session.pollTitleRefresh()
+        } else {
+            session.setCurrentForegroundJobProcessInfoFromCachedProvider()
+            session.view?.setTitle(session.nameController.presentationSessionTitle)
+        }
+
+        let transientTitle = session.delegate?.realParentWindow()?.isShowingTransientTitle() ?? false
+        let animationPlaying = session.textview?.getAndResetDrawingAnimatedImageFlag() ?? false
+        session.active = Self.shouldRemainActiveAfterDisplayUpdate(
+            somethingIsBlinking: somethingIsBlinking,
+            transientTitle: transientTitle,
+            animationPlaying: animationPlaying
+        )
+
+        if session.view?.findViewIsHidden == true {
+            session.stopContinuousTailFind()
+        }
+        session.updateDebouncedPasswordInput()
+        timerRunning = false
+    }
+
+    @MainActor
+    @objc(handleScreenExecutorDidUpdate:)
+    func handleScreenExecutorDidUpdate(_ update: VT100ScreenTokenExecutorUpdate) {
+        guard let session else {
+            return
+        }
+        DLog("screenExecutorDidUpdate")
+        estimatedThroughput = update.estimatedThroughput
+        DLog("estimated throughput: \(update.estimatedThroughput)")
+
+        let bytesExecuted = update.numberOfBytesExecutedExcludingInBandSignaling
+        if bytesExecuted > 0 {
+            DLog("Session \(session) (\(session.nameController.presentationSessionTitle ?? "")) is processing")
+            let recordNewOutput = Self.shouldRecordNewOutputFromExecutor(
+                bytesExecuted: bytesExecuted,
+                timeSinceLastJiggle: session.shell.winSizeController?.timeSinceLastJiggle ?? 0
+            )
+            session.recordExecutorOutputActivity(withNewOutput: recordNewOutput)
+            session.active = true
+            if Self.shouldMarkProcessInfoNeedsUpdate(
+                bytesExecuted: bytesExecuted,
+                titleRootPID: session.titleRootPID,
+                jobName: session.jobName
+            ) {
+                session.processInfoProvider?.setNeedsUpdate(true)
+            }
+        }
+        recordEstimatedThroughput(update.estimatedThroughput)
+    }
+}
+
+// MARK: - Wave 29 Swift Implementations
+
+extension PTYSession {
+    @objc(updateDisplayBecause:)
+    func updateDisplayBecause(_ reason: String) {
+        swiftState.activityAndCadenceCoordinator.updateDisplayBecause(reason)
+    }
+
+    @objc(windowWillStartLiveResize:)
+    func windowWillStartLiveResize(_ notification: Notification) {
+        if let win = textview?.window, (notification.object as AnyObject?) === win {
+            swiftState.activityAndCadenceCoordinator.willStartLiveResize()
+        }
+    }
+
+    @objc(windowDidEndLiveResize:)
+    func windowDidEndLiveResize(_ notification: Notification) {
+        let obj = notification.object
+        let win = textview?.window
+        DLog("windowDidEndLiveResize: notification.object=\(String(describing: obj)) self.textview.window=\(String(describing: win)) match=\((obj as AnyObject?) === win)")
+        if let win, (obj as AnyObject?) === win {
+            swiftState.activityAndCadenceCoordinator.didEndLiveResize()
+        }
+    }
 }

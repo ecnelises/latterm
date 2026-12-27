@@ -38,7 +38,15 @@ final class SettingsPage: NSObject {
     let group: SettingsGroup
     @objc let scope: String
 
-    @objc init(category: SettingsCategory, tabViewItem: NSTabViewItem, controller: NSViewController) {
+    @objc let category: SettingsCategory
+    @objc let fitsViewport: Bool
+
+    @objc init(category: SettingsCategory, controller: NSViewController) {
+        self.category = category
+        switch category {
+        case .general, .appearance, .profiles, .keys, .pointer: fitsViewport = true
+        case .arrangements, .shortcuts, .advanced: fitsViewport = false
+        }
         switch category {
         case .general, .appearance, .arrangements: group = .application
         case .profiles: group = .terminal
@@ -70,7 +78,9 @@ final class SettingsPage: NSObject {
         identifier = metadata.identifier
         title = metadata.title
         image = NSImage(systemSymbolName: metadata.symbol.rawValue, accessibilityDescription: nil)
-        self.tabViewItem = tabViewItem
+        tabViewItem = NSTabViewItem(identifier: metadata.identifier)
+        tabViewItem.label = metadata.title
+        tabViewItem.view = controller.view
         self.controller = controller
         super.init()
     }

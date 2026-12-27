@@ -53,7 +53,7 @@ final class ProfileWorkspaceModel: ObservableObject {
     var onDuplicate: (() -> Void)?
     var onRemove: (() -> Void)?
     var onDefault: (() -> Void)?
-    var onCopy: (() -> Void)?
+    var onShowProfiles: (() -> Void)?
     var moreActions: [NSMenuItem] = []
 
     func refresh(pages: [(Int, ProfileFormDocumentView)]) {
@@ -155,7 +155,7 @@ struct ProfileWorkspace: View {
             let safeHeight = max(0, geometry.size.height)
             let horizontalInset: CGFloat = model.editingSession ? 20 : 32
             let availableWidth = max(0, safeWidth - horizontalInset * 2)
-            let cardWidth = min(availableWidth, ProfileFormMetrics.maxFormWidth)
+            let cardWidth = model.editingSession ? availableWidth : min(availableWidth, ProfileFormMetrics.maxFormWidth)
             let primarySections = model.sections.filter {
                 $0.task == model.task && !$0.advanced && $0.section.isFormVisible
             }
@@ -174,7 +174,7 @@ struct ProfileWorkspace: View {
                         .padding(.horizontal, horizontalInset)
                     VStack(alignment: .leading, spacing: 6) {
                         taskNavigation(compact: availableWidth < 400)
-                        Text(model.task.summary)
+                        Text(model.editingSession && model.task == .launch ? NSLocalizedString("Session name, titles, and profile", comment: "Session settings summary") : model.task.summary)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -220,7 +220,10 @@ struct ProfileWorkspace: View {
                             .frame(width: max(safeWidth, cardWidth + horizontalInset * 2), alignment: .topLeading)
                         }
                         .onChange(of: model.revealRow) { _, row in
-                            if let row { proxy.scrollTo(row, anchor: .center) }
+                            if let row {
+                                proxy.scrollTo(row, anchor: .center)
+                                model.revealRow = nil
+                            }
                         }
                     }
                 }
@@ -232,7 +235,6 @@ struct ProfileWorkspace: View {
             }
         }
         .onChange(of: model.task) { _, _ in
-            model.revealRow = nil
             model.prepareEditors()
             model.revision += 1
         }
@@ -240,17 +242,22 @@ struct ProfileWorkspace: View {
         .onChange(of: model.selectedProfile) { _, guid in model.onSelect?(guid) }
     }
 
+    private var taskPicker: some View {
+        Picker(NSLocalizedString("Settings", comment: "Profile task picker"), selection: $model.task) {
+            ForEach(ProfileTask.allCases) { task in
+                let basics = model.editingSession && task == .launch
+                Text(basics ? NSLocalizedString("Basics", comment: "Session settings") : task.title).tag(task)
+            }
+        }
+    }
+
     @ViewBuilder private func taskNavigation(compact: Bool) -> some View {
         if compact {
-            Picker(NSLocalizedString("Settings", comment: "Profile task picker"), selection: $model.task) {
-                ForEach(ProfileTask.allCases) { Text($0.title).tag($0) }
-            }
+            taskPicker
             .pickerStyle(.menu)
             .fixedSize()
         } else {
-            Picker(NSLocalizedString("Settings", comment: "Profile task picker"), selection: $model.task) {
-                ForEach(ProfileTask.allCases) { Text($0.title).tag($0) }
-            }
+            taskPicker
             .labelsHidden()
             .pickerStyle(.segmented)
             .frame(maxWidth: 460, alignment: .leading)
@@ -263,7 +270,7 @@ struct ProfileWorkspace: View {
                 HStack {
                     Text(NSLocalizedString("Current Session", comment: "Profile heading")).font(.headline)
                     Spacer()
-                    Button(NSLocalizedString("Copy to Profile…", comment: "Profile action")) { model.onCopy?() }
+                    Button(NSLocalizedString("Switch or Copy Profile", comment: "Profile action")) { model.onShowProfiles?() }
                 }
             } else {
                 HStack(alignment: .center, spacing: 8) {

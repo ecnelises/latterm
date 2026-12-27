@@ -440,4 +440,8 @@ extern NSString *const iTermDidCreateTerminalWindowNotification;
 - (NSArray<NSString *> *)currentSnippetTags;
 - (PTYTextView *)checkFirstResponder;
 
+#pragma mark - Wave 19 Coordinator Bridges
+
+- (void)finishReloadBookmarksHotKeyAndToolbelt;
+
 @end

@@ -14,6 +14,41 @@ final class TerminalSplitLayoutTests: XCTestCase {
         return split
     }
 
+    func testCompactUsesMeasuredNestedSizesAndLocalOriginsOnBothAxes() {
+        let first = SessionView(frame: .zero), top = SessionView(frame: .zero)
+        let left = SessionView(frame: .zero), right = SessionView(frame: .zero)
+        let last = SessionView(frame: .zero)
+        let row = split(vertical: true, [left, right])
+        let column = split(vertical: false, [top, row])
+        let root = split(vertical: true, [first, column, last])
+        let sizes = [first: NSSize(width: 7.5, height: 20), top: NSSize(width: 12, height: 10),
+                     left: NSSize(width: 11, height: 20), right: NSSize(width: 14, height: 22),
+                     last: NSSize(width: 15, height: 25)]
+        let rowWidth = 25 + row.dividerThickness
+        let columnHeight = 32 + column.dividerThickness
+        let columnX = 7.5 + root.dividerThickness
+        let lastX = columnX + rowWidth + root.dividerThickness
+        for _ in 0..<2 {
+            var measured = [SessionView]()
+            TerminalSplitLayout.compact(root) { pane in
+                measured.append(pane)
+                return sizes[pane]!
+            }
+            XCTAssertEqual(measured, [first, top, left, right, last])
+            XCTAssertEqual(root.frame.size, NSSize(width: lastX + 15, height: columnHeight))
+            XCTAssertEqual(column.frame, NSRect(x: columnX, y: 0, width: rowWidth, height: columnHeight))
+            XCTAssertEqual(row.frame, NSRect(x: 0, y: 10 + column.dividerThickness, width: rowWidth, height: 22))
+            XCTAssertEqual(right.frame.origin, NSPoint(x: 11 + row.dividerThickness, y: 0))
+            XCTAssertEqual(last.frame.origin, NSPoint(x: lastX, y: 0))
+        }
+    }
+
+    func testCompactEmptyRootDoesNotSubtractAPhantomDivider() {
+        let root = split(vertical: true, [])
+        TerminalSplitLayout.compact(root) { _ in XCTFail("No panes expected"); return .zero }
+        XCTAssertEqual(root.frame, .zero)
+    }
+
     func testLockedPaneDeterminesBreadthAcrossNestedSplits() {
         let top = SessionView(frame: .zero)
         let bottom = SessionView(frame: .zero)
@@ -309,9 +344,9 @@ final class TerminalSplitLayoutTests: XCTestCase {
             let drag = try XCTUnwrap(split.delegate)
             let controller = try XCTUnwrap(TmuxController(gateway: nil, clientName: "metal-divider",
                                                           profile: first.profile, profileModel: nil))
-            tab.setValue(controller, forKey: "tmuxController_")
+            tab.setTmuxController(controller)
             defer {
-                tab.setValue(nil, forKey: "tmuxController_")
+                tab.setTmuxController(nil)
                 TmuxControllerRegistry.sharedInstance().setController(nil, forClient: controller.clientName)
             }
             tab.updateUseMetal()

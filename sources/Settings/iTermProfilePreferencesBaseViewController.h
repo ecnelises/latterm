@@ -9,14 +9,12 @@
 #import "iTermPreferencesBaseViewController.h"
 #import "ProfileModel.h"
 
-@class iTermSizeRememberingView;
 @class iTermProfilePreferencesBaseViewController;
 
 @protocol iTermProfilePreferencesBaseViewControllerDelegate <NSObject>
 
 - (Profile *)profilePreferencesCurrentProfile;
 - (ProfileModel *)profilePreferencesCurrentModel;
-- (void)profilePreferencesContentViewSizeDidChange:(iTermSizeRememberingView *)view;
 - (BOOL)editingTmuxSession;
 - (void)profilePreferencesViewController:(iTermProfilePreferencesBaseViewController *)viewController
                     willSetObjectWithKey:(NSString *)key;

@@ -107,4 +107,44 @@ final class WindowArrangementGeometryTests: XCTestCase {
         XCTAssertEqual(restored.windowType(), fixture.terminal.windowType())
         XCTAssertEqual(restored.window?.frame, originalFrame)
     }
+
+    func testPreviewLayoutHandlesAllTabPositionsToolbeltAndOverflow() throws {
+        let windowRect = NSRect(x: 10, y: 20, width: 102, height: 60)
+        XCTAssertNil(WindowArrangementGeometry.previewLayout(windowRect: windowRect,
+                                                             tabCount: 0,
+                                                             tabPosition: .topTab,
+                                                             hasToolbelt: false))
+
+        let top = try XCTUnwrap(WindowArrangementGeometry.previewLayout(windowRect: windowRect,
+                                                                        tabCount: 2,
+                                                                        tabPosition: .topTab,
+                                                                        hasToolbelt: true))
+        XCTAssertEqual(top.tabsRect, NSRect(x: 11, y: 20, width: 100, height: 10))
+        XCTAssertEqual(top.tabRects.count, 2)
+        XCTAssertEqual(top.contentRect, NSRect(x: 11, y: 30, width: 100, height: 49))
+        XCTAssertEqual(top.toolbeltRect, NSRect(x: 102, y: 20, width: 9, height: 60))
+
+        let bottom = try XCTUnwrap(WindowArrangementGeometry.previewLayout(windowRect: windowRect,
+                                                                           tabCount: 2,
+                                                                           tabPosition: .bottomTab,
+                                                                           hasToolbelt: false))
+        XCTAssertEqual(bottom.tabsRect, NSRect(x: 11, y: 70, width: 100, height: 10))
+        XCTAssertEqual(bottom.contentRect, NSRect(x: 11, y: 20, width: 100, height: 49))
+        XCTAssertNil(bottom.toolbeltRect)
+
+        let left = try XCTUnwrap(WindowArrangementGeometry.previewLayout(windowRect: windowRect,
+                                                                         tabCount: 20,
+                                                                         tabPosition: .leftTab,
+                                                                         hasToolbelt: false))
+        XCTAssertEqual(left.tabsRect, NSRect(x: 11, y: 20, width: 20, height: 60))
+        XCTAssertEqual(left.contentRect, NSRect(x: 31, y: 20, width: 80, height: 59))
+        XCTAssertEqual(left.tabRects.count, 10) // clipped at window bottom (height 60, step 6)
+
+        let right = try XCTUnwrap(WindowArrangementGeometry.previewLayout(windowRect: windowRect,
+                                                                          tabCount: 2,
+                                                                          tabPosition: .rightTab,
+                                                                          hasToolbelt: false))
+        XCTAssertEqual(right.tabsRect, NSRect(x: 91, y: 20, width: 20, height: 60))
+        XCTAssertEqual(right.contentRect, NSRect(x: 11, y: 20, width: 80, height: 59))
+    }
 }

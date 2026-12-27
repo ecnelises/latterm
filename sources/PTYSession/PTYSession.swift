@@ -196,20 +196,6 @@ class PTYSessionSwiftState: NSObject {
     }
 }
 
-extension PTYSession {
-    @objc(restoreLiveSession:inTab:)
-    func restoreLiveSession(_ live: PTYSession, in tab: PTYTab?) {
-        // Swapping the pane can release the tab's last reference to this replay
-        // session. Its zoom state and teardown both belong to the displaced pane.
-        withExtendedLifetime(self) {
-            tab?.showLiveSession(live, inPlaceOf: self)
-            live.restoreState(forZoom: savedStateForZoom)
-            softTerminate()
-        }
-    }
-
-}
-
 // MARK: - Saved sessions
 extension PTYSession {
     private static let registeredContentsLock = NSLock()

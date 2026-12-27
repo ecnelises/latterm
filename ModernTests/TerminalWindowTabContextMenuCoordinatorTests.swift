@@ -67,4 +67,28 @@ final class TerminalWindowTabContextMenuCoordinatorTests: XCTestCase {
             .aqua
         )
     }
+
+    func testTabsToCloseForCloseOthersAndToRightRespectsPinnedAndMissingTarget() {
+        let tab0 = PTYTab()
+        let tab1 = PTYTab()
+        let tab2 = PTYTab()
+        let tab3 = PTYTab()
+        let orphan = PTYTab()
+        tab2.isPinned = true
+        let tabs = [tab0, tab1, tab2, tab3]
+
+        let others = TerminalWindowTabContextMenuCoordinator.tabsToCloseForCloseOthers(in: tabs, keeping: tab1)
+        XCTAssertEqual(others.count, 2)
+        XCTAssertTrue(others[0] === tab0)
+        XCTAssertTrue(others[1] === tab3)
+
+        let right = TerminalWindowTabContextMenuCoordinator.tabsToCloseToRight(in: tabs, keeping: tab0)
+        XCTAssertEqual(right.count, 2)
+        XCTAssertTrue(right[0] === tab1)
+        XCTAssertTrue(right[1] === tab3)
+
+        XCTAssertTrue(TerminalWindowTabContextMenuCoordinator.tabsToCloseToRight(in: tabs, keeping: tab3).isEmpty)
+        XCTAssertTrue(TerminalWindowTabContextMenuCoordinator.tabsToCloseToRight(in: tabs, keeping: nil).isEmpty)
+        XCTAssertTrue(TerminalWindowTabContextMenuCoordinator.tabsToCloseToRight(in: tabs, keeping: orphan).isEmpty)
+    }
 }

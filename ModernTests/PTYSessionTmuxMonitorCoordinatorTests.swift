@@ -66,4 +66,55 @@ final class PTYSessionTmuxMonitorCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.tmuxPaneKeyMode)
         coordinator.invalidateAll()
     }
+
+    func testTmuxFontSyncPolicy() {
+        XCTAssertFalse(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: true,
+            isTmuxClient: true,
+            matchesController: true,
+            variableWindowSize: false,
+            notificationWindow: 1,
+            sessionWindow: 1
+        ))
+        XCTAssertFalse(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: false,
+            isTmuxClient: false,
+            matchesController: true,
+            variableWindowSize: false,
+            notificationWindow: 1,
+            sessionWindow: 1
+        ))
+        XCTAssertFalse(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: false,
+            isTmuxClient: true,
+            matchesController: false,
+            variableWindowSize: false,
+            notificationWindow: 1,
+            sessionWindow: 1
+        ))
+        XCTAssertTrue(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: false,
+            isTmuxClient: true,
+            matchesController: true,
+            variableWindowSize: false,
+            notificationWindow: 1,
+            sessionWindow: 2
+        ))
+        XCTAssertFalse(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: false,
+            isTmuxClient: true,
+            matchesController: true,
+            variableWindowSize: true,
+            notificationWindow: 1,
+            sessionWindow: 2
+        ))
+        XCTAssertTrue(PTYSessionTmuxFontSyncPolicy.shouldApplyFontUpdate(
+            exited: false,
+            isTmuxClient: true,
+            matchesController: true,
+            variableWindowSize: true,
+            notificationWindow: 2,
+            sessionWindow: 2
+        ))
+    }
 }

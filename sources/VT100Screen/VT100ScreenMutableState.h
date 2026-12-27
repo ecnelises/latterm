@@ -6,6 +6,8 @@
 //
 
 #import <Foundation/Foundation.h>
+#import "VT100RemoteHost.h"
+#import "VT100WorkingDirectory.h"
 #import "VT100ScreenState.h"
 #import "VT100ScreenDelegate.h"
 
@@ -73,7 +75,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (iTermEventuallyConsistentIntervalTree *)mutableIntervalTree;
 - (iTermEventuallyConsistentIntervalTree *)mutableSavedIntervalTree;
-- (void)setConfig:(VT100MutableScreenConfiguration *)config;
+- (void)setConfig:(nullable VT100MutableScreenConfiguration *)config;
 
 // Specific to the mutable state. Not related to PTYSession's guid.
 @property (nonatomic, readonly) NSString *uniqueIdentifier;
@@ -107,6 +109,10 @@ NS_ASSUME_NONNULL_BEGIN
                                 name:(NSString *)name;
 
 - (void)setNeedsRedraw;
+- (void)markFoldCacheDirty;
+- (void)ensureContentEndsAt:(int)line;
+- (void)performBlockWithoutTriggers:(void (^)(void))block;
+- (void)redrawSoon;
 - (iTermTokenExecutorUnpauser *)pauseTokenExecution;
 
 #pragma mark - Scrollback
@@ -136,15 +142,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)cursorRight:(int)n;
 - (void)cursorDown:(int)n andToStartOfLine:(BOOL)toStart;
 - (void)cursorUp:(int)n andToStartOfLine:(BOOL)toStart;
-- (void)backTab:(int)n;
 - (void)advanceCursorPastLastColumn;
 
 #pragma mark Alternate Screen
 
-- (void)showAltBuffer;
-- (void)showPrimaryBuffer;
 - (void)softAlternateScreenModeDidChange;
-- (void)hideOnScreenNotesAndTruncateSpanners;
 
 #pragma mark Write Text
 
@@ -182,8 +184,6 @@ NS_ASSUME_NONNULL_BEGIN
                  rtlFound:(BOOL)rtlFound
             lineAttribute:(iTermLineAttribute)lineAttribute;
 
-- (void)appendBannerMessage:(NSString *)message;
-
 #pragma mark Bidi
 
 - (void)populateRTLStateIfNeeded;
@@ -195,15 +195,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)eraseInDisplayBeforeCursor:(BOOL)before afterCursor:(BOOL)after decProtect:(BOOL)dec;
 - (void)eraseLineBeforeCursor:(BOOL)before afterCursor:(BOOL)after decProtect:(BOOL)dec;
 - (int)numberOfLinesToPreserveWhenClearingScreen;
-- (void)clearAndResetScreenSavingLines:(int)linesToSave;
-- (void)clearScrollbackBuffer;
-- (void)clearBufferSavingPrompt:(BOOL)savePrompt;
 - (void)clearBufferWithoutTriggersSavingPrompt:(BOOL)savePrompt;
 - (void)eraseCharactersAfterCursor:(int)j;
 - (void)eraseScreenAndRemoveSelection;
 - (void)clearFromAbsoluteLineToEnd:(long long)absLine;
-- (void)clearForComposer;
-- (void)removeLastLine;
 
 void VT100ScreenEraseCell(screen_char_t *sct,
                           iTermExternalAttribute * _Nullable * _Nonnull eaOut,
@@ -211,8 +206,6 @@ void VT100ScreenEraseCell(screen_char_t *sct,
                           const screen_char_t *defaultChar);
 
 #pragma mark Bell
-
-- (void)activateBell;
 
 #pragma mark - Scroll Regions
 
@@ -225,8 +218,6 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 - (void)reverseIndex;
 - (void)forwardIndex;
 - (void)backIndex;
-- (void)insertColumns:(int)n;
-- (void)deleteColumns:(int)n;
 
 #pragma mark - Bulk Operations
 
@@ -240,42 +231,9 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 
 #pragma mark - Character Sets
 
-- (void)setCharacterSet:(int)charset usesLineDrawingMode:(BOOL)lineDrawingMode;
-
 #pragma mark - Interval Tree
 
-- (void)setName:(NSString * _Nullable)name forMark:(VT100ScreenMark *)mark;
-
-- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
-                                       oneLine:(BOOL)oneLine
-                                       ofClass:(Class)markClass;
-
-- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
-                                       oneLine:(BOOL)oneLine
-                                       ofClass:(Class)markClass
-                                      modifier:(void (^ NS_NOESCAPE _Nullable)(id<iTermMark>))modifier;
-
-// Returns nil if it was not accepted, otherwise it returns `mark`.
-- (nullable id<iTermMark>)addMark:(iTermMark *)mark
-                  onLine:(long long)line
-              singleLine:(BOOL)oneLine;
-
-- (BOOL)removeObjectFromIntervalTree:(id<IntervalTreeObject>)obj;
-
-- (void)removeIntervalTreeObjectsInRange:(VT100GridCoordRange)coordRange;
-
-- (NSMutableArray<id<IntervalTreeObject>> *)removeIntervalTreeObjectsInRange:(VT100GridCoordRange)coordRange exceptCoordRange:(VT100GridCoordRange)coordRangeToSave;
-
-// Swap onscreen notes between intervalTree_ and savedIntervalTree_.
-// IMPORTANT: Call -reloadMarkCache after this.
-- (void)swapOnscreenIntervalTreeObjects;
-
-- (void)removeInaccessibleIntervalTreeObjects;
-
 #pragma mark Tabstops
-
-- (void)setTabStopAtCursor;
-- (void)removeTabStopAtCursor;
 
 #pragma mark - Shell Integration
 
@@ -283,42 +241,12 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 
 @property (nonatomic) BOOL namedMarksDirty;
 
-// This is like addMarkStartingAtAbsoluteLine:oneLine:ofClass: but it notifies the delegate of a new mark.
-- (id<iTermMark>)addMarkOnLine:(int)line ofClass:(Class)markClass;
-- (id<iTermMark>)addMarkOnLine:(int)line column:(int)column ofClass:(Class)markClass;
-- (void)saveCursorLine;
-- (void)reloadMarkCache;
-- (void)removeNamedMark:(VT100ScreenMark *)mark;
-
 #pragma mark Prompt
 
-// This is like setPromptStartLine: but with lots of side effects that are desirable for the
-// regular shell integration flow.
-// freshLine controls the "insert a CR+LF if the cursor isn't at column 0"
-// behavior (further gated by config.shouldPlacePromptAtFirstColumn). YES for
-// OSC 133;A and for trigger-detected prompts; NO for OSC 133;P.
-// `aid` is the OSC 133 `aid=<id>` attribute (nil for trigger-detected or
-// shells that don't emit aid); when non-nil it's stamped on the resulting
-// mark and the mark is registered in marksByAid/openAidStack so the
-// matching `D;aid=<id>` can close it.
-- (VT100ScreenMark * _Nullable)promptDidStartAt:(VT100GridAbsCoord)coord
-                                   wasInCommand:(BOOL)wasInCommand
-                              detectedByTrigger:(BOOL)detectedByTrigger
-                                      freshLine:(BOOL)freshLine
-                                            aid:(NSString * _Nullable)aid;
-
-- (VT100ScreenMark * _Nullable)setPromptStartLine:(int)line
-                                detectedByTrigger:(BOOL)detectedByTrigger
-                                              aid:(NSString * _Nullable)aid;
-- (void)didUpdatePromptLocation;
 - (void)pauseAtNextPrompt:(nullable void (^)(void))paused;
 
 #pragma mark Command
 
-- (void)commandDidStart;
-// This is used when sending a command when the previous prompt was detected by a trigger since
-// we won't get any indication of the start/end of a running command.
-- (void)didSendCommand;
 // Bytes from the user (or from iTerm2 on the user's behalf) were written to the
 // pty. Ends the window in which a tokenless OSC 7 is treated as a duplicate of
 // shell integration's verified report for the same prompt. See issue 13117.
@@ -328,107 +256,18 @@ void VT100ScreenEraseCell(screen_char_t *sct,
 // Safe to call from any thread. Lets the main thread skip -inputWasWrittenToTask
 // when there's no window to close, which is nearly always.
 - (BOOL)verifiedOSC7WindowIsOpen;
-- (void)setCoordinateOfCommandStart:(VT100GridAbsCoord)coord;
-- (void)setCommandStartCoordWithoutSideEffects:(VT100GridAbsCoord)coord;
-- (void)commandDidStartAtScreenCoord:(VT100GridCoord)coord;
-- (void)commandDidStartAt:(VT100GridAbsCoord)coord;
-- (void)invalidateCommandStartCoordWithoutSideEffects;
-
-// Update the commandRange in the current prompt's mark, if present. Asynchronously
-- (void)commandRangeDidChange;
-
-- (void)setReturnCodeOfLastCommand:(int)returnCode;
-- (void)commandDidEnd;
-- (BOOL)commandDidEndAtAbsCoord:(VT100GridAbsCoord)coord;
-- (void)commandDidEndWithRange:(VT100GridCoordRange)range;
-- (void)commandWasAborted;
-- (void)assignCurrentCommandEndDate;
-- (void)didInferEndOfCommand;
-// Anything we read from here until FinalTerm C can be assumed to be the shell echoing back the command.
-- (void)composerWillSendCommand:(NSString *)command
-                     startingAt:(VT100GridAbsCoord)startAbsCoord;
 
 #pragma mark Working Directory
 
-- (void)setWorkingDirectory:(NSString * _Nullable)workingDirectory
-                  onAbsLine:(long long)absLine
-                     pushed:(BOOL)pushed
-                      token:(id<iTermOrderedToken> _Nullable)token;
-
-// This is async because it could trigger a profile change.
-- (void)currentDirectoryDidChangeTo:(NSString *)dir
-                         completion:(void (^)(void))completion;
-
-- (void)setWorkingDirectoryFromURLString:(NSString *)URLString;
-
-#pragma mark Remote Host
-
-- (void)setRemoteHostFromString:(NSString *)remoteHost;
-
 #pragma mark - Annotations
 
-- (void)removeAnnotation:(PTYAnnotation *)annotation;
-- (void)addBookmarkAnnotationForMark:(VT100ScreenMark *)mark;
-
-- (id<PTYAnnotationReading> _Nullable)addNoteWithText:(NSString *)text inAbsoluteRange:(VT100GridAbsCoordRange)absRange;
-
-- (void)addAnnotation:(id<PTYAnnotationReading>)annotation
-              inRange:(VT100GridCoordRange)range
-                focus:(BOOL)focus
-              visible:(BOOL)visible;
-
-- (void)setStringValueOfAnnotation:(id<PTYAnnotationReading>)annotation to:(NSString *)stringValue;
-
 #pragma mark - Folding
-
-- (BOOL)removeFoldsInRange:(NSRange)absRange;
-
-- (void)replaceRange:(VT100GridAbsCoordRange)range
-            withLine:(ScreenCharArray *)line
-        promptLength:(NSInteger)promptLength;
-
-// Use negative prompt length to just replace without creating a fold.
-- (void)replaceRange:(VT100GridAbsCoordRange)range
-           withLines:(NSArray<ScreenCharArray *> *)lines
-        promptLength:(NSInteger)promptLength
-          blockMarks:(NSDictionary<NSString *, iTermRange *> * _Nullable)blockMarks;
 
 #pragma mark - Portholes
 
-- (void)replaceRange:(VT100GridAbsCoordRange)range
-        withPorthole:(id<Porthole>)porthole
-            ofHeight:(int)numLines;
-- (void)addSavedIntervalTreeObjects:(NSArray<iTermSavedIntervalTreeObject *> *)savedITOs
-                           baseLine:(long long)baseLine;
-
-#pragma mark - Folding
-
-// Unfold
-- (void)replaceMark:(iTermMark *)mark
-          withLines:(NSArray<ScreenCharArray *> *)lines
-          savedITOs:(NSArray<iTermSavedIntervalTreeObject *> *)savedITOs;
-
-// This assumes that the range the mark spans is empty lines.
-- (void)changeHeightOfMark:(iTermMark *)mark to:(int)newHeight;
-
 #pragma mark - URLs
 
-- (void)linkTextInRange:(NSRange)range
-basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
-                    URL:(iTermURL *)url;
-
-- (void)linkRun:(VT100GridRun)run
-        withURL:(iTermURL *)url;
-
 #pragma mark - Highlighting
-
-- (void)highlightRun:(VT100GridRun)run
- withForegroundColor:(NSColor *)fgColor
-     backgroundColor:(NSColor *)bgColor;
-
-- (void)highlightTextInRange:(NSRange)range
-   basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
-                      colors:(NSDictionary *)colors;
 
 #pragma mark - Token Execution
 
@@ -493,13 +332,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 // from the restored stack at the end of fixUpDeserializedIntervalTree:.
 @property (nonatomic, strong, readonly) NSMutableArray<NSString *> *openAidStack;
 
-// Drop registry entries whose mark is no longer in the interval tree
-// (mark.entry == nil). Called from the two PERMANENT direct-removal
-// paths (commandWasAborted, abortSpecificAidMark:) that bypass the
-// willRemove hook. Safe to call unconditionally — it's a no-op when
-// nothing's stale.
-- (void)pruneAidRegistry;
-
 // This will be true while there's a request for a report that hasn't been responded to yet.
 @property (atomic, readonly) BOOL sendingIsBlocked;
 
@@ -515,14 +347,8 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 
 #pragma mark - Color
 
-- (void)loadInitialColorTable;
-- (void)setColor:(NSColor *)color forKey:(int)key;
-- (void)restoreColorsFromSlot:(VT100SavedColorsSlot *)slot;
-- (void)setColorsFromDictionary:(NSDictionary<NSNumber *, id> *)dict harmonize:(BOOL)harmonize;
-
 // This is the only safe way to modify the color map. Call it from the mutation thread.
 - (void)mutateColorMap:(void (^)(iTermColorMap *colorMap))block;
-- (void)darknessDidChange;
 
 #pragma mark - Cross-Thread Sync
 
@@ -548,12 +374,6 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 
 #pragma mark - State Restoration
 
-- (void)restoreFromDictionary:(NSDictionary *)dictionary
-     includeRestorationBanner:(BOOL)includeRestorationBanner
-                   reattached:(BOOL)reattached
-                    isArchive:(BOOL)isArchive
-         largeContentProvider:(id<iTermLargeContentProvider> _Nullable)largeContentProvider;
-
 // Sets the primary grid's contents and scrollback history. `history` is an array of NSData
 // containing screen_char_t's. It contains a bizarre workaround for tmux bugs.
 - (void)setHistory:(TmuxHistory *)history;
@@ -561,34 +381,9 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
 // Sets the alt grid's contents. `lines` is NSData with screen_char_t's.
 - (void)setAltScreen:(NSArray<NSData *> *)lines;
 
-// This is for ssh-related state only.
-- (void)restoreFromSavedState:(NSDictionary *)savedState;
-
 #pragma mark - Inline Images
 
-- (void)stopTerminalReceivingFile;
-- (void)fileReceiptEndedUnexpectedly;
 - (void)appendNativeImageAtCursorWithName:(NSString *)name width:(int)width;
-// Main queue
-- (BOOL)confirmBigDownloadWithBeforeSize:(NSInteger)sizeBefore
-                               afterSize:(NSInteger)afterSize
-                                    name:(NSString *)name
-                                delegate:(id<VT100ScreenDelegate>)delegate
-                                   queue:(dispatch_queue_t)queue
-                                unpauser:(iTermTokenExecutorUnpauser *)unpauser;
-
-#pragma mark - Tmux
-
-- (void)setTmuxState:(NSDictionary *)state;
-
-// Applies the modifyOtherKeys level from a tmux #{pane_key_mode} value. A value
-// that does not describe one (including the empty string from tmux before 3.5)
-// leaves it alone.
-- (void)applyTmuxPaneKeyMode:(nullable NSString *)paneKeyMode;
-
-#pragma mark - SSH
-
-- (NSString *)sshEndBannerTerminatingCount:(NSInteger)count newLocation:(NSString *)sshLocation;
 
 #pragma mark - DVR
 
@@ -604,6 +399,338 @@ basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
                           startingAfter:(int)startingAfter
                             downByLines:(int)deltaLines;
 
+@end
+
+// Methods implemented in sources/VT100Screen/VT100ScreenMutableStateSupport.swift.
+@interface VT100ScreenMutableState (SwiftSupport)
+
+#pragma mark - URLs
+
+- (void)linkTextInRange:(NSRange)range
+basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
+                    URL:(iTermURL *)url NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+- (void)linkRun:(VT100GridRun)run
+        withURL:(iTermURL *)url NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Highlighting
+
+- (void)highlightRun:(VT100GridRun)run
+ withForegroundColor:(nullable NSColor *)fgColor
+     backgroundColor:(nullable NSColor *)bgColor NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+- (void)highlightTextInRange:(NSRange)range
+   basedAtAbsoluteLineNumber:(long long)absoluteLineNumber
+                      colors:(NSDictionary *)colors NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - OSC 133 Aid Registry
+
+// Drop registry entries whose mark is no longer in the interval tree
+// (mark.entry == nil). Called from the two PERMANENT direct-removal
+// paths (commandWasAborted, abortSpecificAidMark:) that bypass the
+// willRemove hook. Safe to call unconditionally — it's a no-op when
+// nothing's stale.
+- (void)pruneAidRegistry NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Color
+
+- (void)loadInitialColorTable NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setColor:(nullable NSColor *)color forKey:(int)key NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)restoreColorsFromSlot:(VT100SavedColorsSlot *)slot NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setColorsFromDictionary:(NSDictionary<NSNumber *, id> *)dict harmonize:(BOOL)harmonize NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)darknessDidChange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Tmux
+
+- (void)setTmuxState:(NSDictionary *)state NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+// Applies the modifyOtherKeys level from a tmux #{pane_key_mode} value. A value
+// that does not describe one (including the empty string from tmux before 3.5)
+// leaves it alone.
+- (void)applyTmuxPaneKeyMode:(nullable NSString *)paneKeyMode NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - SSH
+
+- (NSString *)sshEndBannerTerminatingCount:(NSInteger)count
+                               newLocation:(nullable NSString *)sshLocation NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Character Sets, Tab Stops & Columns
+
+- (void)setCharacterSet:(int)charset usesLineDrawingMode:(BOOL)lineDrawingMode NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setTabStopAtCursor NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeTabStopAtCursor NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)backTab:(int)n NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)insertColumns:(int)n NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)deleteColumns:(int)n NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Banners
+
+- (void)appendBannerMessage:(NSString *)message NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Inline Images
+
+- (void)stopTerminalReceivingFile NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)fileReceiptEndedUnexpectedly NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+// Main queue
+- (BOOL)confirmBigDownloadWithBeforeSize:(NSInteger)sizeBefore
+                               afterSize:(NSInteger)afterSize
+                                    name:(NSString *)name
+                                delegate:(id<VT100ScreenDelegate>)delegate
+                                   queue:(dispatch_queue_t)queue
+                                unpauser:(iTermTokenExecutorUnpauser *)unpauser NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Remote Host & OSC 7
+
+- (void)setWorkingDirectoryFromURLString:(NSString *)URLString NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setRemoteHostFromString:(NSString *)remoteHost NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - State Restoration
+
+- (void)restoreFromDictionary:(NSDictionary *)dictionary
+     includeRestorationBanner:(BOOL)includeRestorationBanner
+                   reattached:(BOOL)reattached
+                    isArchive:(BOOL)isArchive
+         largeContentProvider:(id<iTermLargeContentProvider> _Nullable)largeContentProvider NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)restoreFromSavedState:(NSDictionary *)savedState NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Buffer Clear, Marks, Prompt/Command Lifecycle, Working Directory & Tree Swap (Wave 24)
+
+- (void)clearBufferSavingPrompt:(BOOL)savePrompt NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)reallyClearFromAbsoluteLineToEnd:(long long)unsafeAbsLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandDidEndWithRange:(VT100GridCoordRange)range NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeInaccessibleIntervalTreeObjects NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeNamedMark:(VT100ScreenMark *)mark NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)addBookmarkAnnotationForMark:(VT100ScreenMark *)mark NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeBookmarkAnnotationForMark:(VT100ScreenMark *)mark atAbsLine:(long long)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (VT100ScreenMark * _Nullable)setPromptStartLine:(int)line
+                                detectedByTrigger:(BOOL)detectedByTrigger
+                                              aid:(NSString * _Nullable)aid NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (VT100ScreenMark * _Nullable)promptDidStartAt:(VT100GridAbsCoord)coord
+                                   wasInCommand:(BOOL)wasInCommand
+                              detectedByTrigger:(BOOL)detectedByTrigger
+                                      freshLine:(BOOL)freshLine
+                                            aid:(NSString * _Nullable)aid NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandRangeDidChange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setWorkingDirectory:(NSString * _Nullable)workingDirectory
+                  onAbsLine:(long long)absLine
+                     pushed:(BOOL)pushed
+                      token:(id<iTermOrderedToken> _Nullable)token NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)swapOnscreenIntervalTreeObjects NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)handleTriggerDetectedPromptAt:(VT100GridAbsCoordRange)range NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Buffer Clear, Alt Screen, Marks & Shell Integration (Wave 28)
+
+- (void)clearScrollbackBuffer NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)clearAndResetScreenSavingLines:(int)linesToSave NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeLastLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)clearForComposer NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)activateBell NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (BOOL)shouldQuellBell NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)showAltBuffer NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)showPrimaryBuffer NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)hideOnScreenNotesAndTruncateSpanners NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+- (nullable id<iTermMark>)addMark:(iTermMark *)mark
+                           onLine:(long long)line
+                       singleLine:(BOOL)oneLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (nullable id<iTermMark>)addMark:(iTermMark *)mark
+                           onLine:(long long)line
+                           column:(int)column
+                       singleLine:(BOOL)oneLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)didRemoveObjectFromIntervalTree:(id<IntervalTreeObject>)obj
+                         formerInterval:(nullable Interval *)interval NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)reclaimPortholesCarriedByPermanentlyRemovedFold:(id<IntervalTreeObject>)obj NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)willRemoveScreenMarksFromIntervalTree:(NSArray<VT100ScreenMark *> *)objects NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (nullable VT100ScreenMark *)promptMarkOnLine:(int)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSArray<VT100ScreenMark *> *)promptMarksBelowLine:(int)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removePromptMarksBelowLine:(int)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSArray<id<IntervalTreeObject>> *)moveNotesOnScreenFrom:(IntervalTree *)source
+                                                        to:(IntervalTree *)dest
+                                                    offset:(long long)offset
+                                              screenOrigin:(int)screenOrigin NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSArray<iTermTuple<id<IntervalTreeObject>, Interval *> *> *)removeNotesOnScreenFrom:(IntervalTree *)source
+                                                                                offset:(long long)offset
+                                                                          screenOrigin:(int)screenOrigin NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)reloadMarkCache NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+- (void)currentDirectoryReallyDidChangeTo:(nullable NSString *)dir
+                                onAbsLine:(long long)cursorAbsLine
+                               completion:(void (^)(void))completion NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)currentDirectoryDidChangeTo:(nullable NSString *)dir
+                         completion:(void (^)(void))completion NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setHost:(nullable NSString *)host
+           user:(nullable NSString *)user
+viaSSHIntegration:(BOOL)viaSSHIntegration
+       locality:(VT100RemoteHostLocality)locality
+localityVerified:(BOOL)localityVerified
+     completion:(void (^)(void))completion NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<VT100RemoteHostReading>)setRemoteHost:(nullable NSString *)host
+                                       user:(nullable NSString *)user
+                                   locality:(VT100RemoteHostLocality)locality
+                           localityVerified:(BOOL)localityVerified
+                                     onLine:(int)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setReturnCodeOfLastCommand:(int)returnCode NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandWasAborted NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)promptEndedAndCommandStartedAt:(VT100GridCoord)commandStartLocation
+                      shortCircuitDups:(BOOL)shortCircuitDups NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)addMarksForPathsInRange:(VT100GridAbsCoordRange)absRange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSArray<ScreenCharArray *> *)contentInRange:(VT100GridAbsCoordRange)range NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (nullable id<VT100ScreenMarkReading>)updatePromptMarkRangesForPromptEndingOnLine:(int)line
+                                                                       promptText:(NSArray<ScreenCharArray *> *)promptText NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandDidEnd NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (BOOL)commandDidEndAtAbsCoord:(VT100GridAbsCoord)coord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+#pragma mark - Interval Tree, Shell Integration, Annotations, Folding & Portholes (Wave 33)
+
+// Interval Tree
+- (void)setName:(NSString * _Nullable)name forMark:(VT100ScreenMark *)mark NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
+                                       oneLine:(BOOL)oneLine
+                                       ofClass:(Class)markClass NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
+                                        column:(int)column
+                                       oneLine:(BOOL)oneLine
+                                       ofClass:(Class)markClass NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
+                                       oneLine:(BOOL)oneLine
+                                       ofClass:(Class)markClass
+                                      modifier:(void (^ _Nullable)(id<iTermMark>))modifier NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<iTermMark>)addMarkStartingAtAbsoluteLine:(long long)line
+                                        column:(int)column
+                                       oneLine:(BOOL)oneLine
+                                       ofClass:(Class)markClass
+                                      modifier:(void (^ _Nullable)(id<iTermMark>))modifier NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (BOOL)removeObjectFromIntervalTree:(id<IntervalTreeObject>)obj NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeObjectsFromIntervalTree:(NSArray<id<IntervalTreeObject>> *)objects NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeIntervalTreeObjectsInRange:(VT100GridCoordRange)coordRange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSMutableArray<id<IntervalTreeObject>> *)removeIntervalTreeObjectsInRange:(VT100GridCoordRange)coordRange
+                                                            exceptCoordRange:(VT100GridCoordRange)coordRangeToSave NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSMutableArray<id<IntervalTreeObject>> *)removeIntervalTreeObjectsInAbsRange:(VT100GridAbsCoordRange)absCoordRange
+                                                            exceptAbsCoordRange:(VT100GridAbsCoordRange)absCoordRangeToSave NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+// Shell Integration
+- (void)assignCurrentCommandEndDate NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (__kindof id<iTermMark>)addMarkOnLine:(int)line ofClass:(Class)markClass NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (id<iTermMark>)addMarkOnLine:(int)line column:(int)column ofClass:(Class)markClass NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)didUpdatePromptLocation NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeUnusedPromptMarkOnLine:(int)line NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (NSString *)intervalTreeDump NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (int)insertNewlinesBeforeAddingPromptMarkAfterPrompt:(BOOL)afterPrompt NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setCoordinateOfCommandStart:(VT100GridAbsCoord)coord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)saveCursorLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setCommandStartCoordWithoutSideEffects:(VT100GridAbsCoord)coord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)invalidateCommandStartCoordWithoutSideEffects NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)invalidateCommandStartCoord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandDidStartAtScreenCoord:(VT100GridCoord)coord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandDidStartAt:(VT100GridAbsCoord)coord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)commandDidStart NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)didSendCommand NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)composerWillSendCommand:(NSString *)command
+                     startingAt:(VT100GridAbsCoord)startAbsCoord NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)didInferEndOfCommand NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+// Annotations
+- (id<PTYAnnotationReading> _Nullable)addNoteWithText:(NSString *)text inAbsoluteRange:(VT100GridAbsCoordRange)absRange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)removeAnnotation:(PTYAnnotation *)annotation NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)addAnnotation:(id<PTYAnnotationReading>)annotation
+              inRange:(VT100GridCoordRange)range
+                focus:(BOOL)focus
+              visible:(BOOL)visible NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)setStringValueOfAnnotation:(id<PTYAnnotationReading>)annotation to:(NSString *)stringValue NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+// Folding & Portholes
+- (void)recomputeBottommostFoldAbsLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (BOOL)removeFoldsInRange:(NSRange)absRange NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)replaceRange:(VT100GridAbsCoordRange)range
+            withLine:(ScreenCharArray *)line
+        promptLength:(NSInteger)promptLength NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)replaceRange:(VT100GridAbsCoordRange)range
+           withLines:(NSArray<ScreenCharArray *> *)lines
+        promptLength:(NSInteger)promptLength
+          blockMarks:(NSDictionary<NSString *, iTermRange *> * _Nullable)blockMarks NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)replaceRange:(VT100GridAbsCoordRange)range
+        withPorthole:(id<Porthole>)porthole
+            ofHeight:(int)numLines NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)addSavedIntervalTreeObjects:(NSArray<iTermSavedIntervalTreeObject *> *)savedITOs
+                           baseLine:(long long)baseLine NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)replaceMark:(iTermMark *)mark
+          withLines:(NSArray<ScreenCharArray *> *)lines
+          savedITOs:(NSArray<iTermSavedIntervalTreeObject *> *)savedITOs NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+- (void)changeHeightOfMark:(iTermMark *)mark to:(int)newHeight NS_SWIFT_UNAVAILABLE("Implemented in VT100ScreenMutableStateSupport.swift");
+
+@end
+
+@interface VT100ScreenMutableState (Wave20Bridges)
+- (BOOL)isVerifiedOSC7WindowOpen;
+- (void)markVerifiedOSC7WindowOpen;
+- (void)loadPromptStateDictionary:(nullable NSDictionary *)dict;
+- (void)recordRestoredCursorStateWithAbsLine:(long long)absLine
+                                  gridHeight:(int)gridHeight
+                         offsetFromPreferred:(int)offset;
+- (void)markAppendedTextSinceCommandExecuted;
+- (VT100Grid * _Nullable)makeGridFromDictionary:(nullable NSDictionary *)dictionary;
+- (VT100Grid *)makeGridWithSize:(VT100GridSize)size;
+- (void)installRestoredLineBuffer:(LineBuffer *)lineBuffer;
+- (void)attachDelegateToRestoredScreenMark:(VT100ScreenMark *)mark;
+- (id<iTermResilientCoordinateDataSource>)progenitorRCDataSource;
+- (nullable id<iTermResilientCoordinateDataSource>)mainRCDataSource;
+@end
+
+@interface VT100ScreenMutableState (Wave24Bridges)
+- (void)clearKittyImages;
+- (void)clearGridFromLineToEnd:(int)line;
+- (void)clearScrollbackBufferFromLine:(int)line;
+- (void)addPausedSideEffect:(void (^)(id<VT100ScreenDelegate> delegate, iTermTokenExecutorUnpauser *unpauser))sideEffect
+                       name:(NSString *)name;
+- (BOOL)isSecureEventInputEnabled;
+- (BOOL)hasNextPromptBlock;
+- (nullable void (^)(void))consumeNextPromptBlock;
+- (void)assertOnMutationThread;
+- (VT100GridCoordRange)previousCommandRangeValue;
+- (void)recordPreviousCommandRange:(VT100GridCoordRange)range;
+- (BOOL)hadCommandFlag;
+- (void)setHadCommandFlag:(BOOL)hadCommand;
+- (dispatch_queue_t)mutationQueue;
+- (void)clearTriggerDidDetectPrompt;
+- (void)rebindResilientCoordinatesOnObject:(id)obj toDataSource:(id<iTermResilientCoordinateDataSource>)dataSource;
+- (nullable id)doppelgangerOfObject:(id)obj;
+- (nullable VT100WorkingDirectory *)workingDirectoryObjectOnOrBeforeLine:(int)line;
+- (nullable VT100ScreenMark *)addScreenMarkOnLine:(int)line;
+@end
+
+@interface VT100ScreenMutableState (Wave28Bridges)
+- (BOOL)isPromptStateMachineEnteringCommand;
+- (void)notifyPromptStateMachineDidCapturePrompt:(NSArray<ScreenCharArray *> *)promptText;
+- (void)terminalKeyReportingFlagsDidChange:(BOOL)wholeValueReplaced;
+- (void)resetTemporaryDoubleBuffer;
+- (VT100Grid *)makeAltGridWithPrimaryGridSize;
+- (void)assignSelfAsMarkDelegate:(VT100ScreenMark *)mark;
+- (nullable NSString *)lastPushedHostnameValue;
+- (VT100RemoteHostLocality)lastPushedLocalityValue;
+- (BOOL)lastPushedLocalityVerifiedValue;
+- (void)recordLastPushedHost:(NSString *)hostname
+                    locality:(VT100RemoteHostLocality)locality
+                    verified:(BOOL)verified;
+- (void)resetBlockStartAbsLineCache;
+- (void)setBlockStartAbsLine:(long long)absLine forBlockID:(NSString *)blockID;
+- (void)setAppendedTextSinceCommandExecutedFlag:(BOOL)flag;
+@end
+
+@interface VT100ScreenMutableState (Wave33Bridges)
+- (iTermMark *)makeMarkOfClass:(Class)markClass;
+- (BOOL)consumeAlertOnNextMark;
+- (void)notifyPromptStateMachineWillSendCommand;
+- (int)lengthOfStringInCells:(NSString *)string;
+- (void)assignSelfAsAnnotationDelegate:(PTYAnnotation *)annotation;
+- (NSArray<id<iTermFoldMarkReading>> *)foldMarksInAbsLineRange:(NSRange)absLineRange max:(NSUInteger)maxCount;
+- (void)setBottommostFoldAbsLine:(long long)absLine;
+- (VT100GridAbsCoordRange)wave33ReplaceRange:(VT100GridAbsCoordRange)absRange
+                                   withLines:(NSArray<ScreenCharArray *> *)replacementLines
+                                markProvider:(id<iTermWidthSavingMark> _Nullable (^ _Nullable)(void))markProvider
+                                      reason:(iTermLinesShiftedReason)reason
+                          captureRemovedITOs:(void (^ _Nullable NS_NOESCAPE)(NSArray<iTermSavedIntervalTreeObject *> * _Nullable removedITOs))captureRemovedITOs
+                         captureRemovedLines:(void (^ _Nullable NS_NOESCAPE)(NSArray<ScreenCharArray *> * _Nullable removedLines))captureRemovedLines
+                              beforeDeferred:(void (^ _Nullable NS_NOESCAPE)(VT100GridAbsCoordRange markRange))beforeDeferred;
 @end
 
 NS_ASSUME_NONNULL_END

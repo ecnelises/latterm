@@ -349,4 +349,140 @@ import QuartzCore
             updateForTransparency(ptyWindow)
         }
     }
+
+    // MARK: - Decoration Colors & Split-Pane Dimming
+
+    static func decorationBackgroundColor(
+        isMinimal: Bool,
+        minimalBackgroundColor: NSColor?,
+        resolvedTabStyle: iTermPreferencesTabStyle
+    ) -> NSColor? {
+        if isMinimal {
+            return minimalBackgroundColor
+        }
+        let whiteLevel: CGFloat
+        switch resolvedTabStyle {
+        case .TAB_STYLE_LIGHT:
+            whiteLevel = 0.70
+        case .TAB_STYLE_LIGHT_HIGH_CONTRAST:
+            whiteLevel = 0.80
+        case .TAB_STYLE_DARK:
+            whiteLevel = 0.27
+        case .TAB_STYLE_DARK_HIGH_CONTRAST:
+            whiteLevel = 0.17
+        case .TAB_STYLE_AUTOMATIC,
+             .TAB_STYLE_COMPACT,
+             .TAB_STYLE_MINIMAL:
+            it_assert(false, "Unexpected resolved tab style \(resolvedTabStyle.rawValue)")
+            whiteLevel = 0
+        @unknown default:
+            it_assert(false, "Unexpected resolved tab style \(resolvedTabStyle.rawValue)")
+            whiteLevel = 0
+        }
+        return NSColor(calibratedWhite: whiteLevel, alpha: 1)
+    }
+
+    static func decorationControlColor(
+        isMinimal: Bool,
+        minimalDividerProminence: Double,
+        dimOnlyText: Bool,
+        dimInactiveSplitPanes: Bool,
+        otherSessionBackgroundColors: [NSColor],
+        decorationBackgroundColor: NSColor?,
+        resolvedTabStyle: iTermPreferencesTabStyle
+    ) -> NSColor? {
+        if isMinimal {
+            if minimalDividerProminence == 0 && !dimOnlyText && dimInactiveSplitPanes {
+                // Use the dimmed background color to keep the divider invisible. Issue 9327.
+                let unique = Set(otherSessionBackgroundColors)
+                if unique.count == 1, let single = unique.first {
+                    return single
+                }
+            }
+            guard let color = decorationBackgroundColor else {
+                return nil
+            }
+            let target: Double = color.perceivedBrightness < 0.5 ? 1 : 0
+            return color.colorDimmed(by: minimalDividerProminence, towardsGrayLevel: target)
+        }
+        switch resolvedTabStyle {
+        case .TAB_STYLE_LIGHT,
+             .TAB_STYLE_LIGHT_HIGH_CONTRAST:
+            return .lightGray
+        case .TAB_STYLE_DARK,
+             .TAB_STYLE_DARK_HIGH_CONTRAST:
+            return .darkGray
+        case .TAB_STYLE_AUTOMATIC,
+             .TAB_STYLE_COMPACT,
+             .TAB_STYLE_MINIMAL:
+            it_assert(false, "Unexpected resolved tab style \(resolvedTabStyle.rawValue)")
+            return .darkGray
+        @unknown default:
+            it_assert(false, "Unexpected resolved tab style \(resolvedTabStyle.rawValue)")
+            return .darkGray
+        }
+    }
+
+    @objc(shouldDimSessionForDimInactive:isActive:broadcastsToSession:broadcastsToCurrentSession:)
+    static func shouldDimSession(
+        dimInactiveSplitPanes: Bool,
+        isActiveSession: Bool,
+        broadcastsToSession: Bool,
+        broadcastsToCurrentSession: Bool
+    ) -> Bool {
+        if !dimInactiveSplitPanes || isActiveSession {
+            return false
+        }
+        if !broadcastsToSession {
+            return true
+        }
+        return !broadcastsToCurrentSession
+    }
+
+    @objc func decorationBackgroundColor() -> NSColor? {
+        guard let terminal else { return nil }
+        let preferredStyle = iTermPreferencesTabStyle(
+            rawValue: iTermPreferences.int(forKey: kPreferenceKeyTabStyle)
+        ) ?? .TAB_STYLE_AUTOMATIC
+        let isMinimal = (preferredStyle == .TAB_STYLE_MINIMAL)
+        let resolvedStyle = terminal.window?.effectiveAppearance.it_tabStyle(preferredStyle) ?? .TAB_STYLE_LIGHT
+        return Self.decorationBackgroundColor(
+            isMinimal: isMinimal,
+            minimalBackgroundColor: isMinimal ? terminal.minimalTabStyleBackgroundColor() : nil,
+            resolvedTabStyle: resolvedStyle
+        )
+    }
+
+    @objc func decorationControlColor() -> NSColor? {
+        guard let terminal else { return nil }
+        let preferredStyle = iTermPreferencesTabStyle(
+            rawValue: iTermPreferences.int(forKey: kPreferenceKeyTabStyle)
+        ) ?? .TAB_STYLE_AUTOMATIC
+        let isMinimal = (preferredStyle == .TAB_STYLE_MINIMAL)
+        let prominence = Double(iTermAdvancedSettingsModel.minimalSplitPaneDividerProminence())
+        let dimOnlyText = iTermPreferences.dimOnlyText()
+        let dimInactive = iTermPreferences.bool(forKey: kPreferenceKeyDimInactiveSplitPanes)
+        let otherColors: [NSColor]
+        if isMinimal && prominence == 0 && !dimOnlyText && dimInactive {
+            let current = terminal.currentSession()
+            otherColors = (terminal.allSessions() ?? []).compactMap { session in
+                if session === current {
+                    return nil
+                }
+                return session.effectiveProcessedBackgroundColor
+            }
+        } else {
+            otherColors = []
+        }
+        let resolvedStyle = terminal.window?.effectiveAppearance.it_tabStyle(preferredStyle) ?? .TAB_STYLE_LIGHT
+        return Self.decorationControlColor(
+            isMinimal: isMinimal,
+            minimalDividerProminence: prominence,
+            dimOnlyText: dimOnlyText,
+            dimInactiveSplitPanes: dimInactive,
+            otherSessionBackgroundColors: otherColors,
+            decorationBackgroundColor: isMinimal ? decorationBackgroundColor() : nil,
+            resolvedTabStyle: resolvedStyle
+        )
+    }
 }

@@ -179,7 +179,7 @@ final class PTYTabRestoration: NSObject {
                 return views.insert(ObjectIdentifier(view)).inserted
             }
             if let reused = iTermSplitTreeRebuilder.reusableView(in: node, map: viewMap) {
-                return views.insert(ObjectIdentifier(reused.view)).inserted
+                return views.insert(ObjectIdentifier(reused)).inserted
             }
             return true
         }
@@ -215,8 +215,8 @@ final class PTYTabRestoration: NSObject {
     func restore(in tab: PTYTab, named name: String?, objectType: iTermObjectType,
                  partialAttachments: PTYTab.Arrangement?, options: PTYTab.Arrangement?) -> Bool {
         restore(in: tab, objectType: objectType) { saved, view, type in
-            PTYSession(fromArrangement: saved, named: name, in: view, with: tab, for: type,
-                       partialAttachments: partialAttachments, options: options)
+            PTYSession.session(fromArrangement: saved, named: name, in: view, with: tab, for: type,
+                               partialAttachments: partialAttachments, options: options)
         }
     }
 
@@ -439,7 +439,6 @@ extension PTYTab {
         }
         if complete, let idMap {
             for (offset, pane) in mappedPanes.enumerated() {
-                pane.saveFrameSize()
                 idMap[NSNumber(value: firstID + offset)] = pane
             }
         }

@@ -1,3 +1,76 @@
+Version 26.12.5
+
+- Retire the last three non-MainMenu XIBs into
+  programmatic AppKit views across Import Status,
+  BetterFontPicker, and SearchableComboListView.
+
+- Align UPSTREAM anchor with iTerm2 v3.7.11 and
+  port high-value security, rendering, and VT100
+  fixes:
+  - Refuse CSI 13 t, CSI 14 t, and OSC 134 when
+    the terminal is untrusted.
+  - Restrict Kitty t=f image loads to local PNG
+    files with absolute paths and a size cap.
+  - Support LNM (CSI 20 h/l), reset ISO/DEC
+    protection on reset, let DECSCL raise level,
+    and emit ITU T.416 empty color space in SGR.
+  - Fix Smart Cursor Color right-neighbor and
+    scrolled-back Metal row lookup; avoid laying
+    out SessionView on unchanged profile reloads.
+  - Fix event-tap debug log crash, dead-key
+    Return double-send, 10000px image limit,
+    toast panel Space switches, and AlertTrigger
+    thread race.
+
+- Use copy-on-write grid cell storage, fast line
+  metadata copying, and coalesced URL-store state
+  invalidation to cut memory churn during output.
+
+- Add includes with multi-file live reload, color
+  preset inheritance, typo warnings, and expanded
+  settings to config.toml.
+
+- Avoid wasting work and crashing on empty SSH
+  sequences when duplicating a session.
+
+- Fix a double period in the SSH exit banner when
+  multiple SSH sessions end at once.
+
+Show running jobs from all sessions in close
+prompts and cap the displayed list at ten. Avoid
+crashing when closing tabs to the right of a
+missing tab.
+
+Keep focus on the current pane when closing
+a screenshot or filter in another pane.
+
+Route output alerts to the pane that wrote
+the output. Update tab status on focus changes.
+Ignore hidden panes when enabling Metal.
+
+Check the target pane and available space
+before creating or moving a split.
+
+Keep directional focus on the correct pane
+when navigating a zoomed split.
+
+Honor custom divider widths in tmux layouts.
+Fix nested split positions after resizing.
+Keep filtered tmux panes attached to the
+correct divider during a drag.
+
+Fix Edit Session navigation and profile copying.
+Keep hidden session editors offscreen when
+switching panes.
+
+Clear detached delegate and map entries when
+swapping panes or buried peers, and fit swapped
+panes in their new tab.
+
+Avoid moving a peer toolbar when a swap is
+blocked. Invalidate the tmux title monitor when
+a tab closes.
+
 Latterm 26.12.4
 
 Reviewed through upstream iTerm2 3.7.6.

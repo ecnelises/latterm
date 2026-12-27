@@ -3,6 +3,19 @@ import XCTest
 
 final class PTYSessionProfileAndLoggingCoordinatorTests: XCTestCase {
     @MainActor
+    func testHiddenSessionEditorDoesNotFollowTerminalEvents() throws {
+        let panel = PreferencePanel.sessionsInstance()
+        _ = panel.window
+        defer { panel.close() }
+        let session = try XCTUnwrap(PTYSession(synthetic: false))
+        session.profile = [KEY_GUID: try XCTUnwrap(ProfileModel.freshGuid()), KEY_NAME: "Background"]
+        SessionEditorCoordinator.follow(session)
+        SessionEditorCoordinator.didTerminate(session, replacement: session)
+        XCTAssertFalse(session.isDivorced)
+        XCTAssertFalse(panel.windowIfLoaded?.isVisible == true)
+    }
+
+    @MainActor
     func testLoggingRoutesOutputAndClosesEachFormatIndependently() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -363,5 +376,177 @@ final class PTYSessionProfileAndLoggingCoordinatorTests: XCTestCase {
         XCTAssertFalse(PTYSessionTabStatusNotificationPolicy.shouldPostNotification(previousStatusText: nil, newStatusText: "wait", priorityAllowsNotification: false))
         XCTAssertTrue(PTYSessionTabStatusNotificationPolicy.shouldPostNotification(previousStatusText: nil, newStatusText: "wait", priorityAllowsNotification: true))
         XCTAssertTrue(PTYSessionTabStatusNotificationPolicy.shouldPostNotification(previousStatusText: "work", newStatusText: "wait", priorityAllowsNotification: true))
+    }
+
+    // MARK: - Wave 18
+
+    func testResolveProfileNameChangeForSharedDivorcedAndOverriddenCases() {
+        let sharedNoOverride = PTYSessionProfileApplication.resolveProfileNameChange(
+            newName: "New",
+            existingAutoNameFormat: "Old",
+            existingProfileName: "OldProfile",
+            hasIconOrTriggerNameOverride: false,
+            isDivorced: false,
+            overridesName: false,
+            originalProfileName: "OrigName",
+            sharedProfileName: "SharedName"
+        )
+        XCTAssertEqual(sharedNoOverride, .init(autoNameFormat: "New", profileName: "OrigName"))
+
+        let sharedWithIcon = PTYSessionProfileApplication.resolveProfileNameChange(
+            newName: "New",
+            existingAutoNameFormat: "Custom",
+            existingProfileName: "OldProfile",
+            hasIconOrTriggerNameOverride: true,
+            isDivorced: false,
+            overridesName: false,
+            originalProfileName: "OrigName",
+            sharedProfileName: "SharedName"
+        )
+        XCTAssertEqual(sharedWithIcon, .init(autoNameFormat: "Custom", profileName: "OrigName"))
+
+        let divorcedOverride = PTYSessionProfileApplication.resolveProfileNameChange(
+            newName: "Local",
+            existingAutoNameFormat: "Icon",
+            existingProfileName: "Fallback",
+            hasIconOrTriggerNameOverride: true,
+            isDivorced: true,
+            overridesName: true,
+            originalProfileName: "OrigName",
+            sharedProfileName: "SharedName"
+        )
+        XCTAssertEqual(divorcedOverride, .init(autoNameFormat: "Local", profileName: "SharedName"))
+
+        let divorcedMissingShared = PTYSessionProfileApplication.resolveProfileNameChange(
+            newName: "Local",
+            existingAutoNameFormat: nil,
+            existingProfileName: "Fallback",
+            hasIconOrTriggerNameOverride: false,
+            isDivorced: true,
+            overridesName: true,
+            originalProfileName: "OrigName",
+            sharedProfileName: nil
+        )
+        XCTAssertEqual(divorcedMissingShared, .init(autoNameFormat: "Local", profileName: "Fallback"))
+    }
+
+    func testProfileApplicationPoliciesTmuxSyncLibtickitTabColorAndPresetModes() {
+        XCTAssertFalse(PTYSessionProfileApplication.shouldMarkTmuxTitleOutOfSync(
+            isTmuxClient: false, currentProfileName: "A", newProfileName: "B"
+        ))
+        XCTAssertTrue(PTYSessionProfileApplication.shouldMarkTmuxTitleOutOfSync(
+            isTmuxClient: true, currentProfileName: nil, newProfileName: "B"
+        ))
+        XCTAssertTrue(PTYSessionProfileApplication.shouldMarkTmuxTitleOutOfSync(
+            isTmuxClient: true, currentProfileName: "A", newProfileName: "B"
+        ))
+        XCTAssertFalse(PTYSessionProfileApplication.shouldMarkTmuxTitleOutOfSync(
+            isTmuxClient: true, currentProfileName: "A", newProfileName: "A"
+        ))
+
+        XCTAssertTrue(PTYSessionProfileApplication.shouldEnableCSIuForLibtickit(modifyOtherKeysSetting: -1, profileWantsTickit: true))
+        XCTAssertFalse(PTYSessionProfileApplication.shouldEnableCSIuForLibtickit(modifyOtherKeysSetting: -1, profileWantsTickit: false))
+        XCTAssertFalse(PTYSessionProfileApplication.shouldEnableCSIuForLibtickit(modifyOtherKeysSetting: 2, profileWantsTickit: true))
+
+        XCTAssertEqual(PTYSessionProfileApplication.tmuxTabColorString(useTabColor: false, color: .red), iTermTmuxTabColorNone)
+        XCTAssertEqual(PTYSessionProfileApplication.tmuxTabColorString(useTabColor: true, color: nil), iTermTmuxTabColorNone)
+        XCTAssertEqual(
+            PTYSessionProfileApplication.tmuxTabColorString(useTabColor: true, color: NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)),
+            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).hexString()
+        )
+
+        XCTAssertFalse(PTYSessionProfileApplication.presetUsesModes([KEY_FOREGROUND_COLOR: [:]]))
+        XCTAssertTrue(PTYSessionProfileApplication.presetUsesModes([KEY_FOREGROUND_COLOR + COLORS_LIGHT_MODE_SUFFIX: [:]]))
+    }
+
+    func testWave25BellConfigurationAndRevealPolicies() {
+        XCTAssertTrue(PTYSessionBellNotificationPolicy.shouldSendNotification(
+            flagChanged: true,
+            bellOn: true,
+            keyIsARepeat: false,
+            shouldPostUserNotification: true,
+            sendBellAlertEnabled: true
+        ))
+        XCTAssertFalse(PTYSessionBellNotificationPolicy.shouldSendNotification(
+            flagChanged: false,
+            bellOn: true,
+            keyIsARepeat: false,
+            shouldPostUserNotification: true,
+            sendBellAlertEnabled: true
+        ))
+        XCTAssertFalse(PTYSessionBellNotificationPolicy.shouldSendNotification(
+            flagChanged: true,
+            bellOn: false,
+            keyIsARepeat: false,
+            shouldPostUserNotification: true,
+            sendBellAlertEnabled: true
+        ))
+        XCTAssertFalse(PTYSessionBellNotificationPolicy.shouldSendNotification(
+            flagChanged: true,
+            bellOn: true,
+            keyIsARepeat: true,
+            shouldPostUserNotification: true,
+            sendBellAlertEnabled: true
+        ))
+        XCTAssertEqual(
+            PTYSessionBellNotificationPolicy.notificationDescription(sessionName: "zsh", tabNumber: 3),
+            String(
+                format: NSLocalizedString("Session “%@” in tab #%d rang the bell.", comment: "User notification"),
+                "zsh",
+                Int32(3)
+            )
+        )
+
+        XCTAssertNil(PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: false,
+            promptAllowsAutoComposer: true,
+            desiredHeight: 40,
+            lineHeight: 16
+        ))
+        XCTAssertNil(PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: true,
+            promptAllowsAutoComposer: false,
+            desiredHeight: 40,
+            lineHeight: 16
+        ))
+        XCTAssertNil(PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: true,
+            promptAllowsAutoComposer: true,
+            desiredHeight: 40,
+            lineHeight: 0
+        ))
+        XCTAssertEqual(PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: true,
+            promptAllowsAutoComposer: true,
+            desiredHeight: 8,
+            lineHeight: 16
+        ), 1)
+        XCTAssertEqual(PTYSessionConfigurationPolicy.composerDesiredRows(
+            autoComposerEnabled: true,
+            promptAllowsAutoComposer: true,
+            desiredHeight: 50,
+            lineHeight: 16
+        ), 3)
+
+        XCTAssertFalse(PTYSessionProfileSettingRevealPolicy.shouldUseSessionsPreferencePanel(
+            isDivorced: false,
+            overridesStatusBarLayout: true,
+            overridesShowStatusBar: true
+        ))
+        XCTAssertFalse(PTYSessionProfileSettingRevealPolicy.shouldUseSessionsPreferencePanel(
+            isDivorced: true,
+            overridesStatusBarLayout: false,
+            overridesShowStatusBar: false
+        ))
+        XCTAssertTrue(PTYSessionProfileSettingRevealPolicy.shouldUseSessionsPreferencePanel(
+            isDivorced: true,
+            overridesStatusBarLayout: true,
+            overridesShowStatusBar: false
+        ))
+        XCTAssertTrue(PTYSessionProfileSettingRevealPolicy.shouldUseSessionsPreferencePanel(
+            isDivorced: true,
+            overridesStatusBarLayout: false,
+            overridesShowStatusBar: true
+        ))
     }
 }

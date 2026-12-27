@@ -244,7 +244,7 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
 
         let synthetic = makeSession()
         synthetic.genericScope.setValue("replay", forVariableNamed: iTermVariableKeySessionName)
-        tab.replaceActiveSession(withSyntheticSession: synthetic)
+        XCTAssertTrue(tab.install(synthetic, replacing: live))
         tab.name(of: synthetic, didChangeTo: "replay")
         XCTAssertEqual(titleLine(of: tab), "replay", "test setup: the synthetic session owns the title")
 
@@ -258,7 +258,7 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
         live.genericScope.setValue(sessionName,
                                    forVariableNamed: iTermVariableKeySessionPresentationName)
 
-        tab.showLiveSession(live, inPlaceOf: synthetic)
+        XCTAssertTrue(tab.showLiveSession(live, inPlaceOf: synthetic))
 
         XCTAssertEqual(titleLine(of: tab), sessionName,
                        "leaving the synthetic session must put the live session's title back")
@@ -270,17 +270,13 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
     }
 
     /// Entering a swap must set the tab title as synchronously as leaving one does.
-    /// -replaceActiveSessionWithSyntheticSession: asks the synthetic session's name
-    /// controller to update, but that publish lands in -nameOfSession:didChangeTo:
-    /// before activeSession_ has been reassigned, so the guard there drops it and
-    /// only a later main-queue turn would repair the title.
     func testTitleFollowsSyntheticSessionOnEntry() {
-        let (tab, _) = makeTab()
+        let (tab, live) = makeTab()
         XCTAssertEqual(titleLine(of: tab), sessionName)
 
         let synthetic = makeSession()
         synthetic.genericScope.setValue("replay", forVariableNamed: iTermVariableKeySessionName)
-        tab.replaceActiveSession(withSyntheticSession: synthetic)
+        XCTAssertTrue(tab.install(synthetic, replacing: live))
 
         // Deliberately no -nameOfSession:didChangeTo: call: the swap itself has to
         // have set the title. The assertion is "no longer the live session's"
@@ -375,7 +371,7 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
     func testTabTitleFollowsNewlyActivePane() {
         let (tab, first) = makeTab()
         let second = makeSession()
-        tab.splitVertically(true, newSession: second, before: false, targetSession: first)
+        XCTAssertTrue(tab.splitVertically(true, newSession: second, before: false, targetSession: first))
 
         // The split spins the runloop, so each profile-less session's name
         // controller has had a chance to land its " " placeholder. Set the names
@@ -406,7 +402,7 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
     func testTabTitleIsCurrentWhenSessionBecameKeyIsPosted() {
         let (tab, first) = makeTab()
         let second = makeSession()
-        tab.splitVertically(true, newSession: second, before: false, targetSession: first)
+        XCTAssertTrue(tab.splitVertically(true, newSession: second, before: false, targetSession: first))
         for (session, name) in [(first, sessionName), (second, "vim")] {
             session.genericScope.setValue(name, forVariableNamed: iTermVariableKeySessionName)
             session.genericScope.setValue(nil,
@@ -494,9 +490,9 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
     // MARK: - tmux tabs
 
     /// Makes `tab` report itself as a tmux tab. -isTmuxTab is just
-    /// `tmuxController_ != nil` and none of the title code messages the controller,
+    /// `tmuxController != nil` and none of the title code messages the controller,
     /// so one built without a gateway is enough to reach the tmux branch of
-    /// -updateTabTitleForCurrentSessionName:. The ivar has no setter, hence KVC.
+    /// -updateTabTitleForCurrentSessionName:.
     private func makeTmuxTab(file: StaticString = #filePath,
                              line: UInt = #line) -> (PTYTab, PTYSession) {
         let (tab, session) = makeTab()
@@ -505,7 +501,7 @@ final class PTYTabManualTitleRefreshTests: XCTestCase {
                                         profile: [:],
                                         profileModel: nil)!
         tmuxControllers.append(controller)
-        tab.setValue(controller, forKey: "tmuxController_")
+        tab.setTmuxController(controller)
         XCTAssertTrue(tab.isTmuxTab, "test setup: the tab must take the tmux branch",
                       file: file, line: line)
         return (tab, session)

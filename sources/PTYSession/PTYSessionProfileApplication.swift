@@ -81,6 +81,233 @@ private func profileChoice<T: RawRepresentable>(_ raw: T.RawValue, among choices
             Self.publishBadge(badge?.evaluatedString, in: session)
         }
     }
+
+    // MARK: - Wave 18: Profile Name, Presets, Tab Color & Full Profile Application
+
+    struct ProfileNameResolution: Equatable {
+        let autoNameFormat: String?
+        let profileName: String?
+    }
+
+    static func resolveProfileNameChange(
+        newName: String?,
+        existingAutoNameFormat: String?,
+        existingProfileName: String?,
+        hasIconOrTriggerNameOverride: Bool,
+        isDivorced: Bool,
+        overridesName: Bool,
+        originalProfileName: String?,
+        sharedProfileName: String?
+    ) -> ProfileNameResolution {
+        let isChangeToLocalName = isDivorced && overridesName
+        let autoNameFormat: String?
+        if isChangeToLocalName || !hasIconOrTriggerNameOverride {
+            autoNameFormat = newName
+        } else {
+            autoNameFormat = existingAutoNameFormat ?? newName
+        }
+        let profileName: String?
+        if !overridesName {
+            profileName = originalProfileName
+        } else {
+            profileName = sharedProfileName ?? existingProfileName
+        }
+        return ProfileNameResolution(autoNameFormat: autoNameFormat, profileName: profileName)
+    }
+
+    static func shouldMarkTmuxTitleOutOfSync(
+        isTmuxClient: Bool,
+        currentProfileName: String?,
+        newProfileName: String?
+    ) -> Bool {
+        guard isTmuxClient else {
+            return false
+        }
+        guard let currentProfileName else {
+            return true
+        }
+        return currentProfileName != newProfileName
+    }
+
+    static func shouldEnableCSIuForLibtickit(
+        modifyOtherKeysSetting: Int32,
+        profileWantsTickit: Bool
+    ) -> Bool {
+        return modifyOtherKeysSetting == -1 && profileWantsTickit
+    }
+
+    static func tmuxTabColorString(useTabColor: Bool, color: NSColor?) -> String {
+        guard useTabColor, let color else {
+            return iTermTmuxTabColorNone
+        }
+        return color.hexString()
+    }
+
+    static func presetUsesModes(_ preset: NSDictionary) -> Bool {
+        return preset[KEY_FOREGROUND_COLOR + COLORS_LIGHT_MODE_SUFFIX] != nil
+    }
+
+    @objc(tabColorInProfile:dark:)
+    static func tabColor(inProfile profile: [AnyHashable: Any], dark: Bool) -> NSColor? {
+        guard iTermProfilePreferences.bool(forTabColorKey: KEY_USE_TAB_COLOR, dark: dark, profile: profile) else {
+            return nil
+        }
+        return iTermProfilePreferences.color(forTabColorKey: KEY_TAB_COLOR, dark: dark, profile: profile)
+    }
+
+    @objc(applyColorsFromPresetNamed:toSession:)
+    static func applyColors(fromPresetNamed presetName: String, to session: PTYSession) {
+        guard let settings = iTermColorPresets.preset(withName: presetName) else {
+            return
+        }
+        let usesModes = presetUsesModes(settings as NSDictionary)
+        for colorName in ProfileModel.colorKeys(withModes: usesModes) {
+            if let colorDict = (settings as NSDictionary).iterm_presetColor(withName: colorName) {
+                session.setSessionSpecificProfileValues([colorName: colorDict])
+            }
+        }
+        session.setSessionSpecificProfileValues([
+            KEY_USE_SEPARATE_COLORS_FOR_LIGHT_AND_DARK_MODE: usesModes
+        ])
+    }
+
+    @objc(handleProfileNameChangeTo:inSession:)
+    func handleProfileNameChange(to name: String?, in session: PTYSession) {
+        let scope = session.genericScope
+        let overridesName = session.profileOverridesContainsKey(KEY_NAME)
+        let hasIconOrTriggerOverride =
+            scope.value(forVariableName: iTermVariableKeySessionIconName) != nil ||
+            scope.value(forVariableName: iTermVariableKeySessionTriggerName) != nil
+        let sharedProfileName: String? = (session.profile?[KEY_ORIGINAL_GUID] as? String).flatMap {
+            ProfileModel.sharedInstance()?.bookmark(withGuid: $0)?[KEY_NAME] as? String
+        }
+        let resolved = Self.resolveProfileNameChange(
+            newName: name,
+            existingAutoNameFormat: scope.value(forVariableName: iTermVariableKeySessionAutoNameFormat) as? String,
+            existingProfileName: scope.value(forVariableName: iTermVariableKeySessionProfileName) as? String,
+            hasIconOrTriggerNameOverride: hasIconOrTriggerOverride,
+            isDivorced: session.isDivorced,
+            overridesName: overridesName,
+            originalProfileName: session.originalProfile?[KEY_NAME] as? String,
+            sharedProfileName: sharedProfileName
+        )
+        scope.setValuesFrom([
+            iTermVariableKeySessionAutoNameFormat: resolved.autoNameFormat as Any? ?? NSNull(),
+            iTermVariableKeySessionProfileName: resolved.profileName as Any? ?? NSNull()
+        ])
+    }
+
+    @MainActor
+    @objc(applyPreferencesFromAddressBookEntry:terminal:toSession:)
+    func applyPreferences(
+        _ aePrefs: [AnyHashable: Any]?,
+        terminal: VT100Terminal?,
+        to session: PTYSession
+    ) {
+        guard let aDict = aePrefs ?? ProfileModel.sharedInstance()?.defaultBookmark() else {
+            DLog("uh oh! no default dict!")
+            return
+        }
+        if aePrefs == nil {
+            DLog("nil dict, use default")
+        }
+        DLog("\(session): set prefs to address book entry:\n\(aDict)")
+
+        if Self.shouldMarkTmuxTitleOutOfSync(
+            isTmuxClient: session.isTmuxClient,
+            currentProfileName: session.profile?[KEY_NAME] as? String,
+            newProfileName: aePrefs?[KEY_NAME] as? String
+        ) {
+            session.swiftState.tmuxMonitorCoordinator.tmuxTitleOutOfSync = true
+        }
+
+        session.loadColors(fromProfile: aDict)
+        session.applyBackgroundImageProfile(aDict)
+        session.backgroundImageMode = iTermBackgroundImageMode(
+            rawValue: iTermProfilePreferences.unsignedInteger(forKey: KEY_BACKGROUND_IMAGE_MODE, inProfile: aDict)
+        ) ?? .stretch
+
+        let dark = NSApp.effectiveAppearance.it_isDark
+        session.colorFgBgVariable = PTYSessionProfilePalette.colorFgBg(
+            profile: aDict,
+            keyProfile: session.profile,
+            dark: dark
+        )
+
+        session.transparency = Float(iTermProfilePreferences.float(forKey: KEY_TRANSPARENCY, inProfile: aDict))
+        session.setTransparencyAffectsOnlyDefaultBackgroundColorFlag(
+            iTermProfilePreferences.bool(
+                forKey: KEY_TRANSPARENCY_AFFECTS_ONLY_DEFAULT_BACKGROUND_COLOR,
+                inProfile: aDict
+            )
+        )
+
+        session.applyProfileTypography(aDict)
+
+        let currentTab = session.delegate?.parentWindow()?.currentTab()
+        if currentTab == nil || session.delegate?.sessionBelongsToVisibleTab() == true {
+            session.delegate?.recheckBlur()
+        }
+
+        session.textview?.applySelectionAndGlyphProfile(aDict)
+        let encoding = iTermProfilePreferences.unsignedInteger(forKey: KEY_CHARACTER_ENCODING, inProfile: aDict)
+        let termVariable = iTermProfilePreferences.string(forKey: KEY_TERMINAL_TYPE, inProfile: aDict)
+        let unicodeVersion = iTermProfilePreferences.integer(forKey: KEY_UNICODE_VERSION, inProfile: aDict)
+        session.applyProfileEncoding(
+            encoding,
+            termVariable: termVariable,
+            unicodeVersion: unicodeVersion,
+            terminal: terminal
+        )
+        terminal?.answerBackString = iTermProfilePreferences.string(forKey: KEY_ANSWERBACK_STRING, inProfile: aDict) ?? ""
+        applyBehavior(aDict, to: session)
+        session.applyTerminalModes(from: aDict, terminal: terminal)
+        session.applyProfileDecorations(aDict)
+        applyLabels(aDict, to: session)
+        session.ensureAutomaticProfileSwitchingContext()
+        refreshBadge(in: session)
+
+        session.setFontTable(
+            FontTable.fontTable(forProfile: aDict),
+            horizontalSpacing: CGFloat(iTermProfilePreferences.float(forKey: KEY_HORIZONTAL_SPACING, inProfile: aDict)),
+            verticalSpacing: CGFloat(iTermProfilePreferences.float(forKey: KEY_VERTICAL_SPACING, inProfile: aDict))
+        )
+
+        session.updateSessionHotkey(forProfile: aDict)
+        session.delegate?.realParentWindow()?.invalidateRestorableState()
+
+        let modifyOtherKeys = session.screen.terminalSendModifiers?[4].int32Value ?? 0
+        if Self.shouldEnableCSIuForLibtickit(
+            modifyOtherKeysSetting: modifyOtherKeys,
+            profileWantsTickit: iTermProfilePreferences.bool(forKey: KEY_USE_LIBTICKIT_PROTOCOL, inProfile: aDict)
+        ) {
+            session.sessionKeyMappingMode = .csIu
+        }
+
+        if session.isTmuxClient {
+            let screenDark = session.screen.colorMap.darkMode
+            let useTabColor = iTermProfilePreferences.bool(forTabColorKey: KEY_USE_TAB_COLOR, dark: screenDark, profile: aDict)
+            let tabColorDict = useTabColor
+                ? iTermProfilePreferences.object(forTabColorKey: KEY_TAB_COLOR, dark: screenDark, profile: aDict)
+                : nil
+            let tabColor = tabColorDict.flatMap { ITAddressBookMgr.decodeColor($0) }
+            session.tmuxController?.setTabColorString(
+                Self.tmuxTabColorString(useTabColor: useTabColor, color: tabColor),
+                forWindowPane: session.tmuxPane
+            )
+        }
+
+        session.swiftState.geometryAndBindingsCoordinator.updateBindings(fromProfile: aDict)
+        let graphics = session.swiftState.focusAndGraphicCoordinator
+        session.delegate?.sessionDidChangeGraphic(
+            session,
+            shouldShow: graphics.shouldShowTabGraphic(forProfile: aDict),
+            image: graphics.tabGraphic(forProfile: aDict)
+        )
+        session.delegate?.sessionUpdateMetalAllowed()
+        session.profileNameDidChange(to: session.profile?[KEY_NAME] as? String ?? "")
+        session.view?.title?.updateLockButton()
+    }
 }
 
 extension PTYSession {
@@ -181,9 +408,6 @@ extension PTYSession {
             KEY_NON_ASCII_FONT: table.defaultNonASCIIFont?.font.stringValue as Any? ?? NSNull(),
             KEY_FONT_CONFIG: table.configString as Any? ?? NSNull()
         ])
-        let panel = PreferencePanel.sessionsInstance()
-        if panel.windowIfLoaded?.isVisible == true {
-            panel.underlyingProfileDidChange()
-        }
+        SessionEditorCoordinator.refresh(self)
     }
 }

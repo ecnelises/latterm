@@ -62,6 +62,7 @@ CGFloat iTermPreferencePanelGetWindowMinimumWidth(BOOL session);
 @class iTermSetting;
 @class iTermPreferencesSearchDocument;
 @class PreferenceInfo;
+@class PTYSession;
 @class SmartSelectionController;
 @class TriggerController;
 
@@ -89,6 +90,8 @@ void LoadPrefsFromCustomFolder(void);
 
 + (instancetype)sharedInstance;
 + (instancetype)sessionsInstance;
++ (nullable PreferencePanel *)visibleSessionEditor NS_SWIFT_NAME(visibleSessionEditor());
+- (void)bindSession:(PTYSession *)session selectGeneralTab:(BOOL)selectGeneralTab showWindow:(BOOL)show;
 
 - (instancetype)initWithProfileModel:(ProfileModel *)model
               editCurrentSessionMode:(BOOL)editCurrentSessionMode;

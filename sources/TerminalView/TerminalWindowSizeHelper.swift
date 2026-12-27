@@ -472,3 +472,582 @@ extension VT100GridSize {
         return temp
     }
 }
+
+@objc final class TerminalWindowFrameProposal: NSObject {
+    @objc let ok: Bool
+    @objc let frame: NSRect
+    @objc let mustResizeTabs: Bool
+
+    init(ok: Bool, frame: NSRect, mustResizeTabs: Bool) {
+        self.ok = ok
+        self.frame = frame
+        self.mustResizeTabs = mustResizeTabs
+        super.init()
+    }
+}
+
+extension TerminalWindowSizeHelper {
+    @objc(largestTabSizeInTabs:exclusion:)
+    static func largestTabSize(in tabs: [PTYTab], exclusion: Int) -> NSSize {
+        var maxTabSize = NSSize.zero
+        for tab in tabs {
+            switch exclusion {
+            case 1:
+                if tab.isTmuxTab { continue }
+            case 2:
+                if !tab.isTmuxTab { continue }
+            default:
+                break
+            }
+            let natural = tab.currentSize()
+            maxTabSize.width = max(maxTabSize.width, natural.width)
+            maxTabSize.height = max(maxTabSize.height, natural.height)
+
+            let minimum = tab.minSize()
+            maxTabSize.width = max(maxTabSize.width, minimum.width)
+            maxTabSize.height = max(maxTabSize.height, minimum.height)
+        }
+        return maxTabSize
+    }
+
+    @objc(proposedWindowFrameForTabSize:decorationSize:preferredHeight:currentFrame:showToolbelt:toolbeltWidth:maxFrameSize:)
+    static func proposedWindowFrame(tabSize: NSSize,
+                                    decorationSize: NSSize,
+                                    preferredHeight: NSNumber?,
+                                    currentFrame: NSRect,
+                                    showToolbelt: Bool,
+                                    toolbeltWidth: CGFloat,
+                                    maxFrameSize: NSSize) -> TerminalWindowFrameProposal {
+        var winSize = NSSize(width: tabSize.width + decorationSize.width,
+                             height: tabSize.height + decorationSize.height)
+        if let preferredHeight, preferredHeight.doubleValue > winSize.height {
+            winSize.height = preferredHeight.doubleValue
+        }
+        if showToolbelt {
+            winSize.width += floor(toolbeltWidth)
+        }
+        guard maxFrameSize.width > 0 && maxFrameSize.height > 0 else {
+            return TerminalWindowFrameProposal(ok: false, frame: currentFrame, mustResizeTabs: false)
+        }
+        let mustResizeTabs = winSize.width > maxFrameSize.width || winSize.height > maxFrameSize.height
+        winSize.width = min(winSize.width, maxFrameSize.width)
+        winSize.height = min(winSize.height, maxFrameSize.height)
+        var frame = currentFrame
+        let heightChange = winSize.height - currentFrame.size.height
+        frame.size = winSize
+        frame.origin.y -= heightChange
+        return TerminalWindowFrameProposal(ok: true, frame: frame, mustResizeTabs: mustResizeTabs)
+    }
+
+    @objc(shouldLazyFitWindowFromCurrentSize:proposedSize:cellSize:)
+    static func shouldLazyFitWindow(from currentSize: NSSize, proposedSize: NSSize, cellSize: NSSize) -> Bool {
+        let dw = proposedSize.width - currentSize.width
+        let dh = proposedSize.height - currentSize.height
+        return (dw > 0 || -dw > cellSize.width) || (dh > 0 || -dh > cellSize.height)
+    }
+
+    @objc(firstTmuxTabCellSizeInTabs:)
+    static func firstTmuxTabCellSize(in tabs: [PTYTab]) -> NSSize {
+        for tab in tabs where tab.isTmuxTab {
+            let profile = tab.tmuxController()?.profile(forWindow: tab.tmuxWindow()) ?? [:]
+            return PTYTab.cellSize(forBookmark: profile)
+        }
+        return .zero
+    }
+}
+
+// MARK: - Live Resize Snapping, Zoom & Clamping
+
+@MainActor
+extension TerminalWindowSizeHelper {
+    struct ResizeSnapInputs {
+        var proposedFrameSize: NSSize
+        var currentWindowSize: NSSize
+        var senderSize: NSSize
+        var isOwnWindow: Bool
+        var windowType: iTermWindowType
+        var modifierFlags: NSEvent.ModifierFlags
+        var disableSnap: Bool
+        var accessibilityResizing: Bool
+        var charSize: NSSize
+        var horizontalMargins: CGFloat
+        var verticalMargins: CGFloat
+        var decorationSize: NSSize
+        var internalDecorationSize: NSSize
+        var minTabSize: NSSize
+        var screenVisibleSize: NSSize
+    }
+
+    static func snapPolicy(
+        windowType: iTermWindowType,
+        proposedFrameSize: NSSize,
+        currentWindowSize: NSSize,
+        isOwnWindow: Bool,
+        modifierFlags: NSEvent.ModifierFlags,
+        disableSnap: Bool,
+        accessibilityResizing: Bool,
+        charSize: NSSize
+    ) -> (snapWidth: Bool, snapHeight: Bool) {
+        let mask: NSEvent.ModifierFlags = [.control, .option, .command, .shift]
+        let controlOnly = modifierFlags.intersection(mask) == .control
+        var snapWidth = !controlOnly
+        var snapHeight = !controlOnly
+
+        if !isOwnWindow || disableSnap || accessibilityResizing {
+            snapWidth = false
+            snapHeight = false
+        }
+
+        if (windowType == .WINDOW_TYPE_RIGHT_PERCENTAGE || windowType == .WINDOW_TYPE_LEFT_PERCENTAGE),
+           proposedFrameSize.height == currentWindowSize.height {
+            snapHeight = false
+        }
+        if (windowType == .WINDOW_TYPE_TOP_PERCENTAGE || windowType == .WINDOW_TYPE_BOTTOM_PERCENTAGE),
+           proposedFrameSize.width == currentWindowSize.width {
+            snapWidth = false
+        }
+
+        if charSize.width <= 0 {
+            snapWidth = false
+        }
+        if charSize.height <= 0 {
+            snapHeight = false
+        }
+
+        return (snapWidth, snapHeight)
+    }
+
+    static func snappedWindowSize(
+        inputs: ResizeSnapInputs,
+        contentSizeForTabSize: (NSSize) -> NSSize,
+        tabSizeForContentSize: (NSSize) -> NSSize
+    ) -> NSSize {
+        let (snapWidth, snapHeight) = snapPolicy(
+            windowType: inputs.windowType,
+            proposedFrameSize: inputs.proposedFrameSize,
+            currentWindowSize: inputs.currentWindowSize,
+            isOwnWindow: inputs.isOwnWindow,
+            modifierFlags: inputs.modifierFlags,
+            disableSnap: inputs.disableSnap,
+            accessibilityResizing: inputs.accessibilityResizing,
+            charSize: inputs.charSize
+        )
+
+        var tabSize = NSSize(
+            width: inputs.proposedFrameSize.width - inputs.decorationSize.width - inputs.internalDecorationSize.width,
+            height: inputs.proposedFrameSize.height - inputs.decorationSize.height - inputs.internalDecorationSize.height
+        )
+        var contentSize = contentSizeForTabSize(tabSize)
+
+        if snapWidth {
+            let cols = trunc((contentSize.width - inputs.horizontalMargins) / inputs.charSize.width)
+            contentSize.width = ceil(cols * inputs.charSize.width) + inputs.horizontalMargins
+        }
+        if snapHeight {
+            let rows = trunc((contentSize.height - inputs.verticalMargins) / inputs.charSize.height)
+            contentSize.height = rows * inputs.charSize.height + inputs.verticalMargins
+        }
+
+        tabSize = tabSizeForContentSize(contentSize)
+        tabSize.width = max(tabSize.width, inputs.minTabSize.width)
+        tabSize.height = max(tabSize.height, inputs.minTabSize.height)
+
+        var result = NSSize(
+            width: tabSize.width + inputs.decorationSize.width + inputs.internalDecorationSize.width,
+            height: tabSize.height + inputs.decorationSize.height + inputs.internalDecorationSize.height
+        )
+
+        if snapWidth {
+            let deltaX = floor(abs(inputs.senderSize.width - result.width))
+            if deltaX < floor(inputs.charSize.width / 2) {
+                result.width = inputs.senderSize.width
+            }
+        }
+        if snapHeight {
+            let deltaY = floor(abs(inputs.senderSize.height - result.height))
+            if deltaY < floor(inputs.charSize.height / 2) {
+                result.height = inputs.senderSize.height
+            }
+        }
+
+        if snapWidth &&
+            result.width + inputs.charSize.width > inputs.screenVisibleSize.width &&
+            result.width < inputs.screenVisibleSize.width {
+            let snappedMargin = inputs.screenVisibleSize.width - result.width
+            let desiredMargin = inputs.screenVisibleSize.width - inputs.proposedFrameSize.width
+            if desiredMargin <= ceil(snappedMargin / 2.0) {
+                result.width = inputs.screenVisibleSize.width
+            }
+        }
+        if snapHeight &&
+            result.height + inputs.charSize.height > inputs.screenVisibleSize.height &&
+            result.height < inputs.screenVisibleSize.height {
+            let snappedMargin = inputs.screenVisibleSize.height - result.height
+            let desiredMargin = inputs.screenVisibleSize.height - inputs.proposedFrameSize.height
+            if desiredMargin <= ceil(snappedMargin / 2.0) {
+                result.height = inputs.screenVisibleSize.height
+            }
+        }
+
+        return result
+    }
+
+    @objc(snappedWindowSizeForProposedSize:currentWindowSize:senderSize:isOwnWindow:windowType:modifierFlags:accessibilityResizing:charSize:decorationSize:internalDecorationSize:hasScrollbar:scrollerStyle:rightExtra:tabs:screenVisibleSize:)
+    static func snappedWindowSize(
+        proposedSize: NSSize,
+        currentWindowSize: NSSize,
+        senderSize: NSSize,
+        isOwnWindow: Bool,
+        windowType: iTermWindowType,
+        modifierFlags: NSEvent.ModifierFlags,
+        accessibilityResizing: Bool,
+        charSize: NSSize,
+        decorationSize: NSSize,
+        internalDecorationSize: NSSize,
+        hasScrollbar: Bool,
+        scrollerStyle: NSScroller.Style,
+        rightExtra: CGFloat,
+        tabs: [PTYTab],
+        screenVisibleSize: NSSize
+    ) -> NSSize {
+        var minTabSize = NSSize.zero
+        for tab in tabs {
+            let tabMin = tab.minSize()
+            minTabSize.width = max(minTabSize.width, tabMin.width)
+            minTabSize.height = max(minTabSize.height, tabMin.height)
+        }
+        let inputs = ResizeSnapInputs(
+            proposedFrameSize: proposedSize,
+            currentWindowSize: currentWindowSize,
+            senderSize: senderSize,
+            isOwnWindow: isOwnWindow,
+            windowType: windowType,
+            modifierFlags: modifierFlags,
+            disableSnap: iTermAdvancedSettingsModel.disableWindowSizeSnap(),
+            accessibilityResizing: accessibilityResizing,
+            charSize: charSize,
+            horizontalMargins: CGFloat(iTermPreferences.sideMargins() * 2),
+            verticalMargins: CGFloat(iTermPreferences.topBottomMargins() * 2),
+            decorationSize: decorationSize,
+            internalDecorationSize: internalDecorationSize,
+            minTabSize: minTabSize,
+            screenVisibleSize: screenVisibleSize
+        )
+        let scrollerClass: AnyClass? = hasScrollbar ? PTYScroller.self : nil
+        return snappedWindowSize(
+            inputs: inputs,
+            contentSizeForTabSize: { tabSize in
+                PTYScrollView.contentSize(
+                    forFrameSize: tabSize,
+                    horizontalScrollerClass: nil,
+                    verticalScrollerClass: scrollerClass,
+                    borderType: .noBorder,
+                    controlSize: .regular,
+                    scrollerStyle: scrollerStyle,
+                    rightExtra: rightExtra
+                )
+            },
+            tabSizeForContentSize: { contentSize in
+                PTYScrollView.frameSize(
+                    forContentSize: contentSize,
+                    horizontalScrollerClass: nil,
+                    verticalScrollerClass: scrollerClass,
+                    borderType: .noBorder,
+                    controlSize: .regular,
+                    scrollerStyle: scrollerStyle,
+                    rightExtra: rightExtra
+                )
+            }
+        )
+    }
+
+    @objc(standardFrameForCurrentFrame:defaultFrame:inLionFullScreen:maximizeVerticallyPreference:isKeyDownEvent:shiftPressed:)
+    static func standardFrame(
+        currentFrame: NSRect,
+        defaultFrame: NSRect,
+        inLionFullScreen: Bool,
+        maximizeVerticallyPreference: Bool,
+        isKeyDownEvent: Bool,
+        shiftPressed: Bool
+    ) -> NSRect {
+        let verticalOnly: Bool
+        if inLionFullScreen {
+            verticalOnly = false
+        } else if isKeyDownEvent {
+            verticalOnly = maximizeVerticallyPreference
+        } else {
+            verticalOnly = maximizeVerticallyPreference != shiftPressed
+        }
+
+        if verticalOnly {
+            return NSRect(
+                x: currentFrame.origin.x,
+                y: defaultFrame.origin.y,
+                width: currentFrame.size.width,
+                height: defaultFrame.size.height
+            )
+        }
+        return defaultFrame
+    }
+
+    @objc(updatedPercentageAfterLiveResizeForWindowType:currentPercentage:frameSize:edgeSpanningScreenSize:isMovingScreen:)
+    func updatedPercentageAfterLiveResize(
+        windowType: iTermWindowType,
+        currentPercentage: iTermPercentage,
+        frameSize: NSSize,
+        edgeSpanningScreenSize: NSSize,
+        isMovingScreen: Bool
+    ) -> iTermPercentage {
+        var percentage = currentPercentage
+        switch windowType {
+        case .WINDOW_TYPE_TOP_PERCENTAGE, .WINDOW_TYPE_BOTTOM_PERCENTAGE:
+            if !isMovingScreen {
+                if edgeSpanningScreenSize.width > 0 {
+                    percentage.width = 100 * frameSize.width / edgeSpanningScreenSize.width
+                }
+                if percentage.height >= 0 && edgeSpanningScreenSize.height > 0 {
+                    percentage.height = 100 * frameSize.height / edgeSpanningScreenSize.height
+                }
+            }
+            didEndLiveResize(verticallyConstrained: true)
+
+        case .WINDOW_TYPE_TOP_CELLS, .WINDOW_TYPE_BOTTOM_CELLS:
+            didEndLiveResize(verticallyConstrained: true)
+
+        case .WINDOW_TYPE_LEFT_PERCENTAGE, .WINDOW_TYPE_RIGHT_PERCENTAGE:
+            if !isMovingScreen {
+                if percentage.width >= 0 && edgeSpanningScreenSize.width > 0 {
+                    percentage.width = 100 * frameSize.width / edgeSpanningScreenSize.width
+                }
+                if edgeSpanningScreenSize.height > 0 {
+                    percentage.height = 100 * frameSize.height / edgeSpanningScreenSize.height
+                }
+            }
+            didEndLiveResize(verticallyConstrained: false)
+
+        case .WINDOW_TYPE_LEFT_CELLS, .WINDOW_TYPE_RIGHT_CELLS:
+            didEndLiveResize(verticallyConstrained: false)
+
+        case .WINDOW_TYPE_NORMAL,
+             .WINDOW_TYPE_TRADITIONAL_FULL_SCREEN,
+             .WINDOW_TYPE_LION_FULL_SCREEN,
+             .WINDOW_TYPE_NO_TITLE_BAR,
+             .WINDOW_TYPE_COMPACT,
+             .WINDOW_TYPE_ACCESSORY,
+             .WINDOW_TYPE_MAXIMIZED,
+             .WINDOW_TYPE_COMPACT_MAXIMIZED,
+             .WINDOW_TYPE_CENTERED:
+            break
+        @unknown default:
+            it_assert(false, "Unexpected window type \(windowType.rawValue)")
+        }
+        return percentage
+    }
+
+    @objc(clampedSessionGridSizeForRequestedRows:requestedColumns:currentRows:lineHeight:maxFrameSize:decorationSize:currentTabSize:)
+    static func clampedSessionGridSize(
+        requestedRows: Int32,
+        requestedColumns: Int32,
+        currentRows: Int32,
+        lineHeight: CGFloat,
+        maxFrameSize: NSSize,
+        decorationSize: NSSize,
+        currentTabSize: NSSize
+    ) -> VT100GridSize {
+        let width = max(Int32(20), requestedColumns)
+        var height = max(Int32(2), requestedRows)
+        if lineHeight > 0 {
+            let maxTabHeight = maxFrameSize.height - decorationSize.height
+            let maxGrowthHeight = maxTabHeight - currentTabSize.height
+            let maxNewRows = Int32(clamping: Int(trunc(maxGrowthHeight / lineHeight)))
+            let newRows = requestedRows - currentRows
+            if newRows > maxNewRows {
+                height -= (newRows - maxNewRows)
+            }
+        }
+        return VT100GridSize(width: width, height: height)
+    }
+
+    @objc(tabBarVisibilityResizeDecisionWithWillShowTabBar:willHideTabBar:windowNeedsInitialSize:generallyPreserveWindowSize:preserveOnlyIfExcursion:wouldCauseExcursion:excursionPrevented:)
+    static func tabBarVisibilityResizeDecision(
+        willShowTabBar: Bool,
+        willHideTabBar: Bool,
+        windowNeedsInitialSize: Bool,
+        generallyPreserveWindowSize: Bool,
+        preserveOnlyIfExcursion: Bool,
+        wouldCauseExcursion: Bool,
+        excursionPrevented: Bool
+    ) -> TabBarVisibilityResizeDecision {
+        let preserveDueToShowing = generallyPreserveWindowSize && (!preserveOnlyIfExcursion || wouldCauseExcursion)
+        let preserveDueToHiding = willHideTabBar && excursionPrevented
+        let actuallyPreserve = preserveDueToHiding || preserveDueToShowing
+        let shouldResizeWindow = windowNeedsInitialSize || !actuallyPreserve
+
+        var nextExcursionPrevented = excursionPrevented
+        if !shouldResizeWindow {
+            if !windowNeedsInitialSize && wouldCauseExcursion && preserveDueToShowing && preserveOnlyIfExcursion {
+                nextExcursionPrevented = true
+            } else if preserveDueToHiding {
+                nextExcursionPrevented = false
+            }
+        }
+        return TabBarVisibilityResizeDecision(
+            shouldResizeWindow: shouldResizeWindow,
+            nextExcursionPrevented: nextExcursionPrevented
+        )
+    }
+
+    @objc(wouldFrameCauseExcursion:currentFrame:screenVisibleFrame:)
+    static func wouldFrameCauseExcursion(
+        _ proposedFrame: NSRect,
+        currentFrame: NSRect,
+        screenVisibleFrame: NSRect
+    ) -> Bool {
+        if proposedFrame.origin.x.isNaN ||
+            proposedFrame.origin.y.isNaN ||
+            proposedFrame.size.width.isNaN ||
+            proposedFrame.size.height.isNaN {
+            return false
+        }
+        if !NSContainsRect(screenVisibleFrame, currentFrame) {
+            return false
+        }
+        return !NSContainsRect(screenVisibleFrame, proposedFrame)
+    }
+
+    @objc(windowDecorationContentSizeWithTabBarFlashing:tabBarShouldBeVisible:tabPosition:tabBarVisibleInAccessory:tabBarHeight:usePreferredLeftTabBarWidth:leftTabBarPreferredWidth:leftTabBarWidth:drawWindowTitleInPlaceOfTabBar:titleBarTabBarHeight:divisionViewVisible:statusBarOutsideTabView:statusBarHeight:)
+    static func windowDecorationContentSize(
+        tabBarFlashing: Bool,
+        tabBarShouldBeVisible: Bool,
+        tabPosition: PSMTabPosition,
+        tabBarVisibleInAccessory: Bool,
+        tabBarHeight: CGFloat,
+        usePreferredLeftTabBarWidth: Bool,
+        leftTabBarPreferredWidth: CGFloat,
+        leftTabBarWidth: CGFloat,
+        drawWindowTitleInPlaceOfTabBar: Bool,
+        titleBarTabBarHeight: CGFloat,
+        divisionViewVisible: Bool,
+        statusBarOutsideTabView: Bool,
+        statusBarHeight: CGFloat
+    ) -> NSSize {
+        var decorationSize = NSSize.zero
+        if !tabBarFlashing && tabBarShouldBeVisible {
+            switch tabPosition {
+            case .topTab, .bottomTab:
+                if !tabBarVisibleInAccessory {
+                    decorationSize.height += tabBarHeight
+                }
+            case .leftTab, .rightTab:
+                decorationSize.width += usePreferredLeftTabBarWidth ? leftTabBarPreferredWidth : leftTabBarWidth
+            @unknown default:
+                break
+            }
+        } else if drawWindowTitleInPlaceOfTabBar {
+            decorationSize.height += titleBarTabBarHeight
+        }
+        if divisionViewVisible {
+            decorationSize.height += 1
+        }
+        if statusBarOutsideTabView {
+            decorationSize.height += statusBarHeight
+        }
+        return decorationSize
+    }
+
+    // MARK: - Window Will Resize Decision (Wave 15)
+
+    enum WindowWillResizeDecision: Equatable {
+        case acceptProposed
+        case blockWithSize(NSSize, recordResizeTime: Bool)
+        case snap(recordResizeTime: Bool)
+    }
+
+    static func windowWillResizeDecision(
+        currentWindowSize: NSSize,
+        windowType: iTermWindowType,
+        togglingLionFullScreen: Bool,
+        lionFullScreen: Bool,
+        hasScreen: Bool,
+        isMovingScreen: Bool,
+        resizingForTiling: Bool,
+        sizeLocked: Bool,
+        windowTypeSupportsSizeLock: Bool,
+        hasCurrentTab: Bool,
+        visibleFrameIgnoringHiddenDockSize: NSSize
+    ) -> WindowWillResizeDecision {
+        if togglingLionFullScreen || lionFullScreen || !hasScreen || isMovingScreen || resizingForTiling {
+            return .acceptProposed
+        }
+        if windowType == .WINDOW_TYPE_MAXIMIZED || windowType == .WINDOW_TYPE_COMPACT_MAXIMIZED {
+            return .blockWithSize(visibleFrameIgnoringHiddenDockSize, recordResizeTime: true)
+        }
+        if sizeLocked && windowTypeSupportsSizeLock {
+            return .blockWithSize(currentWindowSize, recordResizeTime: true)
+        }
+        if !hasCurrentTab {
+            return .acceptProposed
+        }
+        let isPercentage = (windowType == .WINDOW_TYPE_RIGHT_PERCENTAGE ||
+                            windowType == .WINDOW_TYPE_LEFT_PERCENTAGE ||
+                            windowType == .WINDOW_TYPE_TOP_PERCENTAGE ||
+                            windowType == .WINDOW_TYPE_BOTTOM_PERCENTAGE)
+        return .snap(recordResizeTime: isPercentage)
+    }
+
+    @objc(resolvedWindowWillResizeForProposedSize:currentWindowSize:senderSize:isOwnWindow:windowType:togglingLionFullScreen:lionFullScreen:hasScreen:isMovingScreen:resizingForTiling:sizeLocked:windowTypeSupportsSizeLock:hasCurrentTab:visibleFrameIgnoringHiddenDockSize:shouldRecordResizeTime:snapBlock:)
+    static func resolvedWindowWillResize(
+        proposedFrameSize: NSSize,
+        currentWindowSize: NSSize,
+        senderSize: NSSize,
+        isOwnWindow: Bool,
+        windowType: iTermWindowType,
+        togglingLionFullScreen: Bool,
+        lionFullScreen: Bool,
+        hasScreen: Bool,
+        isMovingScreen: Bool,
+        resizingForTiling: Bool,
+        sizeLocked: Bool,
+        windowTypeSupportsSizeLock: Bool,
+        hasCurrentTab: Bool,
+        visibleFrameIgnoringHiddenDockSize: NSSize,
+        shouldRecordResizeTime: UnsafeMutablePointer<ObjCBool>?,
+        snapBlock: () -> NSSize
+    ) -> NSSize {
+        let decision = windowWillResizeDecision(
+            currentWindowSize: currentWindowSize,
+            windowType: windowType,
+            togglingLionFullScreen: togglingLionFullScreen,
+            lionFullScreen: lionFullScreen,
+            hasScreen: hasScreen,
+            isMovingScreen: isMovingScreen,
+            resizingForTiling: resizingForTiling,
+            sizeLocked: sizeLocked,
+            windowTypeSupportsSizeLock: windowTypeSupportsSizeLock,
+            hasCurrentTab: hasCurrentTab,
+            visibleFrameIgnoringHiddenDockSize: visibleFrameIgnoringHiddenDockSize
+        )
+        switch decision {
+        case .acceptProposed:
+            shouldRecordResizeTime?.pointee = false
+            return proposedFrameSize
+        case .blockWithSize(let size, let record):
+            shouldRecordResizeTime?.pointee = ObjCBool(record)
+            return size
+        case .snap(let record):
+            shouldRecordResizeTime?.pointee = ObjCBool(record)
+            return snapBlock()
+        }
+    }
+}
+
+@objc final class TabBarVisibilityResizeDecision: NSObject {
+    @objc let shouldResizeWindow: Bool
+    @objc let nextExcursionPrevented: Bool
+
+    init(shouldResizeWindow: Bool, nextExcursionPrevented: Bool) {
+        self.shouldResizeWindow = shouldResizeWindow
+        self.nextExcursionPrevented = nextExcursionPrevented
+        super.init()
+    }
+}

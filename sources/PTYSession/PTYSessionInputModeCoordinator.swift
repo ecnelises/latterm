@@ -754,3 +754,180 @@ enum PTYSessionPasteboardPolicy {
         session.queueAnnouncement(announcement, identifier: UUID().uuidString)
     }
 }
+
+extension PTYSession {
+    @objc(stringForKeyCode:flags:characters:charactersIgnoringModifiers:)
+    func string(forKeyCode keycode: UInt16,
+                flags: NSEvent.ModifierFlags,
+                characters: String,
+                charactersIgnoringModifiers: String) -> String? {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: 0,
+            windowNumber: view?.window?.windowNumber ?? 0,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: charactersIgnoringModifiers,
+            isARepeat: false,
+            keyCode: keycode
+        ) else {
+            return nil
+        }
+        let encoding = screen.terminalEncoding != 0 ? screen.terminalEncoding : String.Encoding.utf8.rawValue
+        return textview?.keyboardHandler.string(forEventWithoutSideEffects: event, encoding: encoding)
+    }
+
+    // MARK: - Wave 29 Swift Implementations
+
+    @objc(enterUsername:)
+    func enterUsername(_ username: String) {
+        performBlockWithoutFocusReporting {
+            writeTask(username + "\n")
+        }
+    }
+
+    @objc(writeTaskNoBroadcast:)
+    func writeTaskNoBroadcast(_ string: String) {
+        writeTaskNoBroadcast(string, encoding: screen.terminalEncoding, forceEncoding: false, reporting: false)
+    }
+
+    @objc(writeTaskNoBroadcast:encoding:forceEncoding:reporting:)
+    func writeTaskNoBroadcast(_ string: String, encoding: UInt, forceEncoding: Bool, reporting: Bool) {
+        writeDirectInput(string as NSString, encoding: encoding, forceEncoding: forceEncoding, reporting: reporting)
+    }
+
+    @objc(writeLatin1EncodedData:broadcastAllowed:reporting:)
+    func writeLatin1EncodedData(_ data: Data, broadcastAllowed broadcast: Bool, reporting: Bool) {
+        guard let string = String(data: data, encoding: .isoLatin1) else {
+            return
+        }
+        if broadcast {
+            routeTaskInput(string as NSString, encoding: String.Encoding.isoLatin1.rawValue, forceEncoding: true, canBroadcast: true, reporting: reporting)
+        } else {
+            writeTaskNoBroadcast(string, encoding: String.Encoding.isoLatin1.rawValue, forceEncoding: true, reporting: reporting)
+        }
+    }
+
+    @objc(hasTextSendingKeyMappingForEvent:)
+    func hasTextSendingKeyMapping(for event: NSEvent) -> Bool {
+        swiftState.inputModeCoordinator.hasTextSendingKeyMapping(event)
+    }
+
+    @objc(handleShortcutWithoutTerminal:)
+    static func handleShortcutWithoutTerminal(_ event: NSEvent) -> Bool {
+        PTYSessionKeyBindings.handleShortcutWithoutTerminal(event)
+    }
+
+    @objc(shouldSendEscPrefixForModifier:)
+    func shouldSendEscPrefix(forModifier modmask: UInt32) -> Bool {
+        PTYSessionTerminalPolicyCoordinator.shouldSendEscPrefix(
+            modifierFlags: modmask,
+            leftOptionKey: optionKey,
+            rightOptionKey: rightOptionKey
+        )
+    }
+
+    @objc(handleEventWithBuckyBits:)
+    func handleEventWithBuckyBits(_ event: NSEvent) -> Bool {
+        guard let encoded = PTYSessionKeyboardInput.buckyString(
+            for: event,
+            mapper: swiftState.inputModeCoordinator.keyMapper,
+            profile: profile
+        ) else {
+            return false
+        }
+        routeTaskInput(encoded as NSString, encoding: String.Encoding.isoLatin1.rawValue, forceEncoding: true, canBroadcast: true, reporting: false)
+        return true
+    }
+
+    @discardableResult
+    @objc func unzoomIfPossible() -> Bool {
+        swiftState.inputModeCoordinator.unzoomIfPossible()
+    }
+
+    @objc(isBroadcastingAsReceiver:)
+    func isBroadcasting(asReceiver: Bool) -> Bool {
+        delegate?.realParentWindow()?.broadcastInput(
+            to: self,
+            fromSessionWithGUID: asReceiver ? nil : guid
+        ) ?? false
+    }
+
+    // MARK: - Wave 32 Keyboard Responder Actions
+
+    @objc(insertNewline:)
+    public override func insertNewline(_ sender: Any?) {
+        insertText("\n")
+    }
+
+    @objc(insertTab:)
+    public override func insertTab(_ sender: Any?) {
+        insertText("\t")
+    }
+
+    @objc(moveUp:)
+    public override func moveUp(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyArrowUp(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(moveDown:)
+    public override func moveDown(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyArrowDown(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(moveLeft:)
+    public override func moveLeft(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyArrowLeft(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(moveRight:)
+    public override func moveRight(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyArrowRight(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(pageUp:)
+    public override func pageUp(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyPageUp(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(pageDown:)
+    public override func pageDown(_ sender: Any?) {
+        if let data = screen.terminalOutput?.keyPageDown(0) {
+            writeLatin1EncodedDataBridge(data, broadcastAllowed: true, reporting: false)
+        }
+    }
+
+    @objc(deleteBackward:)
+    public override func deleteBackward(_ sender: Any?) {
+        writeLatin1EncodedDataBridge(Data([0x08]), broadcastAllowed: true, reporting: false)
+    }
+
+    @objc(deleteForward:)
+    public override func deleteForward(_ sender: Any?) {
+        writeLatin1EncodedDataBridge(Data([0x7F]), broadcastAllowed: true, reporting: false)
+    }
+
+    // MARK: - Wave 37 Swift Implementations
+
+    @objc(sessionModeConsumesEvent:)
+    func sessionModeConsumesEvent(_ event: NSEvent) -> Bool {
+        modeHandler.wouldHandleEvent(event)
+    }
+
+    @objc var backspaceData: Data? {
+        let map = profile?[KEY_KEYBOARD_MAP] as? [AnyHashable: Any]
+        return PTYSessionKeyboardInput.backspace(mapping: map, encoding: encoding)
+    }
+}

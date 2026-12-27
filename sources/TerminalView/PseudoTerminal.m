@@ -359,43 +359,13 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
 + (int)screenNumberForPreferredScreenNumber:(int)screenNumber
                                  windowType:(iTermWindowType)windowType
                               defaultScreen:(NSScreen *)defaultScreen {
-    if ((windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN ||
-         windowType == WINDOW_TYPE_LION_FULL_SCREEN) &&
-        screenNumber == -1) {
-        NSUInteger n = [[NSScreen screens] indexOfObjectIdenticalTo:defaultScreen];
-        if (n == NSNotFound) {
-            RLog(@"Convert default screen to screen number: No screen matches the window's screen so using main screen");
-            return 0;
-        } else {
-            RLog(@"Convert default screen to screen number: System chose screen %lu", (unsigned long)n);
-            return n;
-        }
-    } else if (screenNumber == -2) {
-        // Select screen with cursor.
-        NSScreen *screenWithCursor = [NSScreen screenWithCursor];
-        NSUInteger preference = [[NSScreen screens] indexOfObject:screenWithCursor];
-        if (preference == NSNotFound) {
-            preference = 0;
-        }
-        return preference;
-    } else {
-        return screenNumber;
-    }
+    return [self screenNumberForPreferredScreenNumberImpl:screenNumber
+                                               windowType:windowType
+                                            defaultScreen:defaultScreen];
 }
 
 - (NSScreen *)anchorToScreenNumber:(int)screenNumber {
-    NSScreen *screen = nil;
-    if (screenNumber == -1 || screenNumber >= [[NSScreen screens] count])  {
-        screen = [[self window] screen] ?: [NSScreen mainScreen] ?: [[NSScreen screens] firstObject];
-        RLog(@"Screen number %d is out of range [0,%d] so using 0",
-             screenNumber, (int)[[NSScreen screens] count]);
-        [_windowPositioner setAnchoredScreenNumber:-1];
-    } else if (screenNumber >= 0) {
-        RLog(@"Selecting screen number %d", screenNumber);
-        screen = [[NSScreen screens] objectAtIndex:screenNumber];
-        [_windowPositioner setAnchoredScreenNumber:screenNumber];
-    }
-    return screen;
+    return [self anchorToScreenNumberImpl:screenNumber];
 }
 
 - (void)finishInitializationWithSmartLayout:(BOOL)smartLayout
@@ -475,81 +445,36 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
                                                                    NSWindowStyleMaskMiniaturizable |
                                                                    NSWindowStyleMaskResizable)];
     NSScreen *baseScreen = [[NSScreen screens] firstObject] ?: defaultScreen;
-    NSRect initialFrame;
-    switch (windowType) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_MAXIMIZED:
-            initialFrame = [screen visibleFrameIgnoringHiddenDock];
-            break;
-
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            oldFrame_ = defaultFrame;
-            // The default frame size is arbitrary. By setting this flag, we'll use the
-            // window size necessary to hold the current session's rows/columns setting
-            // when exiting fullscreen.
-            oldFrameSizeIsBogus_ = YES;
-            initialFrame = [self traditionalFullScreenFrameForScreen:screen];
-            break;
-
-        default:
-            PtyLog(@"Unknown window type: %d", (int)windowType);
-            NSLog(@"Unknown window type: %d", (int)windowType);
-            // fall through
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_ACCESSORY:
-            // Use a default frame with a reasonable origin. It may be overridden by
-            // smart window placement or a saved window location.
-            initialFrame = defaultFrame;
-            if (_windowPositioner.isAnchoredToScreen) {
-                // Move the frame to the desired screen
-                NSPoint basePoint = [baseScreen visibleFrame].origin;
-                double xoffset = initialFrame.origin.x - basePoint.x;
-                double yoffset = initialFrame.origin.y - basePoint.y;
-                NSPoint destPoint = [screen visibleFrame].origin;
-
-                RLog(@"Assigned screen has origin %@, destination screen has origin %@", NSStringFromPoint(baseScreen.visibleFrame.origin),
-                     NSStringFromPoint(destPoint));
-                destPoint.x += xoffset;
-                destPoint.y += yoffset;
-                initialFrame.origin = destPoint;
-                RLog(@"New initial frame is %@", NSStringFromRect(initialFrame));
-                // Make sure the top-right corner of the window is on the screen too
-                NSRect destScreenFrame = [screen visibleFrame];
-                double xover = destPoint.x + initialFrame.size.width - (destScreenFrame.origin.x + destScreenFrame.size.width);
-                double yover = destPoint.y + initialFrame.size.height - (destScreenFrame.origin.y + destScreenFrame.size.height);
-                if (xover > 0) {
-                    destPoint.x -= xover;
-                }
-                if (yover > 0) {
-                    destPoint.y -= yover;
-                }
-                RLog(@"after adjusting top right, initial origin is %@", NSStringFromPoint(destPoint));
-                initialFrame.origin = destPoint;
-            }
-            break;
+    TerminalWindowInitialFrameResolution *resolution =
+        [TerminalWindowScreenAndMoveCoordinator resolveInitialFrameForWindowType:windowType
+                                                                    defaultFrame:defaultFrame
+                                                  visibleFrameIgnoringHiddenDock:[screen visibleFrameIgnoringHiddenDock]
+                                                      traditionalFullScreenFrame:[self traditionalFullScreenFrameForScreen:screen]
+                                                              isAnchoredToScreen:_windowPositioner.isAnchoredToScreen
+                                                                baseVisibleFrame:[baseScreen visibleFrame]
+                                                         destinationVisibleFrame:[screen visibleFrame]];
+    if (resolution.unknownWindowType) {
+        PtyLog(@"Unknown window type: %d", (int)windowType);
+        NSLog(@"Unknown window type: %d", (int)windowType);
     }
+    if (resolution.setOldFrameToDefault) {
+        oldFrame_ = defaultFrame;
+    }
+    if (resolution.oldFrameSizeIsBogus) {
+        // The default frame size is arbitrary. By setting this flag, we'll use the
+        // window size necessary to hold the current session's rows/columns setting
+        // when exiting fullscreen.
+        oldFrameSizeIsBogus_ = YES;
+    }
+    const NSRect initialFrame = resolution.initialFrame;
     _windowPositioner.preferredOrigin = initialFrame.origin;
 
-    if (savedWindowType == WINDOW_TYPE_LION_FULL_SCREEN ||
-        savedWindowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN) {
-        // This is not allowed.
-        savedWindowType = windowType;
-        if (savedWindowType == WINDOW_TYPE_LION_FULL_SCREEN ||
-            savedWindowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN) {
-            savedWindowType = iTermWindowDefaultType();
-        }
+    const iTermWindowType sanitizedSavedWindowType =
+        [TerminalWindowScreenAndMoveCoordinator sanitizedSavedWindowTypeForSavedWindowType:savedWindowType
+                                                                               windowType:windowType
+                                                                        defaultWindowType:iTermWindowDefaultType()];
+    if (sanitizedSavedWindowType != savedWindowType) {
+        savedWindowType = sanitizedSavedWindowType;
         PtyLog(@"Downgraded saved window type from fullscreen to %@", @(savedWindowType));
     }
     PtyLog(@"finishInitializationWithSmartLayout - initWithContentRect");
@@ -611,71 +536,10 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
     [self updateTabBarStyle];
     self.window.delegate = self;
 
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(updateWindowNumberVisibility:)
-                                                 name:kUpdateLabelsNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(refreshTerminal:)
-                                                 name:kRefreshTerminalNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(scrollerStyleDidChange:)
-                                                 name:@"NSPreferredScrollerStyleDidChangeNotification"
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(tmuxFontDidChange:)
-                                                 name:@"kPTYSessionTmuxFontDidChange"
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(reloadBookmarks)
-                                                 name:kReloadAllProfiles
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(hideToolbelt)
-                                                 name:kToolbeltShouldHide
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(updateFullScreenTabBar:)
-                                                 name:kShowFullscreenTabsSettingDidChange
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(colorPresetsDidChange:)
-                                                 name:kRebuildColorPresetsMenuNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(keyBindingsDidChange:)
-                                                 name:kKeyBindingsChangedNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(applicationDidBecomeActive:)
-                                                 name:NSApplicationDidBecomeActiveNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(applicationDidResignActive:)
-                                                 name:NSApplicationDidResignActiveNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(windowOcclusionDidChange:)
-                                                 name:iTermWindowOcclusionDidChange
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(draggingDidBeginOrEnd:)
-                                                 name:PSMTabDragDidEndNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(draggingDidBeginOrEnd:)
-                                                 name:PSMTabDragDidBeginNotification
-                                               object:nil];
-    [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
-                                                           selector:@selector(activeSpaceDidChange:)
-                                                               name:NSWorkspaceActiveSpaceDidChangeNotification
-                                                             object:nil];
-    [iTermNamedMarksDidChangeNotification subscribeWithOwner:self block:^(iTermNamedMarksDidChangeNotification * _Nonnull notif) {
-        if (notif.sessionGuid == nil || [notif.sessionGuid isEqualToString:weakSelf.currentSession.guid]) {
-            [weakSelf refreshNamedMarks];
-        }
-    }];
+    [self registerWindowNotificationsImplWithToolbeltShouldHide:kToolbeltShouldHide
+                                       windowOcclusionDidChange:iTermWindowOcclusionDidChange
+                                                  tabDragDidEnd:PSMTabDragDidEndNotification
+                                                tabDragDidBegin:PSMTabDragDidBeginNotification];
     PtyLog(@"set window inited");
     self.windowInitialized = YES;
     useTransparency_ = [iTermProfilePreferences boolForKey:KEY_INITIAL_USE_TRANSPARENCY inProfile:profile];
@@ -725,84 +589,7 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
 }
 
 - (void)updateVariables {
-    const NSRect rect = self.window.frame;
-    [_scope setValue:@[ @(rect.origin.x),
-                        @(rect.origin.y),
-                        @(rect.size.width),
-                        @(rect.size.height) ]
-    forVariableNamed:iTermVariableKeyWindowFrame];
-
-    NSString *style = @"unknown";
-    switch (_windowType) {
-        case WINDOW_TYPE_NORMAL:
-            style = @"normal";
-            break;
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            style = @"non-native full screen";
-            break;
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            style = @"native full screen";
-            break;
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            style = @"compact maximized";
-            break;
-        case WINDOW_TYPE_MAXIMIZED:
-            style = @"maximized";
-            break;
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-            if (_percentage.width == 100) {
-                style = @"full-width top";
-            } else {
-                style = @"percentage-width top";
-            }
-            break;
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            if (_percentage.width == 100) {
-                style = @"full-width bottom";
-            } else {
-                style = @"percentage-width bottom";
-            }
-            break;
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-            if (_percentage.height == 100) {
-                style = @"full-height left";
-            } else {
-                style = @"percentage-height left";
-            }
-            break;
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            if (_percentage.height == 100) {
-                style = @"full-height right";
-            } else {
-                style = @"percentage-height right";
-            }
-            break;
-        case WINDOW_TYPE_BOTTOM_CELLS:
-            style = @"bottom";
-            break;
-        case WINDOW_TYPE_CENTERED:
-            style = @"centered";
-            break;
-        case WINDOW_TYPE_TOP_CELLS:
-            style = @"top";
-            break;
-        case WINDOW_TYPE_LEFT_CELLS:
-            style = @"left";
-            break;
-        case WINDOW_TYPE_RIGHT_CELLS:
-            style = @"right";
-            break;
-        case WINDOW_TYPE_NO_TITLE_BAR:
-            style = @"no-title-bar";
-            break;
-        case WINDOW_TYPE_COMPACT:
-            style = @"compact";
-            break;
-        case WINDOW_TYPE_ACCESSORY:
-            style = @"accessory";
-            break;
-    }
-    [_scope setValue:style forVariableNamed:iTermVariableKeyWindowStyle];
+    [self updateVariablesImpl];
 }
 
 - (void)setTerminalGuid:(NSString *)terminalGuid {
@@ -823,41 +610,18 @@ typedef NS_OPTIONS(NSUInteger, iTermSuppressMakeCurrentTerminal) {
 }
 
 - (NSWindowCollectionBehavior)desiredWindowCollectionBehavior {
-    NSWindowCollectionBehavior result = self.window.collectionBehavior;
-    if (self.windowType == WINDOW_TYPE_ACCESSORY) {
-        return (NSWindowCollectionBehaviorFullScreenAuxiliary |
-                NSWindowCollectionBehaviorManaged |
-                NSWindowCollectionBehaviorParticipatesInCycle);
+    BOOL isHotKeyWindowOpen = NO;
+    if (_hotkeyWindowType != iTermHotkeyWindowTypeNone) {
+        iTermProfileHotKey *profileHotKey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
+        isHotKeyWindowOpen = profileHotKey.isHotKeyWindowOpen;
     }
-    if (_spaceSetting == iTermProfileJoinsAllSpaces) {
-        result |= NSWindowCollectionBehaviorCanJoinAllSpaces;
-    }
-    switch (_hotkeyWindowType) {
-        case iTermHotkeyWindowTypeNone:
-            // This allows the window to enter Lion fullscreen.
-            result |= NSWindowCollectionBehaviorFullScreenPrimary;
-            return result;
-
-        case iTermHotkeyWindowTypeRegular:
-        case iTermHotkeyWindowTypeFloatingPanel:
-        case iTermHotkeyWindowTypeFloatingWindow: {
-            result |= NSWindowCollectionBehaviorFullScreenAuxiliary;
-            BOOL excludeFromCycling = [iTermAdvancedSettingsModel hotkeyWindowsExcludedFromCycling];
-            if (!excludeFromCycling) {
-                iTermProfileHotKey *profileHotKey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
-                excludeFromCycling = !profileHotKey.isHotKeyWindowOpen;
-            }
-            if (excludeFromCycling) {
-                result |= NSWindowCollectionBehaviorIgnoresCycle;
-                result &= ~NSWindowCollectionBehaviorParticipatesInCycle;
-            } else {
-                result &= ~NSWindowCollectionBehaviorIgnoresCycle;
-                result |= NSWindowCollectionBehaviorParticipatesInCycle;
-            }
-            break;
-        }
-    }
-    return result;
+    return [TerminalWindowScreenAndMoveCoordinator
+            desiredWindowCollectionBehaviorWithCurrent:self.window.collectionBehavior
+                                            windowType:self.windowType
+                                          spaceSetting:_spaceSetting
+                                      hotkeyWindowType:_hotkeyWindowType
+                      hotkeyWindowsExcludedFromCycling:[iTermAdvancedSettingsModel hotkeyWindowsExcludedFromCycling]
+                                    isHotKeyWindowOpen:isHotKeyWindowOpen];
 }
 
 - (void)setHotkeyWindowType:(iTermHotkeyWindowType)hotkeyWindowType {
@@ -961,37 +725,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)divisionViewShouldBeVisible {
-    // The division is only shown if there is a title bar and no tab bar on top. There
-    // are cases in fullscreen (e.g., when entering Lion fullscreen) when the
-    // window doesn't have a title bar but also isn't borderless we also check
-    // if we're in fullscreen.
-    const iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    return ([iTermPreferences boolForKey:kPreferenceKeyEnableDivisionView] &&
-            preferredStyle != TAB_STYLE_MINIMAL &&
-            !togglingFullScreen_ &&
-            (self.window.styleMask & NSWindowStyleMaskTitled) &&
-            ![self titleBarShouldAppearTransparent] &&
-            ![self anyFullScreen] &&
-            ![self tabBarVisibleOnTopEvenWhenOnLoan]);
+    return [_borderAndChromeCoordinator divisionViewShouldBeVisible];
 }
 
 - (BOOL)rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar {
-    if (togglingLionFullScreen_) {
-        return NO;
-    }
-    if (self.anyFullScreen) {
-        return NO;
-    }
-    if (!iTermWindowTypeIsCompact(self.windowType)) {
-        return NO;
-    }
-    if (self.tabBarShouldBeVisible) {
-        return NO;
-    }
-    if ([iTermPreferences intForKey:kPreferenceKeyTabPosition] != PSMTab_TopTab) {
-        return NO;
-    }
-    return YES;
+    return [_borderAndChromeCoordinator rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar];
 }
 
 - (void)rootTerminalViewDidResizeContentArea {
@@ -1048,14 +786,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)draggingDidBeginOrEnd:(NSNotification *)notification {
-    // While a tab drag is in flight, force kPreferenceKeyHideTabBar to read as
-    // NO so that single-tab windows show their tab bar and become real drop
-    // targets (issue 12846). The setter posts kRefreshTerminalNotification on
-    // a real change, so every window refits as if the user had toggled the
-    // setting in Settings.
-    const BOOL begin = [notification.name isEqualToString:PSMTabDragDidBeginNotification];
-    [iTermPreferences setHideTabBarSuppressedDuringDrag:begin];
-    [self updateUseMetalInAllTabs];
+    [self draggingDidBeginOrEndImpl:notification beginNotificationName:PSMTabDragDidBeginNotification];
 }
 
 - (void)rightExtraDidChange {
@@ -1071,132 +802,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)tmuxFontDidChange:(NSNotification *)notification {
-    RLog(@"tmuxFontDidChange");
-    PTYSession *session = notification.object;
-    if ([[self uniqueTmuxControllers] count]) {
-        if ([self.tabs anyWithBlock:^BOOL(PTYTab *tab) {
-            return [tab.sessions containsObject:session] || !tab.tmuxController.variableWindowSize;
-        }]) {
-            [self fitWindowToIdealizedTabsPreservingHeight:NO];
-        }
-        TmuxController *first = self.uniqueTmuxControllers.firstObject;
-        [first restoreWindowFrame:self];
-    }
+    [self tmuxFontDidChangeImpl:notification];
 }
 
 - (NSWindowController<iTermWindowController> *)terminalDraggedFromAnotherWindowAtPoint:(NSPoint)point {
-    PseudoTerminal *term;
-
-    int screen = -1;
-    switch (self.windowType) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_COMPACT:
-            screen = -1;
-            break;
-
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_ACCESSORY:
-            screen = [self _screenAtPoint:point];
-            break;
-    }
-
-    // create a new terminal window
-    iTermWindowType newWindowType;
-    iTermWindowType savedWindowType;
-    
-    iTermWindowType realWindowType;
-    if (self.lionFullScreen) {
-        realWindowType = WINDOW_TYPE_LION_FULL_SCREEN;
-    } else {
-        realWindowType = self.windowType;
-    }
-    switch (iTermThemedWindowType(realWindowType)) {
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            savedWindowType = self.savedWindowType;
-            newWindowType = WINDOW_TYPE_TRADITIONAL_FULL_SCREEN;
-            break;
-            
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            savedWindowType = newWindowType = iTermWindowDefaultType();
-            break;
-            
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            savedWindowType = newWindowType = self.savedWindowType;
-            break;
-
-        case WINDOW_TYPE_ACCESSORY:
-            savedWindowType = newWindowType = WINDOW_TYPE_ACCESSORY;
-            break;
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-            savedWindowType = newWindowType = self.windowType;
-    }
-    term = [[PseudoTerminal alloc] initWithSmartLayout:NO
-                                             windowType:newWindowType
-                                        savedWindowType:savedWindowType
-                                             percentage:_percentage
-                                                 screen:screen
-                                                profile:self.initialProfile];
-    if (term == nil) {
-        return nil;
-    }
-    term->wasDraggedFromAnotherWindow_ = YES;
-    [term copySettingsFrom:self];
-
-    [[iTermController sharedInstance] addTerminalWindow:term];
-
-    switch (iTermThemedWindowType(newWindowType)) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-            [[term window] setFrameOrigin:point];
-            break;
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            [[term window] makeKeyAndOrderFront:nil];
-            [[iTermPresentationController sharedInstance] update];
-            break;
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-            break;
-    }
-
-    return term;
+    return [_screenAndMoveCoordinator terminalDraggedFromAnotherWindowAtPoint:point];
 }
 
 - (int)number {
@@ -1204,16 +814,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)ensureSaneFrame {
-    NSPoint recommendedOrigin = self.window.frame.origin;
-    const double fractionOnScreen = [NSScreen fractionOfFrameOnAnyScreen:self.window.frame
-                                                       recommendedOrigin:&recommendedOrigin];
-    if (fractionOnScreen < 0.05) {
-        RLog(@"Frame %@ is %@ percent onscreen. Move to %@",
-             NSStringFromRect(self.window.frame),
-             @(fractionOnScreen),
-             NSStringFromPoint(recommendedOrigin));
-        [self.window setFrameOrigin:recommendedOrigin];
-    }
+    [_screenAndMoveCoordinator ensureSaneFrame];
 }
 
 - (void)setFrameValue:(NSValue *)value
@@ -1230,38 +831,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (PTYTab *)tabWithUniqueId:(int)uniqueId {
-    for (int i = 0; i < [self numberOfTabs]; i++) {
-        PTYTab *tab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        if (tab.uniqueId == uniqueId) {
-            return tab;
-        }
-    }
-    return nil;
+    return [self tabWithUniqueIdImpl:uniqueId];
 }
 
 - (NSScreen *)screen {
-    NSArray *screens = [NSScreen screens];
-    const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
-    const int screenNumberFromFirstProfile = _windowPositioner.screenNumberFromFirstProfile;
-    if (screens.count == 0) {
-        RLog(@"We are headless");
-        return nil;
-    } else if (_windowPositioner.isAnchoredToScreen && anchoredScreenNumber < screens.count) {
-        RLog(@"Anchor screen preference %d respected", anchoredScreenNumber);
-        return screens[anchoredScreenNumber];
-    } else if (self.window.screen) {
-        RLog(@"Not anchored, or anchored screen does not exist. Using current screen.");
-        return self.window.screen;
-    } else if (screenNumberFromFirstProfile >= 0 && screenNumberFromFirstProfile < screens.count) {
-        RLog(@"Using screen number from first profile %d", screenNumberFromFirstProfile);
-        return screens[screenNumberFromFirstProfile];
-    } else {
-        // screenNumberFromFirstProfile must be no preference (-1), where
-        // cursor was at creation time (-2), or out of range. We'll use the
-        // first screen for lack of any better option.
-        RLog(@"Using first screen because screen number from first profile is %d", screenNumberFromFirstProfile);
-        return screens.firstObject;
-    }
+    return [_screenAndMoveCoordinator resolvedScreen];
 }
 
 - (void)magnifyWithEvent:(NSEvent *)event
@@ -1279,32 +853,12 @@ ITERM_WEAKLY_REFERENCEABLE
     [_contentView.tabView selectTabViewItemAtIndex:[sender tag]];
 }
 
-- (NSInteger)indexOfTab:(PTYTab*)aTab
-{
-    NSArray* items = [_contentView.tabView tabViewItems];
-    for (int i = 0; i < [items count]; i++) {
-        NSTabViewItem *tabViewItem = [items objectAtIndex:i];
-        if ([tabViewItem identifier] == aTab) {
-            return i;
-        }
-    }
-    return NSNotFound;
+- (NSInteger)indexOfTab:(PTYTab*)aTab {
+    return [self indexOfTabImpl:aTab];
 }
 
 - (void)closeSession:(PTYSession *)aSession soft:(BOOL)soft {
-    RLog(@"closeSession:%@ soft:%@", aSession, @(soft));
-    if (!soft &&
-        [aSession isTmuxClient] &&
-        [[aSession tmuxController] isAttached]) {
-        [[aSession tmuxController] killWindowPane:[aSession tmuxPane]];
-    } else {
-        PTYTab *tab = [self tabForSession:aSession];
-        if ([[tab sessions] count] == 1) {
-            [self closeTab:tab soft:soft];
-        } else {
-            [aSession terminate];
-        }
-    }
+    [self closeSessionImpl:aSession soft:soft];
 }
 
 - (PTYTab *)tabForSession:(PTYSession *)session {
@@ -1333,33 +887,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)miniaturizedWindowShouldPreserveFrameUntilDeminiaturized {
-    if (self.window.isMiniaturized) {
-        switch (self.windowType) {
-            case WINDOW_TYPE_NORMAL:
-            case WINDOW_TYPE_NO_TITLE_BAR:
-            case WINDOW_TYPE_ACCESSORY:
-                RLog(@"Returning YES");
-                return YES;
-            case WINDOW_TYPE_MAXIMIZED:
-            case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            case WINDOW_TYPE_TOP_PERCENTAGE:
-            case WINDOW_TYPE_LEFT_PERCENTAGE:
-            case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            case WINDOW_TYPE_CENTERED:
-            case WINDOW_TYPE_TOP_CELLS:
-            case WINDOW_TYPE_LEFT_CELLS:
-            case WINDOW_TYPE_RIGHT_CELLS:
-            case WINDOW_TYPE_BOTTOM_CELLS:
-            case WINDOW_TYPE_LION_FULL_SCREEN:
-            case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            case WINDOW_TYPE_COMPACT:
-                break;
-        }
-    }
-
-    RLog(@"Returning NO");
-    return NO;
+    return [_screenAndMoveCoordinator shouldPreserveMiniaturizedFrame];
 }
 
 // Allow frame to go off-screen while hotkey window is sliding in or out.
@@ -1373,73 +901,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSColor *)terminalWindowDecorationBackgroundColor {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (self.shouldUseMinimalStyle) {
-        return [self minimalTabStyleBackgroundColor];
-    } else {
-        CGFloat whiteLevel = 0;
-        switch ([self.window.effectiveAppearance it_tabStyle:preferredStyle]) {
-            case TAB_STYLE_AUTOMATIC:
-            case TAB_STYLE_COMPACT:
-            case TAB_STYLE_MINIMAL:
-                assert(NO);
-            case TAB_STYLE_LIGHT:
-                whiteLevel = 0.70;
-                break;
-            case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-                whiteLevel = 0.80;
-                break;
-            case TAB_STYLE_DARK:
-                whiteLevel = 0.27;
-                break;
-            case TAB_STYLE_DARK_HIGH_CONTRAST:
-                whiteLevel = 0.17;
-                break;
-        }
-
-        return [NSColor colorWithCalibratedWhite:whiteLevel alpha:1];
-    }
+    return [_appearanceCoordinator decorationBackgroundColor];
 }
 
 - (NSColor *)terminalWindowDecorationControlColor {
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (self.shouldUseMinimalStyle) {
-        if ([iTermAdvancedSettingsModel minimalSplitPaneDividerProminence] == 0 &&
-            ![iTermPreferences dimOnlyText] &&
-            [iTermPreferences boolForKey:kPreferenceKeyDimInactiveSplitPanes]) {
-            // Use the dimmed background color to keep the divider invisible. Issue 9327.
-            PTYSession *currentSession = [self currentSession];
-            NSArray<NSColor *> *candidates = [[self.allSessions mapWithBlock:^NSColor *(PTYSession *session) {
-                if (session == currentSession) {
-                    return nil;
-                }
-                return [session effectiveProcessedBackgroundColor];
-            }] uniq];
-            if (candidates.count == 1) {
-                return candidates[0];
-            }
-        }
-        NSColor *color = [self terminalWindowDecorationBackgroundColor];
-        const CGFloat perceivedBrightness = [color perceivedBrightness];
-        const CGFloat target = perceivedBrightness < 0.5 ? 1 : 0;
-        return [color colorDimmedBy:[iTermAdvancedSettingsModel minimalSplitPaneDividerProminence]
-                   towardsGrayLevel:target];
-    }
-    switch ([self.window.effectiveAppearance it_tabStyle:preferredStyle]) {
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_COMPACT:
-        case TAB_STYLE_MINIMAL:
-            assert(NO);
-            
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-            return [NSColor lightGrayColor];
-            break;
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return [NSColor darkGrayColor];
-            break;
-    }
+    return [_appearanceCoordinator decorationControlColor];
 }
 
 - (id<PSMTabStyle>)terminalWindowTabStyle {
@@ -1463,83 +929,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)terminalWindowShouldHaveTitlebarSeparator {
-    if (togglingLionFullScreen_ || [self lionFullScreen]) {
-        return YES;
-    }
-    if (_contentView.tabBarControlOnLoan) {
-        return NO;
-    }
-    if (!_contentView.tabBarShouldBeVisible) {
-        return YES;
-    }
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_TopTab:
-            return NO;
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-        case PSMTab_BottomTab:
-            return YES;
-    }
-    // Shouldn't happen
-    return YES;
+    return [_borderAndChromeCoordinator shouldHaveTitlebarSeparator];
 }
 
 - (void)terminalWindowWillMoveToScreen:(NSScreen *)screen {
-    RLog(@"moving to screen with frame %@. self=%@", NSStringFromRect(screen.frame), self);
-    if (!_windowPositioner.isAnchoredToScreen) {
-        RLog(@"Not anchored, do nothing");
-        return;
-    }
-    NSArray<NSScreen *> *screens = [NSScreen screens];
-    const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
-    if (anchoredScreenNumber >= screens.count) {
-        RLog(@"Am anchored to screen %@ but there aren't that many screens. Unanchor", @(anchoredScreenNumber));
-        [_windowPositioner clearScreenAnchor];
-        return;
-    }
-
-    NSScreen *currentScreen = screens[anchoredScreenNumber];
-    if (NSEqualRects(currentScreen.frame, screen.frame)) {
-        RLog(@"New screen has same frame. Doing nothing.");
-        return;
-    }
-    RLog(@"Current screen has frame %@. Moving.", NSStringFromRect(currentScreen.frame));
-    [_windowPositioner clearScreenAnchor];
+    [_screenAndMoveCoordinator terminalWindowWillMoveToScreen:screen];
 }
 
 - (void)moveToScreen:(NSScreen *)screen {
-    const NSRect originalFrame = self.window.frame;
-    NSRect destinationFrame;
-    const NSRect sourceScreenFrame = self.fullScreen ? self.window.screen.frame : self.window.screen.visibleFrame;
-    const NSRect destinationScreenFrame = self.fullScreen ? screen.frame : screen.visibleFrame;
-    const NSPoint originOffset = NSMakePoint(originalFrame.origin.x - sourceScreenFrame.origin.x,
-                                             originalFrame.origin.y - sourceScreenFrame.origin.y);
-    const NSPoint offsetFraction = NSMakePoint(originOffset.x / sourceScreenFrame.size.width,
-                                               originOffset.y / sourceScreenFrame.size.height);
-    const NSPoint destinationOrigin = NSMakePoint(destinationScreenFrame.origin.x + offsetFraction.x * destinationScreenFrame.size.width,
-                                                  destinationScreenFrame.origin.y + offsetFraction.y * destinationScreenFrame.size.height);
-    destinationFrame.origin = destinationOrigin;
-    destinationFrame.size.height = MIN(originalFrame.size.height, destinationScreenFrame.size.height);
-    destinationFrame.size.width = MIN(originalFrame.size.width, destinationScreenFrame.size.width);
-
-    // Move towards origin to fit
-    CGFloat overage;
-    overage = MAX(0, NSMaxX(destinationFrame) - NSMaxX(destinationScreenFrame));
-    destinationFrame.origin.x = MAX(destinationScreenFrame.origin.x, destinationFrame.origin.x - overage);
-    overage = MAX(0, NSMaxY(destinationFrame) - NSMaxY(destinationScreenFrame));
-    destinationFrame.origin.y = MAX(destinationScreenFrame.origin.y, destinationFrame.origin.y - overage);
-    RLog(@"Failed to move window. Current screen is %@. Desired screen is %@. originalFrame=%@ destinationFrame=%@ sourceScreenFrame=%@ destinationScreenFrame=%@ originOffset=%@ offsetFraction=%@ destinationOrigin=%@",
-         self.window.screen,
-         screen,
-         NSStringFromRect(originalFrame),
-         NSStringFromRect(destinationFrame),
-         NSStringFromRect(sourceScreenFrame),
-         NSStringFromRect(destinationScreenFrame),
-         NSStringFromPoint(originOffset),
-         NSStringFromPoint(offsetFraction),
-         NSStringFromPoint(destinationOrigin));
-    [self.window setFrame:destinationFrame display:NO];
-    [self canonicalizeWindowFrame];
+    [_screenAndMoveCoordinator moveToScreen:screen];
 }
 
 - (void)terminalWindowDidMoveToScreen:(NSScreen *)screen {
@@ -1553,36 +951,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (PTYWindowTitleBarFlavor)ptyWindowTitleBarFlavor {
-    if (self.lionFullScreen || togglingLionFullScreen_) {
-        return PTYWindowTitleBarFlavorDefault;
-    }
-    switch (_windowType) {
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            // This shouldn't happen.
-            return PTYWindowTitleBarFlavorDefault;
-
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_TOP_CELLS:
-            return PTYWindowTitleBarFlavorZeroPoints;
-
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_CENTERED:
-            return PTYWindowTitleBarFlavorOnePoint;
-    }
-
-    assert(NO);
+    return [_borderAndChromeCoordinator ptyWindowTitleBarFlavor];
 }
 
 - (void)ptyWindowDidMakeKeyAndOrderFront:(id<PTYWindow>)window {
@@ -1591,33 +960,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)ptyWindowIsDraggable:(id<PTYWindow>)window {
-    if (self.lionFullScreen || togglingLionFullScreen_) {
-        return NO;
-    }
-    switch (_windowType) {
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            return NO;
-
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-            return YES;
-    }
-
-    assert(NO);
+    return [_borderAndChromeCoordinator ptyWindowIsDraggable];
 }
 
 - (void)closeSession:(PTYSession *)aSession {
@@ -1631,95 +974,12 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (BOOL)confirmCloseForSessions:(NSArray *)sessions
                      identifier:(NSString*)identifier
-                    genericName:(NSString *)genericName
-{
-    NSArray *names = @[];
-    for (PTYSession *aSession in sessions) {
-        if (![aSession exited]) {
-            names = [aSession.childJobNameTuples mapWithBlock:^id(iTermTuple<NSString *,NSString *> *tuple) {
-                if ([tuple.firstObject isEqualToString:@"login"]) {
-                    return nil;
-                }
-                return tuple.secondObject.lastPathComponent;
-            }];
-        }
-    }
-    NSString *message;
-    NSArray *sortedNames = [names countedInstancesStrings];
-    if ([sortedNames count] == 1) {
-        message = [NSString stringWithFormat:@"%@ is running %@.", identifier, [sortedNames objectAtIndex:0]];
-    } else if ([sortedNames count] > 1 && [sortedNames count] <= 10) {
-        message = [NSString stringWithFormat:@"%@ is running the following jobs: %@.", identifier, [sortedNames componentsJoinedWithOxfordComma]];
-    } else if ([sortedNames count] > 10) {
-        message = [NSString stringWithFormat:@"%@ is running the following jobs: %@, plus %ld %@.",
-                   identifier,
-                   [sortedNames componentsJoinedWithOxfordComma],
-                   (long)[sortedNames count] - 10,
-                   [sortedNames count] == 11 ? @"other" : @"others"];
-    } else {
-        message = [NSString stringWithFormat:@"%@ will be closed.", identifier];
-    }
-    // The window may close during the nested modal event loop.
-    NS_VALID_UNTIL_END_OF_SCOPE __unused PseudoTerminal *modalOwner = self;
-
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = [NSString stringWithFormat:@"Close %@?", genericName];
-    alert.informativeText = message;
-    [alert addButtonWithTitle:@"OK"];
-    [alert addButtonWithTitle:@"Cancel"];
-    return [alert runSheetModalForWindow:self.window] == NSAlertFirstButtonReturn;
+                    genericName:(NSString *)genericName {
+    return [self confirmCloseForSessionsImpl:sessions identifier:identifier genericName:genericName];
 }
 
 - (BOOL)confirmCloseTab:(PTYTab *)aTab suppressConfirmation:(BOOL)suppressConfirmation {
-    if ([_contentView.tabView indexOfTabViewItemWithIdentifier:aTab] == NSNotFound) {
-        return NO;
-    }
-
-    NSArray<PTYSession *> *sessions = [aTab sessions];
-    int numClosing = 0;
-    for (PTYSession* session in sessions) {
-        if (![session exited]) {
-            ++numClosing;
-        }
-    }
-
-    BOOL mustAsk = NO;
-    if (aTab.isPinned) {
-        mustAsk = YES;
-    }
-    if (numClosing > 0 && [aTab promptOnCloseReason].hasReason) {
-        mustAsk = YES;
-    }
-    if (numClosing > 1 &&
-        [iTermPreferences boolForKey:kPreferenceKeyConfirmClosingMultipleTabs]) {
-        mustAsk = YES;
-    }
-
-    if (mustAsk && !suppressConfirmation) {
-        const BOOL anyIsLocked = [sessions anyWithBlock:^BOOL(PTYSession *anObject) {
-            return anObject.locked;
-        }];
-        NSString *const pinnedPrefix = aTab.isPinned ? @"pinned " : @"";
-        // When numClosing is 0 (e.g., closing a pinned tab whose sessions all
-        // exited) fall back to the tab's pane count to pick singular vs plural
-        // wording.
-        const BOOL singular = (numClosing > 0) ? (numClosing == 1) : (sessions.count <= 1);
-        NSString *identifier;
-        if (singular) {
-            identifier = anyIsLocked
-                ? [NSString stringWithFormat:@"This %@tab (with a locked session)", pinnedPrefix]
-                : [NSString stringWithFormat:@"This %@tab", pinnedPrefix];
-        } else {
-            identifier = anyIsLocked
-                ? [NSString stringWithFormat:@"This %@multi-pane tab (with locked sessions)", pinnedPrefix]
-                : [NSString stringWithFormat:@"This %@multi-pane tab", pinnedPrefix];
-        }
-        return [self confirmCloseForSessions:sessions
-                                  identifier:identifier
-                                 genericName:[NSString stringWithFormat:@"tab #%d",
-                                              [aTab tabNumber]]];
-    }
-    return YES;
+    return [self confirmCloseTabImpl:aTab suppressConfirmation:suppressConfirmation];
 }
 
 - (IBAction)closeTerminalWindow:(id)sender {
@@ -1749,16 +1009,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)closeTab:(PTYTab *)aTab soft:(BOOL)soft {
-    if (!soft &&
-        [self tabIsAttachedTmuxTabWithSessions:aTab]) {
-        if ([self numberOfTabsWithTmuxController:aTab.tmuxController] == 1) {
-            [self killOrHideTmuxWindowForController:aTab.tmuxController];
-        } else {
-            [self killOrHideTmuxTab:aTab];
-        }
-        return;
-    }
-    [self removeTab:aTab];
+    [self closeTabImpl:aTab soft:soft];
 }
 
 - (void)tab:(PTYTab *)tab closeSession:(PTYSession *)session {
@@ -1791,123 +1042,21 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (iTermRestorableSession *)restorableSessionForSession:(PTYSession *)session {
-    if (session.isTmuxClient) {
-        return nil;
-    }
-    if ([[[self tabForSession:session] sessions] count] > 1) {
-        return [session restorableSession];
-    }
-    if (self.numberOfTabs > 1) {
-        return [self restorableSessionForTab:[self tabForSession:session]];
-    }
-    iTermRestorableSession *restorableSession = [[iTermRestorableSession alloc] init];
-    restorableSession.sessions = [self allSessions];
-    restorableSession.terminalGuid = self.terminalGuid;
-    restorableSession.arrangement = [self arrangement];
-    restorableSession.group = kiTermRestorableSessionGroupWindow;
-    restorableSession.windowTitle = [self.scope windowTitleOverrideFormat];
-    [self storeWindowStateInRestorableSession:restorableSession];
-    RLog(@"Create restorable session with terminal guid %@", restorableSession.terminalGuid);
-    return restorableSession;
+    return [self restorableSessionForSessionImpl:session];
 }
 
 - (void)storeWindowStateInRestorableSession:(iTermRestorableSession *)restorableSession {
-    restorableSession.windowType = self.lionFullScreen ? WINDOW_TYPE_LION_FULL_SCREEN : self.windowType;
-    restorableSession.percentage = _percentage;
-    restorableSession.savedWindowType = self.savedWindowType;
-    restorableSession.screen = _windowPositioner.screenNumberFromFirstProfile;
-    restorableSession.windowTitle = [self.scope windowTitleOverrideFormat];
+    [self storeWindowStateInRestorableSessionImpl:restorableSession];
 }
 
 - (iTermRestorableSession *)restorableSessionForTab:(PTYTab *)aTab {
-    RLog(@"Create restorable session for tab %@", aTab);
-    if (!aTab) {
-        return nil;
-    }
-
-    iTermRestorableSession *restorableSession = [[iTermRestorableSession alloc] init];
-    restorableSession.sessions = [aTab sessions];
-    restorableSession.terminalGuid = self.terminalGuid;
-    restorableSession.tabUniqueId = aTab.uniqueId;
-    NSArray *tabs = [self tabs];
-    NSUInteger index = [tabs indexOfObject:aTab];
-    NSMutableArray *predecessors = [NSMutableArray array];
-    for (NSUInteger i = 0; i < index; i++) {
-        [predecessors addObject:@([tabs[i] uniqueId])];
-    }
-    restorableSession.predecessors = predecessors;
-    restorableSession.arrangement = [aTab arrangement];
-    restorableSession.group = kiTermRestorableSessionGroupTab;
-    restorableSession.windowTitle = [self.scope windowTitleOverrideFormat];
-    [self storeWindowStateInRestorableSession:restorableSession];
-    return restorableSession;
+    return [self restorableSessionForTabImpl:aTab];
 }
 
 // Just like closeTab but skips the tmux code. Terminates sessions, removes the
 // tab, and closes the window if there are no tabs left.
 - (void)removeTab:(PTYTab *)aTab {
-    RLog(@"Remove tab %@", aTab);
-    if (![aTab isTmuxTab]) {
-        // Exit synthetic sessions (filter, instant replay, screenshot mode)
-        // so the restorable session captures live sessions that can be revived.
-        for (PTYSession *session in [aTab sessions]) {
-            if (session.liveSession) {
-                PTYSession *liveSession = session.liveSession;
-                [self showLiveSession:liveSession inPlaceOf:session];
-                [liveSession.view.findDriver setFilterWithoutSideEffects:@""];
-            }
-        }
-        iTermRestorableSession *restorableSession = [[iTermRestorableSession alloc] init];
-        restorableSession.sessions = [aTab sessions];
-        restorableSession.terminalGuid = self.terminalGuid;
-        restorableSession.tabUniqueId = aTab.uniqueId;
-        restorableSession.windowTitle = [self.scope windowTitleOverrideFormat];
-        [self storeWindowStateInRestorableSession:restorableSession];
-        NSArray *tabs = [self tabs];
-        NSUInteger index = [tabs indexOfObject:aTab];
-        if (index != NSNotFound) {
-            NSMutableArray *predecessors = [NSMutableArray array];
-            for (NSUInteger i = 0; i < index; i++) {
-                [predecessors addObject:@([tabs[i] uniqueId])];
-            }
-            restorableSession.predecessors = predecessors;
-        }
-
-        if (self.numberOfTabs == 1) {
-            // Closing the last tab is equivalent to closing the window.
-            restorableSession.arrangement = [self arrangement];
-            restorableSession.group = kiTermRestorableSessionGroupWindow;
-        } else {
-            restorableSession.arrangement = [aTab arrangement];
-            restorableSession.group = kiTermRestorableSessionGroupTab;
-        }
-        if (restorableSession.arrangement) {
-            [[iTermController sharedInstance] pushCurrentRestorableSession:restorableSession];
-        }
-        for (PTYSession* session in [aTab sessions]) {
-            [session terminate];
-        }
-        if (restorableSession.arrangement) {
-            [[iTermController sharedInstance] commitAndPopCurrentRestorableSession];
-        }
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermTabDidCloseNotification
-                                                            object:aTab];
-    } else {
-        for (PTYSession* session in [aTab sessions]) {
-            [session terminate];
-        }
-    }
-
-    if ([_contentView.tabView numberOfTabViewItems] <= 1 && self.windowInitialized) {
-        [[self window] close];
-    } else {
-        NSTabViewItem *aTabViewItem;
-        // now get rid of this tab
-        aTabViewItem = [aTab tabViewItem];
-        [_contentView.tabView removeTabViewItem:aTabViewItem];
-        PtyLog(@"closeSession - calling fitWindowToTabs");
-        [self fitWindowToTabs];
-    }
+    [_tabChromeCoordinator removeTab:aTab];
 }
 
 - (IBAction)findCursor:(id)sender
@@ -1950,24 +1099,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)updateFullScreenTabBar:(NSNotification *)notification {
-    RLog(@"%@", self);
-    if ([self anyFullScreen]) {
-        [self updateTabBarControlIsTitlebarAccessory];
-        [self updateSessionProgressBarVisibility];
-        [_contentView.tabBarControl updateFlashing];
-        [self repositionWidgets];
-        [self fitTabsToWindow];
-    } else {
-        RLog(@"Not full screen");
-    }
+    [self updateFullScreenTabBarImpl];
 }
 
 - (void)activeSpaceDidChange:(NSNotification *)notification {
-    RLog(@"Active space did change. active=%@ self.window.isOnActiveSpace=%@", @(NSApp.isActive), @(self.window.isOnActiveSpace));
-    if ([(iTermApplication *)NSApp isUIElement] && !NSApp.isActive && self.lionFullScreen && self.window.isOnActiveSpace) {
-        RLog(@"Activating app because lion full screen window is on active space. %@", self);
-        [NSApp activateIgnoringOtherApps:YES];
-    }
+    [self activeSpaceDidChangeImpl];
 }
 
 - (void)keyBindingsDidChange:(NSNotification *)notification {
@@ -1984,55 +1120,15 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)closeTabIfConfirmed:(PTYTab *)tab {
-    const BOOL shouldClose = [self tabView:_contentView.tabView
-                    shouldCloseTabViewItem:tab.tabViewItem
-                      suppressConfirmation:[self willShowTmuxWarningWhenClosingTab:tab]];
-    if (shouldClose) {
-        [self closeTab:tab];
-        return YES;
-    } else {
-        return NO;
-    }
+    return [self closeTabIfConfirmedImpl:tab];
 }
 
 - (IBAction)closeCurrentSession:(id)sender {
-    iTermApplicationDelegate *appDelegate = [iTermApplication.sharedApplication delegate];
-    [appDelegate userDidInteractWithASession];
-    if ([[self window] isKeyWindow]) {
-        PTYSession *aSession = [[[_contentView.tabView selectedTabViewItem] identifier] activeSession];
-        if ([aSession closeComposer]) {
-            return;
-        }
-        [self closeSessionWithConfirmation:aSession];
-    }
+    [self closeCurrentSessionImpl];
 }
 
 - (BOOL)closeSessionWithConfirmation:(PTYSession *)aSession {
-    if (_layoutLocked) {
-        RLog(@"Layout is locked, refusing to close session");
-        return NO;
-    }
-    PTYTab *tab = [self tabForSession:aSession];
-    if ([[tab sessions] count] == 1) {
-        return [self closeTabIfConfirmed:tab];
-    }
-    BOOL okToClose = NO;
-    if ([aSession exited]) {
-        okToClose = YES;
-    } else if (![aSession promptOnCloseReason].hasReason) {
-        okToClose = YES;
-    } else {
-      okToClose = [self confirmCloseForSessions:[NSArray arrayWithObject:aSession]
-                                     identifier:aSession.locked ? @"This locked session" : @"This session"
-                                    genericName:[NSString stringWithFormat:@"session \"%@\"",
-                                                    [[aSession name] removingHTMLFromTabTitleIfNeeded]]];
-    }
-    if (okToClose) {
-        [self closeSessionWithoutConfirmation:aSession];
-        return YES;
-    }
-
-    return NO;
+    return [self closeSessionWithConfirmationImpl:aSession];
 }
 
 - (void)closeSessionWithoutConfirmation:(PTYSession *)aSession {
@@ -2048,90 +1144,11 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (IBAction)duplicateSession:(id)sender {
     RLog(@"duplicateSession");
-    PTYSession *session = self.currentSession;
-    MutableProfile *profile = [session.profile mutableCopy];
-    NSArray<iTermSSHReconnectionInfo *> *pendingJumps = nil;
-    Profile *original = [profile copy];
-    if (session.sshIdentity) {
-        NSArray<iTermSSHReconnectionInfo *> *sequence = session.sshCommandLineSequence;
-        if ([profile[KEY_CUSTOM_COMMAND] isEqualToString:kProfilePreferenceCommandTypeSSHValue]) {
-            // SSH command type
-            if (sequence[0].initialDirectory) {
-                profile[KEY_CUSTOM_DIRECTORY] = @"Yes";
-                profile[KEY_WORKING_DIRECTORY] = sequence[0].initialDirectory;
-            }
-        } else {
-            // Local session that established SSH integration. Change to ssh profile to first host.
-            assert(sequence.count > 0);
-            profile[KEY_CUSTOM_COMMAND] = kProfilePreferenceCommandTypeSSHValue;
-            profile[KEY_COMMAND_LINE] = sequence[0].sshargs;
-            if (sequence[0].initialDirectory) {
-                profile[KEY_CUSTOM_DIRECTORY] = @"Yes";
-                profile[KEY_WORKING_DIRECTORY] = sequence[0].initialDirectory;
-            }
-        }
-        pendingJumps = sequence;
-        // TOOD: Should specify a pwd for each host along the way. This will do the wrong thing if
-        // there are jump hosts.
-        NSString *pwd = session.variablesScope.path;
-        if (pwd) {
-            profile[KEY_CUSTOM_DIRECTORY] = kProfilePreferenceInitialDirectoryCustomValue;
-            profile[KEY_WORKING_DIRECTORY] = pwd;
-        }
-    } else if (session.currentLocalWorkingDirectory) {
-        profile[KEY_CUSTOM_DIRECTORY] = @"Yes";
-        profile[KEY_WORKING_DIRECTORY] = session.currentLocalWorkingDirectory;
-    }
-    if (session.isDivorced || ![profile isEqual:original]) {
-        if (!session.isDivorced && !profile[KEY_ORIGINAL_GUID]) {
-            profile[KEY_ORIGINAL_GUID] = profile[KEY_GUID];
-        }
-        // This will cause it to get a new sessions-instance profile and be divorced when the
-        // session is created from the arrangement. See +[PTYSession sessionFromArrangement:…].
-        profile[KEY_GUID] = [[NSUUID UUID] UUIDString];
-    }
-    RLog(@"Will use profile:\n%@", profile);
-    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    iTermMutableDictionaryEncoderAdapter *encoder =
-        [[iTermMutableDictionaryEncoderAdapter alloc] initWithMutableDictionary:dict];
-    [session encodeArrangementWithContents:YES encoder:encoder];
-
-    NSDictionary *tabArrangement = [self.currentTab arrangementWithOnlySession:session
-                                                                       profile:profile
-                                                                   saveProgram:NO
-                                                                  pendingJumps:pendingJumps];
-    [self openTabWithArrangement:tabArrangement
-                           named:@"Unnamed arrangement"
-                 hasFlexibleView:NO
-                         viewMap:nil
-                      sessionMap:nil
-              partialAttachments:nil
-                         options:nil];
+    [_restorationCoordinator duplicateCurrentSession];
 }
 
 - (void)restartSessionWithConfirmation:(PTYSession *)aSession {
-    assert(aSession.isRestartable);
-    NS_VALID_UNTIL_END_OF_SCOPE __unused PseudoTerminal *modalOwner = self;
-    if (aSession.exited) {
-        [aSession restartSession];
-    } else {
-        iTermWarningAction *cancel = [iTermWarningAction warningActionWithLabel:@"Cancel" block:nil];
-        iTermWarningAction *ok =
-            [iTermWarningAction warningActionWithLabel:@"OK"
-                                                 block:^(iTermWarningSelection selection) {
-                                                     if (selection == kiTermWarningSelection0) {
-                                                         [aSession restartSession];
-                                                     }
-                                                 }];
-        iTermWarning *warning = [[iTermWarning alloc] init];
-        warning.heading = @"Restart session?";
-        warning.title = @"Running jobs will be killed.";
-        warning.warningActions = @[ ok, cancel ];
-        warning.identifier = @"NoSyncSuppressRestartSessionConfirmationAlert";
-        warning.warningType = kiTermWarningTypePermanentlySilenceable;
-        warning.window = self.window;
-        [warning runModal];
-    }
+    [self restartSessionWithConfirmationImpl:aSession];
 }
 
 // For a million years macOS did not have tabs. So I made my own half-assed tabs.
@@ -2188,14 +1205,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (PTYTextView *)checkFirstResponder {
-    NSResponder *responder = self.window.firstResponder;
-    while (responder && ![responder isKindOfClass:[PTYTextView class]]) {
-        responder = responder.nextResponder;
-    }
-    if ([responder isKindOfClass:[PTYTextView class]]) {
-        return (PTYTextView *)responder;
-    }
-    return nil;
+    return [self checkFirstResponderImpl];
 }
 
 - (PTYSession *)currentSession {
@@ -2251,12 +1261,7 @@ ITERM_WEAKLY_REFERENCEABLE
            fromSession:(PTYSession *)session
               encoding:(NSStringEncoding)optionalEncoding
          forceEncoding:(BOOL)forceEncoding {
-    NSArray<PTYSession *> *recipients = [self broadcastRecipientsForSession:session];
-    for (PTYSession *recipient in recipients) {
-        [recipient noteUserInput];
-        [recipient writeTaskNoBroadcast:string encoding:optionalEncoding forceEncoding:forceEncoding reporting:NO];
-    }
-    return recipients.count > 0;
+    return [self broadcastInputImpl:string fromSession:session encoding:optionalEncoding forceEncoding:forceEncoding];
 }
 
 - (NSArray<PTYSession *> *)broadcastRecipientsForSession:(PTYSession *)sender {
@@ -2264,14 +1269,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)broadcastScrollToEnd:(PTYSession *)sender {
-    if (!sender) {
-        return;
-    }
-    NSArray<PTYSession *> *sessions = [self broadcastRecipientsForSession:sender];
-    for (PTYSession *session in sessions.count ? sessions : @[ sender ]) {
-        [session.textview scrollEnd];
-        [(PTYScrollView *)session.textview.enclosingScrollView detectUserScroll];
-    }
+    [self broadcastScrollToEndImpl:sender];
 }
 
 - (BOOL)broadcastInputToSession:(PTYSession *)session fromSessionWithGUID:(NSString *)sender {
@@ -2285,107 +1283,9 @@ ITERM_WEAKLY_REFERENCEABLE
 + (void)drawArrangementPreview:(NSDictionary*)terminalArrangement
                   screenFrames:(NSArray *)frames
                           dark:(BOOL)dark {
-    WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:terminalArrangement];
-    NSArray<NSScreen *> *screens = NSScreen.screens;
-    const NSInteger count = MIN(screens.count, frames.count);
-    if (count == 0) {
-        return;
-    }
-    const NSInteger index = geometry.screenIndex >= 0 && geometry.screenIndex < count ? geometry.screenIndex : 0;
-    NSRect rect = [geometry previewFrameForScreen:screens[index].frame inRect:[frames[index] rectValue]];
-
-    [[NSColor blackColor] set];
-    NSRectFill(rect);
-    [[NSColor grayColor] set];
-    NSFrameRect(rect);
-    NSRect windowRect = rect;
-
-    NSArray *tabs = [NSArray castFrom:terminalArrangement[TERMINAL_ARRANGEMENT_TABS]];
-    NSInteger tabCount = tabs.count;
-    if (!tabCount) {
-        return;
-    }
-    [[NSColor controlAccentColor] set];
-    NSRect tabsRect = NSMakeRect(rect.origin.x + 1,
-                                 rect.origin.y,
-                                 rect.size.width - 2,
-                                 10);
-    NSSize step = NSMakeSize(MIN(20, floor((rect.size.width - 2) / tabCount)), 6);
-    NSSize tabSize = NSZeroSize;
-    const CGFloat kLeftTabPreviewWidth = 20;
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_BottomTab:
-            tabsRect.origin.y += rect.size.height - 10;
-            step.height = 0;
-            tabSize = NSMakeSize(step.width - 2, 8);
-            break;
-        case PSMTab_TopTab:
-            step.height = 0;
-            tabSize = NSMakeSize(step.width - 2, 8);
-            break;
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            tabsRect.size.width = kLeftTabPreviewWidth;
-            if ([iTermPreferences intForKey:kPreferenceKeyTabPosition] == PSMTab_RightTab) {
-                tabsRect.origin.x = NSMaxX(rect) - kLeftTabPreviewWidth - 1;
-            }
-            tabsRect.size.height = rect.size.height;
-            step.width = 0;
-            tabSize = NSMakeSize(kLeftTabPreviewWidth - 2, 4);
-            break;
-    }
-    NSRectFill(tabsRect);
-
-    [[NSColor darkGrayColor] set];
-    NSRect tabRect = NSMakeRect(tabsRect.origin.x + 1,
-                                tabsRect.origin.y + 1,
-                                tabSize.width,
-                                tabSize.height);
-    for (NSInteger i = 0; i < tabCount; i++) {
-        if (NSMaxY(tabRect) > NSMaxY(rect) ||
-            NSMaxX(tabRect) > NSMaxX(rect)) {
-            break;
-        }
-        NSRectFill(tabRect);
-        tabRect.origin.x += step.width;
-        tabRect.origin.y += step.height;
-    }
-
-    NSDictionary *tabArrangement = tabs.firstObject;
-    NSRect contentRect = NSMakeRect(rect.origin.x + 1,
-                                    rect.origin.y,
-                                    rect.size.width - 2,
-                                    rect.size.height - 11);
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-          case PSMTab_BottomTab:
-              break;
-          case PSMTab_TopTab:
-              contentRect.origin.y += 10;
-              break;
-          case PSMTab_LeftTab:
-              contentRect.origin.x += kLeftTabPreviewWidth;
-              contentRect.size.width -= kLeftTabPreviewWidth;
-              contentRect.size.height += 10;
-              break;
-          case PSMTab_RightTab:
-              contentRect.size.width -= kLeftTabPreviewWidth;
-              contentRect.size.height += 10;
-              break;
-    }
-    [PTYTab drawArrangementPreview:tabArrangement
-                             frame:contentRect
-                              dark:dark];
-    if ([terminalArrangement[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] boolValue]) {
-        NSRect toolbeltRect = windowRect;
-        int toolbeltWidth = toolbeltRect.size.width * 0.1;
-        toolbeltRect.origin.x += toolbeltRect.size.width - toolbeltWidth;
-        toolbeltRect.size.width = toolbeltWidth - 1;
-        [[NSColor whiteColor] set];
-        NSRectFill(toolbeltRect);
-
-        [[NSColor blackColor] set];
-        NSFrameRect(toolbeltRect);
-    }
+    [WindowArrangementGeometry drawArrangementPreview:terminalArrangement
+                                         screenFrames:frames
+                                                 dark:dark];
 }
 
 // Indicates if a newly created window will automatically enter Lion full screen.
@@ -2405,26 +1305,8 @@ ITERM_WEAKLY_REFERENCEABLE
 
 + (void)performWhenWindowCreationIsSafeForLionFullScreen:(BOOL)lionFullScreen
                                                    block:(void (^)(void))block {
-    BOOL shouldDelay = NO;
-    RLog(@"begin");
-    if ([PseudoTerminal willAutoFullScreenNewWindow] &&
-        [PseudoTerminal anyWindowIsEnteringLionFullScreen]) {
-        RLog(@"Prevented by autofullscreen + a window entering.");
-        shouldDelay = YES;
-    }
-    if (lionFullScreen &&
-        [PseudoTerminal anyWindowIsEnteringLionFullScreen]) {
-        RLog(@"Prevented by fs arrangement + a window entering.");
-        shouldDelay = YES;
-    }
-    if (shouldDelay) {
-        RLog(@"Trying again in .25 sec");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [self performWhenWindowCreationIsSafeForLionFullScreen:lionFullScreen block:block];
-        });
-    } else {
-        block();
-    }
+    [TerminalWindowTabChromeCoordinator performWhenWindowCreationIsSafeForLionFullScreen:lionFullScreen
+                                                                                   block:block];
 }
 
 + (BOOL)arrangementIsLionFullScreen:(NSDictionary *)arrangement {
@@ -2568,31 +1450,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)findUrls:(id)sender {
-    RLog(@"begin");
-    iTermFindDriver *findDriver = self.currentSession.view.findDriverCreatingIfNeeded;
-    NSString *regex = [iTermAdvancedSettingsModel findUrlsRegex];
-    RLog(@"findDriver=%@ regex=%@", findDriver, regex);
-    __weak PTYSession *session = self.currentSession;
-    __block BOOL done = NO;
-    [findDriver closeViewAndDoTemporarySearchForString:regex
-                                                  mode:iTermFindModeCaseSensitiveRegex
-                    extendResultsAcrossSoftBoundaries:[iTermAdvancedSettingsModel findURLsRespectsSoftBoundaries]
-                                              progress:^(NSRange linesSearched) {
-        // Terminal codepath
-        if (!session.textview || done) {
-            return;
-        }
-        const VT100GridRange visibleLines = [session.textview rangeOfVisibleLines];
-        const NSRange visibleAbsLines = NSMakeRange(visibleLines.location + session.screen.totalScrollbackOverflow,
-                                                    visibleLines.length);
-        if (NSLocationInRange(visibleAbsLines.location, linesSearched)) {
-            [session convertVisibleSearchResultsToContentNavigationShortcutsWithAction:iTermContentNavigationActionOpen
-                                                                                     clearOnEnd:YES];
-            done = YES;
-            return;
-        }
-    }];
-    [self makeCurrentSessionFirstResponder];
+    [self findUrlsImpl];
 }
 
 - (IBAction)smartSelectAllVisible:(id)sender {
@@ -2661,14 +1519,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)fitFixedSizeTmuxWindowToTabs {
-    // Make the window the right size for the tmux tabs. This prevents the
-    // non-tmux tabs from causing a window resize, which could get us into
-    // a resize loop. See issue 10249.
-    [self fitWindowToTabsExcludingTmuxTabs:NO
-                          preservingHeight:NO
-                          sizeOfLargestTab:[self sizeOfLargestTabWithExclusion:PseudoTerminalTabSizeExclusionRegular]];
-    // Ensure the non-tmux tabs fit ok.
-    [self fitNonTmuxTabsToWindow];
+    [self fitFixedSizeTmuxWindowToTabsImpl];
 }
 
 - (void)hideAfterOpening
@@ -2734,72 +1585,11 @@ ITERM_WEAKLY_REFERENCEABLE
                sessions:(NSArray *)sessions
      partialAttachments:(NSDictionary *)partialAttachments
    largeContentProvider:(id<iTermLargeContentProvider>)largeContentProvider {
-    if (_closing) return NO;
-    [_windowSizeHelper willLoadArrangement:arrangement];
-    WindowArrangementGeometry *geometry = [[WindowArrangementGeometry alloc] initWithArrangement:arrangement];
-    const iTermWindowType windowType = geometry.windowType;
-    NSRect rect = [geometry frameWithFallbackSize:self.window.frame.size];
-
-    // TODO: The anchored screen isn't always respected, e.g., if the screen's origin/size changes
-    // then rect might not lie inside it.
-    if (windowType == WINDOW_TYPE_LION_FULL_SCREEN) {
-        NSArray *screens = [NSScreen screens];
-        const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
-        if (anchoredScreenNumber >= 0 && anchoredScreenNumber < screens.count) {
-            NSScreen *screen = screens[anchoredScreenNumber];
-            rect = [self traditionalFullScreenFrameForScreen:screen];
-        }
-    }
-
-    // 10.11 starts you off with a tiny little frame. I don't know why they do
-    // that, but this fixes it.
-    if (windowType == WINDOW_TYPE_LION_FULL_SCREEN) {
-        [[self window] setFrame:rect display:YES];
-    }
-
-    const BOOL savedRestoringWindow = _restoringWindow;
-    const BOOL suppressForHotkey = (_suppressMakeCurrentTerminal & iTermSuppressMakeCurrentTerminalHotkey) != 0;
-    _restoringWindow = YES;
-    if (self.hotkeyWindowType != iTermHotkeyWindowTypeNone) {
-        _suppressMakeCurrentTerminal |= iTermSuppressMakeCurrentTerminalHotkey;
-    }
-    const BOOL restoreTabsOK = [self restoreTabsFromArrangement:arrangement
-                                                          named:arrangementName
-                                                       sessions:sessions
-                                             partialAttachments:partialAttachments
-                                           largeContentProvider:largeContentProvider];
-    if (!suppressForHotkey) {
-        _suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalHotkey;
-    }
-    _restoringWindow = savedRestoringWindow;
-    if (!restoreTabsOK) {
-        return NO;
-    }
-    if (arrangement[TERMINAL_ARRANGEMENT_USE_TRANSPARENCY]) {
-        useTransparency_ = [arrangement[TERMINAL_ARRANGEMENT_USE_TRANSPARENCY] boolValue];
-    }
-    _sizeLocked = [arrangement[TERMINAL_ARRANGEMENT_SIZE_LOCKED] boolValue];
-    _layoutLocked = [arrangement[TERMINAL_ARRANGEMENT_LAYOUT_LOCKED] boolValue];
-    self.scope.windowTitleOverrideFormat = arrangement[TERMINAL_ARRANGEMENT_TITLE_OVERRIDE];
-
-    _contentView.shouldShowToolbelt = [arrangement[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] boolValue];
-    [_contentView constrainToolbeltWidth];
-    [_contentView setToolbeltProportions:arrangement[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS]];
-    [_contentView.toolbelt restoreFromState:arrangement[TERMINAL_ARRANGEMENT_TOOLBELT]];
-
-    [_toolbeltCoordinator restoreArrangementStateWithHidingToolbeltShouldResizeWindow:[arrangement[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] boolValue]];
-
-    [_restorationCoordinator restoreFrame:rect
-                                 windowType:windowType
-                                arrangement:arrangement
-                                     screen:_screenAndMoveCoordinator
-                     preferredScrollerWidth:iTermScrollbarWidth()];
-    [_restorationCoordinator selectTabFromArrangement:arrangement];
-    [self customizeCollectionBehaviorForProfile:self.tabs.firstObject.sessions.firstObject.profile];
-    [_restorationCoordinator restoreIdentityAndContents:arrangement];
-    [_contentView updateToolbeltForWindow:self.window];
-    [self updateTouchBarFunctionKeyLabels];
-    return YES;
+    return [self loadArrangementImpl:arrangement
+                               named:arrangementName
+                            sessions:sessions
+                  partialAttachments:partialAttachments
+                largeContentProvider:largeContentProvider];
 }
 
 - (BOOL)restoreTabsFromArrangement:(NSDictionary *)arrangement
@@ -2815,15 +1605,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSArray<PTYTab *> *)tabsToEncodeExcludingTmux:(BOOL)excludeTmux {
-    return [self.tabs filteredArrayUsingBlock:^BOOL(PTYTab *theTab) {
-        if (theTab.sessions.count == 0) {
-            return NO;
-        }
-        if (excludeTmux && theTab.isTmuxTab) {
-            return NO;
-        }
-        return YES;
-    }];
+    return [self tabsToEncodeExcludingTmuxImpl:excludeTmux];
 }
 
 - (NSDictionary *)arrangementExcludingTmuxTabs:(BOOL)excludeTmux
@@ -2857,60 +1639,15 @@ ITERM_WEAKLY_REFERENCEABLE
 - (BOOL)populateArrangementWithTabs:(NSArray<PTYTab *> *)tabs
                   includingContents:(BOOL)includeContents
                             encoder:(id<iTermEncoderAdapter>)result {
-    if (![WindowArrangementEncoder encodeTabs:tabs
-                                     selected:self.currentTab
-                            includingContents:includeContents
-                             hideAfterOpening:hideAfterOpening_
-                                       hotkey:self.isHotKeyWindow
-                                    inEncoder:result]) {
-        return NO;
-    }
-    [self encodeWindowMetadata:result];
-    return YES;
+    return [self populateArrangementWithTabsImpl:tabs includingContents:includeContents encoder:result];
 }
 
 - (void)encodeWindowMetadata:(id<iTermEncoderAdapter>)result {
-    const NSRect rect = self.window.frame;
-    RLog(@"While creating arrangement for %@ save frame of %@", self, NSStringFromRect(rect));
-    DLog(@"%@", [NSThread callStackSymbols]);
-    [WindowArrangementGeometry encodeFrame:rect
-                                  oldFrame:oldFrame_
-                                fullscreen:self.anyFullScreen
-                                windowType:self.lionFullScreen ? WINDOW_TYPE_LION_FULL_SCREEN : self.windowType
-                           savedWindowType:self.savedWindowType
-                                percentage:_percentage
-                                 inEncoder:result];
-
-    result[TERMINAL_GUID] = self.terminalGuid;
-    result[TERMINAL_ARRANGEMENT_USE_TRANSPARENCY] = @(useTransparency_);
-    result[TERMINAL_ARRANGEMENT_HAS_TOOLBELT] = @(_contentView.shouldShowToolbelt);
-    result[TERMINAL_ARRANGEMENT_TOOLBELT_PROPORTIONS] = _contentView.toolbelt.proportions;
-    result[TERMINAL_ARRANGEMENT_TOOLBELT] = _contentView.toolbelt.restorableState;
-    result[TERMINAL_ARRANGEMENT_TITLE_OVERRIDE] = self.scope.windowTitleOverrideFormat;
-    result[TERMINAL_ARRANGEMENT_HIDING_TOOLBELT_SHOULD_RESIZE_WINDOW] = @(_toolbeltCoordinator.hidingToolbeltShouldResizeWindow);
-    result[TERMINAL_ARRANGEMENT_INITIAL_PROFILE] = _initialProfile;
-    if (_hotkeyWindowType == iTermHotkeyWindowTypeNone) {
-        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @([NSScreen.screens indexOfObjectIdenticalTo:self.window.screen]);
-    } else {
-        result[TERMINAL_ARRANGEMENT_SCREEN_INDEX] = @(_windowPositioner.screenNumberFromFirstProfile);
-    }
-    [_windowSizeHelper populateInArrangement:result];
-    iTermProfileHotKey *hotkey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
-    result[TERMINAL_ARRANGEMENT_PROFILE_GUID] = hotkey.profile[KEY_GUID];
-    if (!self.isMaximized) {
-        const CGFloat width = iTermScrollbarWidth();
-        result[TERMINAL_ARRANGEMENT_SCROLLER_WIDTH] = @(width);
-        RLog(@"Save scroller width of %@", @(width));
-    }
+    [self encodeWindowMetadataImpl:result];
 }
 
 - (BOOL)isMaximized {
-    if (self.window.screen == nil) {
-        return NO;
-    }
-    return iTermApproximatelyEqualRects(self.window.frame,
-                                        self.window.screen.visibleFrame,
-                                        0.5);
+    return [_screenAndMoveCoordinator isWindowMaximized];
 }
 
 - (NSDictionary*)arrangement {
@@ -2919,17 +1656,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 // NSWindow delegate methods
 - (void)windowDidDeminiaturize:(NSNotification *)aNotification {
-    RLog(@"windowDidDeminiaturize: %@", self);
-    [[iTermDockBadgeController sharedInstance] resetBellCount];
-    if ([[self currentTab] blur]) {
-        [self enableBlur:[[self currentTab] blurRadius]];
-    } else {
-        [self disableBlur];
-    }
-    [_screenAndMoveCoordinator constrainFrameAfterDeminiaturizationIfNeeded];
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowDidDeminiaturize"
-                                                        object:self
-                                                      userInfo:nil];
+    [self windowDidDeminiaturizeImpl];
 }
 
 // TODO: Kill this
@@ -2946,47 +1673,12 @@ ITERM_WEAKLY_REFERENCEABLE
     [[_contentView.toolbelt namedMarksView] setNamedMarks:self.currentSession.namedMarks];
 }
 
-- (int)numRunningSessions
-{
-    int n = 0;
-    for (PTYSession *aSession in [self allSessions]) {
-        if (![aSession exited]) {
-            ++n;
-        }
-    }
-    return n;
+- (int)numRunningSessions {
+    return [self numRunningSessionsImpl];
 }
 
 - (BOOL)windowShouldClose:(NSNotification *)aNotification {
-    RLog(@"windowShouldClose %@", self);
-    // This counts as an interaction because it is only called when the user initiates the closing of the window (as opposed to a session dying on you).
-    iTermApplicationDelegate *appDelegate = [iTermApplication.sharedApplication delegate];
-    [appDelegate userDidInteractWithASession];
-
-    BOOL needPrompt = NO;
-    if ([self promptOnCloseReason].hasReason) {
-        needPrompt = YES;
-    }
-    if ([iTermPreferences boolForKey:kPreferenceKeyConfirmClosingMultipleTabs] &&
-         [self numRunningSessions] > 1) {
-        needPrompt = YES;
-    }
-
-    BOOL shouldClose;
-    if (needPrompt) {
-        shouldClose = [self showCloseWindow];
-    } else {
-        shouldClose = YES;
-    }
-
-    if (shouldClose) {
-        if (![self killOrHideTmuxWindowForController:nil]) {
-            shouldClose = NO;
-        }
-    }
-
-    RLog(@"Return %@", @(shouldClose));
-    return shouldClose;
+    return [self windowShouldCloseImpl:aNotification];
 }
 
 // If controller is nil, then do all of them.
@@ -3002,88 +1694,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowWillClose:(NSNotification *)aNotification {
-   RLog(@"windowWillClose %@", self);
-    _closing = YES;
-    [iTermWindowCornerRadiusDetector windowDidClose:self.window];
-    if (self.isHotKeyWindow && [[self allSessions] count] == 0) {
-        // Remove hotkey window restorable state when the last session closes.
-        iTermProfileHotKey *hotKey =
-            [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
-        [hotKey windowWillClose];
-        [[self window] invalidateRestorableState];
-    }
-    // Close popups.
-    [_popupAndGestureCoordinator closeAllPopups];
-
-    [self disableBlur];
-    // If a fullscreen window is closing, hide the menu bar unless it's only fullscreen because it's
-    // mid-toggle in which case it's really the window that's replacing us that is fullscreen.
-    if (_fullScreen && !togglingFullScreen_) {
-        [[iTermPresentationController sharedInstance] update];
-    }
-
-    // Save frame position for last window
-    if ([[[iTermController sharedInstance] terminals] count] == 1) {
-        if (_instantReplay.isVisible) {
-            // We don't want the IR window to survive us, nor be saved in the restorable state.
-            [_instantReplay close];
-        }
-    }
-    [_windowPositioner saveFrame];
-    [_windowPositioner saveWindowPosition];
-
-    // Exit synthetic sessions (filter, instant replay, screenshot mode) before
-    // capturing the group so Undo Close gets the live panes and their layout.
-    for (PTYTab *tab in [self tabs]) {
-        for (PTYSession *session in [tab sessions]) {
-            if (session.liveSession) {
-                PTYSession *liveSession = session.liveSession;
-                [self showLiveSession:liveSession inPlaceOf:session];
-                [liveSession.view.findDriver setFilterWithoutSideEffects:@""];
-            }
-        }
-    }
-
-    if ([[self allSessions] count]) {
-        // First close any tmux tabs because their closure is not undoable.
-        for (PTYTab *tab in [self tabs]) {
-            for (PTYSession *session in [tab sessions]) {
-                if (session.isTmuxClient) {
-                    [session terminate];
-                }
-            }
-        }
-    }
-    if ([[self allSessions] count]) {
-        // Save restorable sessions in controllers and make sessions terminate or prepare to terminate.
-        iTermRestorableSession *restorableSession = [[iTermRestorableSession alloc] init];
-        restorableSession.sessions = [self allSessions];
-        restorableSession.terminalGuid = self.terminalGuid;
-        restorableSession.arrangement = [self arrangement];
-        restorableSession.group = kiTermRestorableSessionGroupWindow;
-        restorableSession.windowTitle = [self.scope windowTitleOverrideFormat];
-        [self storeWindowStateInRestorableSession:restorableSession];
-        if (restorableSession.arrangement) {
-            [[iTermController sharedInstance] pushCurrentRestorableSession:restorableSession];
-        }
-        for (PTYSession* session in [self allSessions]) {
-            [session terminate];
-        }
-        if (restorableSession.arrangement) {
-            [[iTermController sharedInstance] commitAndPopCurrentRestorableSession];
-        }
-    }
-
-    // AppKit is still delivering the close event. Its pool must own the
-    // controller after terminalWillClose: removes it from the registry.
-    CFAutorelease(CFBridgingRetain(self));
-    [[iTermController sharedInstance] terminalWillClose:self];
-
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermWindowDidCloseNotification
-                                                        object:nil
-                                                      userInfo:nil];
-    [self didFinishFullScreenTransitionSuccessfully:NO];
-    _willClose = YES;
+    [self windowWillCloseImpl:aNotification];
 }
 
 - (void)windowWillMiniaturize:(NSNotification *)aNotification {
@@ -3095,80 +1706,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)aNotification {
-    RLog(@"windowDidBecomeKey:%@ window=%@", aNotification, self.window);
-    DLog(@"%@", [NSThread callStackSymbols]);
-
-    if ([NSApp isActive]) {
-        _hasBeenKeySinceActivation = YES;
-    }
-
-    [iTermQuickLookController dismissSharedPanel];
-    _shortcutAccessoryViewController.isMain = YES;
-    if (!self.isHotKeyWindow) {
-        [[iTermHotKeyController sharedInstance] nonHotKeyWindowDidBecomeKey];
-    }
-    [[iTermHotKeyController sharedInstance] autoHideHotKeyWindowsExcept:[[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self]];
-    [[iTermDockBadgeController sharedInstance] resetBellCount];
-
-    [[iTermController sharedInstance] setCurrentTerminal:self];
-    iTermApplicationDelegate *itad = [iTermApplication.sharedApplication delegate];
-    [itad updateMaximizePaneMenuItem];
-    [itad updateUseTransparencyMenuItem];
-    if (_fullScreen) {
-        if (![self isHotKeyWindow] ||
-            [[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] rollingIn] ||
-            [[self window] alphaValue] > 0) {
-            // One of the following is true:
-            // - This is a regular (non-hotkey) fullscreen window
-            // - It's a fullscreen hotkey window that's getting rolled in (but its alpha is 0)
-            // - It's a fullscreen hotkey window that's already visible (e.g., switching back from settings dialog)
-            [[iTermPresentationController sharedInstance] update];
-        }
-    }
-
-    // Note: there was a bug in the old iterm that setting fonts didn't work
-    // properly if the font panel was left open in focus-follows-mouse mode.
-    // There was code here to close the font panel. I couldn't reproduce the old
-    // bug and it was reported as bug 51 in iTerm2 so it was removed. See the
-    // svn history for the old impl.
-
-    // update the cursor
-    [[self currentSession] refresh];
-    [[[self currentSession] textview] requestDelegateRedraw];
-    [_contentView setNeedsDisplay:YES];
-    [[iTermFindPasteboard sharedInstance] updateObservers:nil internallyGenerated:NO];
-
-    // Start the timers back up
-    for (PTYSession* aSession in [self allSessions]) {
-        [aSession updateDisplayBecause:@"windowDidBecomeKey"];
-        [[aSession view] setBackgroundDimmed:NO];
-        [aSession setFocused:aSession == [self currentSession]];
-        [aSession.view setNeedsDisplay:YES];
-        [aSession useTransparencyDidChange];
-    }
-    // Some users report that the first responder isn't always set properly. Let's try to fix that.
-    // This attempt (4/20/13) is to fix bug 2431.
-    if (!self.window.firstResponder.it_preferredFirstResponder) {
-        RLog(@"Window's first responder %@ is not preferred so schedule makeCurrentSessionFirstResponder",
-              self.window.firstResponder);
-        [self performSelector:@selector(makeCurrentSessionFirstResponderIfNoPreferred)
-                   withObject:nil
-                   afterDelay:0];
-    }
-    [[NSNotificationCenter defaultCenter] postNotificationName:kCurrentSessionDidChange object:nil];
-    if ([[PreferencePanel sessionsInstance] isWindowLoaded] && ![iTermAdvancedSettingsModel pinEditSession]) {
-        [self editSession:self.currentSession makeKey:NO];
-    }
-    [self notifyTmuxOfTabChange];
-
-    if ([iTermAdvancedSettingsModel clearBellIconAggressively]) {
-        [self.currentSession setBell:NO];
-    }
-    [self updateUseMetalInAllTabs];
-    [_contentView updateDivisionViewAndWindowNumberLabel];
-    [self.currentSession.view.findDriver owningViewDidBecomeFirstResponder];
-    [_contentView updateTitleAndBorderViews];
-    [[iTermSecureKeyboardEntryController sharedInstance] update];
+    [self windowDidBecomeKeyImpl:aNotification];
 }
 
 - (void)makeCurrentSessionFirstResponderIfNoPreferred {
@@ -3181,28 +1719,7 @@ ITERM_WEAKLY_REFERENCEABLE
     [self makeCurrentSessionFirstResponderWithRetry:YES];
 }
 - (void)makeCurrentSessionFirstResponderWithRetry:(BOOL)canRetry {
-    if ([self currentSession]) {
-        PtyLog(@"makeCurrentSessionFirstResponder. New first responder will be %@. The current first responder is %@",
-               [[self currentSession] textview], [[self window] firstResponder]);
-        NSView *view = [NSView castFrom:[[self currentSession] mainResponder]];
-        if (view && view.window != self.window) {
-            if (!canRetry) {
-                return;
-            }
-            // The responder may be attached after a delay, so retry once.
-            __weak __typeof(self) weakSelf = self;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf makeCurrentSessionFirstResponderWithRetry:NO];
-            });
-            return;
-        }
-        [[self window] makeFirstResponder:[[self currentSession] mainResponder]];
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermSessionBecameKey
-                                                            object:[self currentSession]
-                                                          userInfo:nil];
-    } else {
-        PtyLog(@"There is no current session to make the first responder");
-    }
+    [self makeCurrentSessionFirstResponderWithRetryImpl:canRetry];
 }
 
 // Forbid FFM from changing key window when the key window is an auto-hiding hotkey window.
@@ -3231,162 +1748,41 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)canonicalizeWindowFrame {
     PtyLog(@"canonicalizeWindowFrame %@\n%@", self, [NSThread callStackSymbols]);
-    if (self.ptyWindow.it_isMovingScreen) {
-        [_screenAndMoveCoordinator markNeedsCanonicalize];
-        RLog(@"Moving screens so don't canonicalize");
-        return;
-    }
-    // It's important that this method respect the current screen if possible because
-    // -windowDidChangeScreen calls it.
-
-    NSScreen *screen = [[self window] screen];
-    if (!screen) {
-        screen = self.screen;
-        if (!screen) {
-            // Headless
-            return;
+    __weak __typeof(self) weakSelf = self;
+    [_screenAndMoveCoordinator canonicalizeWindowFrameWithFallbackScreen:^NSScreen * _Nullable {
+        return weakSelf.screen;
+    } updateScrollbars:^BOOL {
+        return [weakSelf updateSessionScrollbars];
+    } notifyTmuxScrollbarChange:^{
+        __strong __typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf) {
+            [strongSelf->_tmuxCoordinator notifyTmuxOfScrollbarStyleChangeIfNeeded];
         }
-    }
-    switch (self.windowType) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_ACCESSORY:
-            if ([self updateSessionScrollbars]) {
-                PtyLog(@"Fitting tabs to window because scrollbars changed.");
-                [self fitTabsToWindow];
-            }
-            break;
-
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS: {
-            NSRect desiredWindowFrame = [self canonicalFrameForScreen:screen];
-            if (desiredWindowFrame.size.width > 0 && desiredWindowFrame.size.height > 0) {
-                [[self window] setFrame:desiredWindowFrame display:YES];
-            }
-            break;
-        }
-
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN: {
-            if ([screen frame].size.width > 0) {
-                // This is necessary when restoring a traditional fullscreen window while scrollbars are
-                // forced on systemwide.
-                BOOL changedScrollBars = [self updateSessionScrollbars];
-                NSRect originalFrame = self.window.frame;
-                PtyLog(@"set window to screen's frame");
-
-                [[self window] setFrame:[self canonicalFrameForScreen:screen] display:YES];
-
-                if (changedScrollBars && NSEqualSizes(self.window.frame.size, originalFrame.size)) {
-                    RLog(@"Fitting tabs to window when canonicalizing fullscreen window because of scrollbar change");
-                    [self fitTabsToWindow];
-                    [_tmuxCoordinator notifyTmuxOfScrollbarStyleChangeIfNeeded];
-                }
-            }
-        }
-    }
-
-    [_contentView updateToolbeltFrameForWindow:self.window];
+    } updateToolbeltFrame:^(NSWindow *window) {
+        [weakSelf.contentView updateToolbeltFrameForWindow:window];
+    }];
 }
 
 - (NSRect)canonicalFrameForScreen:(NSScreen *)screen {
     return [self canonicalFrameForScreen:screen windowFrame:self.window.frame preserveSize:NO];
 }
 
+- (BOOL)hotKeyFloats {
+    return [[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] floats];
+}
+
 - (NSRect)screenFrame {
-    switch (self.windowType) {
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            return self.window.screen.frame;
-
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            return [self screenFrameForEdgeSpanningWindows:self.window.screen];
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_CENTERED:
-            return [self visibleFrameForScreen:self.window.screen];
-    }
+    return [_screenAndMoveCoordinator screenFrameWithFloats:[self hotKeyFloats]];
 }
 
 - (NSRect)screenFrameForEdgeSpanningWindows:(NSScreen *)screen {
-    RLog(@"Begin");
-    if ([[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] floats]) {
-        RLog(@"It floats");
-        const BOOL menuBarIsHidden = ![[iTermMenuBarObserver sharedInstance] menuBarVisibleOnScreen:screen];
-        RLog(@"menuBarIsHidden=%@", @(menuBarIsHidden));
-        if (menuBarIsHidden && ![screen it_hasAnotherAppsFullScreenWindow]) {
-            RLog(@"Using screen frame %@", NSStringFromRect(screen.frame));
-            // When the menu bar is hidden because it hides automatically, we should go all the way to the top of the screen (issue 7149).
-            // But if we are on another app's full-screen space, the system won't allow us to do that (issue 9978).
-            return screen.frame;
-        }
-        RLog(@"Using screen frame excluding menu bar %@", NSStringFromRect(screen.frameExceptMenuBar));
-        return screen.frameExceptMenuBar;
-    } else {
-        RLog(@"non-floating hotkey window uses visible frame ignoring hidden dock %@",
-             NSStringFromRect([screen visibleFrameIgnoringHiddenDock]));
-        return [screen visibleFrameIgnoringHiddenDock];
-    }
+    return [_screenAndMoveCoordinator screenFrameForEdgeSpanningWindowsOnScreen:screen
+                                                                           floats:[self hotKeyFloats]];
 }
 
 - (NSRect)visibleFrameForScreen:(NSScreen *)screen {
-    if ([[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] floats]) {
-        RLog(@"visibleFrameForScreen: floating hotkey window gets frameExceptMenuBar");
-        const BOOL menuBarIsHidden = ![[iTermMenuBarObserver sharedInstance] menuBarVisibleOnScreen:screen];
-        if (menuBarIsHidden) {
-            return screen.frame;
-        }
-        return screen.frameExceptMenuBar;
-    }
-
-    if (self.fullScreen) {
-        RLog(@"visibleFrameForScreen: fullScreen gets visibleFrame %@", NSStringFromRect(screen.visibleFrame));
-        return screen.visibleFrame;
-    }
-
-    BOOL otherScreenHasLionFullscreenTerminalWindow = NO;
-    for (PseudoTerminal *term in [[iTermController sharedInstance] terminals]) {
-        if (term.lionFullScreen && term.window.isOnActiveSpace) {
-            if (term.window.screen == screen) {
-                // There's a Lion fullscreen window on this display. The window can go at the very
-                // top of the screen. If there's a notch, it must be below it. Either way, the
-                // usable frame equals that of my window. Note that screen.visibleFrame includes
-                // a 5-point margin that the top which is actually not visible! ❤️
-                return term.window.frame;
-            } else {
-                otherScreenHasLionFullscreenTerminalWindow = YES;
-            }
-        }
-    }
-    if (otherScreenHasLionFullscreenTerminalWindow) {
-        RLog(@"visibleFrameForScreen: otherScreenHasLionFullscreenTerminalWindow gets frameExceptMenuBar");
-        return screen.frameExceptMenuBar;
-    } else {
-        RLog(@"visibleFrameForScreen: !otherScreenHasLionFullscreenTerminalWindow gets visibleFrame %@", NSStringFromRect(screen.visibleFrame));
-        return screen.visibleFrame;
-    }
+    return [_screenAndMoveCoordinator visibleFrameForScreen:screen
+                                                     floats:[self hotKeyFloats]];
 }
 
 - (NSRect)canonicalFrameForScreen:(NSScreen *)screen
@@ -3404,46 +1800,14 @@ ITERM_WEAKLY_REFERENCEABLE
                      preserveSize:(BOOL)preserveSize
                        percentage:(iTermPercentage)percentage
                        windowType:(iTermWindowType)windowType {
-    PTYSession* session = [self currentSession];
-    NSRect screenVisibleFrame = [self visibleFrameForScreen:screen];
-    RLog(@"screenVisibleFrame is %@", NSStringFromRect(screenVisibleFrame));
-    NSRect screenVisibleFrameIgnoringHiddenDock = [self screenFrameForEdgeSpanningWindows:screen];
-
-    RLog(@"The new screen visible frame is %@", [NSValue valueWithRect:screenVisibleFrame]);
-
-    // NOTE: In bug 1347, we see that for some machines, [screen frame].size.width==0 at some point
-    // during sleep/wake from sleep. That is why we check that width is positive before setting the
-    // window's frame.
-    const NSSize decorationSize = [self windowDecorationSize];
-
-    // Note: During window state restoration, this may be called before the tabs are created from
-    // the arrangement, in which case the line height and char width will be 0.
-    if (self.tabs.count == 0) {
-        RLog(@"Window has no tabs. Returning early.");
-        return self.window.frame;
-    }
-    PtyLog(@"Decoration size is %@", [NSValue valueWithSize:decorationSize]);
-    PtyLog(@"Line height is %f, char width is %f", (float) [[session textview] lineHeight], [[session textview] charWidth]);
-    if (session.textview.lineHeight == 0 || session.textview.charWidth == 0) {
-        RLog(@"Line height or char width is 0. Returning existing frame. session=%@", session);
-        return self.window.frame;
-    }
-
-    iTermFrameCanonicalizer *canonicalizer =
-    [[iTermFrameCanonicalizer alloc] initPreservingSize:preserveSize
-                                             windowType:windowType
-                                     screenVisibleFrame:screenVisibleFrame
-                   screenVisibleFrameIgnoringHiddenDock:screenVisibleFrameIgnoringHiddenDock
-                                           initialFrame:frame
-                                               cellSize:NSMakeSize(session.textview.charWidth,
-                                                                   session.textview.lineHeight)
-                                             percentage:percentage
-                                         decorationSize:NSMakeSize(iTermScrollbarWidth(),
-                                                                   decorationSize.height)
-                                       windowSizeHelper:_windowSizeHelper
-                                                 screen:screen
-                                                 window:self.window];
-    return [canonicalizer canonicalized];
+    return [_screenAndMoveCoordinator canonicalFrameForScreen:screen
+                                                  windowFrame:frame
+                                                 preserveSize:preserveSize
+                                                   percentage:percentage
+                                                   windowType:windowType
+                                             windowSizeHelper:_windowSizeHelper
+                                               scrollbarWidth:iTermScrollbarWidth()
+                                                       floats:[self hotKeyFloats]];
 }
 
 - (void)screenParametersDidChange {
@@ -3467,87 +1831,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowDidResignKey:(NSNotification *)aNotification {
-    RLog(@"PseudoTerminal windowDidResignKey");
-    if (self.swipeIdentifier) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermSwipeHandlerCancelSwipe
-                                                            object:self.swipeIdentifier];
-    }
-    if (_popupAndGestureCoordinator.isOpeningPopupWindow) {
-        RLog(@"Ignoring it because we're opening a popup window now");
-        return;
-    }
-
-    for (PTYSession *aSession in [self allSessions]) {
-        if ([[aSession textview] isFindingCursor]) {
-            [[aSession textview] endFindCursor];
-        }
-        [[aSession textview] removeUnderline];
-        [aSession useTransparencyDidChange];
-        [aSession.view setNeedsDisplay:YES];
-    }
-
-    if (togglingFullScreen_) {
-        PtyLog(@"windowDidResignKey returning because togglingFullScreen.");
-        return;
-    }
-
-    BOOL shouldAutoHideHotkeyWindow = YES;
-    if (self.ptyWindow.it_openingSheet) {
-        shouldAutoHideHotkeyWindow = NO;
-        RLog(@"windowDidResignKey not auto-hiding hotkey window because a sheet is being opened.");
-    }
-    if ([iTermApplication sharedApplication].it_characterPanelIsOpen) {
-        shouldAutoHideHotkeyWindow = NO;
-        RLog(@"windowDidResignKey not auto-hiding hotkey window because the character panel is open.");
-    }
-    RLog(@"Active app = %@", [[NSWorkspace sharedWorkspace] frontmostApplication].bundleIdentifier);
-    if ([[NSWorkspace sharedWorkspace] it_securityAgentIsActive]) {
-        shouldAutoHideHotkeyWindow = NO;
-        RLog(@"windowDidResignKey not auto-hiding because SecurityAgent is open");
-    }
-    NSWindow *newKeyWindow = [NSApp keyWindow] ?: [[iTermApplication sharedApplication] it_windowBecomingKey];
-    RLog(@"Window %@ resiging key. New key window (or key-window-elect) is %@", self, newKeyWindow);
-    if (shouldAutoHideHotkeyWindow) {
-        NSArray<NSWindowController *> *siblings = [[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self];
-        NSWindowController *newKeyWindowController = [newKeyWindow windowController];
-        if (![siblings containsObject:newKeyWindowController]) {
-            [[iTermHotKeyController sharedInstance] autoHideHotKeyWindows:siblings];
-        }
-    }
-
-    [_contentView.tabBarControl setFlashing:NO];
-    _contentView.tabBarControl.cmdPressed = NO;
-
-    if ([_popupAndGestureCoordinator hasVisiblePopup]) {
-        return;
-    }
-
-    PtyLog(@"%s(%d):-[PseudoTerminal windowDidResignKey:%@]",
-          __FILE__, __LINE__, aNotification);
-
-    if (_fullScreen) {
-        [_contentView.tabBarControl setFlashing:NO];
-        [[iTermPresentationController sharedInstance] update];
-    }
-    // update the cursor
-    [[[self currentSession] textview] refresh];
-    [[[self currentSession] textview] requestDelegateRedraw];
-    [_contentView setNeedsDisplay:YES];
-
-    // Note that if you have multiple displays you can see a lion fullscreen window when it's
-    // not key.
-    for (PTYSession* aSession in [self allSessions]) {
-        [[aSession view] setBackgroundDimmed:YES];
-    }
-
-    for (PTYSession* aSession in [self allSessions]) {
-        [aSession setFocused:NO];
-    }
-
-    [self updateUseMetalInAllTabs];
-    [_contentView updateDivisionViewAndWindowNumberLabel];
-    [_contentView updateTitleAndBorderViews];
-    [[iTermSecureKeyboardEntryController sharedInstance] update];
+    [self windowDidResignKeyImpl:aNotification];
 }
 
 - (void)windowDidBecomeMain:(NSNotification *)notification {
@@ -3556,91 +1840,19 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowDidResignMain:(NSNotification *)aNotification {
-    _shortcutAccessoryViewController.isMain = NO;
-    PtyLog(@"%s(%d):-[PseudoTerminal windowDidResignMain:%@]",
-          __FILE__, __LINE__, aNotification);
-    if (![iTermApplication sharedApplication].it_characterPanelIsOpen &&
-        ![[NSWorkspace sharedWorkspace] it_securityAgentIsActive]) {
-        NSArray<NSWindowController *> *siblings = [[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self];
-        NSWindowController *newMainWindowController = [[NSApp mainWindow] windowController];
-        if (![siblings containsObject:newMainWindowController]) {
-            [[iTermHotKeyController sharedInstance] autoHideHotKeyWindows:siblings];
-        }
-    }
-
-    // update the cursor
-    [[[self currentSession] textview] refresh];
-    [[[self currentSession] textview] requestDelegateRedraw];
-    [_contentView updateDivisionViewAndWindowNumberLabel];
+    [self windowDidResignMainImpl:aNotification];
 }
 
 - (BOOL)isEdgeWindow {
-    switch (self.windowType) {
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            return YES;
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_CENTERED:
-            return NO;
-    }
+    return [TerminalWindowScreenAndMoveCoordinator isEdgeWindowType:self.windowType];
 }
 
 - (BOOL)movesWhenDraggedOntoSelf {
-    switch (self.windowType) {
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_CENTERED:
-            return NO;
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-            return YES;
-    }
-
-    return YES;
+    return [TerminalWindowScreenAndMoveCoordinator movesWhenDraggedOntoSelfForWindowType:self.windowType];
 }
 
 - (BOOL)enableStoplightHotbox {
-    if (!iTermWindowTypeIsCompact(self.windowType)) {
-        return NO;
-    }
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_BottomTab:
-            return YES;
-        case PSMTab_TopTab:
-            return NO;
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            return !self.tabBarShouldBeVisible;
-    }
-
-    return NO;
+    return [_borderAndChromeCoordinator enableStoplightHotbox];
 }
 
 - (BOOL)rootTerminalViewClickableSessionDecorationIntersectsRect:(NSRect)rect {
@@ -3650,117 +1862,12 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSEdgeInsets)tabBarInsets {
-    iTermWindowType effectiveWindowType = self.windowType;
-    if (exitingLionFullscreen_) {
-        effectiveWindowType = self.savedWindowType;
-    }
-    if (!iTermWindowTypeIsCompact(effectiveWindowType)) {
-        if (@available(macOS 26, *)) {
-            switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-                case TAB_STYLE_MINIMAL:
-                case TAB_STYLE_COMPACT:
-                    return NSEdgeInsetsZero;
-                    
-                case TAB_STYLE_AUTOMATIC:
-                case TAB_STYLE_LIGHT:
-                case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-                case TAB_STYLE_DARK:
-                case TAB_STYLE_DARK_HIGH_CONTRAST: {
-                    CGFloat topInset = 0;
-                    CGFloat bottomInset = 8;
-                    const CGFloat leftRightInset = 8;
-
-                    if (self.window.titleVisibility == NSWindowTitleHidden) {
-                        switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-                            case PSMTab_TopTab:
-                                topInset = 4.5;
-                                bottomInset = 3.5;
-                                break;
-                            case PSMTab_BottomTab:
-                                topInset = 3.5;
-                                bottomInset = 4.5;
-                                break;
-                            case PSMTab_LeftTab:
-                            case PSMTab_RightTab:
-                                break;
-                        }
-                    }
-
-                    // Apply vertical adjustments for Tahoe style misalignment
-                    PSMTabPosition tabPosition = [iTermPreferences intForKey:kPreferenceKeyTabPosition];
-
-                    if (lionFullScreen_ && _contentView.tabBarControlOnLoan) {
-                        const CGFloat gap = topInset + bottomInset;
-                        topInset = gap / 2.0 - 0.5;
-                        bottomInset = gap / 2.0 + 0.5;
-                    }
-                    if (lionFullScreen_ && tabPosition == PSMTab_BottomTab) {
-                        topInset += 4;
-                        bottomInset -= 4;
-                    }
-                    else if (_fullScreen && (tabPosition == PSMTab_TopTab || tabPosition == PSMTab_BottomTab)) {
-                        if (tabPosition == PSMTab_TopTab) {
-                            topInset += 4;
-                        } else {
-                            // Bottom tabs: increase bottom inset, decrease top inset
-                            bottomInset -= 4;
-                            topInset += 4;
-                        }
-                    }
-                    // Case 3: Outside fullscreen + tabbar on bottom → move down by 3 points
-                    else if (!lionFullScreen_ && !_fullScreen && tabPosition == PSMTab_BottomTab) {
-                        bottomInset -= 3.5;
-                        topInset += 3.5;
-                    }
-
-                    return NSEdgeInsetsMake(topInset, leftRightInset, bottomInset, leftRightInset);
-                }
-            }
-        }
-        return NSEdgeInsetsZero;
-    }
-    if (!exitingLionFullscreen_) {
-        if (self.anyFullScreen || togglingLionFullScreen_) {
-            return NSEdgeInsetsZero;
-        }
-    }
-    return [self tabBarInsetsForCompactWindow];
+    return [_borderAndChromeCoordinator tabBarInsetsWithTraditionalFullScreen:_fullScreen
+                                                        showWindowNumberLabel:[self rootTerminalViewWindowNumberLabelShouldBeVisible]];
 }
 
 - (NSEdgeInsets)tabBarInsetsForCompactWindow {
-    CGFloat stoplightButtonsWidth = 75;
-    if (@available(macOS 26, *)) {
-        stoplightButtonsWidth += 3;
-    }
-    const CGFloat proxyIconWidth = [_contentView compactProxyIconWidthIncludingMargin];
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_TopTab: {
-            const CGFloat extraSpace = MAX(0, [iTermAdvancedSettingsModel extraSpaceBeforeCompactTopTabBar]);
-            if ([self rootTerminalViewWindowNumberLabelShouldBeVisible]) {
-                const CGFloat leftInset = (stoplightButtonsWidth +
-                                           proxyIconWidth +
-                                           iTermRootTerminalViewWindowNumberLabelMargin * 2 +
-                                           iTermRootTerminalViewWindowNumberLabelWidth +
-                                           extraSpace);
-                return NSEdgeInsetsMake(0,
-                                        leftInset,
-                                        0,
-                                        0);
-            } else {
-                // Make room for stoplight buttons when there is no tab title.
-                const CGFloat proxyIconExtraPadding = proxyIconWidth > 0 ? 4 : 0;
-                return NSEdgeInsetsMake(0, stoplightButtonsWidth + proxyIconWidth + proxyIconExtraPadding + extraSpace, 0, 0);
-            }
-        }
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            return NSEdgeInsetsMake(24, 0, 0, 0);
-
-        case PSMTab_BottomTab:
-            return NSEdgeInsetsZero;
-    }
-    assert(false);
-    return NSEdgeInsetsZero;
+    return [_borderAndChromeCoordinator tabBarInsetsForCompactWindowShowingWindowNumberLabel:[self rootTerminalViewWindowNumberLabelShouldBeVisible]];
 }
 
 - (BOOL)tabBarAlwaysVisible {
@@ -3772,29 +1879,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)windowTypeSupportsSizeLock {
-    switch (self.windowType) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            return YES;
-
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return NO;
-    }
-    return NO;
+    return [TerminalWindowBorderAndChromeCoordinator windowTypeSupportsSizeLock:self.windowType];
 }
 
 - (BOOL)lionFullScreen {
@@ -3810,200 +1895,14 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)toggleFullScreenShouldUseLionFullScreen {
-    if ([self lionFullScreen]) {
-        return YES;
-    }
-
-    if (self.windowType == WINDOW_TYPE_TRADITIONAL_FULL_SCREEN ||
-        self.windowType == WINDOW_TYPE_ACCESSORY) {
-        return NO;
-    }
-    if (self.isHotKeyWindow) {
-        // NSWindowCollectionBehaviorFullScreenAuxiliary window can't enter Lion fullscreen mode properly
-        return NO;
-    }
-    if (![iTermPreferences boolForKey:kPreferenceKeyLionStyleFullscreen]) {
-        return NO;
-    }
-    return YES;
+    return [TerminalWindowBorderAndChromeCoordinator toggleFullScreenShouldUseLionFullScreen:self.lionFullScreen
+                                                                                  windowType:self.windowType
+                                                                              isHotKeyWindow:self.isHotKeyWindow
+                                                               lionStyleFullscreenPreference:[iTermPreferences boolForKey:kPreferenceKeyLionStyleFullscreen]];
 }
 
 - (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)proposedFrameSize {
-    RLog(@"windowWillResize: self=%@, proposedFrameSize=%@ screen=%@",
-           self, NSStringFromSize(proposedFrameSize), self.window.screen.it_description);
-    DLog(@"%@", [NSThread callStackSymbols]);
-    if (self.swipeIdentifier) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermSwipeHandlerCancelSwipe
-                                                            object:self.swipeIdentifier];
-    }
-    if (self.togglingLionFullScreen || self.lionFullScreen || self.window.screen == nil) {
-        RLog(@"Accepting proposal");
-        return proposedFrameSize;
-    }
-    if (self.ptyWindow.it_isMovingScreen) {
-        RLog(@"Accepting proposal (2)");
-        return proposedFrameSize;
-    }
-    if (self.ptyWindow.it_resizingForTiling) {
-        RLog(@"Accepting proposal (resizing for tiling)");
-        return proposedFrameSize;
-    }
-    if (self.windowType == WINDOW_TYPE_MAXIMIZED || self.windowType == WINDOW_TYPE_COMPACT_MAXIMIZED) {
-        RLog( @"Blocking resize" );
-        self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-        return self.window.screen.visibleFrameIgnoringHiddenDock.size;
-    }
-    if (_sizeLocked && self.windowTypeSupportsSizeLock) {
-        RLog(@"Blocking resize because size is locked");
-        self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-        return self.window.frame.size;
-    }
-     NSSize originalProposal = proposedFrameSize;
-    // Find the session for the current pane of the current tab.
-    PTYTab* tab = [self currentTab];
-    if (!tab) {
-        return proposedFrameSize;
-    }
-    PTYSession* session = [tab activeSession];
-
-    // Get the width and height of characters in this session.
-    CGFloat charWidth = [[session textview] charWidth];
-    CGFloat charHeight = [[session textview] lineHeight];
-
-    // Decide when to snap.  (We snap unless control, and only control, is held down.)
-    const NSUInteger theMask =
-        (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand | NSEventModifierFlagShift);
-    BOOL modifierDown =
-        (([[iTermApplication sharedApplication] it_modifierFlags] & theMask) == NSEventModifierFlagControl);
-    BOOL snapWidth = !modifierDown;
-    BOOL snapHeight = !modifierDown;
-    if (sender != [self window]) {
-      snapWidth = snapHeight = NO;
-    }
-
-    // If resizing a percentage-width/height X-of-screen window in a direction perpendicular to the screen
-    // edge it's attached to, turn off snapping in the direction parallel to the edge.
-    if (self.windowType == WINDOW_TYPE_RIGHT_PERCENTAGE || self.windowType == WINDOW_TYPE_LEFT_PERCENTAGE) {
-        self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-        if (proposedFrameSize.height == self.window.frame.size.height) {
-            snapHeight = NO;
-        }
-    }
-    if (self.windowType == WINDOW_TYPE_TOP_PERCENTAGE || self.windowType == WINDOW_TYPE_BOTTOM_PERCENTAGE) {
-        self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-        if (proposedFrameSize.width == self.window.frame.size.width) {
-            snapWidth = NO;
-        }
-    }
-
-    // There's an advanced preference to turn off snapping globally.
-    if ([iTermAdvancedSettingsModel disableWindowSizeSnap]) {
-        snapWidth = snapHeight = NO;
-    }
-
-    // Let accessibility resize windows as it pleases.
-    if (self.ptyWindow.it_accessibilityResizing) {
-        snapWidth = snapHeight = NO;
-    }
-
-    // Compute proposed tab size (window minus decorations).
-    NSSize decorationSize = [self windowDecorationSize];
-    NSSize internalDecorationSize = self.currentSession.view.internalDecorationSize;
-    NSSize tabSize = NSMakeSize(proposedFrameSize.width - decorationSize.width - internalDecorationSize.width,
-                                proposedFrameSize.height - decorationSize.height - internalDecorationSize.height);
-
-    // Snap proposed tab size to grid.  The snapping uses a grid spaced to
-    // match the current pane's character size and aligned so margins are
-    // correct if all we have is a single pane.
-    BOOL hasScrollbar = [self scrollbarShouldBeVisible];
-    NSSize contentSize =
-        [PTYScrollView contentSizeForFrameSize:tabSize
-                       horizontalScrollerClass:nil
-                         verticalScrollerClass:(hasScrollbar ? [PTYScroller class] : nil)
-                                    borderType:NSNoBorder
-                                   controlSize:NSControlSizeRegular
-                                 scrollerStyle:[self scrollerStyle]
-                                    rightExtra:self.currentSession.desiredRightExtra];
-
-    const int hmargins = [iTermPreferences sideMargins] * 2;
-    const int vmargins = [iTermPreferences topBottomMargins] * 2;
-    int screenWidth = (contentSize.width - hmargins) / charWidth;
-    int screenHeight = (contentSize.height - vmargins) / charHeight;
-
-    if (snapWidth) {
-      contentSize.width = ceil(screenWidth * charWidth) + hmargins;
-    }
-    if (snapHeight) {
-      contentSize.height = screenHeight * charHeight + vmargins;
-    }
-    tabSize =
-        [PTYScrollView frameSizeForContentSize:contentSize
-                       horizontalScrollerClass:nil
-                         verticalScrollerClass:hasScrollbar ? [PTYScroller class] : nil
-                                    borderType:NSNoBorder
-                                   controlSize:NSControlSizeRegular
-                                 scrollerStyle:[self scrollerStyle]
-                                    rightExtra:self.currentSession.desiredRightExtra];
-    // Respect minimum tab sizes.
-    for (NSTabViewItem* tabViewItem in [_contentView.tabView tabViewItems]) {
-        PTYTab* theTab = [tabViewItem identifier];
-        NSSize minTabSize = [theTab minSize];
-        tabSize.width = MAX(tabSize.width, minTabSize.width);
-        tabSize.height = MAX(tabSize.height, minTabSize.height);
-    }
-
-    // Compute new window size from tab size.
-    proposedFrameSize.width = tabSize.width + decorationSize.width + internalDecorationSize.width;
-    proposedFrameSize.height = tabSize.height + decorationSize.height + internalDecorationSize.height;
-
-    // If snapping, reject the new size if the mouse has not moved at least
-    // half the current grid size in a given direction.  This is really
-    // important to the feel of the snapping, especially when the window is
-    // not aligned to the grid (e.g. after switching to a tab with a
-    // different font size).
-    NSSize senderSize = [sender frame].size;
-    if (snapWidth) {
-      CGFloat deltaX = floor(fabs(senderSize.width - proposedFrameSize.width));
-      if (deltaX < floor(charWidth / 2)) {
-        proposedFrameSize.width = senderSize.width;
-      }
-    }
-    if (snapHeight) {
-      int deltaY = floor(fabs(senderSize.height - proposedFrameSize.height));
-      if (deltaY < floor(charHeight / 2)) {
-        proposedFrameSize.height = senderSize.height;
-      }
-    }
-
-    // If the original proposal was to fill the screen then allow it
-    NSRect screenFrame = self.window.screen.visibleFrame;
-    RLog(@"screenFrame=%@ accepted=%@ originalProposal=%@ charSize=%@",
-          NSStringFromSize(screenFrame.size),
-          NSStringFromSize(proposedFrameSize),
-          NSStringFromSize(originalProposal),
-          NSStringFromSize(NSMakeSize(charWidth, charHeight)));
-    if (snapWidth &&
-        proposedFrameSize.width + charWidth > screenFrame.size.width &&
-        proposedFrameSize.width < screenFrame.size.width) {
-        CGFloat snappedMargin = screenFrame.size.width - proposedFrameSize.width;
-        CGFloat desiredMargin = screenFrame.size.width - originalProposal.width;
-        if (desiredMargin <= ceil(snappedMargin / 2.0)) {
-            proposedFrameSize.width = screenFrame.size.width;
-        }
-    }
-    if (snapHeight &&
-        proposedFrameSize.height + charHeight > screenFrame.size.height &&
-        proposedFrameSize.height < screenFrame.size.height) {
-        CGFloat snappedMargin = screenFrame.size.height - proposedFrameSize.height;
-        CGFloat desiredMargin = screenFrame.size.height - originalProposal.height;
-        if (desiredMargin <= ceil(snappedMargin / 2.0)) {
-            proposedFrameSize.height = screenFrame.size.height;
-        }
-    }
-
-    PtyLog(@"Accepted size: %fx%f", proposedFrameSize.width, proposedFrameSize.height);
-
-    return proposedFrameSize;
+    return [self windowWillResizeImpl:sender toSize:proposedFrameSize];
 }
 
 - (void)invalidateRestorableState {
@@ -4055,16 +1954,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowDidChangeScreen:(NSNotification *)notification {
-    // See comments on -forceFrame:
-    RLog(@"windowDidChangeScreen frame=%@ forceFrame=%@ time left in forceFrameUntil=%@ screenConfig=%@",
-         NSStringFromRect(self.window.frame),
-         NSStringFromRect(_forceFrame),
-         @([NSDate it_timeSinceBoot] - _forceFrameUntil),
-         _screenConfigurationAtTimeOfForceFrame);
-    DLog(@"%@",
-         [NSThread callStackSymbols]);
-    [_screenAndMoveCoordinator windowDidChangeScreen];
-    RLog(@"Returning from windowDidChangeScreen:.");
+    [self windowDidChangeScreenImpl:notification];
 }
 
 - (void)recordCurrentScreenMetrics {
@@ -4080,23 +1970,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)refreshContentLayoutInNativeFullscreen:(BOOL)native {
-    if (native) {
-        [self updateTitlebarSeparatorStyle];
-        [self updateTabBarControlIsTitlebarAccessory];
-        if (_titlebarAccessoryNanny.viewControllers.count > 0) {
-            [_titlebarAccessoryNanny forceReaddAll];
-            [self updateTabBarControlIsTitlebarAccessory];
-        }
-    }
-    [self.contentView layoutSubviews];
-    if (native) {
-        [self.contentView.tabBarControl setNeedsUpdate:YES];
-        [self.contentView.tabBarControl setNeedsDisplay:YES];
-    }
-    [self fitTabsToWindow];
-    if (native) {
-        [self updateTabColors];
-    }
+    [self refreshContentLayoutImpl:native];
 }
 
 - (NSArray *)screenConfiguration {
@@ -4116,56 +1990,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)windowDidResize:(NSNotification *)aNotification {
-    PtyLog(@"windowDidResize to: %fx%f self=%@", [[self window] frame].size.width, [[self window] frame].size.height, self);
-    PtyLog(@"%@", [NSThread callStackSymbols]);
-    if (self.swipeIdentifier) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermSwipeHandlerCancelSwipe
-                                                            object:self.swipeIdentifier];
-    }
-    lastResizeTime_ = [[NSDate date] timeIntervalSince1970];
-    if (zooming_) {
-        RLog(@"zooming so pretend nothing happened for better performance");
-        // Pretend nothing happened to avoid slowing down zooming.
-        return;
-    }
-
-    _windowDidResize = YES;
-
-    [SessionView windowDidResize];
-    if (togglingFullScreen_) {
-        PtyLog(@"windowDidResize returning because togglingFullScreen.");
-        return;
-    }
-
-    // Adjust the size of all the sessions.
-    PtyLog(@"windowDidResize - call repositionWidgets");
-    [self repositionWidgets];
-
-    [self notifyTmuxOfWindowResize];
-    // windowDidMove does not get called if the origin changes because of a resize.
-    [self saveTmuxWindowOrigins];
-
-    for (PTYTab *aTab in [self tabs]) {
-        if ([aTab isTmuxTab]) {
-            [aTab updateFlexibleViewColors];
-        }
-    }
-
-    self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-    [self setWindowTitle];
-    [self fitTabsToWindow];
-
-    // Post a notification
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermWindowDidResize"
-                                                        object:self
-                                                      userInfo:nil];
-    [self invalidateRestorableState];
-
-    // If the toolbelt changed size by autoresizing, keep things in sync.
-    _contentView.toolbeltWidth = _contentView.toolbelt.frame.size.width;
-    [_contentView updateToolbeltProportionsIfNeeded];
-    [self updateVariables];
-    [_contentView windowDidResize];
+    [self windowDidResizeImpl:aNotification];
 }
 
 - (void)clearTransientTitle {
@@ -4217,16 +2042,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 // Returns YES if a change was made.
 - (BOOL)updateSessionScrollbars {
-    BOOL changed = NO;
-    BOOL hasScrollbar = [self scrollbarShouldBeVisible];
-    NSScrollerStyle style = [self scrollerStyle];
-    for (PTYSession *aSession in [self allSessions]) {
-        if ([aSession setScrollBarVisible:hasScrollbar style:style]) {
-            changed = YES;
-        }
-    }
-
-    return changed;
+    return [self updateSessionScrollbarsImpl];
 }
 
 // This is a hack to fix the problem of exiting a fullscreen window that was never not-fullscreen.
@@ -4234,69 +2050,15 @@ ITERM_WEAKLY_REFERENCEABLE
 // profile's rows and columns setting plus the window decoration size. It's sort of arbitrary
 // because split panes will have to share that space, but there's no perfect solution to this issue.
 - (NSSize)preferredWindowFrameToPerfectlyFitCurrentSessionInInitialConfiguration {
-    PTYSession *session = [self currentSession];
-    PTYTextView *textView = session.textview;
-    const NSSize cellSize = NSMakeSize(textView.charWidth, textView.lineHeight);
-    const NSSize decorationSize = [self windowDecorationSize];
-    return [_windowSizeHelper preferredSizeForCellSize:cellSize
-                                        decorationSize:decorationSize
-                                               profile:session.profile
-                                            screenSize:[self screenFrameForEdgeSpanningWindows:self.window.screen].size];
+    return [self preferredWindowFrameToPerfectlyFitCurrentSessionInInitialConfigurationImpl];
 }
 
 - (void)addShortcutAccessorViewControllerToTitleBarIfNeeded {
-    RLog(@"addShortcutAccessorViewControllerToTitleBarIfNeeded");
-    if (!_shortcutAccessoryViewController) {
-        RLog(@"Don't already have a shortcut accessory view controller");
-        return;
-    }
-    if ((self.window.styleMask & NSWindowStyleMaskTitled) == 0) {
-        RLog(@"Style mask does not include titled");
-        return;
-    }
-    if (self.shouldHaveShortcutAccessory &&
-        [_titlebarAccessoryNanny.viewControllers containsObject:_shortcutAccessoryViewController]) {
-        RLog(@"Have one and should have one");
-        return;
-    }
-    if ([self shouldHaveShortcutAccessory]) {
-        RLog(@"Need to add one");
-        // Explicitly load the view before adding. Otherwise, for some reason, on WINDOW_TYPE_MAXIMIZED windows,
-        // the NSWindow miscalculates the size, and ends up resizing the iTermRootTerminalView incorrectly.
-        [_shortcutAccessoryViewController view];
-
-        [_titlebarAccessoryNanny add:_shortcutAccessoryViewController];
-        [self updateWindowNumberVisibility:nil];
-    }
+    [_borderAndChromeCoordinator addShortcutAccessorViewControllerToTitleBarIfNeeded];
 }
 
 - (BOOL)shouldHaveShortcutAccessory {
-    RLog(@"windowType=%@", @(self.windowType));
-
-    switch (iTermThemedWindowType(self.windowType)) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return NO;
-            
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            return YES;
-
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_NORMAL:
-            return YES;
-    }
+    return [_borderAndChromeCoordinator shouldHaveShortcutAccessory];
 }
 
 - (void)toggleTraditionalFullScreenMode {
@@ -4316,51 +2078,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (IBAction)setWindowStyle:(id)sender {
-    NSMenuItem *menuItem = [NSMenuItem castFrom:sender];
-    if (!menuItem) {
-        RLog(@"Bogus sender: %@", sender);
-        return;
-    }
-    // Setting the percentage to 100% x (invalid) is not ideal but I don't want to make the UI more
-    // cumbersome by prompting.
-    iTermPercentage oldPercentage = _percentage;
-    _percentage.width = -1;
-    _percentage.height = -1;
-    BOOL force = NO;
-
-    switch ((iTermWindowType)menuItem.tag) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            force = (oldPercentage.width != 100);
-            _percentage.width = 100;
-            break;
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            force = (oldPercentage.height != 100);
-            _percentage.height = 100;
-            break;
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_CENTERED:
-            break;
-    }
-
-    const BOOL didChange = [self changeToWindowType:(iTermWindowType)menuItem.tag];
-    if (!didChange && force) {
-        // Ensure changing to a full-width/full-height frame does a resize.
-        [self canonicalizeWindowFrame];
-    }
-    [[self currentTab] recheckBlur];
+    [self setWindowStyleImpl:sender];
 }
 
 - (IBAction)toggleFullScreenMode:(id)sender {
@@ -4377,31 +2095,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)updateWindowMenu {
-    if ([iTermAdvancedSettingsModel includeShortcutInWindowsMenu]) {
-        DLog(@"Include shortcut");
-        [NSApp changeWindowsItem:self.window title:[self titleForWindowMenu] filename:NO];
-        return;
-    }
-
-    if (!self.fullScreen) {
-        RLog(@"No - not fullscreen %@", self);
-        return;
-    }
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL:
-        case TAB_STYLE_COMPACT:
-            break;
-
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            RLog(@"No - not minimal/compact %@", self);
-            return;
-    }
-    RLog(@"Yes - changeWindowsItem %@", self);
-    [NSApp changeWindowsItem:self.window title:self.window.title filename:NO];
+    [_borderAndChromeCoordinator updateWindowMenu];
 }
 
 - (void)updateForTransparency:(NSWindow<PTYWindow> *)window {
@@ -4409,33 +2103,19 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)tabBarShouldBeVisibleEvenWhenOnLoan {
-    if (togglingLionFullScreen_ || [self lionFullScreen]) {
-        return YES;
-    }
-    return _contentView.tabBarShouldBeVisibleEvenWhenOnLoan;
+    return [self tabBarShouldBeVisibleEvenWhenOnLoanImpl];
 }
 
 - (BOOL)tabBarShouldBeVisible {
-    if (togglingLionFullScreen_ || [self lionFullScreen]) {
-        return YES;
-    }
-    if (_contentView.tabBarControlOnLoan) {
-        return NO;
-    }
-    return _contentView.tabBarShouldBeVisible;
+    return [self tabBarShouldBeVisibleImpl];
 }
 
 - (BOOL)tabBarShouldBeVisibleWithAdditionalTabs:(int)n {
     return [_contentView tabBarShouldBeVisibleWithAdditionalTabs:n];
 }
 
-- (NSScrollerStyle)scrollerStyle
-{
-    if ([self anyFullScreen]) {
-        return NSScrollerStyleOverlay;
-    } else {
-        return [NSScroller preferredScrollerStyle];
-    }
+- (NSScrollerStyle)scrollerStyle {
+    return [self scrollerStyleImpl];
 }
 
 - (BOOL)scrollbarShouldBeVisible {
@@ -4443,138 +2123,14 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)windowTitleIsVisible {
-    switch (iTermThemedWindowType(_windowType)) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            return NO;
-
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return [self rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar];
-
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-            return YES;
-    }
+    return [_borderAndChromeCoordinator windowTitleIsVisible];
 }
 - (void)windowWillStartLiveResize:(NSNotification *)notification {
-    RLog(@"self=%@", self);
-
-    [self clearForceFrame];
-    liveResize_ = YES;
-    _excursionPrevented = NO;
-    if ([self windowTitleIsVisible]) {
-        switch (self.windowType) {
-            case WINDOW_TYPE_LION_FULL_SCREEN:
-            case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            case WINDOW_TYPE_CENTERED:
-            case WINDOW_TYPE_TOP_CELLS:
-            case WINDOW_TYPE_LEFT_CELLS:
-            case WINDOW_TYPE_NO_TITLE_BAR:
-            case WINDOW_TYPE_RIGHT_CELLS:
-            case WINDOW_TYPE_BOTTOM_CELLS:
-            case WINDOW_TYPE_COMPACT:
-            case WINDOW_TYPE_ACCESSORY:
-            case WINDOW_TYPE_NORMAL:
-                break;
-
-            case WINDOW_TYPE_TOP_PERCENTAGE:
-            case WINDOW_TYPE_LEFT_PERCENTAGE:
-            case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            case WINDOW_TYPE_MAXIMIZED:
-            case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                // Force the note about the window not being resizable to be shown.
-                self.timeOfLastResize = [NSDate timeIntervalSinceReferenceDate];
-                [_titleCoordinator resetPreviousGridSize];
-                [self setWindowTitle];
-                break;
-
-        }
-    }
-    if (![self windowTitleIsVisible] && !self.anyFullScreen) {
-        [_contentView setShowsWindowSize:YES];
-    }
-    [self updateUseMetalInAllTabs];
+    [self windowWillStartLiveResizeImpl:notification];
 }
 
 - (void)windowDidEndLiveResize:(NSNotification *)notification {
-    RLog(@"self=%@", self);
-    NSScreen *screen = self.window.screen;
-    [_contentView setShowsWindowSize:NO];
-    // Zoom/unzoom leaves wrong titlebar separator.
-    [self forceUpdateTitlebarSeparator];
-
-    // Canonicalize the frame so that centered windows stay centered, edge-attached windows stay edge
-    // attached.
-    NSRect frame = [self canonicalFrameForScreen:self.window.screen windowFrame:self.window.frame preserveSize:YES];
-    NSRect screenFrameForEdgeSpanningWindow = [self screenFrameForEdgeSpanningWindows:screen];
-
-    switch (self.windowType) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-            if (!self.ptyWindow.it_isMovingScreen) {
-                _percentage.width = 100 * frame.size.width / screenFrameForEdgeSpanningWindow.size.width;
-                if (_percentage.height >= 0) {
-                    _percentage.height = 100 * frame.size.height / screenFrameForEdgeSpanningWindow.size.height;
-                }
-            }
-            // FALL THROUGH
-        case WINDOW_TYPE_TOP_CELLS:
-            // desiredRows/Columns get reset here to fix issue 4073. If you manually resize a window
-            // then its desired size becomes irrelevant; we want it to preserve the size you set
-            // and forget about the size in its profile. This way it will go back to the old size
-            // when toggling out of fullscreen.
-            [_windowSizeHelper didEndLiveResizeVerticallyConstrained:YES];
-            break;
-
-        case WINDOW_TYPE_BOTTOM_CELLS:
-            [_windowSizeHelper didEndLiveResizeVerticallyConstrained:YES];
-            break;
-
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-            if (!self.ptyWindow.it_isMovingScreen) {
-                if (_percentage.width >= 0) {
-                    _percentage.width = 100 * frame.size.width / screenFrameForEdgeSpanningWindow.size.width;
-                }
-                _percentage.height = 100 * frame.size.height / screenFrameForEdgeSpanningWindow.size.height;
-            }
-            // FALL THROUGH
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-            [_windowSizeHelper didEndLiveResizeVerticallyConstrained:NO];
-            break;
-
-        default:
-            break;
-    }
-    if (!NSEqualRects(frame, self.window.frame) && frame.size.width > 0 && frame.size.height > 0) {
-        [[self window] setFrame:frame display:NO];
-    }
-
-    liveResize_ = NO;
-    BOOL wasZooming = zooming_;
-    RLog(@"set zooming=NO");
-    zooming_ = NO;
-    if (wasZooming) {
-        // Reached zoom size. Update size.
-        [self windowDidResize:[NSNotification notificationWithName:NSWindowDidResizeNotification
-                                                            object:nil]];
-    }
-    [_tmuxCoordinator flushPostponedTabLayoutChangeIfNeeded];
-    [self updateUseMetalInAllTabs];
+    [self windowDidEndLiveResizeImpl:notification];
 }
 
 - (NSTitlebarAccessoryViewController *)titleBarAccessoryTabBarViewController {
@@ -4586,135 +2142,17 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)shouldMoveTabBarToTitlebarAccessoryInLionFullScreen {
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-        case PSMTab_BottomTab:
-            RLog(@"side or bottom tabbar - return NO");
-            return NO;
-
-        case PSMTab_TopTab:
-            if ([iTermPreferences boolForKey:kPreferenceKeyFlashTabBarInFullscreen] &&
-                ![iTermPreferences boolForKey:kPreferenceKeyShowFullscreenTabBar]) {
-                RLog(@"kPreferenceKeyFlashTabBarInFullscreen && !kPreferenceKeyShowFullscreenTabBar - return NO");
-                return NO;
-            }
-            // Starting in macOS 16 and ending at or before Ventura (macOS 13) there was an ugly
-            // shadow under the full-screen titlebar if there was an accessory view. That does
-            // not seem to be a problem in Ventura, so we'll move the tabbar into an accessory
-            // once again! See issue 11038 for how we compare to Safari.
-            // However, it's apparently broken for some users. I have no idea how common of a
-            // problem this is and I don't know of a workaround, so there's an advanced setting
-            // in case it's widespread. Issue 11058.
-            if (![iTermAdvancedSettingsModel placeTabsInTitlebarAccessoryInFullScreen]) {
-                return NO;
-            }
-            break;
-    }
-    RLog(@"return YES");
-    return YES;
+    return [_borderAndChromeCoordinator shouldMoveTabBarToTitlebarAccessoryInLionFullScreen];
 }
 
 // Returns whether a permanent (i.e., not flashing) tabbar ought to be drawn while in full screen.
 // It does not check if you're already in full screen.
 - (BOOL)shouldShowPermanentFullScreenTabBar {
-    if (togglingLionFullScreen_) {
-        RLog(@"togglingLionFullSCreen so return YES");
-        return YES;
-    }
-
-    if (![iTermPreferences boolForKey:kPreferenceKeyShowFullscreenTabBar]) {
-        RLog(@"Not showing fullscreen tab bar so return NO");
-        return NO;
-    }
-
-    if ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar] && self.tabs.count == 1) {
-        RLog(@"Not hiding it because of there being only one tab so return NO");
-        return NO;
-    }
-
-    RLog(@"Return YES");
-    return YES;
+    return [_borderAndChromeCoordinator shouldShowPermanentFullScreenTabBar];
 }
 
 - (BOOL)tabBarShouldBeAccessory {
-    RLog(@"%@", self);
-    if (!(self.window.styleMask & NSWindowStyleMaskTitled)) {
-        // You get an assertion if you try to add an accessory to an untitled window.
-        RLog(@"NO - window not titled");
-        return NO;
-    }
-    if (!exitingLionFullscreen_) {
-        RLog(@"!exitingLionFullscreen");
-        const BOOL assumeFullScreen = (self.lionFullScreen || togglingLionFullScreen_);
-        if (assumeFullScreen) {
-            RLog(@"tabBarShouldBeAccessory - assuming full screen, should=%@", @([self shouldMoveTabBarToTitlebarAccessoryInLionFullScreen]));
-            return [self shouldMoveTabBarToTitlebarAccessoryInLionFullScreen];
-        }
-    }
-    if (!self.tabBarShouldBeVisibleEvenWhenOnLoan) {
-        RLog(@"NO - tab bar should not be visible");
-        return NO;
-    }
-    switch ((PSMTabPosition)[iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-        case PSMTab_BottomTab:
-            RLog(@"NO - tabs not on top");
-            return NO;
-
-        case PSMTab_TopTab:
-            break;
-    }
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL:
-        case TAB_STYLE_COMPACT:
-            RLog(@"NO - minimal or compact");
-            return NO;
-
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            break;
-    }
-    switch (exitingLionFullscreen_ ? self.savedWindowType : self.windowType) {
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            RLog(@"NO - window type is %@", @(self.windowType));
-            return NO;
-            
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-            RLog(@"lion full screen. return %@", @(!exitingLionFullscreen_));
-            return !exitingLionFullscreen_;
-
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_CENTERED:
-            if (@available(macOS 26, *)) {
-                RLog(@"YES - macOS 26 with window type %@", @(self.windowType));
-                return YES;
-            }
-            if (![iTermAdvancedSettingsModel allowTabbarInTitlebarAccessoryBigSur]) {
-                return NO;
-            }
-            RLog(@"YES - normal, accessory, or maximized");
-            return YES;
-    }
-    assert(NO);
-    return YES;
+    return [_borderAndChromeCoordinator tabBarShouldBeAccessoryWithVisibleEvenWhenOnLoan:self.tabBarShouldBeVisibleEvenWhenOnLoan];
 }
 
 //  Commit 2067c5e19 (Nov 2019) - Issue 8257:
@@ -4730,73 +2168,11 @@ ITERM_WEAKLY_REFERENCEABLE
 //  This reverted the remove/re-add approach because it broke the tab bar visibility when revealing the
 //  menu bar.
 - (void)updateTabBarControlIsTitlebarAccessory {
-    RLog(@"updateTabBarControlIsTitlebarAccessory %@", self);
-    if ((self.window.styleMask & NSWindowStyleMaskTitled) == 0) {
-        RLog(@"Style mask does not include titled");
-        return;
-    }
-    if ([self tabBarShouldBeAccessory]) {
-        RLog(@"tab bar should be accessory");
-        const NSRect frame = NSMakeRect(0, 0, self.window.frame.size.width, self.desiredTabBarHeight);
-        NSTitlebarAccessoryViewController *viewController = [self titleBarAccessoryTabBarViewController];
-        const CGFloat tabBarHeight = self.shouldShowPermanentFullScreenTabBar ? self.desiredTabBarHeight : 0;
-        RLog(@"Set tabbar's fullScreenMinHeight to %@", @(tabBarHeight));
-        RLog(@"View controller state: %@", viewController);
-        RLog(@"Actual tab bar control: hidden=%@ alpha=%@ frame=%@",
-             @(_contentView.tabBarControl.isHidden),
-             @(_contentView.tabBarControl.alphaValue),
-             NSStringFromRect(_contentView.tabBarControl.frame));
-        // Dump from the window's frame view (superview of the content view) rather than the
-        // content view itself. When the window is not in Lion fullscreen the tab bar lives in the
-        // titlebar as an NSTitlebarAccessoryClipView, which is a sibling of the content view and is
-        // therefore invisible to a content-view-rooted dump. Issue: tab bar squished after exiting
-        // fullscreen.
-        NSView *frameView = _contentView.tabBarControl.window.contentView.superview ?: _contentView.tabBarControl.window.contentView;
-        DLog(@"View hierarchy:\n%@", [frameView iterm_recursiveDescription]);
-
-        [_titlebarAccessoryNanny add:viewController];
-        const BOOL minHeightChanged = [_titlebarAccessoryNanny updateViewController:viewController
-                                                                   settingMinHeight:tabBarHeight
-                                                                              frame:frame];
-        if (minHeightChanged) {
-            // Accessory's effective height changed, which alters how much of
-            // the content view is usable for the tabView. Deferred because
-            // callers may be mid-layout. Issue 12811.
-            __weak __typeof(self) weakSelf = self;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf repositionWidgets];
-                [weakSelf notifyTmuxOfWindowResize];
-            });
-        }
-    } else if (_contentView.tabBarControlOnLoan) {
-        RLog(@"tab bar should NOT be accessory, but is on loan.");
-        [self returnTabBarToContentView];
-    }
-    [self updateSessionProgressBarVisibility];
-    RLog(@"Tab bar state after updateTabBarControlIsTitlebarAccessory: hidden=%@ alpha=%@ frame=%@",
-         @(_contentView.tabBarControl.isHidden),
-         @(_contentView.tabBarControl.alphaValue),
-         NSStringFromRect(_contentView.tabBarControl.frame));
+    [_tabChromeCoordinator updateTabBarControlIsTitlebarAccessory];
 }
 
 - (void)returnTabBarToContentView {
-    RLog(@"returnTabBarToContentView %@", self);
-    if ((self.window.styleMask & NSWindowStyleMaskTitled) == 0) {
-        RLog(@"Style mask does not include titled");
-        return;
-    }
-    if (![_titlebarAccessoryNanny has:_titleBarAccessoryTabBarViewController]) {
-        assert(!_contentView.tabBarControlOnLoan);
-        return;
-    }
-    assert(_contentView.tabBarControlOnLoan);
-
-    [_titlebarAccessoryNanny remove:_titleBarAccessoryTabBarViewController];
-    [_titlebarAccessoryNanny updateIfNeeded];
-
-    [_contentView returnTabBarControlView:(iTermTabBarControlView *)_titleBarAccessoryTabBarViewController.realView];
-    _titleBarAccessoryTabBarViewController = nil;
-    [_contentView layoutSubviews];
+    [_tabChromeCoordinator returnTabBarToContentView];
 }
 
 - (void)windowWillEnterFullScreen:(NSNotification *)notification {
@@ -4822,17 +2198,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)hideStandardWindowButtonsAndTitlebarAccessories {
-    RLog(@"hideStandardWindowButtonsAndTitlebarAccessories %@", self);
-    [[self.window standardWindowButton:NSWindowCloseButton] setHidden:YES];
-    [[self.window standardWindowButton:NSWindowMiniaturizeButton] setHidden:YES];
-    [[self.window standardWindowButton:NSWindowZoomButton] setHidden:YES];
-    [self returnTabBarToContentView];
-    if ((self.window.styleMask & NSWindowStyleMaskTitled) == 0) {
-        RLog(@"Style mask does not include titled");
-        return;
-    }
-    [_titlebarAccessoryNanny removeAll];
-    [_titlebarAccessoryNanny updateIfNeeded];
+    [self hideStandardWindowButtonsAndTitlebarAccessoriesImpl];
 }
 
 - (void)windowWillExitFullScreen:(NSNotification *)notification {
@@ -4849,10 +2215,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)updateActivePaneBordersAfterFullScreenTransition {
-    RLog(@"updateActivePaneBordersAfterFullScreenTransition window=%d sessionCount=%d", (int)self.window.windowNumber, (int)self.allSessions.count);
-    for (PTYSession *session in self.allSessions) {
-        [session.view updateActivePaneBorder];
-    }
+    [self updateActivePaneBordersAfterFullScreenTransitionImpl];
 }
 
 - (void)windowWillBeginSheet:(NSNotification *)notification {
@@ -4863,61 +2226,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)sender defaultFrame:(NSRect)defaultFrame {
-    RLog(@"windowWillUseStandardFrame. defaultFrame=%@ self=%@", NSStringFromRect(defaultFrame), self);
-    // Disable redrawing during zoom-initiated live resize.
-    RLog(@"Set zooming=YES");
-    zooming_ = YES;
-    [self updateUseMetalInAllTabs];
-    if (togglingLionFullScreen_) {
-        RLog(@"Currently toggling lion full screen so accept default frame");
-        // Tell it to use the whole screen when entering Lion fullscreen.
-        // This is actually called twice in a row when entering fullscreen.
-        return defaultFrame;
-    }
-
-    NSRect proposedFrame;
-    // Initially, set the proposed x-origin to remain unchanged in case we're
-    // zooming vertically only. The y-origin always goes to the top of the screen
-    // which is what the defaultFrame contains.
-    proposedFrame.origin.x = [sender frame].origin.x;
-    proposedFrame.origin.y = defaultFrame.origin.y;
-    BOOL verticalOnly = NO;
-
-    BOOL maxVerticallyPref;
-    if (togglingLionFullScreen_ || [[self ptyWindow] isTogglingLionFullScreen] || [self lionFullScreen]) {
-        // Going into lion fullscreen mode. Disregard the "maximize vertically"
-        // preference.
-        RLog(@"Going into lion fullscreen mode so disregard maximize vertically preference");
-        verticalOnly = NO;
-    } else {
-        maxVerticallyPref = [iTermPreferences boolForKey:kPreferenceKeyMaximizeVerticallyOnly];
-        if ([[NSApp currentEvent] type] == NSEventTypeKeyDown) {
-            RLog(@"Is due to keydown");
-            verticalOnly = maxVerticallyPref;
-        } else if (maxVerticallyPref ^
-                   (([[iTermApplication sharedApplication] it_modifierFlags] & NSEventModifierFlagShift) != 0)) {
-            RLog(@"Not keydown, holding shift, pref is not for vertical only. maximize vertically only");
-            verticalOnly = YES;
-        }
-    }
-
-    if (verticalOnly) {
-        RLog(@"verticalOnly=true");
-        // Keep the width the same
-        proposedFrame.size.width = [sender frame].size.width;
-    } else {
-        RLog(@"!verticalOnly");
-        proposedFrame.size.width = defaultFrame.size.width;
-        proposedFrame.origin.x = defaultFrame.origin.x;
-    }
-    proposedFrame.size.height = defaultFrame.size.height;
-    proposedFrame.origin.y = defaultFrame.origin.y;
-    RLog(@"Return frame %@", NSStringFromRect(proposedFrame));
-    __weak __typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [weakSelf resetZoomIfNotLiveResizing];
-    });
-    return proposedFrame;
+    return [self windowWillUseStandardFrameImpl:sender defaultFrame:defaultFrame];
 }
 
 - (void)resetZoomIfNotLiveResizing {
@@ -4934,37 +2243,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)sessionInitiatedResize:(PTYSession *)session width:(int)width height:(int)height {
-    RLog(@"sessionInitiatedResize: %dx%d", width, height);
-    DLog(@"%@", [NSThread callStackSymbols]);
-    __block BOOL result;
-    [session resetMode];
-    [session.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal, VT100ScreenMutableState *mutableState, id<VT100ScreenDelegate> delegate) {
-        PtyLog(@"sessionInitiatedResize");
-        // ignore resize request when we are in full screen mode.
-        if ([self anyFullScreen]) {
-            PtyLog(@"sessionInitiatedResize - in full screen mode");
-            result = NO;
-            return;
-        }
-
-        // Defer sending TIOCSWINSZ until things have settled. The call to -safelySetSessionSize:rows:columns: may provide a size that's too big for the display.
-        // It's only after fitWindowToTab that the final size is known.
-        NSArray<PTYSession *> *sessions = [self allSessions];
-        [iTermWinSizeController batchDeferChanges:[sessions mapWithBlock:^id _Nullable(PTYSession * _Nonnull session) {
-            return session.shell.winSizeController;
-        }] closure:^{
-            PTYTab *tab = [self tabForSession:session];
-            [tab setLockedSession:session];
-            [self safelySetSessionSize:session rows:height columns:width];
-            PtyLog(@"sessionInitiatedResize - calling fitWindowToTab");
-            [self fitWindowToTab:tab];
-            PtyLog(@"sessionInitiatedResize - calling fitTabsToWindow");
-            [self fitTabsToWindow];
-            [tab setLockedSession:nil];
-        }];
-        result = YES;
-    }];
-    return result;
+    return [self sessionInitiatedResizeImpl:session width:width height:height];
 }
 
 // Contextual menu
@@ -4991,89 +2270,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)editSession:(PTYSession *)session makeKey:(BOOL)makeKey {
-    Profile* bookmark = [session profile];
-    if (!bookmark) {
-        return;
-    }
-    NSString *newGuid = [session divorceAddressBookEntryFromPreferences];
-    [session willOpenEditSessionSettings];
-    [[PreferencePanel sessionsInstance] openToProfileWithGuid:newGuid
-                                             selectGeneralTab:makeKey
-                                                         tmux:session.isTmuxClient
-                                                        scope:session.variablesScope
-                                                   showWindow:YES];
-    if (makeKey) {
-        [[[PreferencePanel sessionsInstance] window] makeKeyAndOrderFront:nil];
-    }
+    [SessionEditorCoordinator open:session makeKey:makeKey];
 }
 
-- (void)menuForEvent:(NSEvent *)theEvent menu:(NSMenu *)theMenu
-{
-    // Constructs the context menu for right-clicking on a terminal when
-    // right click does not paste.
-    int nextIndex = 0;
-    NSMenuItem *aMenuItem;
-
-    if (theMenu == nil) {
-        return;
-    }
-
-    // Bookmarks
-    [theMenu insertItemWithTitle:NSLocalizedString(@"New Window", @"Context menu")
-                          action:nil
-                   keyEquivalent:@""
-                         atIndex:nextIndex++];
-    [theMenu insertItemWithTitle:NSLocalizedString(@"New Tab", @"Context menu")
-                          action:nil
-                   keyEquivalent:@""
-                         atIndex:nextIndex++];
-
-    // Create a menu with a submenu to navigate between tabs if there are more than one
-    if ([_contentView.tabView numberOfTabViewItems] > 1) {
-        [theMenu insertItemWithTitle:NSLocalizedString(@"Select", @"Context menu")
-                              action:nil
-                       keyEquivalent:@""
-                             atIndex:nextIndex];
-
-        NSMenu *tabMenu = [[NSMenu alloc] initWithTitle:@""];
-        int i;
-
-        for (i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-            aMenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"%@ #%d",
-                                                           [[_contentView.tabView tabViewItemAtIndex: i] label],
-                                                           i+1]
-                                                   action:@selector(selectTab:)
-                                            keyEquivalent:@""];
-            [aMenuItem setRepresentedObject:[[_contentView.tabView tabViewItemAtIndex:i] identifier]];
-            [aMenuItem setTarget:_contentView.tabView];
-            [tabMenu addItem:aMenuItem];
-        }
-        [theMenu setSubmenu:tabMenu forItem:[theMenu itemAtIndex:nextIndex]];
-        ++nextIndex;
-    }
-
-    // Separator
-    [theMenu insertItem:[NSMenuItem separatorItem] atIndex: nextIndex];
-
-    // Build the bookmarks menu
-    NSMenu *aMenu = [[NSMenu alloc] init];
-
-    [[iTermController sharedInstance] addBookmarksToMenu:aMenu
-                                               supermenu:theMenu
-                                            withSelector:@selector(newSessionInWindowAtIndex:)
-                                         openAllSelector:@selector(newSessionsInNewWindow:)
-                                              startingAt:0];
-
-    [theMenu setSubmenu:aMenu forItem:[theMenu itemAtIndex:0]];
-
-    aMenu = [[NSMenu alloc] init];
-    [[iTermController sharedInstance] addBookmarksToMenu:aMenu
-                                               supermenu:theMenu
-                                            withSelector:@selector(newSessionInTabAtIndex:)
-                                         openAllSelector:@selector(newSessionsInWindow:)
-                                              startingAt:0];
-
-    [theMenu setSubmenu:aMenu forItem:[theMenu itemAtIndex:1]];
+- (void)menuForEvent:(NSEvent *)theEvent menu:(NSMenu *)theMenu {
+    [_tabContextMenuCoordinator populateTerminalContextMenu:theMenu];
 }
 
 // NSTabView
@@ -5083,18 +2284,8 @@ ITERM_WEAKLY_REFERENCEABLE
     }
 }
 
-- (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(NSTabViewItem *)tabViewItem
-{
-    if (![[self currentSession] exited]) {
-        RLog(@"Clear new-output flag in %@", [self currentSession]);
-        [[self currentSession] setNewOutput:NO];
-    }
-    // If the user is currently select-dragging the text view, stop it so it
-    // doesn't keep going in the background.
-    [[[self currentSession] textview] aboutToHide];
-    [self.currentTab willDeselectTab];
-
-    [_popupAndGestureCoordinator closeAutocompleteIfVisible];
+- (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(NSTabViewItem *)tabViewItem {
+    [_tabChromeCoordinator tabViewWillSelect];
 }
 
 - (void)enableBlur:(double)radius
@@ -5108,14 +2299,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 - (void)disableBlur
 {
-    iTermTerminalWindow *window = [self ptyWindow];
-    if (nil != window &&
-        [window respondsToSelector:@selector(disableBlur)]) {
-        __weak __typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf reallyDisableBlurIfNeeded];
-        });
-    }
+    [self disableBlurImpl];
 }
 
 - (void)reallyDisableBlurIfNeeded {
@@ -5125,99 +2309,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
-    RLog(@"Did select tab view %@", tabViewItem);
-    [_contentView.tabBarControl setFlashing:YES];
-
-    PTYTab *tab = [tabViewItem identifier];
-    for (PTYSession *aSession in [tab sessions]) {
-        RLog(@"Clear new-output flag in %@", aSession);
-        [aSession setNewOutput:NO];
-
-        // Background tabs' timers run infrequently so make sure the display is
-        // up to date to avoid a jump when it's shown.
-        [[aSession textview] requestDelegateRedraw];
-        [aSession updateDisplayBecause:@"tabView:didSelectTabViewItem:"];
-        aSession.active = YES;
-        [self setDimmingForSession:aSession];
-        [[aSession view] setBackgroundDimmed:![[self window] isKeyWindow]];
-        [[aSession view] didBecomeVisible];
-        // A workgroup .diff session's initial launch is deferred until it
-        // is shown. Its tab was just selected, so fire the deferred
-        // launch now if there are diffable changes.
-        [aSession fireDeferredDiffLaunchIfVisibleNow];
-        [aSession.textview updateScrollerForBackgroundColor];
-    }
-
-    for (PTYSession *session in [self allSessions]) {
-        if ([[session textview] isFindingCursor]) {
-            [[session textview] endFindCursor];
-        }
-    }
-    if (!_fullScreen) {
-        [tab updateLabelAttributes];
-        [self setWindowTitle];
-    }
-
-    if ([[[[tabViewItem identifier] activeSession] mainResponder] window] == [self window]) {
-        [[self window] makeFirstResponder:[[[tabViewItem identifier] activeSession] mainResponder]];
-    }
-    if ([tab blur]) {
-        [self enableBlur:[tab blurRadius]];
-    } else {
-        [self disableBlur];
-    }
-
-    [_instantReplay refresh];
-    // Post notifications
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermSessionBecameKey
-                                                        object:[[tabViewItem identifier] activeSession]];
-
-    PTYSession *activeSession = [self currentSession];
-    for (PTYSession *s in [self allSessions]) {
-        [s setFocused:(s == activeSession)];
-    }
-    [self showOrHideInstantReplayBar];
-    [self refreshTools];
-    [self updateTabColors];
-    [self updateSessionProgressBarVisibility];
-    [self updateToolbeltAppearance];
-    [[NSNotificationCenter defaultCenter] postNotificationName:kCurrentSessionDidChange object:nil];
-    [self notifyTmuxOfTabChange];
-    if ([[PreferencePanel sessionsInstance] isWindowLoaded] && ![iTermAdvancedSettingsModel pinEditSession]) {
-        [self editSession:self.currentSession makeKey:NO];
-    }
-    [self updateTouchBarIfNeeded:NO];
-
-    NSInteger darkCount = 0;
-    NSInteger lightCount = 0;
-    for (PTYSession *session in tab.sessions) {
-        if ([[session effectiveUnprocessedBackgroundColor] perceivedBrightness] < 0.5) {
-            darkCount++;
-        } else {
-            lightCount++;
-        }
-    }
-    if (lightCount > darkCount) {
-        // Matches bottom line color for tab bar
-        _contentView.color = [NSColor colorWithSRGBRed:170/255.0 green:167/255.0 blue:170/255.0 alpha:1];
-    } else {
-        _contentView.color = [NSColor windowBackgroundColor];
-    }
-    [self updateProxyIcon];
-    [_contentView layoutIfStatusBarChanged];
-    if ([iTermAdvancedSettingsModel clearBellIconAggressively]) {
-        [self.currentSession setBell:NO];
-    }
-    [self updateUseMetalInAllTabs];
-    [self.scope setValue:self.currentTab.variables forVariableNamed:iTermVariableKeyWindowCurrentTab];
-    [self updateForTransparency:self.ptyWindow];
-    [self updateDocumentEdited];
-    [[iTermFindPasteboard sharedInstance] updateObservers:nil internallyGenerated:NO];
-    [self updateBackgroundImage];
-    [_contentView setCurrentSessionAlpha:self.currentSession.textview.transparencyAlpha];
-    [tab didSelectTab];
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermSelectedTabDidChange object:tab];
-    RLog(@"Finished");
+    [_tabChromeCoordinator tabView:tabView didSelectTabViewItem:tabViewItem];
 }
 
 - (void)updateUseMetalInAllTabs {
@@ -5268,35 +2360,11 @@ ITERM_WEAKLY_REFERENCEABLE
 - (void)tabView:(NSTabView *)tabView
     willInsertTabViewItem:(NSTabViewItem *)tabViewItem
         atIndex:(int)anIndex {
-    RLog(@"%@: tabView:%@ willInsertTabViewItem:%@ atIndex:%d", self, tabView, tabViewItem, anIndex);
-    PTYTab* theTab = [tabViewItem identifier];
-    [theTab setParentWindow:self];
-    theTab.delegate = self;
-#if BETA
-    [self sanityCheckTabGUIDs];
-#endif
-    if ([theTab isTmuxTab]) {
-        [theTab recompact];
-        [theTab notifyWindowChanged];
-        RLog(@"Update client size");
-        if (self.tabs.count > 0) {
-            // When there are no tabs the size is the initial frame computed in
-            // finishInitializationWithSmartLayout: so we shouldn't set it. The size should come
-            // from the tmux server later based on the client size or its default size.
-            [[theTab tmuxController] setSize:theTab.tmuxSize window:theTab.tmuxWindow];
-        }
-    }
-    [self saveAffinitiesLater:[tabViewItem identifier]];
+    [self tabViewWillInsertTabViewItemImpl:tabViewItem atIndex:anIndex];
 }
 
 - (void)sanityCheckTabGUIDs {
-    NSMutableSet<NSString *> *guids = [NSMutableSet set];
-    for (PseudoTerminal *term in [[iTermController sharedInstance] terminals]) {
-        for (PTYTab *tab in term.tabs) {
-            NSString *guid = tab.stringUniqueIdentifier;
-            ITBetaAssert(![guids containsObject:guid], @"Duplicate tab guid found");
-        }
-    }
+    [self sanityCheckTabGUIDsImpl];
 }
 
 - (BOOL)tabView:(NSTabView*)tabView shouldCloseTabViewItem:(NSTabViewItem *)tabViewItem {
@@ -5306,15 +2374,7 @@ ITERM_WEAKLY_REFERENCEABLE
 // This isn't a delegate method, but I need the functionality with the added suppressConfirmation
 // flag to avoid showing two warnings in tmux integration mode.
 - (BOOL)tabView:(NSTabView*)tabView shouldCloseTabViewItem:(NSTabViewItem *)tabViewItem suppressConfirmation:(BOOL)suppressConfirmation {
-    if (_layoutLocked) {
-        return NO;
-    }
-    PTYTab *aTab = [tabViewItem identifier];
-    if (aTab == nil) {
-        return NO;
-    }
-
-    return [self confirmCloseTab:aTab suppressConfirmation:suppressConfirmation];
+    return [self tabViewShouldCloseTabViewItemImpl:tabViewItem suppressConfirmation:suppressConfirmation];
 }
 
 - (BOOL)tabView:(NSTabView*)aTabView
@@ -5328,59 +2388,17 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)droppingTabOutsideWindowMovesWindow {
-    if (self.numberOfTabs != 1) {
-        return NO;
-    }
-
-    switch ((iTermPreferencesTabStyle)[iTermPreferences intForKey:kPreferenceKeyTabStyle]) {
-        case TAB_STYLE_MINIMAL:
-        case TAB_STYLE_COMPACT:
-            break;
-
-        case TAB_STYLE_AUTOMATIC:
-        case TAB_STYLE_LIGHT:
-        case TAB_STYLE_LIGHT_HIGH_CONTRAST:
-        case TAB_STYLE_DARK:
-        case TAB_STYLE_DARK_HIGH_CONTRAST:
-            return NO;
-    }
-
-    if (![iTermPreferences boolForKey:kPreferenceKeyStretchTabsToFillBar]) {
-        return NO;
-    }
-
-    switch ((PSMTabPosition)[iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            return NO;
-
-        case PSMTab_BottomTab:
-        case PSMTab_TopTab:
-            break;
-    }
-
-    return YES;
+    return [_tabChromeCoordinator droppingTabOutsideWindowMovesWindow];
 }
 
 - (BOOL)tabView:(NSTabView*)aTabView
     shouldDropTabViewItem:(NSTabViewItem *)tabViewItem
                  inTabBar:(TerminalTabBarView *)aTabBarControl
          moveSourceWindow:(BOOL *)moveSourceWindow {
-    if (![aTabBarControl tabView]) {
-        // Tab dropping outside any existing tabbar to create a new window.
-        if (moveSourceWindow && [self droppingTabOutsideWindowMovesWindow]) {
-            *moveSourceWindow = YES;
-            return NO;
-        }
-        return [iTermAdvancedSettingsModel allowDragOfTabIntoNewWindow];
-    } else if ([[aTabBarControl tabView] indexOfTabViewItem:tabViewItem] != NSNotFound) {
-        // Dropping a tab in its own tabbar when it's the only tab causes the
-        // window to disappear, so disallow that one case.
-        return [[aTabBarControl tabView] numberOfTabViewItems] > 1;
-    } else {
-        // Drop in tab bar of another window.
-        return YES;
-    }
+    return [_tabChromeCoordinator tabView:aTabView
+                    shouldDropTabViewItem:tabViewItem
+                                 inTabBar:aTabBarControl
+                         moveSourceWindow:moveSourceWindow];
 }
 
 - (void)tabView:(NSTabView*)aTabView
@@ -5409,21 +2427,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)didDonateTab:(PTYTab *)aTab toWindowController:(PseudoTerminal *)term {
-    if ([term numberOfTabs] == 1) {
-        [term fitWindowToTabs];
-    } else {
-        [term fitTabToWindow:aTab];
-    }
-    [self setNeedsUpdateTabObjectCounts:YES];
-
-    // In fullscreen mode reordering the tabs causes the tabview not to be displayed properly.
-    // This seems to fix it.
-    [_contentView.tabView display];
-
-    for (PTYSession* aSession in [aTab sessions]) {
-        [aSession setIgnoreResizeNotifications:NO];
-    }
-    [self tabsDidReorder];
+    [_tabChromeCoordinator didDonateTab:aTab toWindowController:term];
 }
 
 - (void)tabView:(NSTabView *)aTabView closeWindowForLastTabViewItem:(NSTabViewItem *)tabViewItem
@@ -5433,201 +2437,18 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)useSeparateStatusbarsPerPane {
-    if (![iTermPreferences boolForKey:kPreferenceKeySeparateStatusBarsPerPane]) {
-        return NO;
-    }
-    if (self.currentTab.tmuxTab) {
-        return NO;
-    }
-    return YES;
+    return [self useSeparateStatusbarsPerPaneImpl];
 }
 
 - (void)tabViewDidChangeNumberOfTabViewItems:(NSTabView *)tabView {
-    PtyLog(@"%s(%d):-[PseudoTerminal tabViewDidChangeNumberOfTabViewItems]", __FILE__, __LINE__);
-    if (self.swipeIdentifier) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:iTermSwipeHandlerCancelSwipe
-                                                            object:self.swipeIdentifier];
-    }
-    for (PTYSession* session in [self allSessions]) {
-        [session setIgnoreResizeNotifications:NO];
-    }
-
-    const BOOL willShowTabBar = ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar] &&
-                                 [_contentView.tabView numberOfTabViewItems] > 1 &&
-                                 ([_contentView.tabBarControl isHidden] || [self rootTerminalViewShouldLeaveEmptyAreaAtTop]));
-    const BOOL willHideTabBar = ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar] &&
-                                 [_contentView.tabView numberOfTabViewItems] == 1 &&
-                                 !([_contentView.tabBarControl isHidden] || [self rootTerminalViewShouldLeaveEmptyAreaAtTop]));
-    // check window size in case tabs have to be hidden or shown
-    if (([_contentView.tabView numberOfTabViewItems] == 1) ||  // just decreased to 1 or increased above 1 and is hidden
-        willShowTabBar) {
-        // Need to change the visibility status of the tab bar control.
-        PtyLog(@"tabViewDidChangeNumberOfTabViewItems - calling fitWindowToTab");
-
-        NSTabViewItem *tabViewItem = [[_contentView.tabView tabViewItems] objectAtIndex:0];
-        PTYTab *firstTab = [tabViewItem identifier];
-
-        NSPoint originalOrigin = self.window.frame.origin;
-        if (wasDraggedFromAnotherWindow_) {
-            // A tab was just dragged out of another window's tabbar into its own window.
-            // When this happens, it loses its size. This is our only chance to resize it.
-            // So we put it in a mode where it will resize to its "ideal" size instead of
-            // its incorrect current size.
-            [firstTab setReportIdealSizeAsCurrent:YES];
-
-            // Update visibility of title bars.
-            const BOOL perPaneTitleBarEnabled = [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitles];
-            const BOOL forcePerPaneTitleBar = perPaneTitleBarEnabled && [iTermPreferences boolForKey:kPreferenceKeyShowPaneTitlesEvenIfOnlyOnePane];
-            const BOOL statusBarsOnTop = ([iTermPreferences unsignedIntegerForKey:kPreferenceKeyStatusBarPosition] == iTermStatusBarPositionTop);
-            const BOOL perPaneStatusBars = [self useSeparateStatusbarsPerPane];
-            const BOOL haveMultipleSessions = firstTab.sessions.count > 1;
-            for (PTYSession *session in firstTab.sessions) {
-                const BOOL sessionHasStatusBar = [iTermProfilePreferences boolForKey:KEY_SHOW_STATUS_BAR inProfile:session.profile];
-                const BOOL showTitleBar = forcePerPaneTitleBar || (perPaneTitleBarEnabled && (firstTab.isMaximized || haveMultipleSessions));
-                const BOOL showTopStatusBar = statusBarsOnTop && perPaneStatusBars && sessionHasStatusBar;
-                [[session view] setShowTitle:showTitleBar || showTopStatusBar adjustScrollView:YES];
-            }
-        }
-        // In case the tab bar will go away
-        [_contentView invalidateAutomaticTabBarBackingHiding];
-
-        const PSMTabPosition tabPosition = [iTermPreferences intForKey:kPreferenceKeyTabPosition];
-        if (willShowTabBar && (tabPosition == PSMTab_LeftTab || tabPosition == PSMTab_RightTab)) {
-            [_contentView willShowTabBar];
-        }
-        const BOOL generallyPreserveWindowSize = [iTermPreferences boolForKey:kPreferenceKeyPreserveWindowSizeWhenTabBarVisibilityChanges];
-        const BOOL preserveOnlyIfExcursion = [iTermPreferences boolForKey:kPreferenceKeyPreserveWindowSizeToKeepOnScreenWhenTabBarVisibilityChanges];
-        const BOOL wouldCauseExcursion = willShowTabBar && [self fittingWindowToTabsWouldCauseExcursion];
-        const BOOL preserveDueToShowing = generallyPreserveWindowSize && (!preserveOnlyIfExcursion || wouldCauseExcursion);
-        const BOOL preserveDueToHiding = willHideTabBar && _excursionPrevented;
-        const BOOL actuallyPreserve = preserveDueToHiding || preserveDueToShowing;
-        const BOOL shouldResizeWindow = _windowNeedsInitialSize || !actuallyPreserve;
-
-        if (shouldResizeWindow) {
-            const BOOL neededInitialSize = _windowNeedsInitialSize;
-            const NSRect frameBefore = self.window.frame;
-            if (_windowNeedsInitialSize) {
-                RLog(@"Perform initial fitWindowToTabs");
-            }
-            RLog(@"tabViewDidChangeNumberOfTabViewItems: tmuxOriginatedResizeInProgress=%d window frame before=%@",
-                 _tmuxCoordinator.tmuxOriginatedResizeInProgress, NSStringFromRect(self.window.frame));
-            // Always use lazyFitWindowToTabs here. It falls back to fitWindowToTabs when
-            // no tmux tabs are present, and avoids sub-cell shrinkage when there are tmux
-            // tabs — even when tmuxOriginatedResizeInProgress_ is 0 (e.g., when the
-            // pre-tmux session is buried after tmux init completes). Issue 9480.
-            [self lazyFitWindowToTabs];
-            const NSRect frameAfter = self.window.frame;
-            RLog(@"tabViewDidChangeNumberOfTabViewItems: window frame after=%@", NSStringFromRect(frameAfter));
-            if (NSEqualRects(frameBefore, frameAfter) && neededInitialSize) {
-                // If the initial window frame happened to exactly equal the fitWindowToTabs size
-                // the session will remain at its initial size specified by its profile. It's
-                // necessary to call fitTabsToWindow once during window creation, and this is where
-                // it happens. This is easy to reproduce with the maximized window style in the
-                // Minimal theme.
-                [self fitTabsToWindow];
-            }
-        } else if (!_windowNeedsInitialSize &&
-                   wouldCauseExcursion &&
-                   preserveDueToShowing &&
-                   preserveOnlyIfExcursion) {
-            RLog(@"Prevented due to excursion.");
-            // Set this flag because if the tab bar goes away later we don't want it to shrink.
-            _excursionPrevented = YES;
-        } else if (preserveDueToHiding) {
-            _excursionPrevented = NO;
-        }
-        // May need to enter or exit being a titlebar accessory if its visibility changed.
-        [self updateTabBarControlIsTitlebarAccessory];
-        RLog(@"After updateTabBarControlIsTitlebarAccessory with %ld tabs: tabBarControl.hidden=%@ alpha=%@ frame=%@",
-             (long)_contentView.tabView.numberOfTabViewItems,
-             @(_contentView.tabBarControl.isHidden),
-             @(_contentView.tabBarControl.alphaValue),
-             NSStringFromRect(_contentView.tabBarControl.frame));
-        DLog(@"View hierarchy after tab count change:\n%@", [_contentView.tabBarControl.window.contentView iterm_recursiveDescription]);
-
-        [self repositionWidgets];
-        [self notifyTmuxOfWindowResize];
-        if (wasDraggedFromAnotherWindow_) {
-            wasDraggedFromAnotherWindow_ = NO;
-            [firstTab setReportIdealSizeAsCurrent:NO];
-
-            // fitWindowToTabs will detect the window changed sizes and do a bogus move of it in this case.
-            switch (self.windowType) {
-                case WINDOW_TYPE_NORMAL:
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_NO_TITLE_BAR:
-                case WINDOW_TYPE_ACCESSORY:
-                    [[self window] setFrameOrigin:originalOrigin];
-                    break;
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                    break;
-            }
-        }
-    }
-
-    [self updateTabColors];
-    [_contentView.tabBarControl refreshTabProgress];
-    [self updateToolbeltAppearance];
-    [self setNeedsUpdateTabObjectCounts:YES];
-    [self updateTouchBarIfNeeded:NO];
-
-    if (_contentView.tabView.numberOfTabViewItems == 1 &&
-        _previousNumberOfTabs == 0 &&
-        [iTermProfilePreferences boolForKey:KEY_OPEN_TOOLBELT inProfile:self.currentSession.profile] &&
-        !_contentView.shouldShowToolbelt) {
-        // This is the first tab of a new window. Open the toolbelt if that's what the profile
-        // wants. You can't open the toolbelt until there is at least one session, so that's why
-        // it's done here instead of in finishInitializationWithSmartLayout.
-        [self toggleToolbeltVisibility:self];
-    }
-
-    _previousNumberOfTabs = _contentView.tabView.numberOfTabViewItems;
-
-    [[NSNotificationCenter defaultCenter] postNotificationName: @"iTermNumberOfSessionsDidChange" object: self userInfo: nil];
-    [self invalidateRestorableState];
-    if ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar] && (self.lionFullScreen || togglingLionFullScreen_)) {
-        // Hiding tabbar in fullscreen on 10.14 is extra work because it's a titlebar accessory.
-        [self updateTabBarStyle];
-    }
+    [_tabChromeCoordinator tabViewDidChangeNumberOfTabViewItems:tabView];
 }
 
 - (BOOL)fittingWindowToTabsWouldCauseExcursion {
     const NSRect proposedFrame = [self frameFittingWindowToTabs];
-    if (isnan(proposedFrame.origin.x) ||
-        isnan(proposedFrame.origin.y) ||
-        isnan(proposedFrame.size.width) ||
-        isnan(proposedFrame.size.height)) {
-        return NO;
-    }
-    const NSRect screenFrame = self.window.screen.visibleFrame;
-    RLog(@"Proposed frame is %@, current frame is %@, screen is %@ with visible frame %@",
-         NSStringFromRect(proposedFrame),
-         NSStringFromRect(self.window.frame),
-         self.window.screen,
-         NSStringFromRect(screenFrame));
-    if (!NSContainsRect(screenFrame, self.window.frame)) {
-        // Window didn't start in visible frame
-        return NO;
-    }
-    if (NSContainsRect(screenFrame, proposedFrame)) {
-        // End frame is in visible frame
-        return NO;
-    }
-
-    RLog(@"Frame would leave the screen");
-    return YES;
+    return [iTermTerminalWindowSizeHelper wouldFrameCauseExcursion:proposedFrame
+                                                      currentFrame:self.window.frame
+                                                screenVisibleFrame:self.window.screen.visibleFrame];
 }
 
 - (NSMenu *)tabView:(NSTabView *)tabView menuForTabViewItem:(NSTabViewItem *)tabViewItem {
@@ -5638,117 +2459,7 @@ ITERM_WEAKLY_REFERENCEABLE
     newTabBarForDraggedTabViewItem:(NSTabViewItem *)tabViewItem
                            atPoint:(NSPoint)point
 {
-    PTYTab *aTab = [tabViewItem identifier];
-    if (aTab == nil) {
-        return nil;
-    }
-
-    NSWindowController<iTermWindowController> * term =
-    [self terminalDraggedFromAnotherWindowAtPoint:point];
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_TopTab:
-            switch ([term windowType]) {
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_ACCESSORY:
-                case WINDOW_TYPE_NORMAL: {
-                    CGFloat contentHeight = [term.window contentRectForFrameRect:NSMakeRect(0, 0, 100, 100)].size.height;
-                    CGFloat titleBarHeight = 100 - contentHeight;
-                    point.y += titleBarHeight;
-
-                    if ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar]) {
-                        point.y -= self.tabBarControl.frame.size.height;
-                    }
-                    [[term window] setFrameTopLeftPoint:point];
-                    break;
-                }
-                case WINDOW_TYPE_NO_TITLE_BAR:
-                    if ([iTermPreferences boolForKey:kPreferenceKeyHideTabBar]) {
-                        point.y -= self.tabBarControl.frame.size.height;
-                    }
-                    [[term window] setFrameTopLeftPoint:point];
-                    break;
-
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                    break;
-            }
-            break;
-
-        case PSMTab_BottomTab:
-            switch ([term windowType]) {
-                case WINDOW_TYPE_NORMAL:
-                case WINDOW_TYPE_ACCESSORY:
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_NO_TITLE_BAR:
-                    if (![iTermPreferences boolForKey:kPreferenceKeyHideTabBar]) {
-                        point.y -= self.tabBarControl.frame.size.height;
-                        [[term window] setFrameTopLeftPoint:point];
-                    }
-                    break;
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                    break;
-            }
-            break;
-
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-            switch ([term windowType]) {
-                case WINDOW_TYPE_COMPACT:
-                case WINDOW_TYPE_NO_TITLE_BAR: {
-                    [[term window] setFrameTopLeftPoint:point];
-                    break;
-                }
-
-                case WINDOW_TYPE_ACCESSORY:
-                case WINDOW_TYPE_NORMAL: {
-                    CGFloat contentHeight = [term.window contentRectForFrameRect:NSMakeRect(0, 0, 100, 100)].size.height;
-                    CGFloat titleBarHeight = 100 - contentHeight;
-                    point.y += titleBarHeight;
-                    [[term window] setFrameTopLeftPoint:point];
-                    break;
-                }
-                case WINDOW_TYPE_MAXIMIZED:
-                case WINDOW_TYPE_COMPACT_MAXIMIZED:
-                case WINDOW_TYPE_TOP_PERCENTAGE:
-                case WINDOW_TYPE_LEFT_PERCENTAGE:
-                case WINDOW_TYPE_RIGHT_PERCENTAGE:
-                case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-                case WINDOW_TYPE_CENTERED:
-                case WINDOW_TYPE_TOP_CELLS:
-                case WINDOW_TYPE_LEFT_CELLS:
-                case WINDOW_TYPE_RIGHT_CELLS:
-                case WINDOW_TYPE_BOTTOM_CELLS:
-                case WINDOW_TYPE_LION_FULL_SCREEN:
-                case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-                    break;
-            }
-            break;
-    }
-
-    return [term tabBarControl];
+    return [_tabChromeCoordinator newTabBarForDraggedTabViewItem:tabViewItem atPoint:point];
 }
 
 - (NSArray *)allowedDraggedTypesForTabView:(NSTabView *)aTabView {
@@ -5769,36 +2480,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (NSString *)tabView:(NSTabView *)aTabView toolTipForTabViewItem:(NSTabViewItem *)aTabViewItem {
-    if ([iTermAdvancedSettingsModel disableTabBarTooltips]) {
-        return nil;
-    }
-    PTYSession *session = [[aTabViewItem identifier] activeSession];
-    NSString *guid = session.profile[KEY_GUID];
-    NSString *profileName = session.profile[KEY_NAME];
-    if (guid) {
-        Profile *profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-        if (!profile) {
-            guid = session.profile[KEY_ORIGINAL_GUID];
-            profile = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-        }
-        if (profile[KEY_NAME]) {
-            profileName = profile[KEY_NAME];
-        }
-    }
-    return [NSString stringWithFormat:@"Name: %@\nProfile: %@\nCommand: %@",
-            [aTabViewItem.label removingHTMLFromTabTitleIfNeeded],
-            profileName,
-            [session.shell originalCommand] ?: @"None"];
+    return [_tabChromeCoordinator toolTipForTabViewItem:aTabViewItem];
 }
 
 - (void)tabView:(NSTabView *)tabView doubleClickTabViewItem:(NSTabViewItem *)tabViewItem {
-    if (!tabViewItem) {
-        return;
-    }
-    [tabView selectTabViewItem:tabViewItem];
-    if ([iTermAdvancedSettingsModel doubleClickTabToEdit]) {
-        [self openEditTabTitleWindow];
-    }
+    [self tabViewDoubleClickTabViewItemImpl:tabViewItem tabView:tabView];
 }
 
 - (IBAction)editTabTitle:(id)sender {
@@ -5825,13 +2511,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)tabView:(NSTabView *)tabView updateStateForTabViewItem:(NSTabViewItem *)tabViewItem {
-    PTYTab *tab = tabViewItem.identifier;
-    [_contentView.tabBarControl setIsProcessing:tab.isProcessing forTabWithIdentifier:tab];
-    [_contentView.tabBarControl setProgress:tab.progress
-                       forTabWithIdentifier:tab];
-    [_contentView.tabBarControl setIcon:tab.icon forTabWithIdentifier:tab];
-    [_contentView.tabBarControl setObjectCount:tab.objectCount forTabWithIdentifier:tab];
-    [_contentView.tabBarControl setIsPinned:tab.isPinned forTabViewItem:tabViewItem];
+    [self tabViewUpdateStateForTabViewItemImpl:tabViewItem];
 }
 
 // This updates the window's background color and title text color as well as the tab bar's color.
@@ -5840,9 +2520,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)updateSessionProgressBarVisibility {
-    const BOOL fullscreen = togglingLionFullScreen_ || self.anyFullScreen;
-    const BOOL visible = fullscreen ? self.shouldShowPermanentFullScreenTabBar : self.tabBarShouldBeVisible;
-    [_contentView.tabBarControl updateInlineProgressForTabs:self.tabs tabBarVisible:visible];
+    [self updateSessionProgressBarVisibilityImpl];
 }
 
 - (void)setBackgroundColor:(nullable NSColor *)backgroundColor {
@@ -5875,21 +2553,7 @@ ITERM_WEAKLY_REFERENCEABLE
 
 
 - (void)tabsDidReorder {
-    TmuxController *controller = nil;
-    NSMutableArray *windowIds = [NSMutableArray array];
-
-    for (PTYTab *tab in [self tabs]) {
-        TmuxController *tmuxController = tab.tmuxController;
-        if (tmuxController) {
-            controller = tmuxController;
-            [windowIds addObject:@(tab.tmuxWindow)];
-        }
-    }
-    [controller setPartialWindowIdOrder:windowIds];
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermTabDidChangePositionInWindowNotification object:nil];
-    for (PTYSession *session in self.allSessions) {
-        [session didMoveSession];
-    }
+    [self tabsDidReorderImpl];
 }
 
 - (PTYTabView *)tabView
@@ -5898,26 +2562,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)tabViewDidClickAddTabButton:(TerminalTabBarView *)tabView {
-    if (self.currentSession.isTmuxClient) {
-        [self newTmuxTab:nil];
-        return;
-    }
-    Profile *profile = nil;
-    BOOL divorced = NO;
-    if ([iTermAdvancedSettingsModel addTabButtonUsesCurrentProfile]) {
-        Profile *originalBookmark = self.currentSession.profile;
-        profile = [ProfileModel profileForCreatingNewSessionBasedOn:originalBookmark];
-        divorced = (profile != originalBookmark);
-    }
-    [iTermSessionLauncher launchBookmark:profile
-                              inTerminal:self
-                      respectTabbingMode:NO
-                              completion:^(PTYSession *session) {
-        if (divorced) {
-            [session divorceAddressBookEntryFromPreferences];
-            [session refreshOverriddenFields];
-        }
-    }];
+    [self tabViewDidClickAddTabButtonImpl];
 }
 
 - (BOOL)tabViewShouldDragWindow:(NSTabView *)tabView event:(NSEvent *)event {
@@ -5939,25 +2584,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)fillPath:(NSBezierPath*)path {
-    if ([_contentView.tabBarControl isHidden] && ![self anyFullScreen]) {
-        [[NSColor windowBackgroundColor] set];
-        [path fill];
-        [[NSColor darkGrayColor] set];
-        [path stroke];
-    } else {
-        [_contentView.tabBarControl fillPath:path];
-    }
+    [self fillPathImpl:path];
 }
 
 - (NSColor *)accessoryTextColorForMini:(BOOL)mini {
-    if (mini) {
-        return [self.currentSession textColorForStatusBar];
-    }
-    if ([_contentView.tabBarControl isHidden] && ![self anyFullScreen]) {
-        return [NSColor controlTextColor];
-    } else {
-        return [_contentView.tabBarControl accessoryTextColor];
-    }
+    return [self accessoryTextColorForMiniImpl:mini];
 }
 
 - (void)openPasswordManagerToAccountName:(NSString *)name
@@ -5983,31 +2614,7 @@ ITERM_WEAKLY_REFERENCEABLE
 // window has no titlebar. Note that in this situation the only way the pane title bar would exist
 // is if there's a status bar on top.
 - (BOOL)tabCanDragByPaneTitleBar {
-    if ([[self tabs] count] != 1) {
-        return NO;
-    }
-    switch (self.windowType) {
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return NO;
-
-        case WINDOW_TYPE_NO_TITLE_BAR:
-            return YES;
-    }
+    return [_borderAndChromeCoordinator tabCanDragByPaneTitleBar];
 }
 
 - (void)tabDidClearScrollbackBufferInSession:(PTYSession *)session {
@@ -6051,16 +2658,7 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (BOOL)closeInstantReplay:(id)sender orTerminateSession:(BOOL)orTerminateSession {
-    if (!self.currentSession.liveSession.screen.dvr.readOnly) {
-        [_instantReplay close];
-        return YES;
-    } else if (orTerminateSession) {
-        [self closeInstantReplay:self orTerminateSession:NO];
-        [self closeSession:sender];
-        return YES;
-    } else {
-        return NO;
-    }
+    return [self closeInstantReplayImpl:sender orTerminateSession:orTerminateSession];
 }
 
 - (void)fitWindowToTab:(PTYTab*)tab
@@ -6077,24 +2675,11 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 - (void)turnOnMetalCaptureInInfoPlist {
-    const iTermWarningSelection selection =
-    [iTermWarning showWarningWithTitle:@"You must restart Latterm to turn on this feature."
-                               actions:@[ @"Restart Now", @"Cancel"]
-                            identifier:@"RestartAfterMetalCaptureEnabled"
-                           silenceable:kiTermWarningTypePersistent
-                                window:self.window];
-    if (selection == kiTermWarningSelection0) {
-        [[iTermUserDefaults userDefaults] setBool:YES forKey:@"MetalCaptureEnabled"];
-        [[iTermUserDefaults userDefaults] setDouble:[NSDate timeIntervalSinceReferenceDate] + 24 * 60 * 60
-                                                  forKey:@"MetalCaptureEnabledDate"];
-        [NSApp relaunch];
-    }
+    [self turnOnMetalCaptureInInfoPlistImpl];
 }
 
 - (BOOL)isMetalCaptureEnabled {
-    NSDictionary *infoPlist = [[NSBundle mainBundle] infoDictionary];
-    NSNumber *metalCaptureEnabled = infoPlist[@"MetalCaptureEnabled"];
-    return metalCaptureEnabled.boolValue || [[iTermUserDefaults userDefaults] boolForKey:@"MetalCaptureEnabled"];
+    return [self isMetalCaptureEnabledImpl];
 }
 
 - (IBAction)captureNextMetalFrame:(id)sender {
@@ -6228,40 +2813,17 @@ ITERM_WEAKLY_REFERENCEABLE
     [_popupAndGestureCoordinator openAutocomplete];
 }
 
-- (BOOL)canSplitPaneVertically:(BOOL)isVertical withBookmark:(Profile *)theBookmark {
-    if ([self inInstantReplay]) {
-        // Things get very complicated in this case. Just disallow it.
-        RLog(@"In instant replay");
-        return NO;
-    }
-    const CGFloat scale = self.window.screen.backingScaleFactor ?: self.window.backingScaleFactor;
-    const NSSize newSessionSize = [iTermTerminalWindowSizeHelper minimumPaneSizeForProfile:theBookmark scale:scale];
-    return [[self currentTab] canSplitVertically:isVertical withSize:newSessionSize];
-}
-
 - (void)toggleMaximizeActivePane {
     [self.currentTab toggleMaximizeSession:self.currentTab.activeSession];
 }
 
 - (void)newWindowWithBookmarkGuid:(NSString*)guid
 {
-    Profile* bookmark = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-    if (bookmark) {
-        [iTermSessionLauncher launchBookmark:bookmark
-                                  inTerminal:nil
-                          respectTabbingMode:NO
-                                  completion:nil];
-    }
+    [self newWindowWithBookmarkGuidImpl:guid];
 }
 
 - (void)newTabWithBookmarkGuid:(NSString *)guid {
-    Profile* bookmark = [[ProfileModel sharedInstance] bookmarkWithGuid:guid];
-    if (bookmark) {
-        [iTermSessionLauncher launchBookmark:bookmark
-                                  inTerminal:self
-                          respectTabbingMode:NO
-                                  completion:nil];
-    }
+    [self newTabWithBookmarkGuidImpl:guid];
 }
 
 
@@ -6280,91 +2842,24 @@ ITERM_WEAKLY_REFERENCEABLE
 }
 
 // newSession is either a newly created session (if performSetup is YES) or an existing session that is joining a new split pane.
-- (void)splitVertically:(BOOL)isVertical
+- (BOOL)splitVertically:(BOOL)isVertical
                  before:(BOOL)before
           addingSession:(PTYSession *)newSession
           targetSession:(PTYSession *)targetSession
            performSetup:(BOOL)performSetup {
-    RLog(@"splitVertically:%@ before:%@ addingSession:%@ targetSession:%@ performSetup:%@ self=%@",
-         @(isVertical), @(before), newSession, targetSession, @(performSetup), self);
-    [[iTermPaneFocusFollowsMouse shared] freeze];
-    NSColor *tabColor;
-    PTYTab *tab = [self tabForSession:targetSession] ?: [self currentTab];
-    if (newSession.tabColor) {
-        // The new session came with a tab color of its own so don't inherit.
-        tabColor = newSession.tabColor;
-    } else {
-        // Inherit from tab.
-        tabColor = [_contentView.tabBarControl tabColorForTabViewItem:[tab tabViewItem]];
-    }
-    SessionView *originalNewSessionView = newSession.view;
-
-    // This assigns to newSession.view
-    [tab splitVertically:isVertical
-              newSession:newSession
-                  before:before
-           targetSession:targetSession];
-
-    NSSize size = [newSession.view frame].size;
-    if (performSetup) {
-        // Adding a newly created session into a new split
-        [self setupSession:newSession withSize:&size];
-    } else {
-        // Moving an existing session (newSession) into a new split
-        [newSession setScrollViewDocumentView];
-
-        // SessionView doesn't have any state that survives being moved except the progress bar state.
-        newSession.view.progress = originalNewSessionView.progress;
-        newSession.view.enableProgressBars = originalNewSessionView.enableProgressBars;
-        newSession.view.progressBarHeight = originalNewSessionView.progressBarHeight;
-        newSession.view.progressBarColorScheme = originalNewSessionView.progressBarColorScheme;
-    }
-    if (!performSetup) {
-        [newSession.view.scrollview setFrameSize:[newSession.view frame].size];
-    }
-    [self fitTabsToWindow];
-
-    if (targetSession == [[self currentTab] activeSession]) {
-        if (![iTermPreferences boolForKey:kPreferenceKeyFocusFollowsMouse] ||
-            [iTermAdvancedSettingsModel focusNewSplitPaneWithFocusFollowsMouse]) {
-            [[self currentTab] setActiveSession:newSession];
-        }
-    }
-    [tab recheckBlur];
-    [tab numberOfSessionsDidChange];
-    [self setDimmingForSessions];
-    for (PTYSession *session in self.currentTab.sessions) {
-        [session.view updateDim];
-    }
-    if ([[ProfileModel sessionsInstance] bookmarkWithGuid:newSession.profile[KEY_GUID]] &&
-        targetSession.isDivorced) {
-        // We know the GUID is unique and in sessions instance and the original guid is already set.
-        // This might be possible to do earlier, but I'm afraid of introducing bugs.
-        // Only inherit if targetSession is actually divorced - otherwise we'd clear newSession's
-        // overriddenFields, breaking the invariant that a divorced session's GUID is in sessionsInstance.
-        [newSession inheritDivorceFrom:targetSession
-                                decree:[NSString stringWithFormat:@"Split vertically with guid %@",
-                                        newSession.profile[KEY_GUID]]];
-    }
-    if (![newSession.tabColor isEqual:tabColor] && newSession.tabColor != tabColor) {
-        newSession.tabColor = tabColor;
-        [self updateTabColors];
-    }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermNumberOfSessionsDidChange"
-                                                        object:self
-                                                      userInfo:nil];
+    return [self splitVerticallyImpl:isVertical
+                                before:before
+                         addingSession:newSession
+                         targetSession:targetSession
+                          performSetup:performSetup];
 }
 
 - (void)willSplitTmuxPane {
-    for (PTYSession *session in self.allSessions) {
-        session.sessionIsSeniorToTmuxSplitPane = YES;
-    }
+    [self willSplitTmuxPaneImpl];
 }
 
 - (void)didFailToSplitTmuxPane {
-    for (PTYSession *session in self.allSessions) {
-        session.sessionIsSeniorToTmuxSplitPane = NO;
-    }
+    [self didFailToSplitTmuxPaneImpl];
 }
 
 - (iTermSessionFactory *)sessionFactory {
@@ -6380,83 +2875,16 @@ ITERM_WEAKLY_REFERENCEABLE
                targetSession:(PTYSession *)targetSession
                   completion:(void (^)(PTYSession *, BOOL ok))completion
                        ready:(void (^)(PTYSession *, BOOL ok))ready {
-    if (_layoutLocked) {
-        RLog(@"Layout is locked, refusing to split");
-        if (ready) {
-            ready(nil, NO);
-        }
-        if (completion) {
-            completion(nil, NO);
-        }
-        return;
-    }
-    if ([targetSession isTmuxClient]) {
-        [self willSplitTmuxPane];
-        TmuxController *controller = [targetSession tmuxController];
-        [controller selectPane:targetSession.tmuxPane];
-        [controller splitWindowPane:[targetSession tmuxPane]
-                         vertically:isVertical
-                              scope:[[self tabForSession:targetSession] variablesScope]
-                   initialDirectory:[iTermInitialDirectory initialDirectoryFromProfile:targetSession.profile objectType:iTermPaneObject]
-                         completion:^(int wp) {
-            if (wp < 0) {
-                [self didFailToSplitTmuxPane];
-                if (completion) {
-                    completion(nil, NO);
-                }
-                if (ready) {
-                    ready(nil, NO);
-                }
-                return;
-            }
-
-            [controller whenPaneRegistered:wp call:^(PTYSession *newSession) {
-                if (completion) {
-                    completion(newSession, YES);
-                }
-                if (ready) {
-                    ready(newSession, YES);
-                }
-            }];
-        }];
-        return;
-    }
-
-    [self beginLocalSplitVertically:isVertical
-                             before:before
-                            profile:theBookmark
-                             target:targetSession
-                         completion:completion
-                              ready:ready];
+    [self asyncSplitVerticallyImpl:isVertical
+                            before:before
+                           profile:theBookmark
+                     targetSession:targetSession
+                        completion:completion
+                             ready:ready];
 }
 
 - (void)tabActiveSessionDidChange {
-    [_contentView.toolbelt refreshTools];
-
-    [[NSNotificationCenter defaultCenter] postNotificationName:iTermSnippetsTagsDidChange object:nil];
-    [[NSNotificationCenter defaultCenter] postNotificationName:kCurrentSessionDidChange object:nil];
-    if ([[PreferencePanel sessionsInstance] isWindowLoaded] && ![iTermAdvancedSettingsModel pinEditSession]) {
-        [self editSession:self.currentSession makeKey:NO];
-    }
-    if ([iTermAdvancedSettingsModel clearBellIconAggressively]) {
-        [self.currentSession setBell:NO];
-    }
-    [self updateTouchBarIfNeeded:NO];
-    [self updateProxyIcon];
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (preferredStyle == TAB_STYLE_MINIMAL) {
-        [self.contentView setNeedsDisplay:YES];
-        [self.tabBarControl setNeedsDisplay:YES];
-    }
-    [self updateForTransparency:self.ptyWindow];
-    [_contentView layoutIfStatusBarChanged];
-    [self updateToolbeltAppearance];
-    [[iTermFindPasteboard sharedInstance] updateObservers:nil internallyGenerated:NO];
-    for (PTYSession *session in self.currentTab.sessions) {
-        [session updateViewBackgroundImage];
-    }
-    [_contentView setCurrentSessionAlpha:self.currentSession.textview.transparencyAlpha];
-    [_contentView.tabBarControl refreshTabProgress];
+    [_tabChromeCoordinator tabActiveSessionDidChange];
 }
 
 - (NSRect)frameFittingWindowToTabs {
@@ -6481,45 +2909,7 @@ typedef NS_ENUM(NSUInteger, PseudoTerminalTabSizeExclusion) {
 };
 
 - (NSSize)sizeOfLargestTabWithExclusion:(PseudoTerminalTabSizeExclusion)exclusion {
-    // Determine the size of the largest tab.
-    NSSize maxTabSize = NSZeroSize;
-    RLog(@"Finding the biggest tab:");
-    for (NSTabViewItem* item in [_contentView.tabView tabViewItems]) {
-        PTYTab* tab = [item identifier];
-        switch (exclusion) {
-            case PseudoTerminalTabSizeExclusionTmux:
-                if (tab.isTmuxTab) {
-                    continue;
-                }
-                break;
-            case PseudoTerminalTabSizeExclusionNone:
-                break;
-            case PseudoTerminalTabSizeExclusionRegular:
-                if (!tab.isTmuxTab) {
-                    continue;
-                }
-                break;
-        }
-        NSSize tabSize = [tab currentSize];
-        PtyLog(@"The natural size of this tab is %@", NSStringFromSize(tabSize));
-        if (tabSize.width > maxTabSize.width) {
-            maxTabSize.width = tabSize.width;
-        }
-        if (tabSize.height > maxTabSize.height) {
-            maxTabSize.height = tabSize.height;
-        }
-
-        tabSize = [tab minSize];
-        PtyLog(@"The min size of this tab is %@", NSStringFromSize(tabSize));
-        if (tabSize.width > maxTabSize.width) {
-            maxTabSize.width = tabSize.width;
-        }
-        if (tabSize.height > maxTabSize.height) {
-            maxTabSize.height = tabSize.height;
-        }
-    }
-    RLog(@"Max tab size is %@", NSStringFromSize(maxTabSize));
-    return maxTabSize;
+    return [iTermTerminalWindowSizeHelper largestTabSizeInTabs:self.tabs exclusion:exclusion];
 }
 
 - (NSRect)frameFittingWindowToTabsExcludingTmuxTabs:(BOOL)excludeTmux preservingHeight:(BOOL)preserveHeight {
@@ -6537,41 +2927,17 @@ typedef NS_ENUM(NSUInteger, PseudoTerminalTabSizeExclusion) {
 - (NSRect)frameFittingWindowToTabsExcludingTmuxTabs:(BOOL)excludeTmux
                                    preservingHeight:(BOOL)preserveHeight
                                    sizeOfLargestTab:(NSSize)maxTabSize {
-    if (togglingFullScreen_) {
-        return NSMakeRect(NAN, NAN, NAN, NAN);
-    }
-    if (NSEqualSizes(NSZeroSize, maxTabSize)) {
-        return NSMakeRect(NAN, NAN, NAN, NAN);
-    }
-    NSNumber *preferredHeight = preserveHeight ? @(self.window.frame.size.height) : nil;
-    return [self frameFittingWindowToTabSize:maxTabSize preferredHeight:preferredHeight];
+    return [self frameFittingWindowToTabsImplExcludingTmuxTabs:excludeTmux
+                                              preservingHeight:preserveHeight
+                                              sizeOfLargestTab:maxTabSize];
 }
 
 - (void)fitWindowToTabsExcludingTmuxTabs:(BOOL)excludeTmux
                         preservingHeight:(BOOL)preserveHeight
                         sizeOfLargestTab:(NSSize)maxTabSize {
-    RLog(@"fitWindowToTabsExcludingTmuxTabs:%@ preservingHeight:%@ sizeOfLargestTab:%@",
-         @(excludeTmux), @(preserveHeight), NSStringFromSize(maxTabSize));
-    DLog(@"%@", [NSThread callStackSymbols]);
-
-    _windowNeedsInitialSize = NO;
-    if (togglingFullScreen_) {
-        RLog(@"Toggling full screen, abort");
-        return;
-    }
-
-    if (NSEqualSizes(NSZeroSize, maxTabSize)) {
-        // all tabs are tmux tabs.
-        RLog(@"max tab size is zero, abort");
-        return;
-    }
-    RLog(@"fitWindowToTabs - calling fitWindowToTabSize");
-    NSNumber *preferredHeight = preserveHeight ? @(self.window.frame.size.height) : nil;
-    if (![self fitWindowToTabSize:maxTabSize preferredHeight:preferredHeight]) {
-        // Sometimes the window doesn't resize but widgets need to be moved. For example, when toggling
-        // the scrollbar.
-        [self repositionWidgets];
-    }
+    [self fitWindowToTabsExcludingTmuxTabsImpl:excludeTmux
+                              preservingHeight:preserveHeight
+                              sizeOfLargestTab:maxTabSize];
 }
 
 - (NSRect)frameFittingWindowToTabSize:(NSSize)tabSize {
@@ -6582,265 +2948,40 @@ typedef NS_ENUM(NSUInteger, PseudoTerminalTabSizeExclusion) {
     return [self fitWindowToTabSize:tabSize preferredHeight:nil];
 }
 
-typedef struct {
-    BOOL ok;
-    NSRect frame;
-    BOOL mustResizeTabs;
-} PseudoTerminalWindowFrameInfo;
-
-- (PseudoTerminalWindowFrameInfo)windowFrameForTabSize:(NSSize)tabSize
-                                       preferredHeight:(NSNumber *)preferredHeight {
-    RLog(@"fitWindowToTabSize:%@ preferredHeight:%@", NSStringFromSize(tabSize), preferredHeight);
-    PseudoTerminalWindowFrameInfo result = {
-        .ok = NO,
-        .mustResizeTabs = NO,
-    };
-    if ([self anyFullScreen]) {
-        RLog(@"Full screen - fit tabs to window instead.");
-        [self fitTabsToWindow];
-        return result;
-    }
-    // Set the window size to be large enough to encompass that tab plus its decorations.
-    NSSize decorationSize = [self windowDecorationSize];
-    RLog(@"decorationSize=%@", NSStringFromSize(decorationSize));
-    NSSize winSize = tabSize;
-    winSize.width += decorationSize.width;
-    winSize.height += decorationSize.height;
-
-    if (preferredHeight && preferredHeight.doubleValue > winSize.height) {
-        RLog(@"Respecting preferred height %@", preferredHeight);
-        winSize.height = preferredHeight.doubleValue;
-    } else {
-        RLog(@"Ignoring preferred height %@ with winSize.height %@", preferredHeight, @(winSize.height));
-    }
-
-    result.frame = [[self window] frame];
-    RLog(@"Original frame: %@ maxy=%@", NSStringFromRect(result.frame), @(NSMaxY(result.frame)));
-
-    if (_contentView.shouldShowToolbelt) {
-        winSize.width += floor(_contentView.toolbeltWidth);
-    }
-
-    NSSize maxFrameSize = [self maxFrame].size;
-    PtyLog(@"maxFrameSize=%@, screens=%@", [NSValue valueWithSize:maxFrameSize], [NSScreen screens]);
-    if (maxFrameSize.width <= 0 || maxFrameSize.height <= 0) {
-        // This can happen when scrollers are changing while no monitors are
-        // attached (e.g., plug in mouse+keyboard and external display into
-        // clamshell simultaneously)
-        XLog(@"* max frame size was not positive; aborting fitWindowToTabSize");
-        return result;
-    }
-    if (winSize.width > maxFrameSize.width ||
-        winSize.height > maxFrameSize.height) {
-        result.mustResizeTabs = YES;
-    }
-    winSize.width = MIN(winSize.width, maxFrameSize.width);
-    winSize.height = MIN(winSize.height, maxFrameSize.height);
-
-    CGFloat heightChange = winSize.height - [[self window] frame].size.height;
-    RLog(@"Existing height is %@. heightChange is %@", @([[self window] frame].size.height), @(heightChange));
-    result.frame.size = winSize;
-    result.frame.origin.y -= heightChange;
-
-    // Set the frame for X-of-screen windows. The size doesn't change
-    // for _PARTIAL window types.
-    RLog(@"fitWindowToTabSize using screen number %@ with frame %@", @([[NSScreen screens] indexOfObject:self.screen]),
-         NSStringFromRect(self.screen.frame));
-
-    // Update the frame for the window style, but don't mess with the size we've computed except
-    // as needed (e.g., for edge-spanning x-of-screen windows).
-    result.frame = [self canonicalFrameForScreen:self.screen windowFrame:result.frame preserveSize:YES];
-    result.ok = YES;
-    return result;
-}
-
-- (NSView *)addBugfixView:(NSUInteger *)savedMaskPtr {
-    NSView *bugFixView = nil;
-    // The following code doesn't play nicely with the constraints that are
-    // unfortunately added by the system in 10.10 when using title bar
-    // accessories. The addition of title bar accessories forces a bunch of
-    // constraints to exist. There was a bug where when creating a tmux window
-    // we'd set the window frame to one value (e.g., 378pt tall);
-    // windowDidResize would be called for 378pt. Then constraints would decide
-    // that's not cool and windowDidResize would be called again (e.g., with
-    // 399pt). No matter how many times you call setFrame:display:,
-    // windowDidResize would get called twice, and you literally couldn't set
-    // the window to certain heights. It was related to this bugfix view,
-    // somehow. Better not to have it and live with screwed up title colors.
-    BOOL workAroundBugFix = YES;
-    if (_shortcutAccessoryViewController) {
-        workAroundBugFix = NO;
-    }
-    if (workAroundBugFix) {
-        // Ok, so some silly things are happening here. Issue 2096 reported that
-        // when a session-initiated resize grows a window, the window's background
-        // color becomes almost solid (it's actually a very gentle gradient between
-        // two almost identical grays). For reasons that escape me, this happens if
-        // the window's content view does not have a subview with an autoresizing
-        // mask or autoresizing is off for the content view. I'm sure this isn't
-        // the best fix, but it's all I could find: I turn off the autoresizing
-        // mask for the _contentView.tabView (which I really don't want autoresized--it needs to
-        // be done by hand in fitTabToWindow), and add a silly one pixel view
-        // that lives just long enough to be resized in this function. I don't know
-        // why it works but it does.
-        bugFixView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
-        bugFixView.autoresizingMask = (NSViewWidthSizable | NSViewHeightSizable);
-        [[[self window] contentView] addSubview:bugFixView];
-        *savedMaskPtr = _contentView.tabView.autoresizingMask;
-        _contentView.tabView.autoresizingMask = 0;
-    }
-
-    return bugFixView;
-}
-
 // This is like fitWindowToTabSize but it avoids shrinking the window by less than one cell.
 - (void)lazyFitWindowToTabSize:(NSSize)tabSize cellSize:(NSSize)cellSize {
-    RLog(@"lazyFitWindowToTabSize:%@ cellSize:%@ window frame:%@",
-         NSStringFromSize(tabSize), NSStringFromSize(cellSize),
-         NSStringFromRect(self.window.frame));
-    DLog(@"%@", [NSThread callStackSymbols]);
-    PseudoTerminalWindowFrameInfo frameInfo = [self windowFrameForTabSize:tabSize
-                                                          preferredHeight:nil];
-    if (!frameInfo.ok) {
-        RLog(@"lazyFitWindowToTabSize: frameInfo not ok, bailing");
-        return;
-    }
-    const NSSize currentSize = self.window.frame.size;
-    const CGFloat dw = frameInfo.frame.size.width - currentSize.width;
-    const CGFloat dh = frameInfo.frame.size.height - currentSize.height;
-    // Allow the resize if any dimension is growing or shrinking by more than one cell.
-    // Block the resize only when every dimension's change is a sub-cell shrink (or zero).
-    const BOOL widthNeedsResize = (dw > 0 || -dw > cellSize.width);
-    const BOOL heightNeedsResize = (dh > 0 || -dh > cellSize.height);
-    RLog(@"lazyFitWindowToTabSize: proposed frame=%@ dw=%f dh=%f cellSize=%@ widthNeedsResize=%@ heightNeedsResize=%@ -> %@",
-         NSStringFromRect(frameInfo.frame), dw, dh, NSStringFromSize(cellSize),
-         @(widthNeedsResize), @(heightNeedsResize),
-         (widthNeedsResize || heightNeedsResize) ? @"RESIZE" : @"SKIP");
-    if (widthNeedsResize || heightNeedsResize) {
-        [self fitWindowToTabSize:tabSize preferredHeight:nil];
-    }
+    [self lazyFitWindowToTabSizeImpl:tabSize cellSize:cellSize];
 }
 
 // Like fitWindowToTabs but avoids shrinking the window by less than one cell for tmux tabs.
 - (void)lazyFitWindowToTabs {
-    RLog(@"begin");
-    DLog(@"%@", [NSThread callStackSymbols]);
-    NSSize cellSize = NSZeroSize;
-    for (PTYTab *tab in self.tabs) {
-        if (tab.isTmuxTab) {
-            cellSize = [PTYTab cellSizeForBookmark:[tab.tmuxController profileForWindow:tab.tmuxWindow]];
-            break;
-        }
-    }
-    if (NSEqualSizes(cellSize, NSZeroSize)) {
-        RLog(@"lazyFitWindowToTabs: no tmux tabs, falling back to fitWindowToTabs");
-        [self fitWindowToTabs];
-        return;
-    }
-    NSSize maxTabSize = [self sizeOfLargestTabWithExclusion:PseudoTerminalTabSizeExclusionNone];
-    RLog(@"lazyFitWindowToTabs: cellSize=%@ maxTabSize=%@", NSStringFromSize(cellSize), NSStringFromSize(maxTabSize));
-    if (NSEqualSizes(NSZeroSize, maxTabSize)) {
-        RLog(@"lazyFitWindowToTabs: max tab size is zero, bailing");
-        return;
-    }
-    [self lazyFitWindowToTabSize:maxTabSize cellSize:cellSize];
+    [self lazyFitWindowToTabsImpl];
 }
 
 - (NSRect)frameFittingWindowToTabSize:(NSSize)tabSize preferredHeight:(NSNumber *)preferredHeight {
-    PseudoTerminalWindowFrameInfo frameInfo = [self windowFrameForTabSize:tabSize
-                                                          preferredHeight:preferredHeight];
-    if (!frameInfo.ok) {
-        return NSMakeRect(NAN, NAN, NAN, NAN);
-    }
-    return frameInfo.frame;
+    return [self frameFittingWindowToTabSizeImpl:tabSize preferredHeight:preferredHeight];
 }
 
 // NOTE: The preferred height is respected only if it would be larger than the height the window would
 // otherwise be set to and is less than the max height (self.maxFrame.size.height).
 - (BOOL)fitWindowToTabSize:(NSSize)tabSize preferredHeight:(NSNumber *)preferredHeight {
-    PseudoTerminalWindowFrameInfo frameInfo = [self windowFrameForTabSize:tabSize
-                                                          preferredHeight:preferredHeight];
-    if (!frameInfo.ok) {
-        return NO;
-    }
-    const NSRect frame = frameInfo.frame;
-    NSUInteger savedMask = 0;
-    NSView *bugFixView = [self addBugfixView:&savedMask];
-    const BOOL didResize = !NSEqualRects([[self window] frame], frame);
-    RLog(@"Set window frame to %@", NSStringFromRect(frame));
-
-    self.contentView.autoresizesSubviews = NO;
-    _windowDidResize = NO;
-    RLog(@"Call self.window.setFrame:%@", NSStringFromRect(frame));
-    [[self window] setFrame:frame display:YES];
-    self.contentView.autoresizesSubviews = YES;
-    if (_windowDidResize) {
-        // This is mostly paranoia. Showing or hiding the tabbar causes this
-        // method to be called. When the window is resized, the tabbar hasn't
-        // been added yet so everything grows because of autoresizing. Then,
-        // windowDidResize: gets called and it does layoutSubviews. That causes
-        // everything to return to the proper size. In order to avoid this
-        // problem, I want the layout to be updated explicitly via
-        // layoutSubviews only. That *ought* to happen in windowDidResize:. But
-        // I do not trust Cocoa, so this is a backstop to ensure we don't end
-        // up with a screwy layout in case it doesn't get called in som edge
-        // case.
-        RLog(@"Using backstop - windowDidResize DID NOT RUN");
-        [self repositionWidgets];
-    }
-
-    if (bugFixView) {
-        // Restore _contentView.tabView's autoresizingMask and remove the stupid bugFixView.
-        _contentView.tabView.autoresizingMask = savedMask;
-        [bugFixView removeFromSuperview];
-    }
-    [[[self window] contentView] setAutoresizesSubviews:YES];
-
-    PtyLog(@"fitWindowToTabs - refresh textview");
-    for (PTYSession* session in [[self currentTab] sessions]) {
-        [[session textview] requestDelegateRedraw];
-    }
-    PtyLog(@"fitWindowToTabs - update tab bar");
-    [_contentView.tabBarControl updateFlashing];
-    PtyLog(@"fitWindowToTabs - return.");
-
-    if (frameInfo.mustResizeTabs) {
-        [self fitTabsToWindow];
-    }
-
-    return didResize;
+    return [self fitWindowToTabSizeImpl:tabSize preferredHeight:preferredHeight];
 }
 
-- (IBAction)selectPaneLeft:(id)sender
-{
-    PTYSession* session = [[self currentTab] sessionLeftOf:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] setActiveSession:session];
-    }
+- (IBAction)selectPaneLeft:(id)sender {
+    [[self currentTab] selectPaneTowardEdge:NSRectEdgeMinX];
 }
 
-- (IBAction)selectPaneRight:(id)sender
-{
-    PTYSession* session = [[self currentTab] sessionRightOf:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] setActiveSession:session];
-    }
+- (IBAction)selectPaneRight:(id)sender {
+    [[self currentTab] selectPaneTowardEdge:NSRectEdgeMaxX];
 }
 
-- (IBAction)selectPaneUp:(id)sender
-{
-    PTYSession* session = [[self currentTab] sessionAbove:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] setActiveSession:session];
-    }
+- (IBAction)selectPaneUp:(id)sender {
+    [[self currentTab] selectPaneTowardEdge:NSRectEdgeMinY];
 }
 
-- (IBAction)selectPaneDown:(id)sender
-{
-    PTYSession* session = [[self currentTab] sessionBelow:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] setActiveSession:session];
-    }
+- (IBAction)selectPaneDown:(id)sender {
+    [[self currentTab] selectPaneTowardEdge:NSRectEdgeMaxY];
 }
 
 - (IBAction)movePaneDividerRight:(id)sender {
@@ -6864,31 +3005,19 @@ typedef struct {
 }
 
 - (void)swapPaneLeft {
-    PTYSession* session = [[self currentTab] sessionLeftOf:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] swapSession:[[self currentTab] activeSession] withSession:session];
-    }
+    [[self currentTab] swapPaneTowardEdge:NSRectEdgeMinX];
 }
 
 - (void)swapPaneRight {
-    PTYSession* session = [[self currentTab] sessionRightOf:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] swapSession:[[self currentTab] activeSession] withSession:session];
-    }
+    [[self currentTab] swapPaneTowardEdge:NSRectEdgeMaxX];
 }
 
 - (void)swapPaneUp {
-    PTYSession* session = [[self currentTab] sessionAbove:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] swapSession:[[self currentTab] activeSession] withSession:session];
-    }
+    [[self currentTab] swapPaneTowardEdge:NSRectEdgeMinY];
 }
 
 - (void)swapPaneDown {
-    PTYSession* session = [[self currentTab] sessionBelow:[[self currentTab] activeSession]];
-    if (session) {
-        [[self currentTab] swapSession:[[self currentTab] activeSession] withSession:session];
-    }
+    [[self currentTab] swapPaneTowardEdge:NSRectEdgeMaxY];
 }
 
 - (IBAction)addNoteAtCursor:(id)sender {
@@ -6928,15 +3057,8 @@ typedef struct {
     [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermNumberOfSessionsDidChange" object: self userInfo: nil];
 }
 
-- (float)minWidth
-{
-    // Pick 400 as an absolute minimum just to be safe. This is rather arbitrary and hacky.
-    float minWidth = 400;
-    for (NSTabViewItem* tabViewItem in [_contentView.tabView tabViewItems]) {
-        PTYTab* theTab = [tabViewItem identifier];
-        minWidth = MAX(minWidth, [theTab minSize].width);
-    }
-    return minWidth;
+- (float)minWidth {
+    return [self minWidthImpl];
 }
 
 - (void)appendTab:(PTYTab*)aTab {
@@ -6955,26 +3077,11 @@ typedef struct {
 
 - (void)addTabAtAutomaticallyDeterminedLocation:(PTYTab *)tab
                                openInBackground:(BOOL)openInBackground {
-    if ([iTermPreferences boolForKey:kPreferenceKeyNewTabsOpenAtEndOfTabBar] || ![self currentTab]) {
-        [self insertTab:tab atIndex:self.numberOfTabs openInBackground:openInBackground];
-    } else {
-        [self insertTab:tab
-                atIndex:[self indexOfTab:self.currentTab] + 1
-       openInBackground:openInBackground];
-        if (tab.isTmuxTab) {
-            [self tabsDidReorder];
-        }
-    }
+    [self addTabAtAutomaticallyDeterminedLocationImpl:tab openInBackground:openInBackground];
 }
 
 - (NSArray<PTYTab *> *)tabs {
-    int n = [_contentView.tabView numberOfTabViewItems];
-    NSMutableArray<PTYTab *> *tabs = [NSMutableArray arrayWithCapacity:n];
-    for (int i = 0; i < n; ++i) {
-        NSTabViewItem* theItem = [_contentView.tabView tabViewItemAtIndex:i];
-        [tabs addObject:[theItem identifier]];
-    }
-    return tabs;
+    return [self tabsImpl];
 }
 
 - (NSDate *)lastResizeTime
@@ -7000,18 +3107,7 @@ typedef struct {
 }
 
 - (void)setSplitSelectionMode:(BOOL)mode excludingSession:(PTYSession *)session move:(BOOL)move {
-    // Things would get really complicated if you could do this in IR, so just
-    // close it.
-    [self closeInstantReplay:nil orTerminateSession:NO];
-    for (PTYSession *aSession in [self allSessions]) {
-        if (mode) {
-            [aSession setSplitSelectionMode:(aSession != session) ? kSplitSelectionModeOn : kSplitSelectionModeCancel
-                                       move:move];
-        } else {
-            [aSession setSplitSelectionMode:kSplitSelectionModeOff
-                                       move:move];
-        }
-    }
+    [self setSplitSelectionModeImpl:mode excludingSession:session move:move];
 }
 
 - (IBAction)moveTabLeft:(id)sender {
@@ -7021,52 +3117,11 @@ typedef struct {
 }
 
 - (void)moveTabAtIndex:(NSInteger)selectedIndex toIndex:(NSInteger)destinationIndex {
-    if (_layoutLocked) {
-        RLog(@"Layout is locked, refusing to move tab");
-        return;
-    }
-    if (destinationIndex < 0) {
-        destinationIndex = [_contentView.tabView numberOfTabViewItems] - 1;
-    }
-    if (selectedIndex == destinationIndex) {
-        return;
-    }
-
-    // Enforce pinned/unpinned boundary.
-    NSArray<PTYTab *> *tabs = self.tabs;
-    if (selectedIndex >= 0 && selectedIndex < (NSInteger)tabs.count) {
-        PTYTab *movingTab = tabs[selectedIndex];
-        NSInteger lastPinnedIndex = -1;
-        for (NSInteger i = 0; i < (NSInteger)tabs.count; i++) {
-            if (tabs[i].isPinned) {
-                lastPinnedIndex = i;
-            }
-        }
-        if (movingTab.isPinned) {
-            // Pinned tab cannot move past the unpinned zone.
-            if (destinationIndex > lastPinnedIndex) {
-                destinationIndex = lastPinnedIndex;
-            }
-        } else {
-            // Unpinned tab cannot move into the pinned zone.
-            if (destinationIndex <= lastPinnedIndex) {
-                destinationIndex = lastPinnedIndex + 1;
-            }
-        }
-        if (selectedIndex == destinationIndex) {
-            return;
-        }
-    }
-
-    [_contentView.tabBarControl moveTabAtIndex:selectedIndex toIndex:destinationIndex];
-    [self setNeedsUpdateTabObjectCounts:YES];
-    [self tabsDidReorder];
+    [self moveTabAtIndexImpl:selectedIndex toIndex:destinationIndex];
 }
 
 - (IBAction)moveTabRight:(id)sender {
-    NSInteger selectedIndex = [_contentView.tabView indexOfTabViewItem:[_contentView.tabView selectedTabViewItem]];
-    NSInteger destinationIndex = (selectedIndex + 1) % [_contentView.tabView numberOfTabViewItems];
-    [self moveTabAtIndex:selectedIndex toIndex:destinationIndex];
+    [self moveTabRightImpl];
 }
 
 - (IBAction)increaseHeight:(id)sender {
@@ -7116,38 +3171,11 @@ typedef struct {
 // may need to grow. For tmux tabs, their existing sizes are preserved exactly and the window grows
 // as needed (probably leaving "holes" if there are split panes present).
 - (void)fitWindowToIdealizedTabsPreservingHeight:(BOOL)preserveHeight {
-    for (PTYTab *aTab in [self tabs]) {
-        [aTab setReportIdealSizeAsCurrent:YES];
-        if ([aTab isTmuxTab]) {
-            [aTab reloadTmuxLayout];
-        }
-    }
-    [self fitWindowToTabsExcludingTmuxTabs:NO preservingHeight:preserveHeight];
-    for (PTYTab *aTab in [self tabs]) {
-        [aTab setReportIdealSizeAsCurrent:NO];
-    }
+    [self fitWindowToIdealizedTabsImpl:preserveHeight];
 }
 
-- (void)setDimmingForSession:(PTYSession *)aSession
-{
-    BOOL canDim = [iTermPreferences boolForKey:kPreferenceKeyDimInactiveSplitPanes];
-    if (!canDim) {
-        [[aSession view] setDimmed:NO];
-    } else if (aSession == [[self tabForSession:aSession] activeSession]) {
-        [[aSession view] setDimmed:NO];
-    } else if (![self broadcastInputToSession:aSession fromSessionWithGUID:self.currentSession.guid]) {
-        // Session is not the active session and we're not broadcasting to it.
-        [[aSession view] setDimmed:YES];
-    } else if ([self broadcastInputToSession:[self currentSession] fromSessionWithGUID:self.currentSession.guid]) {
-        // Session is not active, we are broadcasting to it, and the current
-        // session is also broadcasting.
-        [[aSession view] setDimmed:NO];
-    } else {
-        // Session is is not active, we are broadcasting to it, but we are not
-        // broadcasting to the current session.
-        [[aSession view] setDimmed:YES];
-    }
-    [[aSession view] setNeedsDisplay:YES];
+- (void)setDimmingForSession:(PTYSession *)aSession {
+    [self setDimmingForSessionImpl:aSession];
 }
 
 - (void)setDimmingForSessions
@@ -7157,44 +3185,12 @@ typedef struct {
     }
 }
 
-- (int)_screenAtPoint:(NSPoint)p
-{
-    int i = 0;
-    for (NSScreen* screen in [NSScreen screens]) {
-        if (NSPointInRect(p, [screen frame])) {
-            return i;
-        }
-        i++;
-    }
-
-    RLog(@"Point %lf,%lf not in any screen", p.x, p.y);
-    return 0;
+- (int)_screenAtPoint:(NSPoint)p {
+    return [_screenAndMoveCoordinator screenIndexForPoint:p];
 }
 
 - (void)updateWindowNumberVisibility:(NSNotification *)aNotification {
-    // This is if displaying of window number was toggled in prefs.
-    if (_shortcutAccessoryViewController) {
-        _shortcutAccessoryViewController.view.hidden = ![iTermPreferences boolForKey:kPreferenceKeyShowWindowNumber];
-    } else {
-        [self setWindowTitle];
-    }
-    [self repositionWidgets];
-}
-
-static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon) {
-    if (fabs(NSMinX(lhs) - NSMinX(rhs)) > epsilon) {
-        return NO;
-    }
-    if (fabs(NSMaxX(lhs) - NSMaxX(rhs)) > epsilon) {
-        return NO;
-    }
-    if (fabs(NSMinY(lhs) - NSMinY(rhs)) > epsilon) {
-        return NO;
-    }
-    if (fabs(NSMaxY(lhs) - NSMaxY(rhs)) > epsilon) {
-        return NO;
-    }
-    return YES;
+    [self updateWindowNumberVisibilityImpl];
 }
 
 - (void)scrollerStyleDidChange:(NSNotification *)notification {
@@ -7208,157 +3204,15 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (void)scrollerStyleOrRightExtraDidChange {
-    RLog(@"scrollerStyleOrRightExtraDidChange");
-    [self updateSessionScrollbars];
-    if ([self anyFullScreen]) {
-        [self fitTabsToWindow];
-    } else {
-        // The scrollbar has already been added so tabs' current sizes are wrong.
-        // Use ideal sizes instead, to fit to the session dimensions instead of
-        // the existing pixel dimensions of the tabs.
-
-        // Resize the window only if doing so would not cause it to lose maximized state.
-        RLog(@"screen visibleFrame is %@, window frame is %@",
-             NSStringFromRect(self.window.screen.visibleFrame),
-             NSStringFromRect(self.window.frame));
-        if (fabs(NSMaxX(self.window.screen.visibleFrame) - NSMaxX(self.window.frame)) > 0.5) {
-            RLog(@"Fit window to idealized tabs preserving height");
-            [self fitWindowToIdealizedTabsPreservingHeight:YES];
-        } else {
-            RLog(@"Window's frame matches screen's visible frame so not adjusting window size due to scroller style change");
-        }
-        [self fitTabsToWindow];
-        for (TmuxController *controller in [self uniqueTmuxControllers]) {
-            [controller fitLayoutToWindows];
-        }
-    }
+    [self scrollerStyleOrRightExtraDidChangeImpl];
 }
 
 - (void)refreshTerminal:(NSNotification *)aNotification {
-    PtyLog(@"refreshTerminal - calling fitWindowToTabs");
-    if (_settingStyleMask) {
-        RLog(@"Prevent re-entrant style mask setting");
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self refreshTerminal:nil];
-        });
-        return;
-    }
-    if (self.windowType != _windowType) {
-        [self updateWindowType];
-    }
-    // Save the size of the largest tab before adding or removing tabbar accessories. We want to
-    // preserve the tab size when we update the window size below. Modifying the title bar
-    // accessories synchronously changes the tabs' sizes, causing the window not to resize when
-    // the tab bar shows or hides.
-    const NSSize tabSizeBeforeUpdatingTitleBarAccessories = [self sizeOfLargestTabWithExclusion:PseudoTerminalTabSizeExclusionNone];
-
-    [self updateTabBarStyle];
-    [self safelySetStyleMask:self.styleMask];
-    [self updateProxyIcon];
-    [self updateForTransparency:self.ptyWindow];
-    [self updateWindowMenu];
-    // If hiding of menu bar changed.
-    if ([self fullScreen] && ![self lionFullScreen]) {
-        if ([[self window] isKeyWindow]) {
-            // This is only used when changing broadcast mode; otherwise, the kRefreshTerminalNotification
-            // notif is never posted when this window is key.
-            [[iTermPresentationController sharedInstance] update];
-        }
-        [self.window setFrame:[self traditionalFullScreenFrame] display:YES];
-    }
-
-    [self fitWindowToTabsExcludingTmuxTabs:NO
-                          preservingHeight:NO
-                          sizeOfLargestTab:tabSizeBeforeUpdatingTitleBarAccessories];
-
-    // If tab style or position changed.
-    [self repositionWidgets];
-
-    // In case scrollbars came or went:
-    for (PTYTab *aTab in [self tabs]) {
-        for (PTYSession *aSession in [aTab sessions]) {
-            [aTab fitSessionToCurrentViewSize:aSession];
-            // Theme change affects scrollbar color.
-            [aSession.textview updateScrollerForBackgroundColor];
-            // In case separate separate bg images per pane changed.
-            [aSession updateViewBackgroundImage];
-        }
-        // Theme change could affect tab icons
-        [aTab updateIcon];
-    }
-
-    // Assign counts to each session. This causes tabs to show their tab number,
-    // called an objectCount. When the "compact tab" pref is toggled, this makes
-    // formerly countless tabs show their counts.
-    BOOL needResize = NO;
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        PTYTab *aTab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        if ([aTab updatePaneTitles]) {
-            needResize = YES;
-        }
-        [aTab setObjectCount:i+1];
-
-        // Update activity indicator.
-        [aTab setIsProcessing:[aTab realIsProcessing]];
-
-        // Update dimmed status of inactive sessions in split panes in case the preference changed.
-        for (PTYSession* aSession in [aTab sessions]) {
-            [self setDimmingForSession:aSession];
-            [[aSession view] setBackgroundDimmed:![[self window] isKeyWindow]];
-
-            // In case dimming amount slider moved update the dimming amount.
-            [[aSession view] updateDim];
-            [aSession updateStatusBarStyle];
-        }
-    }
-
-    // If updatePaneTitles caused any session to change dimensions, then tell tmux
-    // controllers that our capacity has changed.
-    if (needResize) {
-        RLog(@"refreshTerminal needs resize");
-        NSArray *tmuxControllers = [self uniqueTmuxControllers];
-        for (TmuxController *c in tmuxControllers) {
-            [c windowDidResize:self];
-        }
-        if (tmuxControllers.count) {
-            for (PTYTab *aTab in [self tabs]) {
-                [aTab recompact];
-            }
-            [self fitWindowToTabs];
-        }
-    }
-    // Update whether the backing view is visible
-    [_contentView invalidateAutomaticTabBarBackingHiding];
-    [_contentView setCurrentSessionAlpha:self.currentSession.textview.transparencyAlpha];
-    // If the theme changed from light to dark make sure split pane dividers redraw.
-    [_contentView.tabView setNeedsDisplay:YES];
+    [self refreshTerminalImpl:aNotification];
 }
 
 - (BOOL)rootTerminalViewWindowNumberLabelShouldBeVisible {
-    iTermWindowType effectiveWindowType = self.windowType;
-    if (exitingLionFullscreen_) {
-        effectiveWindowType = self.savedWindowType;
-    } else {
-        if (self.lionFullScreen || togglingLionFullScreen_) {
-            return NO;
-        }
-    }
-    switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-        case PSMTab_LeftTab:
-        case PSMTab_RightTab:
-        case PSMTab_TopTab:
-            break;
-        case PSMTab_BottomTab:
-            return NO;
-    }
-    if (![iTermPreferences boolForKey:kPreferenceKeyShowWindowNumber]) {
-        return NO;
-    }
-    if (iTermWindowTypeIsCompact(effectiveWindowType)) {
-        return YES;
-    }
-
-    return NO;
+    return [_borderAndChromeCoordinator windowNumberLabelShouldBeVisible];
 }
 
 - (NSColor *)rootTerminalViewTabBarBackgroundColorIgnoringTabColor:(BOOL)ignoreTabColor {
@@ -7369,27 +3223,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (NSColor *)windowDecorationColor {
-    const BOOL fakeWindowTitleBar = ([self.tabView indexOfTabViewItem:self.tabView.selectedTabViewItem] == 0 &&
-                            !self.tabBarAlwaysVisible);
-    if (self.currentSession.tabColor &&
-        fakeWindowTitleBar &&
-        [iTermAdvancedSettingsModel minimalTabStyleTreatLeftInsetAsPartOfFirstTab]) {
-        // The window number will be displayed over the tab color.
-        // Use text color of first tab when the first tab is selected.
-        return [_contentView.tabBarControl.style textColorForCell:_contentView.tabBarControl.cells.firstObject];
-    }
-    
-    // The window number will be displayed over the tabbar color. For non-key windows, use the
-    // non-selected tab text color because that more closely matches the titlebar color.
-    const BOOL mainAndActive = (self.window.isMainWindow && NSApp.isActive);
-    NSColor *color;
-    color = [_contentView.tabBarControl.style textColorDefaultSelected:mainAndActive
-                                                       backgroundColor:fakeWindowTitleBar ? self.currentSession.tabColor : nil
-                                            windowIsMainAndAppIsActive:mainAndActive];
-    if (mainAndActive) {
-        return [color colorWithAlphaComponent:0.65];
-    }
-    return color;
+    return [_borderAndChromeCoordinator windowDecorationColor];
 }
 
 - (NSColor *)rootTerminalViewTabBarTextColorForWindowNumber {
@@ -7405,43 +3239,13 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (BOOL)shouldHaveTallTabBar {
-    const PSMTabPosition tabPosition = [iTermPreferences intForKey:kPreferenceKeyTabPosition];
-    if (tabPosition == PSMTab_LeftTab || tabPosition == PSMTab_RightTab) {
-        return NO;
-    }
-    if (!iTermWindowTypeIsCompact(self.windowType) &&
-        !iTermWindowTypeIsCompact(self.savedWindowType)) {
-        return NO;
-    }
-
-    iTermPreferencesTabStyle preferredStyle = [iTermPreferences intForKey:kPreferenceKeyTabStyle];
-    if (preferredStyle != TAB_STYLE_MINIMAL) {
-        return NO;
-    }
-    return YES;
+    return [_borderAndChromeCoordinator shouldHaveTallTabBar];
 }
 
 - (CGFloat)desiredTabBarHeight {
-    const CGFloat value = [self _desiredTabBarHeight];
+    const CGFloat value = [_borderAndChromeCoordinator desiredTabBarHeight];
     _titlebarAccessoryNanny.defaultHeight = value;
     return value;
-}
-
-- (CGFloat)_desiredTabBarHeight {
-    if ([self shouldHaveTallTabBar]) {
-        return [iTermAdvancedSettingsModel compactMinimalTabBarHeight];
-    } else {
-        if (iTermWindowTypeIsCompact(self.windowType) ||
-            iTermWindowTypeIsCompact(self.savedWindowType)) {
-            return [iTermAdvancedSettingsModel defaultTabBarHeight];
-        }
-        if (@available(macOS 26, *)) {
-            if (![iTermAdvancedSettingsModel useSequoiaStyleTabs]) {
-                return PSMTahoeTabStyle.horizontalTabBarHeight;
-            }
-        }
-        return [iTermAdvancedSettingsModel defaultTabBarHeight];
-    }
 }
 
 - (CGFloat)rootTerminalViewHeightOfTabBar:(iTermRootTerminalView *)sender {
@@ -7449,11 +3253,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (CGFloat)rootTerminalViewStoplightButtonsOffset:(iTermRootTerminalView *)sender {
-    if ([self shouldHaveTallTabBar]) {
-        return ([iTermAdvancedSettingsModel compactMinimalTabBarHeight] - 25) / 2.0;
-    } else {
-        return 0;
-    }
+    return [_borderAndChromeCoordinator stoplightButtonsOffset];
 }
 
 - (NSImage *)rootTerminalViewCurrentTabIcon {
@@ -7461,29 +3261,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (NSString *)rootTerminalViewCurrentTabSubtitle {
-    const iTermWindowType windowType = exitingLionFullscreen_ ? _savedWindowType : _windowType;
-    switch (windowType) {
-        case WINDOW_TYPE_COMPACT:
-        case WINDOW_TYPE_COMPACT_MAXIMIZED:
-            return nil;
-
-        case WINDOW_TYPE_TOP_PERCENTAGE:
-        case WINDOW_TYPE_LEFT_PERCENTAGE:
-        case WINDOW_TYPE_RIGHT_PERCENTAGE:
-        case WINDOW_TYPE_BOTTOM_PERCENTAGE:
-        case WINDOW_TYPE_CENTERED:
-        case WINDOW_TYPE_TOP_CELLS:
-        case WINDOW_TYPE_LEFT_CELLS:
-        case WINDOW_TYPE_NO_TITLE_BAR:
-        case WINDOW_TYPE_RIGHT_CELLS:
-        case WINDOW_TYPE_BOTTOM_CELLS:
-        case WINDOW_TYPE_NORMAL:
-        case WINDOW_TYPE_MAXIMIZED:
-        case WINDOW_TYPE_ACCESSORY:
-        case WINDOW_TYPE_LION_FULL_SCREEN:
-        case WINDOW_TYPE_TRADITIONAL_FULL_SCREEN:
-            return self.currentSession.subtitle;
-    }
+    return [_borderAndChromeCoordinator tabSubtitleShouldBeVisible] ? self.currentSession.subtitle : nil;
 }
 
 - (id<PSMPUAFontProvider>)rootTerminalViewPUAFontProvider {
@@ -7513,10 +3291,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (iTermStatusBarViewController *)rootTerminalViewSharedStatusBarViewController {
-    if ([self useSeparateStatusbarsPerPane]) {
-        return nil;
-    }
-    return self.currentSession.statusBarViewController;
+    return [self rootTerminalViewSharedStatusBarViewControllerImpl];
 }
 
 // Returns YES when the tab bar accessory in fullscreen overlaps the content area.
@@ -7527,9 +3302,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 // frame shrinking is needed. It is mutually exclusive with
 // rootTerminalViewShouldLeaveEmptyAreaAtTop, which handles the transitional state.
 - (BOOL)rootTerminalViewFullScreenTabBarAccessoryOverlapsContent {
-    // Check the actual window's styleMask rather than savedWindowType, because
-    // during window transitions the styleMask is the authoritative source.
-    return (self.window.styleMask & NSWindowStyleMaskFullSizeContentView) == NSWindowStyleMaskFullSizeContentView;
+    return [self rootTerminalViewFullScreenTabBarAccessoryOverlapsContentImpl];
 }
 
 // Returns YES when empty space should be reserved at the top of the content area
@@ -7557,9 +3330,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (void)rootTerminalViewDidLayoutSubviews {
-    for (PTYSession *session in self.allSessions) {
-        [session.view updateActivePaneBorder];
-    }
+    [self rootTerminalViewDidLayoutSubviewsImpl];
 }
 
 - (void)forceUpdateTitlebarSeparator {
@@ -7576,38 +3347,12 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
     return [_borderAndChromeCoordinator rootTerminalViewWindowSizeViewDetailString];
 }
 - (void)updateTabBarStyle {
-    RLog(@"begin");
-    DLog(@"%@\n%@", self, [NSThread callStackSymbols]);
-    id<PSMTabStyle> style = [[iTermTheme sharedInstance] tabStyleWithDelegate:self
-                                                          effectiveAppearance:self.window.effectiveAppearance];
-    [_contentView.tabBarControl setStyle:style];
-    [_contentView.tabBarControl setTabsHaveCloseButtons:[iTermPreferences boolForKey:kPreferenceKeyTabsHaveCloseButton]];
-    // PTYTab.isProcessing depends on the Hide Activity Indicator setting and is only pushed when
-    // the tab's real processing state changes, so re-push it in case the setting changed.
-    for (PTYTab *tab in self.tabs) {
-        [_contentView.tabBarControl setIsProcessing:tab.isProcessing forTabWithIdentifier:tab];
-    }
-    [_contentView.tabBarControl updateActivityIndicators];
-    [_contentView.tabBarControl updateHeightWithDefault:[self desiredTabBarHeight]];
-
-    [[self currentTab] recheckBlur];
-    [self updateTabColors];
-    [self updateToolbeltAppearance];
-    [self updateTabBarControlIsTitlebarAccessory];
-    self.tabBarControl.insets = [self tabBarInsets];
-
-    [self addShortcutAccessorViewControllerToTitleBarIfNeeded];
+    [self updateTabBarStyleImpl];
 }
 
 - (void)setFrameSize:(NSSize)newSize
 {
-    NSSize size = [self windowWillResize:[self window] toSize:newSize];
-    NSRect frame = [[self window] frame];
-    [[self window] setFrame:NSMakeRect(frame.origin.x,
-                                       frame.origin.y,
-                                       size.width,
-                                       size.height)
-                    display:YES];
+    [self setFrameSizeImpl:newSize];
 }
 
 - (BOOL)enteringLionFullscreen {
@@ -7647,8 +3392,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 
 - (BOOL)shouldPlaceStatusBarOutsideTabview {
-    return (![self useSeparateStatusbarsPerPane] &&
-            self.currentSession.statusBarViewController != nil);
+    return [self shouldPlaceStatusBarOutsideTabviewImpl];
 }
 
 - (BOOL)tabBarIsVisibleInTitleBarAccessory {
@@ -7673,67 +3417,17 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 // See also: rootTerminalViewShouldLeaveEmptyAreaAtTop (handles layout during transition)
 // See also: windowDecorationSize (uses this to adjust decoration height)
 - (BOOL)shouldCompensateForDisappearingTabBarAccessory {
-    return (!self.tabBarShouldBeAccessory && _contentView.tabBarControlOnLoan);
+    return [self shouldCompensateForDisappearingTabBarAccessoryImpl];
 }
 
 // Returns the size of the stuff outside the tabview.
 - (NSSize)windowDecorationSize {
-    NSSize decorationSize = NSZeroSize;
-
-    if (!_contentView.tabBarControl.flashing &&
-        [self tabBarShouldBeVisibleWithAdditionalTabs:tabViewItemsBeingAdded]) {
-        switch ([iTermPreferences intForKey:kPreferenceKeyTabPosition]) {
-            case PSMTab_TopTab:
-            case PSMTab_BottomTab:
-                if (![self tabBarIsVisibleInTitleBarAccessory]) {
-                    decorationSize.height += _contentView.tabBarControl.height;
-                }
-                break;
-            case PSMTab_LeftTab:
-            case PSMTab_RightTab:
-                if (self.tabs.count == 1 && self.tabs.firstObject.reportIdeal) {
-                    // Initial setup. Do this so we can get the initial session's desired number of columns. Issue 8365.
-                    decorationSize.width += _contentView.leftTabBarPreferredWidth;
-                } else {
-                    decorationSize.width += _contentView.leftTabBarWidth;
-                }
-                break;
-        }
-    } else if ([self rootTerminalViewShouldDrawWindowTitleInPlaceOfTabBar]) {
-        decorationSize.height += [self rootTerminalViewHeightOfTabBar:_contentView];
-    }
-
-    if (self.divisionViewShouldBeVisible) {
-        ++decorationSize.height;
-    }
-    if ([self shouldPlaceStatusBarOutsideTabview]) {
-        decorationSize.height += iTermGetStatusBarHeight();
-    }
-    NSSize result = [[self window] frameRectForContentRect:NSMakeRect(0, 0, decorationSize.width, decorationSize.height)].size;
-    if (self.shouldCompensateForDisappearingTabBarAccessory) {
-        // Tab bar is currently an accessory but is about to go away and should not be included.
-        // We can't remove it before measuring in this case because then the tabview grows to fill
-        // the space, causing -fitWindowToTabs to keep the window the same size instead of shrinking
-        // it by the height of the tab bar. This code path should only be taken when the last tab
-        // disappears and tabView:didChangeNumberOfTabViewItems: calls -fitWindowToSize.
-        result.height -= _contentView.tabBarControl.frame.size.height;
-    }
-    return result;
+    return [self windowDecorationSizeImpl];
 }
 
 - (void)flagsChanged:(NSEvent *)theEvent
 {
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"iTermFlagsChanged"
-                                                        object:theEvent
-                                                      userInfo:nil];
-
-
-    [_contentView.tabView cycleFlagsChanged:[theEvent it_modifierFlags]];
-
-    NSUInteger modifierFlags = [theEvent it_modifierFlags];
-    [_popupAndGestureCoordinator handleFindCursorFlagsChangedWithModifierFlags:modifierFlags];
-
-    _contentView.tabBarControl.cmdPressed = ((modifierFlags & NSEventModifierFlagCommand) == NSEventModifierFlagCommand);
+    [self flagsChangedImpl:theEvent];
 }
 
 // Change position of window widgets.
@@ -7741,102 +3435,9 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
     [_contentView layoutSubviews];
 }
 
-// Returns the width of characters in pixels in the session with the widest
-// characters. Fills in *numChars with the number of columns in that session.
-- (float)maxCharWidth:(int*)numChars
-{
-    float max=0;
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        PTYTab *tab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        for (PTYSession* session in [tab sessions]) {
-            float w =[[session textview] charWidth];
-            PtyLog(@"maxCharWidth - session %d has %dx%d, chars are %fx%f",
-                   i, [session columns], [session rows], [[session textview] charWidth],
-                   [[session textview] lineHeight]);
-            if (w > max) {
-                max = w;
-                if (numChars) {
-                    *numChars = [session columns];
-                }
-            }
-        }
-    }
-    return max;
-}
-
-// Returns the height of characters in pixels in the session with the tallest
-// characters. Fills in *numChars with the number of rows in that session.
-- (float)maxCharHeight:(int*)numChars
-{
-    float max=0;
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        PTYTab *tab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        for (PTYSession* session in [tab sessions]) {
-            float h =[[session textview] lineHeight];
-            PtyLog(@"maxCharHeight - session %d has %dx%d, chars are %fx%f", i, [session columns],
-                   [session rows], [[session textview] charWidth], [[session textview] lineHeight]);
-            if (h > max) {
-                max = h;
-                if (numChars) {
-                    *numChars = [session rows];
-                }
-            }
-        }
-    }
-    return max;
-}
-
-// Returns the width of characters in pixels in the overall widest session.
-// Fills in *numChars with the number of columns in that session.
-- (float)widestSessionWidth:(int*)numChars
-{
-    float max=0;
-    float ch=0;
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        PTYTab *tab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        for (PTYSession* session in [tab sessions]) {
-            float w = [[session textview] charWidth];
-            PtyLog(@"widestSessionWidth - session %d has %dx%d, chars are %fx%f", i,
-                   [session columns], [session rows], [[session textview] charWidth],
-                   [[session textview] lineHeight]);
-            if (w * [session columns] > max) {
-                max = w;
-                ch = [[session textview] charWidth];
-                *numChars = [session columns];
-            }
-        }
-    }
-    return ch;
-}
-
-// Returns the height of characters in pixels in the overall tallest session.
-// Fills in *numChars with the number of rows in that session.
-- (float)tallestSessionHeight:(int*)numChars
-{
-    float max=0;
-    float ch=0;
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        PTYTab *tab = [[_contentView.tabView tabViewItemAtIndex:i] identifier];
-        for (PTYSession* session in [tab sessions]) {
-            float h = [[session textview] lineHeight];
-            PtyLog(@"tallestSessionheight - session %d has %dx%d, chars are %fx%f", i, [session columns], [session rows], [[session textview] charWidth], [[session textview] lineHeight]);
-            if (h * [session rows] > max) {
-                max = h * [session rows];
-                ch = [[session textview] lineHeight];
-                *numChars = [session rows];
-            }
-        }
-    }
-    return ch;
-}
-
 // Copy state from 'other' to this terminal.
-- (void)copySettingsFrom:(PseudoTerminal*)other
-{
-    if ([other inInstantReplay]) {
-        [other->_instantReplay close];
-        [self showHideInstantReplay];
-    }
+- (void)copySettingsFrom:(PseudoTerminal *)other {
+    [self copySettingsFromImpl:other];
 }
 
 // Set the session's profile dictionary and initialize its screen and name. Sets the
@@ -7886,70 +3487,13 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 // Max window frame size that fits on screens.
 - (NSRect)maxFrame
 {
-    NSRect visibleFrame = NSZeroRect;
-    for (NSScreen* screen in [NSScreen screens]) {
-        visibleFrame = NSUnionRect(visibleFrame, [screen visibleFrame]);
-    }
-    return visibleFrame;
+    return [self maxFrameImpl];
 }
 
 // Push a size change to a session (and on to its shell) but clamps the size to
 // reasonable minimum and maximum limits.
 - (void)safelySetSessionSize:(PTYSession*)aSession rows:(int)rows columns:(int)columns {
-    if ([aSession exited]) {
-        return;
-    }
-    PtyLog(@"safelySetSessionSize %dx%d\n%@", columns, rows, [NSThread callStackSymbols]);
-    BOOL hasScrollbar = [self scrollbarShouldBeVisible];
-    if (![self anyFullScreen]) {
-        int width = columns;
-        int height = rows;
-        if (width < 20) {
-            width = 20;
-        }
-        if (height < 2) {
-            height = 2;
-        }
-
-        // With split panes it is very difficult to directly compute the maximum size of any
-        // given pane. However, any growth in a pane can be taken up by the window as a whole.
-        // We compute the maximum amount the window can grow and ensure that the rows and columns
-        // won't cause the window to exceed the max size.
-
-        // 1. Figure out how big the tabview can get assuming window decoration remains unchanged.
-        NSSize maxFrame = [self maxFrame].size;
-        NSSize decoration = [self windowDecorationSize];
-        NSSize maxTabSize;
-        maxTabSize.width = maxFrame.width - decoration.width;
-        maxTabSize.height = maxFrame.height - decoration.height;
-
-        // 2. Figure out how much the window could grow by in rows and columns.
-        NSSize currentSize = [_contentView.tabView frame].size;
-        if ([_contentView.tabView numberOfTabViewItems] == 0) {
-            currentSize = NSZeroSize;
-        }
-        NSSize maxGrowth;
-        maxGrowth.width = maxTabSize.width - currentSize.width;
-        maxGrowth.height = maxTabSize.height - currentSize.height;
-        int maxNewRows = maxGrowth.height / [[aSession textview] lineHeight];
-
-        // 3. Compute the number of rows and columns we're trying to grow by.
-        int newRows = rows - [aSession rows];
-        // 4. Cap growth if it exceeds the maximum. Do nothing if it's shrinking.
-        if (newRows > maxNewRows) {
-            int error = newRows - maxNewRows;
-            height -= error;
-        }
-        PtyLog(@"safelySetSessionSize - set to %dx%d", width, height);
-        // Note that this typically gets deferred. See the comment in sessionInitiatedResize:width:height:.
-        [aSession setSize:VT100GridSizeMake(width, height)];
-        [[aSession.view scrollview] setHasVerticalScroller:hasScrollbar];
-        [[aSession.view scrollview] setLineScroll:[[aSession textview] lineHeight]];
-        [[aSession.view scrollview] setPageScroll:2*[[aSession textview] lineHeight]];
-        if ([aSession backgroundImagePath]) {
-            [aSession setBackgroundImagePath:[aSession backgroundImagePath]];
-        }
-    }
+    [self safelySetSessionSizeImpl:aSession rows:rows columns:columns];
 }
 
 // Adjust the tab's size for a new window size.
@@ -7967,73 +3511,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 - (void)insertTab:(PTYTab*)aTab
           atIndex:(int)anIndex
  openInBackground:(BOOL)openInBackground {
-    PtyLog(@"insertTab:atIndex:%d", anIndex);
-    assert(aTab);
-    if ([_contentView.tabView indexOfTabViewItemWithIdentifier:aTab] == NSNotFound) {
-        for (PTYSession* aSession in [aTab sessions]) {
-            [aSession setIgnoreResizeNotifications:YES];
-        }
-        NSTabViewItem* aTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:(id)aTab];
-        [aTabViewItem setLabel:@""];
-        assert(aTabViewItem);
-        [aTab setTabViewItem:aTabViewItem];
-        PtyLog(@"insertTab:atIndex - calling [_contentView.tabView insertTabViewItem:atIndex]");
-        const int safeIndex = MAX(0, MIN(_contentView.tabView.tabViewItems.count, anIndex));
-        [_contentView.tabView insertTabViewItem:aTabViewItem atIndex:safeIndex];
-        BOOL selectNewTab = (_automaticallySelectNewTabs ||
-                             _contentView.tabView.tabViewItems.count == 1);
-        if (openInBackground && _contentView.tabView.tabViewItems.count > 1) {
-            // The caller asked to open in the background. Leave the currently
-            // selected tab focused.
-            selectNewTab = NO;
-        }
-        if (selectNewTab) {
-            [_contentView.tabView selectTabViewItemAtIndex:safeIndex];
-        }
-        if (self.windowInitialized && !_restoringWindow) {
-            if (self.tabs.count == 1) {
-                // It's important to do this before makeKeyAndOrderFront because API clients need
-                // to know the window exists before learning that it has focus.
-                [[NSNotificationCenter defaultCenter] postNotificationName:iTermDidCreateTerminalWindowNotification object:self];
-            }
-        }
-        if (self.windowInitialized && !_fullScreen && !_restoringWindow) {
-            RLog(@"insertTab: window is initialized, not full screen, and we are not restoring windows.");
-            if (self.isHotKeyWindow && self.window.alphaValue == 0) {
-                RLog(@"This appears to be an invisible hotkey window %@", self);
-                iTermProfileHotKey *profileHotkey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
-                if (!profileHotkey.rollingIn && profileHotkey.windowController.weaklyReferencedObject == self) {
-                    RLog(@"not already rolling in. show it");
-                    [profileHotkey showHotKeyWindow];
-                } else {
-                    RLog(@"already rolling in or still being created - no need to do anything");
-                }
-            } else if (openInBackground) {
-                RLog(@"Opening in background. Reveal the window without taking key focus.");
-                NSWindow *keyWindow = NSApp.keyWindow;
-                if (keyWindow && keyWindow != self.window) {
-                    [self.window orderWindow:NSWindowBelow relativeTo:keyWindow.windowNumber];
-                } else {
-                    [[self window] orderFront:self];
-                }
-            } else if (_automaticallyOrderFrontNewTabs || self.tabs.count == 1) {
-                RLog(@"not a hidden hotkey window. Just order front.");
-                [[self window] makeKeyAndOrderFront:self];
-            }
-        } else {
-            PtyLog(@"window not initialized, is fullscreen, or is being restored. Stack:\n%@", [NSThread callStackSymbols]);
-        }
-        if (_suppressMakeCurrentTerminal == iTermSuppressMakeCurrentTerminalNone &&
-            !openInBackground &&
-            (_automaticallyOrderFrontNewTabs || self.tabs.count == 1)) {
-            // A background tab (automaticallyOrderFrontNewTabs == NO), or a tab
-            // the caller asked to open in the background, should not become the
-            // current terminal: doing so moves iTerm's current-window pointer to
-            // it, which clients observe as a focus/window steal even though the
-            // window itself was not ordered front above.
-            [[iTermController sharedInstance] setCurrentTerminal:self];
-        }
-    }
+    [_tabChromeCoordinator insertTab:aTab atIndex:anIndex openInBackground:openInBackground];
 }
 
 - (void)setRestoringWindow:(BOOL)restoringWindow {
@@ -8048,36 +3526,11 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 }
 // Add a session to the tab view.
 - (PTYTab *)insertSession:(PTYSession *)aSession atIndex:(int)anIndex {
-    PtyLog(@"-[PseudoTerminal insertSession: %p atIndex: %d]", aSession, anIndex);
-
-    if (aSession == nil) {
-        return nil;
-    }
-
-    if ([[self allSessions] indexOfObject:aSession] != NSNotFound) {
-        return [self tabForSession:aSession];
-    }
-    // create a new tab
-    PTYTab *aTab = [[PTYTab alloc] initWithSession:aSession
-                                      parentWindow:self];
-    [aSession setIgnoreResizeNotifications:YES];
-    if ([self numberOfTabs] == 0) {
-        [aTab setReportIdealSizeAsCurrent:YES];
-    }
-    [self insertTab:aTab atIndex:anIndex];
-    [aTab setReportIdealSizeAsCurrent:NO];
-    return aTab;
+    return [self insertSessionImpl:aSession atIndex:anIndex];
 }
 
 - (NSString *)undecoratedWindowTitle {
-    if ([self.scope valueForVariableName:iTermVariableKeyWindowTitleOverrideFormat] &&
-        self.scope.windowTitleOverrideFormat.length > 0) {
-        return self.scope.windowTitleOverride;
-    }
-    if (![self tabBarShouldBeVisible] && ![iTermAdvancedSettingsModel showWindowTitleWhenTabBarInvisible]) {
-        return self.currentSession.nameController.presentationSessionTitle ?: @"Untitled";
-    }
-    return self.currentSession.nameController.presentationWindowTitle ?: @"Untitled";
+    return [self undecoratedWindowTitleImpl];
 }
 
 - (void)setName:(NSString *)theSessionName forSession:(PTYSession *)aSession {
@@ -8087,7 +3540,7 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
 
 // Reset all state associated with the terminal.
 - (void)reset:(id)sender {
-    for (PTYSession *session in [self sessionsToSendCommand:iTermBroadcastCommandReset]) {
+    for (PTYSession *session in [self sessionsToSendBroadcastCommand:TerminalWindowBroadcastCommandReset]) {
         [session userInitiatedReset];
     }
 }
@@ -8098,50 +3551,9 @@ static BOOL iTermApproximatelyEqualRects(NSRect lhs, NSRect rhs, double epsilon)
     }];
 }
 
-typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
-    iTermBroadcastCommandClear,
-    iTermBroadcastCommandReset
-};
-
-- (NSArray<PTYSession *> *)sessionsToSendCommand:(iTermBroadcastCommand)command {
-    NSArray<PTYSession *> *broadcast = [self broadcastSessions];
-    if (broadcast.count < 2) {
-        return @[ self.currentSession ];
-    }
-    NSString *action;
-    switch (command) {
-    case iTermBroadcastCommandClear:
-        action = @"Clear";
-        break;
-    case iTermBroadcastCommandReset:
-            action = @"Reset";
-        break;
-    }
-    NSString *title = [NSString stringWithFormat:@"%@ all sessions to which input is broadcast? This will affect %@ sessions.",
-                       action,
-                       @(broadcast.count)];
-    const iTermWarningSelection selection =
-    [iTermWarning showWarningWithTitle:title
-                               actions:@[ [NSString stringWithFormat:@"%@ All", action],
-                                          [NSString stringWithFormat:@"%@ Current Session Only", action],
-                                          @"Cancel" ]
-                             accessory:nil
-                            identifier:[NSString stringWithFormat:@"NoSync%@AllBroadcast", action]
-                           silenceable:kiTermWarningTypePermanentlySilenceable
-                               heading:[NSString stringWithFormat:@"%@ in All Broadcasted-to Sessions?", action]
-                                window:self.window];
-    if (selection == kiTermWarningSelection0) {
-        return broadcast;
-    }
-    if (selection == kiTermWarningSelection1) {
-        return @[ self.currentSession ];
-    }
-    return @[];
-}
-
 // Clear the buffer of the current session (Edit>Clear Buffer).
 - (void)clearBuffer:(id)sender {
-    for (PTYSession *session in [self sessionsToSendCommand:iTermBroadcastCommandClear]) {
+    for (PTYSession *session in [self sessionsToSendBroadcastCommand:TerminalWindowBroadcastCommandClear]) {
         [session clearBuffer];
     }
 }
@@ -8152,17 +3564,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (IBAction)clearToStartOfSelection:(id)sender {
-    const long long line = self.currentSession.textview.selection.firstAbsRange.coordRange.start.y;
-    [self.currentSession resetMode];
-    @autoreleasepool {
-        [self.currentSession.screen performBlockWithJoinedThreads:^(VT100Terminal *terminal,
-                                                                    VT100ScreenMutableState *mutableState,
-                                                                    id<VT100ScreenDelegate> delegate) {
-            @autoreleasepool {
-                [mutableState clearFromAbsoluteLineToEnd:line];
-            }
-        }];
-    }
+    [self clearToStartOfSelectionImpl];
 }
 
 - (IBAction)clearInstantReplay:(id)sender {
@@ -8182,13 +3584,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (IBAction)startStopLogging:(id)sender {
-    if (self.currentSession.logging) {
-        [[self currentSession] logStop];
-    } else {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[self currentSession] logStart];
-        });
-    }
+    [self startStopLoggingImpl];
 }
 
 - (void)addRevivedSession:(PTYSession *)session {
@@ -8203,15 +3599,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (IBAction)mergeAllWindows:(id)sender {
-    for (PseudoTerminal *term in [[[iTermController sharedInstance] terminals] copy]) {
-        if (term == self) {
-            continue;
-        }
-
-        while (term.tabs.count) {
-            [MovePaneController moveTab:term.tabs.firstObject toWindow:self atIndex:self.tabs.count];
-        }
-    }
+    [self mergeAllWindowsImpl];
 }
 
 - (IBAction)toggleSizeChangesAffectProfile:(id)sender {
@@ -8254,32 +3642,16 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 // Push size changes to all sessions so they are all as large as possible while
 // still fitting in the window.
 - (void)fitTabsToWindow {
-    PtyLog(@"fitTabsToWindow begins");
-    for (int i = 0; i < [_contentView.tabView numberOfTabViewItems]; ++i) {
-        [self fitTabToWindow:[[_contentView.tabView tabViewItemAtIndex:i] identifier]];
-    }
-    PtyLog(@"fitTabsToWindow returns");
+    [self fitTabsToWindowImpl];
 }
 
 - (void)fitNonTmuxTabsToWindow {
-    RLog(@"fitNonTmuxTabsToWindow starting");
-    for (PTYTab *tab in self.tabs) {
-        if (tab.tmuxTab) {
-            continue;
-        }
-        [self fitTabToWindow:tab];
-    }
-    RLog(@"fitNonTmuxTabsToWindow returning");
+    [self fitNonTmuxTabsToWindowImpl];
 }
 
 // Show a dialog confirming close. Returns YES if the window should be closed.
 - (BOOL)showCloseWindow {
-    const BOOL hasLockedSession = [self.allSessions anyWithBlock:^BOOL(PTYSession *session) {
-        return session.locked;
-    }];
-    return ([self confirmCloseForSessions:[self allSessions]
-                               identifier:hasLockedSession ? @"This window (with locked sessions)" : @"This window"
-                              genericName:[NSString stringWithFormat:@"Window #%d", number_+1]]);
+    return [self showCloseWindowImpl];
 }
 
 - (TerminalTabBarView*)tabBarControl
@@ -8298,22 +3670,11 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 // togglePinTab: is in PseudoTerminal.swift
 
 - (IBAction)newTabToTheRight:(id)sender {
-    PTYTab *tab = [PTYTab castFrom:[(NSTabViewItem *)[sender representedObject] identifier]];
-    if (!tab) {
-        return;
-    }
-    const NSUInteger index = [self.tabs indexOfObject:tab];
-    if (index == NSNotFound) {
-        return;
-    }
-    [[[iTermApplication sharedApplication] delegate] newTabAtIndex:@(index + 1)];
+    [self newTabToTheRightImpl:sender];
 }
 
 - (NSUInteger)indexForNewTab {
-    if ([iTermPreferences boolForKey:kPreferenceKeyNewTabsOpenAtEndOfTabBar] || ![self currentTab]) {
-        return [_contentView.tabView numberOfTabViewItems];
-    }
-    return [self indexOfTab:[self currentTab]] + 1;
+    return [self indexForNewTabImpl];
 }
 
 - (IBAction)duplicateTab:(id)sender {
@@ -8339,120 +3700,25 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)createDuplicateOfTab:(PTYTab *)theTab {
-    RLog(@"Duplicate tab %@", theTab);
-    if (!theTab) {
-        theTab = [self currentTab];
-    }
-    PseudoTerminal *destinationTerminal = 
-    [[iTermController sharedInstance] windowControllerForNewTabWithProfile:self.currentSession.profile
-                                                                 candidate:self
-                                                        respectTabbingMode:NO];
-    [self createDuplicateOfTab:theTab inTerminal:destinationTerminal];
+    [self createDuplicateOfTabImpl:theTab];
 }
 
 - (void)createDuplicateOfTab:(PTYTab *)theTab inTerminal:(PseudoTerminal *)destinationTerminal {
-    if (destinationTerminal == nil) {
-        PTYTab *copyOfTab = [theTab copy];
-        [copyOfTab updatePaneTitles];
-        [iTermSessionLauncher launchBookmark:self.currentSession.profile
-                                  inTerminal:nil
-                                       style:iTermOpenStyleTab
-                                     withURL:nil
-                            hotkeyWindowType:iTermHotkeyWindowTypeNone
-                                     makeKey:YES
-                                 canActivate:YES
-                          respectTabbingMode:NO
-                                       index:nil
-                                     command:nil
-                                 makeSession:^(Profile *profile, PseudoTerminal *term, void (^makeSessionCompletion)(PTYSession *)) {
-            // Keep session size stable.
-            for (PTYSession* aSession in [copyOfTab sessions]) {
-                [aSession setIgnoreResizeNotifications:YES];
-            }
-            
-            // This prevents the tab from getting resized to fit the window.
-            [copyOfTab setReportIdealSizeAsCurrent:YES];
-            
-            // Add the tab to the empty window and resize the window.
-            [term appendTab:copyOfTab];
-            [term fitWindowToTabs];
-            
-            // Undo the prep work we've done.
-            [copyOfTab setReportIdealSizeAsCurrent:NO];
-            
-            for (PTYSession* aSession in [copyOfTab sessions]) {
-                [aSession setIgnoreResizeNotifications:NO];
-            }
-            makeSessionCompletion(copyOfTab.activeSession);
-        }
-                              didMakeSession:nil
-                                  completion:nil];
-    } else {
-        [destinationTerminal openTabWithArrangement:theTab.arrangementForDuplication
-                                              named:nil
-                                    hasFlexibleView:theTab.isTmuxTab
-                                            viewMap:nil
-                                         sessionMap:nil
-                                 partialAttachments:nil
-                                            options:@{ PTYSessionArrangementOptionsForDuplication: @YES }];
-    }
+    [_restorationCoordinator createDuplicateOfTab:theTab inTerminal:destinationTerminal];
 }
 
 - (void)saveTabAsWindowArrangement:(id)sender {
-    PTYTab *theTab = (PTYTab *)[(NSTabViewItem *)[sender representedObject] identifier];
-    if (!theTab) {
-        theTab = [self currentTab];
-    }
-    NSDictionary *arrangement = [self arrangementWithTabs:@[ theTab ] includingContents:NO];
-    [WindowArrangements nameForNewArrangement:^(NSString *name) {
-        if (name) {
-            [WindowArrangements setArrangement:@[ arrangement ] withName:name];
-        }
-    }];
+    [self saveTabAsWindowArrangementImpl:sender];
 }
 
 // These two methods are delicate because -closeTab: won't remove the tab from
 // the -tabs array immediately for tmux tabs.
-- (void)closeOtherTabs:(id)sender
-{
-    if (_layoutLocked) {
-        RLog(@"Layout is locked, refusing to close other tabs");
-        return;
-    }
-    NSTabViewItem *aTabViewItem = [sender representedObject];
-    PTYTab *tabToKeep = [aTabViewItem identifier];
-    NSMutableArray *tabsToRemove = [[self tabs] mutableCopy];
-    [tabsToRemove removeObject:tabToKeep];
-    for (PTYTab *tab in tabsToRemove) {
-        if (tab.isPinned) {
-            continue;
-        }
-        [self closeTab:tab];
-    }
+- (void)closeOtherTabs:(id)sender {
+    [self closeOtherTabsImpl:sender];
 }
 
-- (void)closeTabsToTheRight:(id)sender
-{
-    if (_layoutLocked) {
-        RLog(@"Layout is locked, refusing to close tabs to the right");
-        return;
-    }
-    NSTabViewItem *aTabViewItem = [sender representedObject];
-    PTYTab *tabToKeep = [aTabViewItem identifier];
-
-    NSMutableArray *tabsToRemove = [[self tabs] mutableCopy];
-    PTYTab *current;
-    do {
-        current = tabsToRemove[0];
-        [tabsToRemove removeObjectAtIndex:0];
-    } while (current != tabToKeep);
-
-    for (PTYTab *tab in tabsToRemove) {
-        if (tab.isPinned) {
-            continue;
-        }
-        [self closeTab:tab];
-    }
+- (void)closeTabsToTheRight:(id)sender {
+    [self closeTabsToTheRightImpl:sender];
 }
 
 - (IBAction)exitWorkgroup:(id)sender {
@@ -8472,24 +3738,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 
 // Change the tab color to the selected menu color
 - (IBAction)changeTabColorToMenuAction:(id)sender {
-    // If we got here because you right clicked on a tab, use the represented object.
-    NSTabViewItem *aTabViewItem = [sender representedObject];
-    PTYTab *aTab = [aTabViewItem identifier];
-
-    if (!aTab) {
-        // Must have selected it from the view menu.
-        aTab = [self currentTab];
-    }
-
-    ColorsMenuItemView *menuItem = (ColorsMenuItemView *)[sender view];
-    NSColor *color = menuItem.color;
-    for (PTYSession *aSession in [aTab sessions]) {
-        [aSession setTabColor:color];
-    }
-    if (color) {
-        [[iTermRecentTabColors shared] addColor:color];
-    }
-    [self updateTabColors];
+    [self changeTabColorToMenuActionImpl:sender];
 }
 
 - (IBAction)compose:(id)sender {
@@ -8501,33 +3750,11 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
     [[self window] performClose:sender];
 }
 
-- (void)reloadBookmarks
-{
-    for (PTYTab *tab in self.tabs) {
-        [tab setDeferFontChanges:YES];
-    }
-    for (PTYSession* session in [self allSessions]) {
-        Profile *oldBookmark = [session profile];
-        NSString* oldName = [[oldBookmark objectForKey:KEY_NAME] copy];
-        NSString* guid = [oldBookmark objectForKey:KEY_GUID];
-        if ([session reloadProfile]) {
-            [[self tabForSession:session] recheckBlur];
-            NSDictionary *profile = [session profile];
-            if (![[profile objectForKey:KEY_NAME] isEqualToString:oldName]) {
-                [session profileNameDidChangeTo:profile[KEY_NAME]];
-            }
-            if ([session isDivorced] &&
-                [[[PreferencePanel sessionsInstance] currentProfileGuid] isEqualToString:guid] &&
-                [[PreferencePanel sessionsInstance] isWindowLoaded]) {
-                [[PreferencePanel sessionsInstance] underlyingProfileDidChange];
-            }
-        }
-        [session updateStatusBarStyle];
-    }
-    for (PTYTab *tab in self.tabs) {
-        [tab setDeferFontChanges:NO];
-        [tab updatePaneTitles];
-    }
+- (void)reloadBookmarks {
+    [_restorationCoordinator reloadBookmarks];
+}
+
+- (void)finishReloadBookmarksHotKeyAndToolbelt {
     if (self.isHotKeyWindow) {
         iTermProfileHotKey *profileHotKey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
         Profile *profile = profileHotKey.profile;
@@ -8548,12 +3775,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (NSArray<PTYSession *> *)allSessions {
-    NSMutableArray* result = [NSMutableArray arrayWithCapacity:[_contentView.tabView numberOfTabViewItems]];
-    for (NSTabViewItem* item in [_contentView.tabView tabViewItems]) {
-        PTYTab *tab = [item identifier];
-        [result addObjectsFromArray:[tab sessions]];
-    }
-    return result;
+    return [self allSessionsImpl];
 }
 
 #pragma clang diagnostic push
@@ -8609,12 +3831,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (PTYSession *)sessionForDirectoryRecycling {
-    // Get active session's directory
-    PTYSession* currentSession = [[[iTermController sharedInstance] currentTerminal] currentSession];
-    if (currentSession.isTmuxClient) {
-        return currentSession.tmuxGatewaySession;
-    }
-    return currentSession;
+    return [_restorationCoordinator sessionForDirectoryRecycling];
 }
 
 - (void)asyncCreateTabWithProfile:(Profile *)profile
@@ -8623,40 +3840,12 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
                          tabIndex:(NSNumber *)tabIndex
                    didMakeSession:(void (^)(PTYSession *session))didMakeSession
                        completion:(void (^)(PTYSession *, BOOL ok))completion {
-    PTYSession *currentSession = [self sessionForDirectoryRecycling];
-    if (!currentSession) {
-        PTYSession *newSession = [self createTabWithProfile:profile
-                                                withCommand:command
-                                                environment:environment
-                                                   tabIndex:tabIndex
-                                          previousDirectory:nil
-                                                     parent:nil
-                                                 completion:completion];
-        if (didMakeSession) {
-            didMakeSession(newSession);
-        }
-        return;
-    }
-
-    __weak __typeof(self) weakSelf = self;
-    [currentSession asyncInitialDirectoryForNewSessionBasedOnCurrentDirectoryWithSSHIdentity:profile.sshIdentity
-                                                                                   completion:^(NSString *pwd) {
-        RLog(@"Got local pwd so I can create a tab: %@", pwd);
-        PseudoTerminal *strongSelf = weakSelf;
-        if (!strongSelf) {
-            return;
-        }
-        PTYSession *newSession = [strongSelf createTabWithProfile:profile
-                                                      withCommand:command
-                                                      environment:environment
-                                                         tabIndex:tabIndex
-                                                previousDirectory:pwd
-                                                           parent:currentSession
-                                                       completion:completion];
-        if (didMakeSession) {
-            didMakeSession(newSession);
-        }
-    }];
+    [_restorationCoordinator asyncCreateTabWithProfile:profile
+                                           withCommand:command
+                                           environment:environment
+                                              tabIndex:tabIndex
+                                        didMakeSession:didMakeSession
+                                            completion:completion];
 }
 
 - (PTYSession *)createTabWithProfile:(Profile *)profile
@@ -8666,61 +3855,17 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
                    previousDirectory:(NSString *)previousDirectory
                               parent:(PTYSession *)parent
                           completion:(void (^)(PTYSession *, BOOL ok))completion {
-    iTermObjectType objectType;
-    if ([_contentView.tabView numberOfTabViewItems] == 0) {
-        objectType = iTermWindowObject;
-    } else {
-        objectType = iTermTabObject;
-    }
-    // When the layout is locked, refuse to add a tab to a window that already
-    // has one (a frozen layout can't grow). The first tab of a brand-new window
-    // (objectType == iTermWindowObject) is still allowed.
-    if (_layoutLocked && objectType == iTermTabObject) {
-        RLog(@"Layout is locked, refusing to add a tab");
-        if (completion) {
-            completion(nil, NO);
-        }
-        return nil;
-    }
-    if (command) {
-        profile = [[profile
-                    dictionaryBySettingObject:kProfilePreferenceCommandTypeCustomValue forKey:KEY_CUSTOM_COMMAND]
-                   dictionaryBySettingObject:command forKey:KEY_COMMAND_LINE];
-
-    }
-
-    // Initialize a new session
-    PTYSession *aSession = [self.sessionFactory newSessionWithProfile:profile
-                                                                parent:parent];
-
-    // Add this session to our term and make it current
-    [self addSession:aSession inTabAtIndex:tabIndex];
-
-    [self.sessionFactory launchSession:aSession
-                             objectType:objectType
-                               inWindow:self
-                      previousDirectory:previousDirectory
-                            environment:environment
-                                  ready:nil
-                             completion:completion];
-
-    // On Lion, a window that can join all spaces can't go fullscreen.
-    if ([self numberOfTabs] == 1) {
-        [self customizeCollectionBehaviorForProfile:profile];
-    }
-
-    return aSession;
+    return [_restorationCoordinator createTabWithProfile:profile
+                                             withCommand:command
+                                             environment:environment
+                                                tabIndex:tabIndex
+                                       previousDirectory:previousDirectory
+                                                  parent:parent
+                                              completion:completion];
 }
 
 - (void)customizeCollectionBehaviorForProfile:(Profile *)profile {
-    _spaceSetting = [profile[KEY_SPACE] intValue];
-    switch (_spaceSetting) {
-        case iTermProfileJoinsAllSpaces:
-            self.window.collectionBehavior = [self desiredWindowCollectionBehavior];
-        case iTermProfileOpenInCurrentSpace:
-        default:
-            break;
-    }
+    [self customizeCollectionBehaviorForProfileImpl:profile];
 }
 
 - (void)restoreState:(PseudoTerminalState *)state {
@@ -8792,42 +3937,13 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)addSession:(PTYSession *)session inTabAtIndex:(NSNumber *)tabIndex {
-    if (![iTermSessionLauncher profileIsWellFormed:session.profile]) {
-        return;
-    }
-    PtyLog(@"PseudoTerminal: -addSessionInNewTab: %p", session);
-    // Increment tabViewItemsBeingAdded so that the maximum content size will
-    // be calculated with the tab bar if it's about to open.
-    ++tabViewItemsBeingAdded;
-    [self setupSession:session withSize:nil];
-    tabViewItemsBeingAdded--;
-    if ([session screen]) {  // screen initialized ok
-        PTYTab *tab = nil;
-        tab = [self insertSession:session atIndex:tabIndex ? tabIndex.unsignedIntegerValue : [self indexForNewTab]];
-        if (!tab.tmuxTab &&
-            [iTermProfilePreferences boolForKey:KEY_USE_CUSTOM_TAB_TITLE inProfile:session.profile]) {
-            [tab setTitleOverride:[iTermProfilePreferences stringForKey:KEY_CUSTOM_TAB_TITLE
-                                                               inProfile:session.profile]];
-        }
-    }
-    [[self currentTab] numberOfSessionsDidChange];
+    [self addSessionImpl:session inTabAtIndex:tabIndex];
 }
 
 - (void)sessionDidTerminate:(PTYSession *)session {
     [_popupAndGestureCoordinator clearPopupDelegatesForSession:session];
     [[NSNotificationCenter defaultCenter] postNotificationName:kCurrentSessionDidChange object:nil];
-    if ([[PreferencePanel sessionsInstance] isWindowLoaded]) {
-        if ([iTermAdvancedSettingsModel pinEditSession] &&
-            ![NSObject object:session.profile[KEY_GUID] isEqualToObject:[[PreferencePanel sessionsInstance] currentProfileGuid]]) {
-            // Some other session closed while pinned
-            return;
-        }
-        if (self.currentSession) {
-            [self editSession:self.currentSession makeKey:NO];
-        } else {
-            [[[PreferencePanel sessionsInstance] window] close];
-        }
-    }
+    [SessionEditorCoordinator didTerminate:session replacement:self.currentSession];
 }
 
 - (IBAction)openSelection:(id)sender {
@@ -8835,17 +3951,7 @@ typedef NS_ENUM(NSUInteger, iTermBroadcastCommand) {
 }
 
 - (void)moveToPreferredScreen {
-    if (_windowPositioner.screenNumberFromFirstProfile == -2) {
-        // Return screen with cursor
-        NSPoint cursor = [NSEvent mouseLocation];
-        [[NSScreen screens] enumerateObjectsUsingBlock:^(NSScreen * _Nonnull screen, NSUInteger i, BOOL * _Nonnull stop) {
-            if (NSPointInRect(cursor, screen.frame)) {
-                [_windowPositioner setAnchoredScreenNumber:i];
-                RLog(@"Move window to screen %d %@", (int)i, NSStringFromRect(screen.frame));
-                *stop = YES;
-            }
-        }];
-    }
+    [_screenAndMoveCoordinator moveToPreferredScreen];
 }
 
 - (IBAction)toggleTmuxPausePane:(id)sender {
@@ -9178,15 +4284,7 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (BOOL)applyForceFrameIfNeeded {
-    if (!NSEqualRects(self.window.frame, _forceFrame) &&
-        !NSEqualRects(NSZeroRect, _forceFrame) &&
-        [NSDate it_timeSinceBoot] < _forceFrameUntil &&
-        [[self screenConfiguration] isEqual:_screenConfigurationAtTimeOfForceFrame]) {
-        RLog(@"Setting frame due to force-frame to %@", NSStringFromRect(_forceFrame));
-        [self.window setFrame:_forceFrame display:YES animate:NO];
-        return YES;
-    }
-    return NO;
+    return [self applyForceFrameIfNeededImpl];
 }
 
 - (BOOL)shouldPreserveMiniaturizedFrame {
@@ -9202,11 +4300,7 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (void)notifyViewsWindowDidMoveToScreen:(NSScreen *)screen {
-    [self.contentView enumerateHierarchy:^(NSView *view) {
-        if ([view respondsToSelector:@selector(enclosingWindowDidMoveToScreen:)]) {
-            [(id<iTermViewScreenNotificationHandling>)view enclosingWindowDidMoveToScreen:screen];
-        }
-    }];
+    [self notifyViewsWindowDidMoveToScreenImpl:screen];
 }
 
 - (BOOL)windowPositionerIsAnchoredToScreen {
@@ -9261,17 +4355,7 @@ backgroundColor:(NSColor *)backgroundColor {
 }
 
 - (void)chaseAnchoredScreenIfNeeded {
-    if ([iTermAdvancedSettingsModel chaseAnchoredScreen]) {
-        const int anchoredScreenNumber = [_windowPositioner getAnchoredScreenNumber];
-        if (_windowPositioner.isAnchoredToScreen && anchoredScreenNumber >= 0 && anchoredScreenNumber < NSScreen.screens.count) {
-            const NSInteger i = [[NSScreen screens] indexOfObject:self.window.screen];
-            if (i != anchoredScreenNumber) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self.ptyWindow it_moveToScreen:NSScreen.screens[anchoredScreenNumber]];
-                });
-            }
-        }
-    }
+    [self chaseAnchoredScreenIfNeededImpl];
 }
 
 #pragma mark - iTermRestorableWindowController
@@ -9285,6 +4369,544 @@ backgroundColor:(NSColor *)backgroundColor {
     RLog(@"%@: Computing width adjustment for window type %@ rect %@ widthAdjustment %@",
          self, @(self.windowType), NSStringFromRect(rect), @(_screenAndMoveCoordinator.widthAdjustment));
     return [_screenAndMoveCoordinator rectByAdjustingWidth:rect];
+}
+
+#pragma mark - Wave 22 Coordinator Bridges
+
+- (BOOL)wasDraggedFromAnotherWindow {
+    return wasDraggedFromAnotherWindow_;
+}
+
+- (void)setWasDraggedFromAnotherWindow:(BOOL)wasDraggedFromAnotherWindow {
+    wasDraggedFromAnotherWindow_ = wasDraggedFromAnotherWindow;
+}
+
+- (BOOL)windowNeedsInitialSize {
+    return _windowNeedsInitialSize;
+}
+
+- (BOOL)excursionPrevented {
+    return _excursionPrevented;
+}
+
+- (void)setExcursionPrevented:(BOOL)excursionPrevented {
+    _excursionPrevented = excursionPrevented;
+}
+
+- (NSInteger)previousNumberOfTabs {
+    return _previousNumberOfTabs;
+}
+
+- (void)setPreviousNumberOfTabs:(NSInteger)previousNumberOfTabs {
+    _previousNumberOfTabs = previousNumberOfTabs;
+}
+
+- (BOOL)liveResizeState {
+    return liveResize_;
+}
+
+- (void)setLiveResizeState:(BOOL)liveResizeState {
+    liveResize_ = liveResizeState;
+}
+
+- (BOOL)zoomingState {
+    return zooming_;
+}
+
+- (void)setZoomingState:(BOOL)zoomingState {
+    zooming_ = zoomingState;
+}
+
+- (BOOL)windowDidResizeFlag {
+    return _windowDidResize;
+}
+
+- (void)setWindowDidResizeFlag:(BOOL)windowDidResizeFlag {
+    _windowDidResize = windowDidResizeFlag;
+}
+
+- (double)lastResizeTimestamp {
+    return lastResizeTime_;
+}
+
+- (void)setLastResizeTimestamp:(double)lastResizeTimestamp {
+    lastResizeTime_ = lastResizeTimestamp;
+}
+
+- (iTermPercentage)windowPercentage {
+    return _percentage;
+}
+
+- (void)setWindowPercentage:(iTermPercentage)windowPercentage {
+    _percentage = windowPercentage;
+}
+
+- (BOOL)isTraditionalFullScreen {
+    return _fullScreen;
+}
+
+- (BOOL)isTogglingFullScreen {
+    return togglingFullScreen_;
+}
+
+- (BOOL)isSuppressMakeCurrentTerminalNone {
+    return _suppressMakeCurrentTerminal == iTermSuppressMakeCurrentTerminalNone;
+}
+
+- (int)screenIndexAtPoint:(NSPoint)point {
+    return [self _screenAtPoint:point];
+}
+
+- (void)copySettingsFromTerminal:(PseudoTerminal *)other {
+    [self copySettingsFrom:other];
+}
+
+- (void)refreshInstantReplay {
+    [_instantReplay refresh];
+}
+
+- (void)restorePanesBeforeClosingTab:(PTYTab *)tab {
+    [_instantReplay restorePanesBeforeClosingTab:tab];
+}
+
+- (void)showHiddenHotKeyWindowIfNeeded {
+    iTermProfileHotKey *profileHotkey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
+    if (!profileHotkey.rollingIn && profileHotkey.windowController.weaklyReferencedObject == self) {
+        RLog(@"not already rolling in. show it");
+        [profileHotkey showHotKeyWindow];
+    } else {
+        RLog(@"already rolling in or still being created - no need to do anything");
+    }
+}
+
+- (void)resetTitleCoordinatorPreviousGridSize {
+    [_titleCoordinator resetPreviousGridSize];
+}
+
+- (void)flushTmuxPostponedTabLayoutChangeIfNeeded {
+    [_tmuxCoordinator flushPostponedTabLayoutChangeIfNeeded];
+}
+
+#pragma mark - Wave 26 Coordinator Bridges
+
+- (BOOL)closingFlag {
+    return _closing;
+}
+
+- (void)setClosingFlag:(BOOL)closingFlag {
+    _closing = closingFlag;
+}
+
+- (BOOL)willCloseFlag {
+    return _willClose;
+}
+
+- (void)setWillCloseFlag:(BOOL)willCloseFlag {
+    _willClose = willCloseFlag;
+}
+
+- (BOOL)hasBeenKeySinceActivationFlag {
+    return _hasBeenKeySinceActivation;
+}
+
+- (void)setHasBeenKeySinceActivationFlag:(BOOL)hasBeenKeySinceActivationFlag {
+    _hasBeenKeySinceActivation = hasBeenKeySinceActivationFlag;
+}
+
+- (BOOL)windowNeedsInitialSizeFlag {
+    return _windowNeedsInitialSize;
+}
+
+- (void)setWindowNeedsInitialSizeFlag:(BOOL)windowNeedsInitialSizeFlag {
+    _windowNeedsInitialSize = windowNeedsInitialSizeFlag;
+}
+
+- (BOOL)isSettingStyleMask {
+    return _settingStyleMask;
+}
+
+- (iTermWindowType)rawWindowType {
+    return _windowType;
+}
+
+- (NSInteger)tabViewItemsBeingAddedCount {
+    return tabViewItemsBeingAdded;
+}
+
+- (BOOL)hasVisiblePopup {
+    return [_popupAndGestureCoordinator hasVisiblePopup];
+}
+
+- (BOOL)isOpeningPopupWindow {
+    return _popupAndGestureCoordinator.isOpeningPopupWindow;
+}
+
+- (NSRect)maxFrameRect {
+    return self.maxFrame;
+}
+
+- (NSWindowStyleMask)computedStyleMask {
+    return self.styleMask;
+}
+
+- (NSScrollerStyle)scrollerStyleValue {
+    return self.scrollerStyle;
+}
+
+- (iTermTitlebarAccessoryNanny *)titlebarAccessoryNanny {
+    return _titlebarAccessoryNanny;
+}
+
+- (iTermWindowShortcutLabelTitlebarAccessoryViewController *)shortcutAccessoryViewController {
+    return _shortcutAccessoryViewController;
+}
+
+- (NSTitlebarAccessoryViewController *)titleBarAccessoryTabBarViewControllerIfNeeded {
+    return [self titleBarAccessoryTabBarViewController];
+}
+
+- (NSTitlebarAccessoryViewController *)existingTitleBarAccessoryTabBarViewController {
+    return _titleBarAccessoryTabBarViewController;
+}
+
+- (void)clearTitleBarAccessoryTabBarViewController {
+    _titleBarAccessoryTabBarViewController = nil;
+}
+
+- (void)closeAllPopups {
+    [_popupAndGestureCoordinator closeAllPopups];
+}
+
+- (void)closeInstantReplayIfVisible {
+    if (_instantReplay.isVisible) {
+        [_instantReplay close];
+    }
+}
+
+- (void)saveWindowPositionerState {
+    [_windowPositioner saveFrame];
+    [_windowPositioner saveWindowPosition];
+}
+
+- (void)notifyHotKeyWindowWillCloseIfEmpty {
+    if (self.isHotKeyWindow && [[self allSessions] count] == 0) {
+        iTermProfileHotKey *hotKey =
+            [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
+        [hotKey windowWillClose];
+        [[self window] invalidateRestorableState];
+    }
+}
+
+- (void)notifyHotKeyControllerOnBecomeKey {
+    if (!self.isHotKeyWindow) {
+        [[iTermHotKeyController sharedInstance] nonHotKeyWindowDidBecomeKey];
+    }
+    [[iTermHotKeyController sharedInstance] autoHideHotKeyWindowsExcept:[[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self]];
+}
+
+- (BOOL)shouldUpdatePresentationForFullscreenBecomeKey {
+    return (![self isHotKeyWindow] ||
+            [[[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self] rollingIn] ||
+            [[self window] alphaValue] > 0);
+}
+
+- (void)autoHideHotKeyWindowsExcludingSiblingsIfNotKeyWindow:(NSWindow *)newKeyWindow {
+    NSArray<NSWindowController *> *siblings = [[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self];
+    NSWindowController *newKeyWindowController = [newKeyWindow windowController];
+    if (![siblings containsObject:newKeyWindowController]) {
+        [[iTermHotKeyController sharedInstance] autoHideHotKeyWindows:siblings];
+    }
+}
+
+- (void)autoHideHotKeyWindowsExcludingSiblingsIfNotMainWindow:(NSWindow *)newMainWindow {
+    NSArray<NSWindowController *> *siblings = [[iTermHotKeyController sharedInstance] siblingWindowControllersOf:self];
+    NSWindowController *newMainWindowController = [newMainWindow windowController];
+    if (![siblings containsObject:newMainWindowController]) {
+        [[iTermHotKeyController sharedInstance] autoHideHotKeyWindows:siblings];
+    }
+}
+
+- (void)notifyControllerWindowWillClose {
+    CFAutorelease(CFBridgingRetain(self));
+    [[iTermController sharedInstance] terminalWillClose:self];
+}
+
+- (void)updateApplicationDelegateMenuItemsOnBecomeKey {
+    iTermApplicationDelegate *itad = [iTermApplication.sharedApplication delegate];
+    [itad updateMaximizePaneMenuItem];
+    [itad updateUseTransparencyMenuItem];
+}
+
+- (void)scheduleMakeCurrentSessionFirstResponderIfNoPreferred {
+    [self performSelector:@selector(makeCurrentSessionFirstResponderIfNoPreferred)
+               withObject:nil
+               afterDelay:0];
+}
+
+- (void)updateWindowNumberVisibilityForAccessory {
+    [self updateWindowNumberVisibility:nil];
+}
+
+- (void)updateWindowTypeIfNeeded {
+    if (self.windowType != _windowType) {
+        [self updateWindowType];
+    }
+}
+
+- (void)safelySetStyleMaskValue:(NSWindowStyleMask)styleMask {
+    [self safelySetStyleMask:styleMask];
+}
+
+- (void)updateProxyIconForRefresh {
+    [self updateProxyIcon];
+}
+
+- (void)updateTouchBarForActiveSessionChange {
+    [self updateTouchBarIfNeeded:NO];
+}
+
+- (CGFloat)heightOfTabBarInRootTerminalView {
+    return [self rootTerminalViewHeightOfTabBar:_contentView];
+}
+
+- (void)didFinishFullScreenTransitionFailed {
+    [self didFinishFullScreenTransitionSuccessfully:NO];
+}
+
+- (NSSize)sizeOfLargestTabWithExclusionRaw:(NSUInteger)exclusion {
+    return [self sizeOfLargestTabWithExclusion:(PseudoTerminalTabSizeExclusion)exclusion];
+}
+
+- (void)returnTabBarControlViewFromAccessory:(NSTitlebarAccessoryViewController *)viewController {
+    iTermTabBarAccessoryViewController *accessory = (iTermTabBarAccessoryViewController *)viewController;
+    [_contentView returnTabBarControlView:(iTermTabBarControlView *)accessory.realView];
+}
+
+#pragma mark - Wave 30 Coordinator Bridges
+
+- (BOOL)restoringWindowFlag {
+    return _restoringWindow;
+}
+
+- (void)setRestoringWindowFlag:(BOOL)restoringWindowFlag {
+    _restoringWindow = restoringWindowFlag;
+}
+
+- (BOOL)sizeLockedFlag {
+    return _sizeLocked;
+}
+
+- (void)setSizeLockedFlag:(BOOL)sizeLockedFlag {
+    _sizeLocked = sizeLockedFlag;
+}
+
+- (BOOL)layoutLockedFlag {
+    return _layoutLocked;
+}
+
+- (void)setLayoutLockedFlag:(BOOL)layoutLockedFlag {
+    _layoutLocked = layoutLockedFlag;
+}
+
+- (BOOL)hideAfterOpeningFlag {
+    return hideAfterOpening_;
+}
+
+- (void)setHideAfterOpeningFlag:(BOOL)hideAfterOpeningFlag {
+    hideAfterOpening_ = hideAfterOpeningFlag;
+}
+
+- (BOOL)suppressMakeCurrentTerminalHotkey {
+    return (_suppressMakeCurrentTerminal & iTermSuppressMakeCurrentTerminalHotkey) != 0;
+}
+
+- (void)setSuppressMakeCurrentTerminalHotkey:(BOOL)flag {
+    if (flag) {
+        _suppressMakeCurrentTerminal |= iTermSuppressMakeCurrentTerminalHotkey;
+    } else {
+        _suppressMakeCurrentTerminal &= ~iTermSuppressMakeCurrentTerminalHotkey;
+    }
+}
+
+- (int)spaceSettingValue {
+    return _spaceSetting;
+}
+
+- (void)setSpaceSettingValue:(int)spaceSettingValue {
+    _spaceSetting = spaceSettingValue;
+}
+
+- (NSInteger)tabViewItemsBeingAddedCountMutable {
+    return tabViewItemsBeingAdded;
+}
+
+- (void)setTabViewItemsBeingAddedCountMutable:(NSInteger)count {
+    tabViewItemsBeingAdded = count;
+}
+
+- (int)anchoredScreenNumberValue {
+    return [_windowPositioner getAnchoredScreenNumber];
+}
+
+- (void)setAnchoredScreenNumberValue:(int)screenNumber {
+    [_windowPositioner setAnchoredScreenNumber:screenNumber];
+}
+
+- (int)screenNumberFromFirstProfileValue {
+    return _windowPositioner.screenNumberFromFirstProfile;
+}
+
+- (NSRect)oldWindowFrame {
+    return oldFrame_;
+}
+
+- (CGFloat)currentScrollbarWidth {
+    return iTermScrollbarWidth();
+}
+
+- (BOOL)isHotkeyWindowTypeNone {
+    return _hotkeyWindowType == iTermHotkeyWindowTypeNone;
+}
+
+- (BOOL)isWindowMaximizedValue {
+    return self.isMaximized;
+}
+
+- (int)windowDisplayNumber {
+    return number_;
+}
+
+- (void)closeAutocompleteIfVisible {
+    [_popupAndGestureCoordinator closeAutocompleteIfVisible];
+}
+
+- (void)closeInstantReplayWithoutTerminating {
+    [self closeInstantReplay:nil orTerminateSession:NO];
+}
+
+- (void)closeInstantReplayCoordinator {
+    [_instantReplay close];
+}
+
+- (void)willLoadArrangementInSizeHelper:(NSDictionary *)arrangement {
+    [_windowSizeHelper willLoadArrangement:arrangement];
+}
+
+- (void)populateSizeHelperInArrangement:(id)encoder {
+    [_windowSizeHelper populateInArrangement:encoder];
+}
+
+- (void)restoreToolbeltHidingResizesWindow:(BOOL)flag {
+    [_toolbeltCoordinator restoreArrangementStateWithHidingToolbeltShouldResizeWindow:flag];
+}
+
+- (BOOL)hidingToolbeltShouldResizeWindowValue {
+    return _toolbeltCoordinator.hidingToolbeltShouldResizeWindow;
+}
+
+- (void)restoreArrangementFrame:(NSRect)rect windowType:(iTermWindowType)windowType arrangement:(NSDictionary *)arrangement {
+    [_restorationCoordinator restoreFrame:rect
+                                 windowType:windowType
+                                arrangement:arrangement
+                                     screen:_screenAndMoveCoordinator
+                     preferredScrollerWidth:iTermScrollbarWidth()];
+}
+
+- (void)restoreArrangementTabSelection:(NSDictionary *)arrangement {
+    [_restorationCoordinator selectTabFromArrangement:arrangement];
+}
+
+- (void)restoreArrangementIdentityAndContents:(NSDictionary *)arrangement {
+    [_restorationCoordinator restoreIdentityAndContents:arrangement];
+}
+
+- (void)setArrangementProfileGUIDInEncoder:(id)encoder {
+    iTermProfileHotKey *hotkey = [[iTermHotKeyController sharedInstance] profileHotKeyForWindowController:self];
+    encoder[TERMINAL_ARRANGEMENT_PROFILE_GUID] = hotkey.profile[KEY_GUID];
+}
+
+- (void)setArrangementInitialProfileInEncoder:(id)encoder {
+    encoder[TERMINAL_ARRANGEMENT_INITIAL_PROFILE] = _initialProfile;
+}
+
+- (void)createDuplicateOfTabInDestination:(PTYTab *)tab destination:(PseudoTerminal *)destination {
+    [self createDuplicateOfTab:tab inTerminal:destination];
+}
+
+- (void)saveAffinitiesLaterForTab:(PTYTab *)tab {
+    [self saveAffinitiesLater:tab];
+}
+
+- (void)updateTabBarControlStyleFromTheme {
+    id<PSMTabStyle> style = [[iTermTheme sharedInstance] tabStyleWithDelegate:self
+                                                          effectiveAppearance:self.window.effectiveAppearance];
+    [_contentView.tabBarControl setStyle:style];
+}
+
+- (void)constrainFrameAfterDeminiaturizationIfNeeded {
+    [_screenAndMoveCoordinator constrainFrameAfterDeminiaturizationIfNeeded];
+}
+
+- (BOOL)sessionHasScreen:(PTYSession *)session {
+    return [session screen] != nil;
+}
+
+- (void)fitWindowToTabsExcludingTmux:(BOOL)excludeTmux preservingHeight:(BOOL)preserveHeight {
+    [self fitWindowToTabsExcludingTmuxTabs:excludeTmux preservingHeight:preserveHeight];
+}
+
+#pragma mark - Wave 35 Coordinator Bridges
+
+- (iTermPercentage)windowPercentageValue {
+    return _percentage;
+}
+
+- (void)setWindowPercentageValue:(iTermPercentage)windowPercentageValue {
+    _percentage = windowPercentageValue;
+}
+
+- (NSRect)forceFrameValue {
+    return _forceFrame;
+}
+
+- (NSTimeInterval)forceFrameUntilValue {
+    return _forceFrameUntil;
+}
+
+- (BOOL)forceFrameMatchesCurrentScreenConfiguration {
+    return [[self screenConfiguration] isEqual:_screenConfigurationAtTimeOfForceFrame];
+}
+
+- (BOOL)togglingFullScreenFlag {
+    return togglingFullScreen_;
+}
+
+- (BOOL)togglingLionFullScreenFlag {
+    return togglingLionFullScreen_;
+}
+
+- (void)handleFindCursorFlagsChangedWithModifierFlags:(NSUInteger)modifierFlags {
+    [_popupAndGestureCoordinator handleFindCursorFlagsChangedWithModifierFlags:modifierFlags];
+}
+
+- (void)saveTabAsWindowArrangementForTab:(PTYTab *)tab {
+    [_restorationCoordinator saveTabAsWindowArrangement:^NSDictionary * _Nonnull {
+        return [self arrangementWithTabs:@[ tab ] includingContents:NO];
+    }];
+}
+
+- (NSDictionary *)newProfileBasedOnProfile:(NSDictionary *)originalBookmark {
+    return [ProfileModel profileForCreatingNewSessionBasedOn:originalBookmark];
+}
+
+#pragma mark - Wave 36 Coordinator Bridges
+
+- (void)notifyScreenAndMoveCoordinatorWindowDidChangeScreen {
+    [_screenAndMoveCoordinator windowDidChangeScreen];
+}
+
+- (NSString *)screenConfigurationAtTimeOfForceFrameDescription {
+    return [_screenConfigurationAtTimeOfForceFrame description];
 }
 
 @end

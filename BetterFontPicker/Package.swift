@@ -17,7 +17,6 @@ let package = Package(
                 "StatusBarIconNoBattery.png", "StatusBarIconNoBattery@2x.png"
             ],
             resources: [
-                .process("MainViewController.xib"),
                 .process("EmptyStar.png"),
                 .process("EmptyStar@2x.png"),
                 .process("FilledStar.png"),

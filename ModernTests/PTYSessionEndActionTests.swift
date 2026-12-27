@@ -362,4 +362,37 @@ final class PTYSessionEndActionTests: XCTestCase {
         XCTAssertEqual(s.endAction, .default,
                        "The pin must survive a later setEndAction(.close)")
     }
+
+    func testLifecyclePoliciesTerminateUndoableRemainingSessionsBuryActionAndRestartCommand() {
+        XCTAssertTrue(PTYSessionLifecycle.shouldTerminateBeUndoable(isTmuxClient: false, restarting: false, synthetic: false, applicationIsQuitting: false))
+        XCTAssertFalse(PTYSessionLifecycle.shouldTerminateBeUndoable(isTmuxClient: true, restarting: false, synthetic: false, applicationIsQuitting: false))
+        XCTAssertFalse(PTYSessionLifecycle.shouldTerminateBeUndoable(isTmuxClient: false, restarting: true, synthetic: false, applicationIsQuitting: false))
+        XCTAssertFalse(PTYSessionLifecycle.shouldTerminateBeUndoable(isTmuxClient: false, restarting: false, synthetic: true, applicationIsQuitting: false))
+        XCTAssertFalse(PTYSessionLifecycle.shouldTerminateBeUndoable(isTmuxClient: false, restarting: false, synthetic: false, applicationIsQuitting: true))
+
+        XCTAssertEqual(PTYSessionLifecycle.remainingSessionsCountAfterRemovingSelf(sessionCount: 1, containsSelf: true), 0)
+        XCTAssertEqual(PTYSessionLifecycle.remainingSessionsCountAfterRemovingSelf(sessionCount: 2, containsSelf: true), 1)
+        XCTAssertEqual(PTYSessionLifecycle.remainingSessionsCountAfterRemovingSelf(sessionCount: 0, containsSelf: true), 0)
+        XCTAssertEqual(PTYSessionLifecycle.remainingSessionsCountAfterRemovingSelf(sessionCount: 2, containsSelf: false), 2)
+
+        XCTAssertEqual(PTYSessionLifecycle.buryAction(synthetic: true, isTmuxClient: false, hasDelegate: true, tmuxWindow: -1), .ignoreSynthetic)
+        XCTAssertEqual(PTYSessionLifecycle.buryAction(synthetic: false, isTmuxClient: true, hasDelegate: true, tmuxWindow: 4), .hideTmuxWindow(4))
+        XCTAssertEqual(PTYSessionLifecycle.buryAction(synthetic: false, isTmuxClient: true, hasDelegate: false, tmuxWindow: 4), .ignoreSynthetic)
+        XCTAssertEqual(PTYSessionLifecycle.buryAction(synthetic: false, isTmuxClient: false, hasDelegate: false, tmuxWindow: -1), .unbindOffscreenPeer)
+        XCTAssertEqual(PTYSessionLifecycle.buryAction(synthetic: false, isTmuxClient: false, hasDelegate: true, tmuxWindow: -1), .moveToBackground)
+
+        XCTAssertFalse(PTYSessionLifecycle.shouldUpdateLaunchCommandForRestart(isRestartable: false, command: "ls"))
+        XCTAssertFalse(PTYSessionLifecycle.shouldUpdateLaunchCommandForRestart(isRestartable: true, command: nil))
+        XCTAssertFalse(PTYSessionLifecycle.shouldUpdateLaunchCommandForRestart(isRestartable: true, command: ""))
+        XCTAssertTrue(PTYSessionLifecycle.shouldUpdateLaunchCommandForRestart(isRestartable: true, command: "htop"))
+    }
+
+    func testUnavailableWorkingDirectoryMessage() {
+        XCTAssertNil(PTYSessionLifecycle.unavailableWorkingDirectoryMessage(for: nil))
+        XCTAssertNil(PTYSessionLifecycle.unavailableWorkingDirectoryMessage(for: ""))
+        XCTAssertEqual(
+            PTYSessionLifecycle.unavailableWorkingDirectoryMessage(for: "/tmp/missing"),
+            "The directory “/tmp/missing” is unavailable. Started in home directory instead."
+        )
+    }
 }

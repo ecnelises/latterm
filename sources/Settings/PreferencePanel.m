@@ -441,8 +441,6 @@ static PreferencePanel *gSessionsPreferencePanel;
 
 @end
 
-static iTermPreferencesSearchEngine *gSearchEngine;
-
 @implementation PreferencePanel {
     ProfileModel *_profileModel;
     BOOL _editCurrentSessionMode;
@@ -459,20 +457,13 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     iTermSettingsContentView *_settingsContent;
     iTermSettingsPageHeaderView *_settingsHeader;
     NSArray<iTermSettingsPage *> *_settingsPages;
-    IBOutlet NSTabViewItem *_globalTabViewItem;
-    IBOutlet NSTabViewItem *_appearanceTabViewItem;
-    IBOutlet NSTabViewItem *_keyboardTabViewItem;
-    IBOutlet NSTabViewItem *_arrangementsTabViewItem;
     IBOutlet NSTabViewItem *_profilesTabViewItem;
-    IBOutlet NSTabViewItem *_mouseTabViewItem;
-    IBOutlet NSTabViewItem *_advancedTabViewItem;
-    IBOutlet NSTabViewItem *_shortcutsTabViewItem;
 
     NSSearchField *_settingsSearchField;
     // This class is not well named. It is a view controller for the window
     // arrangements tab. It's also a singleton :(
     IBOutlet WindowArrangements *arrangements_;
-    NSInteger _disableResize;
+    iTermPreferencesSearchEngine *_searchEngine;
     BOOL _tmux;
     NSTimeInterval _delay;
 
@@ -497,8 +488,18 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     return gSessionsPreferencePanel;
 }
 
-- (BOOL)isSessionsInstance {
-    return (self == [PreferencePanel sessionsInstance]);
++ (PreferencePanel *)visibleSessionEditor {
+    return gSessionsPreferencePanel.windowIfLoaded.isVisible ? gSessionsPreferencePanel : nil;
+}
+
+- (void)bindSession:(PTYSession *)session selectGeneralTab:(BOOL)selectGeneralTab showWindow:(BOOL)show {
+    NSString *guid = [session divorceAddressBookEntryFromPreferences];
+    [session willOpenEditSessionSettings];
+    [self openToProfileWithGuid:guid
+               selectGeneralTab:selectGeneralTab
+                           tmux:session.isTmuxClient
+                          scope:session.variablesScope
+                     showWindow:show];
 }
 
 - (instancetype)initWithProfileModel:(ProfileModel*)model
@@ -538,48 +539,14 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     iTermPreferencesPanelRootView *rootView = [[iTermPreferencesPanelRootView alloc] initWithFrame:NSMakeRect(0, 0, 924, 463)];
     panel.contentView = rootView;
 
-    NSBundle *bundle = [NSBundle bundleForClass:self.class];
-    NSString *(^loc)(NSString *) = ^NSString *(NSString *key) {
-        return NSLocalizedStringFromTableInBundle(key, @"Localizable", bundle, @"Top-level Settings tab");
-    };
-
     _tabView = [[NSTabView alloc] initWithFrame:NSMakeRect(13, 0, 911, 454)];
     _tabView.tabViewType = NSNoTabsNoBorder;
     _tabView.drawsBackground = NO;
 
-    _globalTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"1"];
-    _globalTabViewItem.label = loc(@"Global Settings");
-    _appearanceTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Item 4"];
-    _appearanceTabViewItem.label = loc(@"Appearance");
-    _profilesTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"2"];
-    _profilesTabViewItem.label = loc(@"Bookmarks");
-    _keyboardTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Keys"];
-    _keyboardTabViewItem.label = loc(@"Keys");
-    _mouseTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Mouse"];
-    _mouseTabViewItem.label = loc(@"Mouse");
-    _shortcutsTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Shortcuts"];
-    _shortcutsTabViewItem.label = loc(@"Shortcuts");
-    _arrangementsTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Keys"];
-    _arrangementsTabViewItem.label = loc(@"Arrangements");
-    _advancedTabViewItem = [[NSTabViewItem alloc] initWithIdentifier:@"Advanced"];
-    _advancedTabViewItem.label = loc(@"Advanced");
-
-    for (NSTabViewItem *item in @[ _globalTabViewItem,
-                                   _appearanceTabViewItem,
-                                   _profilesTabViewItem,
-                                   _keyboardTabViewItem,
-                                   _mouseTabViewItem,
-                                   _shortcutsTabViewItem,
-                                   _arrangementsTabViewItem,
-                                   _advancedTabViewItem ]) {
-        [_tabView addTabViewItem:item];
-    }
     [rootView addSubview:_tabView];
 
     _profilesViewController = [[ProfilePreferencesViewController alloc] init];
     _profilesViewController.delegate = self;
-    _profilesTabViewItem.view = _profilesViewController.view;
-
     self.window = panel;
 }
 
@@ -587,49 +554,20 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     ITAssertWithMessage(self.isWindowLoaded, @"window not loaded in %@", NSStringFromSelector(_cmd));
     [self.window setCollectionBehavior:NSWindowCollectionBehaviorMoveToActiveSpace];
 
-    _generalPreferencesViewController = [[GeneralPreferencesViewController alloc] initWithNibName:nil bundle:nil];
-    _appearancePreferencesViewController = [[AppearancePreferencesViewController alloc] initWithNibName:nil bundle:nil];
-    _keysViewController = [[KeysPreferencesViewController alloc] initWithNibName:nil bundle:nil];
-    arrangements_ = [[WindowArrangements alloc] initWithNibName:nil bundle:nil];
-    _pointerViewController = [[PointerPreferencesViewController alloc] initWithNibName:nil bundle:nil];
-    _shortcutsViewController = [[iTermShortcutsViewController alloc] initWithNibName:nil bundle:nil];
-    _advancedViewController = [[iTermAdvancedSettingsViewController alloc] initWithNibName:nil bundle:nil];
-
-    _globalTabViewItem.view = _generalPreferencesViewController.view;
-    _appearanceTabViewItem.view = _appearancePreferencesViewController.view;
-    _keyboardTabViewItem.view = _keysViewController.view;
-    _arrangementsTabViewItem.view = arrangements_.view;
-    _mouseTabViewItem.view = _pointerViewController.view;
-    _advancedTabViewItem.view = _advancedViewController.view;
-    _shortcutsTabViewItem.view = _shortcutsViewController.view;
-    _tabView.delegate = self;
-
-    _generalPreferencesViewController.preferencePanel = self;
-    _appearancePreferencesViewController.preferencePanel = self;
-    _keysViewController.preferencePanel = self;
+    iTermSettingsPage *profilesPage = [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryProfiles
+                                                                     controller:_profilesViewController];
+    _profilesTabViewItem = profilesPage.tabViewItem;
     _profilesViewController.preferencePanel = self;
     _profilesViewController.tmuxSession = _tmux;
-    _pointerViewController.preferencePanel = self;
-    _shortcutsViewController.preferencePanel = self;
-
-    _settingsPages = @[
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryGeneral
-                                       tabViewItem:_globalTabViewItem controller:_generalPreferencesViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryAppearance
-                                       tabViewItem:_appearanceTabViewItem controller:_appearancePreferencesViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryProfiles
-                                       tabViewItem:_profilesTabViewItem controller:_profilesViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryKeys
-                                       tabViewItem:_keyboardTabViewItem controller:_keysViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryArrangements
-                                       tabViewItem:_arrangementsTabViewItem controller:arrangements_],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryPointer
-                                       tabViewItem:_mouseTabViewItem controller:_pointerViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryShortcuts
-                                       tabViewItem:_shortcutsTabViewItem controller:_shortcutsViewController],
-        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryAdvanced
-                                       tabViewItem:_advancedTabViewItem controller:_advancedViewController]
-    ];
+    if (_editCurrentSessionMode) {
+        _settingsPages = @[profilesPage];
+    } else {
+        [self configureApplicationPagesWithProfiles:profilesPage];
+    }
+    for (iTermSettingsPage *page in _settingsPages) {
+        [_tabView addTabViewItem:page.tabViewItem];
+    }
+    _tabView.delegate = self;
     [self installSettingsContent];
     if (!_editCurrentSessionMode) {
         [self installSettingsSidebar];
@@ -639,7 +577,6 @@ static iTermPreferencesSearchEngine *gSearchEngine;
         [self layoutSubviewsForEditCurrentSessionMode];
         self.window.title = NSLocalizedString(@"Edit Session", @"Session settings window");
     } else {
-        [self resizeWindowForTabViewItem:_globalTabViewItem animated:NO];
         NSString *suiteName = [iTermUserDefaults customSuiteName];
         if (suiteName.length > 0) {
             self.window.title = [NSString stringWithFormat:NSLocalizedString(@"Settings: %@", @"Settings window with custom suite"), suiteName];
@@ -672,6 +609,33 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     }
 }
 
+- (void)configureApplicationPagesWithProfiles:(iTermSettingsPage *)profilesPage {
+    _generalPreferencesViewController = [[GeneralPreferencesViewController alloc] initWithNibName:nil bundle:nil];
+    _appearancePreferencesViewController = [[AppearancePreferencesViewController alloc] initWithNibName:nil bundle:nil];
+    _keysViewController = [[KeysPreferencesViewController alloc] initWithNibName:nil bundle:nil];
+    arrangements_ = [[WindowArrangements alloc] initWithNibName:nil bundle:nil];
+    _pointerViewController = [[PointerPreferencesViewController alloc] initWithNibName:nil bundle:nil];
+    _shortcutsViewController = [[iTermShortcutsViewController alloc] initWithNibName:nil bundle:nil];
+    _advancedViewController = [[iTermAdvancedSettingsViewController alloc] initWithNibName:nil bundle:nil];
+
+    _generalPreferencesViewController.preferencePanel = self;
+    _appearancePreferencesViewController.preferencePanel = self;
+    _keysViewController.preferencePanel = self;
+    _pointerViewController.preferencePanel = self;
+    _shortcutsViewController.preferencePanel = self;
+
+    _settingsPages = @[
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryGeneral controller:_generalPreferencesViewController],
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryAppearance controller:_appearancePreferencesViewController],
+        profilesPage,
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryKeys controller:_keysViewController],
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryArrangements controller:arrangements_],
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryPointer controller:_pointerViewController],
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryShortcuts controller:_shortcutsViewController],
+        [[iTermSettingsPage alloc] initWithCategory:iTermSettingsCategoryAdvanced controller:_advancedViewController],
+    ];
+}
+
 - (void)installSettingsContent {
     self.window.toolbar = nil;
     self.window.styleMask |= NSWindowStyleMaskResizable;
@@ -684,7 +648,7 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     }
     self.window.contentMinSize = NSMakeSize(820, 560);
     NSRect visible = (self.window.screen ?: NSScreen.mainScreen).visibleFrame;
-    const NSSize preferredSize = _editCurrentSessionMode ? NSMakeSize(1280, 780) : NSMakeSize(1040, 720);
+    const NSSize preferredSize = _editCurrentSessionMode ? NSMakeSize(840, 780) : NSMakeSize(1040, 720);
     [self.window setContentSize:NSMakeSize(MIN(preferredSize.width, visible.size.width - 40),
                                            MIN(preferredSize.height, visible.size.height - 80))];
     _settingsContent = [[iTermSettingsContentView alloc] initWithContent:_tabView];
@@ -701,12 +665,7 @@ static iTermPreferencesSearchEngine *gSearchEngine;
         self.window.backgroundColor = NSColor.windowBackgroundColor;
     }
     _settingsContent.frame = frame;
-    [_settingsContent setFitsViewport:(_editCurrentSessionMode ||
-                                       _tabView.selectedTabViewItem == _globalTabViewItem ||
-                                       _tabView.selectedTabViewItem == _appearanceTabViewItem ||
-                                       _tabView.selectedTabViewItem == _profilesTabViewItem ||
-                                       _tabView.selectedTabViewItem == _keyboardTabViewItem ||
-                                       _tabView.selectedTabViewItem == _mouseTabViewItem)];
+    [_settingsContent setFitsViewport:[self settingsPageForTabViewItem:_tabView.selectedTabViewItem].fitsViewport];
     [self.window.contentView addSubview:_settingsContent];
 }
 
@@ -731,7 +690,6 @@ static iTermPreferencesSearchEngine *gSearchEngine;
 - (void)layoutSubviewsForEditCurrentSessionMode {
     [self selectProfilesTab];
     [_profilesViewController layoutSubviewsForEditCurrentSessionMode];
-    [_profilesViewController resizeWindowForCurrentTabAnimated:NO];
     [_profilesViewController didLayoutSubviewsForEditCurrentSessionMode];
 }
 
@@ -746,7 +704,7 @@ static iTermPreferencesSearchEngine *gSearchEngine;
     }
     [self window];
     for (NSTabViewItem *tabViewItem in _tabView.tabViewItems) {
-        if ([tabViewItem.identifier isEqualToString:@"Profiles"]) {
+        if (tabViewItem == _profilesTabViewItem) {
             continue;
         }
         iTermPreferencesBaseViewController *vc = [self viewControllerForTabViewItem:tabViewItem];
@@ -784,18 +742,7 @@ static iTermPreferencesSearchEngine *gSearchEngine;
 }
 
 - (void)selectProfilesTab {
-    // We want to disable resizing when opening sessionsInstace because it
-    // would resize to be way too big (leaving space for the profiles list).
-    // You can also get here because you want to open prefs directly to the
-    // profile tab (such as when coming from the Profiles window).
-    const BOOL shouldDisableResize = [self isSessionsInstance];
-    if (shouldDisableResize) {
-       _disableResize++;
-    }
     [_tabView selectTabViewItem:_profilesTabViewItem];
-    if (shouldDisableResize) {
-        _disableResize--;
-    }
 }
 
 // NOTE: Callers should invoke makeKeyAndOrderFront if they are so inclined.
@@ -805,9 +752,9 @@ static iTermPreferencesSearchEngine *gSearchEngine;
                         scope:(iTermVariableScope<iTermSessionScope> *)scope
                    showWindow:(BOOL)show {
     _tmux = tmux;
+    [self window];
     _profilesViewController.tmuxSession = tmux;
     _profilesViewController.scope = scope;
-    [self window];
     [self selectProfilesTab];
     [self runAndShow:show];
     [_profilesViewController openToProfileWithGuid:guid
@@ -820,9 +767,9 @@ andEditComponentWithIdentifier:(NSString *)identifier
                          tmux:(BOOL)tmux
                         scope:(iTermVariableScope<iTermSessionScope> *)scope {
     _tmux = tmux;
+    [self window];
     _profilesViewController.tmuxSession = tmux;
     _profilesViewController.scope = scope;
-    [self window];
     [self selectProfilesTab];
     [self run];
     [_profilesViewController openToProfileWithGuid:guid
@@ -845,7 +792,7 @@ andEditComponentWithIdentifier:(NSString *)identifier
 - (void)openToPreferenceWithKey:(NSString *)key {
     [self window];
     [self buildSearchEngineIfNeeded];
-    iTermPreferencesSearchDocument *document = [gSearchEngine documentWithKey:key];
+    iTermPreferencesSearchDocument *document = [_searchEngine documentWithKey:key];
     if (!document) {
         return;
     }
@@ -858,7 +805,7 @@ andEditComponentWithIdentifier:(NSString *)identifier
     }
     [self window];
     [self buildSearchEngineIfNeeded];
-    return [gSearchEngine documentsMatchingQuery:query];
+    return [_searchEngine documentsMatchingQuery:query];
 }
 
 - (void)openToSearchDocument:(iTermPreferencesSearchDocument *)document {
@@ -1025,44 +972,46 @@ andEditComponentWithIdentifier:(NSString *)identifier
 
 #pragma mark - IBActions
 
-- (IBAction)showGlobalTabView:(id)sender {
+- (void)showCategory:(iTermSettingsCategory)category {
     [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_globalTabViewItem];
+    for (iTermSettingsPage *page in _settingsPages) {
+        if (page.category == category) {
+            [_tabView selectTabViewItem:page.tabViewItem];
+            return;
+        }
+    }
+}
+
+- (IBAction)showGlobalTabView:(id)sender {
+    [self showCategory:iTermSettingsCategoryGeneral];
 }
 
 - (IBAction)showAppearanceTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_appearanceTabViewItem];
+    [self showCategory:iTermSettingsCategoryAppearance];
 }
 
 - (IBAction)showProfilesTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_profilesTabViewItem];
+    [self showCategory:iTermSettingsCategoryProfiles];
 }
 
 - (IBAction)showKeyboardTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_keyboardTabViewItem];
+    [self showCategory:iTermSettingsCategoryKeys];
 }
 
 - (IBAction)showArrangementsTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_arrangementsTabViewItem];
+    [self showCategory:iTermSettingsCategoryArrangements];
 }
 
 - (IBAction)showMouseTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_mouseTabViewItem];
+    [self showCategory:iTermSettingsCategoryPointer];
 }
 
 - (IBAction)showAdvancedTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_advancedTabViewItem];
+    [self showCategory:iTermSettingsCategoryAdvanced];
 }
 
 - (IBAction)showShortcutsTabView:(id)sender {
-    [self hideScrimAndSERP];
-    [_tabView selectTabViewItem:_shortcutsTabViewItem];
+    [self showCategory:iTermSettingsCategoryShortcuts];
 }
 
 #pragma mark - Settings Search
@@ -1158,21 +1107,8 @@ andEditComponentWithIdentifier:(NSString *)identifier
 - (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
     [self synchronizeNavigationForTabViewItem:tabViewItem];
     [_settingsContent scrollToTop];
-    [_settingsContent setFitsViewport:(_editCurrentSessionMode ||
-                                       tabViewItem == _globalTabViewItem ||
-                                       tabViewItem == _appearanceTabViewItem ||
-                                       tabViewItem == _profilesTabViewItem ||
-                                       tabViewItem == _keyboardTabViewItem ||
-                                       tabViewItem == _mouseTabViewItem)];
-    if (tabViewItem == _profilesTabViewItem) {
-        if (_disableResize == 0) {
-            [_profilesViewController resizeWindowForCurrentTabAnimated:YES];
-        }
-        return;
-    }
-
+    [_settingsContent setFitsViewport:[self settingsPageForTabViewItem:tabViewItem].fitsViewport];
     [self resizeWindowForTabViewItem:tabViewItem animated:YES];
-    [_profilesViewController invalidateSavedSize];
 }
 
 - (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(NSTabViewItem *)tabViewItem {
@@ -1181,7 +1117,6 @@ andEditComponentWithIdentifier:(NSString *)identifier
 
 - (void)resizeWindowForTabViewItem:(NSTabViewItem *)tabViewItem animated:(BOOL)animated {
     if (tabViewItem == _profilesTabViewItem) {
-        [_profilesViewController resizeWindowForCurrentTabAnimated:animated];
         return;
     }
     iTermPreferencesBaseViewController *viewController = [self viewControllerForTabViewItem:tabViewItem];
@@ -1220,10 +1155,10 @@ andEditComponentWithIdentifier:(NSString *)identifier
 }
 
 - (void)buildSearchEngineIfNeeded {
-    if (gSearchEngine) {
+    if (_searchEngine) {
         return;
     }
-    gSearchEngine = [[iTermPreferencesSearchEngine alloc] init];
+    _searchEngine = [[iTermPreferencesSearchEngine alloc] init];
 
     for (iTermSettingsPage *page in _settingsPages) {
         if (![page.controller conformsToProtocol:@protocol(iTermSearchableViewController)]) {
@@ -1234,14 +1169,14 @@ andEditComponentWithIdentifier:(NSString *)identifier
             iTermPreferencesSearchDocument *doc = [source copy];
             doc.pathComponents = [@[page.title] arrayByAddingObjectsFromArray:doc.pathComponents];
             doc.scope = page.scope;
-            [gSearchEngine addDocumentToIndex:doc];
+            [_searchEngine addDocumentToIndex:doc];
         }
     }
 }
 
 - (NSArray<iTermPreferencesSearchDocument *> *)searchResults {
     [self buildSearchEngineIfNeeded];
-    return [gSearchEngine documentsMatchingQuery:self.searchField.stringValue];
+    return [_searchEngine documentsMatchingQuery:self.searchField.stringValue];
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)obj {
@@ -1443,12 +1378,7 @@ andEditComponentWithIdentifier:(NSString *)identifier
 }
 
 - (void)preferencePanelSetContentSize:(NSSize)size {
-    if (_editCurrentSessionMode ||
-        _tabView.selectedTabViewItem == _globalTabViewItem ||
-        _tabView.selectedTabViewItem == _appearanceTabViewItem ||
-        _tabView.selectedTabViewItem == _profilesTabViewItem ||
-        _tabView.selectedTabViewItem == _keyboardTabViewItem ||
-        _tabView.selectedTabViewItem == _mouseTabViewItem) {
+    if ([self settingsPageForTabViewItem:_tabView.selectedTabViewItem].fitsViewport) {
         [_settingsContent setFitsViewport:YES];
         return;
     }

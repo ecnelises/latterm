@@ -63,9 +63,6 @@ andEditComponentWithIdentifier:(NSString *)identifier
 // Update views for changed backing state.
 - (void)refresh;
 
-- (void)resizeWindowForCurrentTabAnimated:(BOOL)animated;
-- (void)invalidateSavedSize;
-
 - (BOOL)hasViewController:(iTermProfilePreferencesBaseViewController *)viewController;
 - (id<iTermSearchableViewController>)viewControllerWithOwnerIdentifier:(NSString *)ownerIdentifier;
 - (void)didLayoutSubviewsForEditCurrentSessionMode;

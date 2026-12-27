@@ -844,4 +844,254 @@ extension iTermSessionRestorationTests {
         PTYSession.removeAllRegisteredSessions()
         XCTAssertNil(PTYSession.registeredContents(forGUID: id))
     }
+
+    func testArrangementFromTmuxParsedLayoutCopiesRequiredAndOptionalFields() {
+        let bookmark: [AnyHashable: Any] = [KEY_GUID: "bm-1"]
+        let minimalNode: [AnyHashable: Any] = [
+            kLayoutDictWidthKey: 80,
+            kLayoutDictHeightKey: 24,
+            kLayoutDictWindowPaneKey: 7
+        ]
+        let minimal = PTYSessionArrangementState.arrangementFromTmuxParsedLayout(
+            parseNode: minimalNode,
+            bookmark: bookmark,
+            fontOverrides: nil,
+            keyboardMapOverrides: nil
+        )
+        XCTAssertEqual(minimal["Columns"] as? Int, 80)
+        XCTAssertEqual(minimal["Rows"] as? Int, 24)
+        XCTAssertEqual(minimal[SESSION_ARRANGEMENT_TMUX_PANE] as? Int, 7)
+        XCTAssertEqual(minimal[SESSION_ARRANGEMENT_WORKING_DIRECTORY] as? String, "")
+        XCTAssertNil(minimal["Session Hotkey"])
+        XCTAssertNil(minimal[SESSION_ARRANGEMENT_FONT_OVERRIDES])
+        XCTAssertNil(minimal[SESSION_ARRANGEMENT_KEYBOARD_MAP_OVERRIDES])
+
+        let fullNode: [AnyHashable: Any] = [
+            kLayoutDictWidthKey: 120,
+            kLayoutDictHeightKey: 40,
+            kLayoutDictWindowPaneKey: 3,
+            kLayoutDictHotkeyKey: ["k": "v"],
+            kLayoutDictHistoryKey: ["h"],
+            kLayoutDictAltHistoryKey: ["a"],
+            kLayoutDictStateKey: ["s": 1],
+            kLayoutDictTabColorKey: "#ff0000"
+        ]
+        let full = PTYSessionArrangementState.arrangementFromTmuxParsedLayout(
+            parseNode: fullNode,
+            bookmark: bookmark,
+            fontOverrides: [KEY_NORMAL_FONT: "Menlo 12"],
+            keyboardMapOverrides: ["x": "y"]
+        )
+        XCTAssertEqual(full["Columns"] as? Int, 120)
+        XCTAssertEqual(full["Rows"] as? Int, 40)
+        XCTAssertEqual(full[SESSION_ARRANGEMENT_TMUX_PANE] as? Int, 3)
+        XCTAssertEqual((full["Session Hotkey"] as? [String: String])?["k"], "v")
+        XCTAssertEqual(full["Tmux History"] as? [String], ["h"])
+        XCTAssertEqual(full["Tmux AltHistory"] as? [String], ["a"])
+        XCTAssertEqual((full["Tmux State"] as? [String: Int])?["s"], 1)
+        XCTAssertEqual(full[SESSION_ARRANGEMENT_TMUX_TAB_COLOR] as? String, "#ff0000")
+        XCTAssertEqual((full[SESSION_ARRANGEMENT_FONT_OVERRIDES] as? [String: String])?[KEY_NORMAL_FONT], "Menlo 12")
+        XCTAssertEqual((full[SESSION_ARRANGEMENT_KEYBOARD_MAP_OVERRIDES] as? [String: String])?["x"], "y")
+    }
+
+    func testLocalePolicySuspiciousNonUTF8AndAllowRememberRules() {
+        XCTAssertFalse(PTYSessionLocalePolicy.isSuspiciousNonUTF8Locale(lang: nil, encoding: .utf8))
+        XCTAssertFalse(PTYSessionLocalePolicy.isSuspiciousNonUTF8Locale(lang: "en_US.UTF-8", encoding: .utf8))
+        XCTAssertTrue(PTYSessionLocalePolicy.isSuspiciousNonUTF8Locale(lang: "C", encoding: .utf8))
+        XCTAssertFalse(PTYSessionLocalePolicy.isSuspiciousNonUTF8Locale(lang: "C", encoding: .isoLatin1))
+
+        XCTAssertFalse(PTYSessionLocalePolicy.shouldAllowRemember(isDynamicProfile: true, fromArrangement: false, arrangementName: nil))
+        XCTAssertFalse(PTYSessionLocalePolicy.shouldAllowRemember(isDynamicProfile: false, fromArrangement: true, arrangementName: nil))
+        XCTAssertTrue(PTYSessionLocalePolicy.shouldAllowRemember(isDynamicProfile: false, fromArrangement: true, arrangementName: "Work"))
+        XCTAssertTrue(PTYSessionLocalePolicy.shouldAllowRemember(isDynamicProfile: false, fromArrangement: false, arrangementName: nil))
+
+        XCTAssertEqual(PTYSessionLocalePolicy.utf8MismatchWarningIdentifier(guid: "g1"), "NoSyncUTF8Mismatch_g1")
+        XCTAssertEqual(PTYSessionLocalePolicy.utf8MismatchWarningIdentifier(guid: nil), "NoSyncUTF8Mismatch_")
+    }
+
+    func testArrangementForChannelIDIncludesAndOmitsWorkingDirectory() {
+        let profile: [AnyHashable: Any] = [KEY_GUID: "p1", KEY_NAME: "Test"]
+        let withCWD = PTYSessionArrangementState.arrangement(
+            forChannelID: "chan-1",
+            profile: profile,
+            workingDirectory: "/tmp",
+            size: VT100GridSizeMake(100, 30)
+        )
+        XCTAssertEqual(withCWD[PTYSessionArrangementState.Key.columns] as? Int32, 100)
+        XCTAssertEqual(withCWD[PTYSessionArrangementState.Key.rows] as? Int32, 30)
+        XCTAssertEqual(withCWD[PTYSessionArrangementState.Key.channelID] as? String, "chan-1")
+        XCTAssertEqual(withCWD[SESSION_ARRANGEMENT_WORKING_DIRECTORY] as? String, "/tmp")
+        XCTAssertEqual((withCWD[SESSION_ARRANGEMENT_BOOKMARK] as? [AnyHashable: Any])?[KEY_GUID] as? String, "p1")
+
+        let withoutCWD = PTYSessionArrangementState.arrangement(
+            forChannelID: "chan-2",
+            profile: profile,
+            workingDirectory: nil,
+            size: VT100GridSizeMake(80, 24)
+        )
+        XCTAssertNil(withoutCWD[SESSION_ARRANGEMENT_WORKING_DIRECTORY])
+        XCTAssertEqual(withoutCWD[PTYSessionArrangementState.Key.channelID] as? String, "chan-2")
+    }
+
+    func testServerRestorationFieldsGatingAndIdentifierKinds() {
+        let pidFields = PTYSessionArrangementState.serverRestorationFields(
+            includeContents: true,
+            isTmuxClient: false,
+            runJobsInServers: true,
+            isRestorationPossible: true,
+            restorationIdentifier: NSNumber(value: 4242),
+            tty: "/dev/ttys001"
+        )
+        XCTAssertEqual(pidFields.serverPID, NSNumber(value: 4242))
+        XCTAssertNil(pidFields.serverDict)
+        XCTAssertEqual(pidFields.tty, "/dev/ttys001")
+
+        let dict: NSDictionary = ["host": "local", "id": 7]
+        let dictFields = PTYSessionArrangementState.serverRestorationFields(
+            includeContents: true,
+            isTmuxClient: false,
+            runJobsInServers: true,
+            isRestorationPossible: true,
+            restorationIdentifier: dict,
+            tty: "/dev/ttys002"
+        )
+        XCTAssertNil(dictFields.serverPID)
+        XCTAssertEqual(dictFields.serverDict, dict)
+        XCTAssertEqual(dictFields.tty, "/dev/ttys002")
+
+        let empty = PTYSessionArrangementState.ServerRestorationFields(serverPID: nil, serverDict: nil, tty: nil)
+        XCTAssertEqual(PTYSessionArrangementState.serverRestorationFields(
+            includeContents: false, isTmuxClient: false, runJobsInServers: true,
+            isRestorationPossible: true, restorationIdentifier: NSNumber(value: 1), tty: "/dev/ttys003"
+        ), empty)
+        XCTAssertEqual(PTYSessionArrangementState.serverRestorationFields(
+            includeContents: true, isTmuxClient: true, runJobsInServers: true,
+            isRestorationPossible: true, restorationIdentifier: NSNumber(value: 1), tty: "/dev/ttys003"
+        ), empty)
+        XCTAssertEqual(PTYSessionArrangementState.serverRestorationFields(
+            includeContents: true, isTmuxClient: false, runJobsInServers: false,
+            isRestorationPossible: true, restorationIdentifier: NSNumber(value: 1), tty: "/dev/ttys003"
+        ), empty)
+        XCTAssertEqual(PTYSessionArrangementState.serverRestorationFields(
+            includeContents: true, isTmuxClient: false, runJobsInServers: true,
+            isRestorationPossible: false, restorationIdentifier: NSNumber(value: 1), tty: "/dev/ttys003"
+        ), empty)
+    }
+
+    func testTmuxGatewayFieldsGatingAndOptionalDCSID() {
+        XCTAssertNil(PTYSessionArrangementState.tmuxGatewayFields(
+            includeContents: false, tmuxMode: TMUX_GATEWAY, sessionName: "main", sessionID: 3, dcsID: "dcs"
+        ))
+        XCTAssertNil(PTYSessionArrangementState.tmuxGatewayFields(
+            includeContents: true, tmuxMode: TMUX_NONE, sessionName: "main", sessionID: 3, dcsID: "dcs"
+        ))
+        XCTAssertNil(PTYSessionArrangementState.tmuxGatewayFields(
+            includeContents: true, tmuxMode: TMUX_GATEWAY, sessionName: nil, sessionID: 3, dcsID: "dcs"
+        ))
+        let withDCS = PTYSessionArrangementState.tmuxGatewayFields(
+            includeContents: true, tmuxMode: TMUX_GATEWAY, sessionName: "main", sessionID: 3, dcsID: "dcs-9"
+        )
+        XCTAssertEqual(withDCS, .init(sessionID: 3, sessionName: "main", dcsID: "dcs-9"))
+        let withoutDCS = PTYSessionArrangementState.tmuxGatewayFields(
+            includeContents: true, tmuxMode: TMUX_GATEWAY, sessionName: "work", sessionID: 5, dcsID: nil
+        )
+        XCTAssertEqual(withoutDCS, .init(sessionID: 5, sessionName: "work", dcsID: nil))
+    }
+
+    func testShouldExpectPromptMarksLegacyPrecedenceAndFallback() {
+        XCTAssertTrue(PTYSessionArrangementState.shouldExpectPromptMarks(in: [
+            PTYSessionArrangementState.Key.shellIntegrationEverUsedDeprecated: true,
+            PTYSessionArrangementState.Key.shouldExpectPromptMarks: false
+        ]))
+        XCTAssertFalse(PTYSessionArrangementState.shouldExpectPromptMarks(in: [
+            PTYSessionArrangementState.Key.shellIntegrationEverUsedDeprecated: false,
+            PTYSessionArrangementState.Key.shouldExpectPromptMarks: true
+        ]))
+        XCTAssertTrue(PTYSessionArrangementState.shouldExpectPromptMarks(in: [
+            PTYSessionArrangementState.Key.shouldExpectPromptMarks: true
+        ]))
+        XCTAssertFalse(PTYSessionArrangementState.shouldExpectPromptMarks(in: [:]))
+    }
+
+    func testHasBrokenArrangementProfileDetection() {
+        XCTAssertFalse(PTYSessionArrangementState.hasBrokenArrangementProfile(in: [:]))
+        XCTAssertFalse(PTYSessionArrangementState.hasBrokenArrangementProfile(in: [
+            SESSION_ARRANGEMENT_BOOKMARK: [KEY_NAME: "Default", KEY_GUID: "abc"]
+        ]))
+        XCTAssertTrue(PTYSessionArrangementState.hasBrokenArrangementProfile(in: [
+            SESSION_ARRANGEMENT_BOOKMARK: [KEY_NAME: "Default"]
+        ]))
+        XCTAssertTrue(PTYSessionArrangementState.hasBrokenArrangementProfile(in: [
+            SESSION_ARRANGEMENT_BOOKMARK: [KEY_GUID: "abc"]
+        ]))
+    }
+
+    func testSavedGridSizeClampsToAtLeastOne() {
+        let missing = PTYSessionArrangementState.savedGridSize(from: [:])
+        XCTAssertEqual(missing.width, 1)
+        XCTAssertEqual(missing.height, 1)
+
+        let zeroOrNegative = PTYSessionArrangementState.savedGridSize(from: [
+            PTYSessionArrangementState.Key.columns: -5,
+            PTYSessionArrangementState.Key.rows: 0
+        ])
+        XCTAssertEqual(zeroOrNegative.width, 1)
+        XCTAssertEqual(zeroOrNegative.height, 1)
+
+        let valid = PTYSessionArrangementState.savedGridSize(from: [
+            PTYSessionArrangementState.Key.columns: 132,
+            PTYSessionArrangementState.Key.rows: 43
+        ])
+        XCTAssertEqual(valid.width, 132)
+        XCTAssertEqual(valid.height, 43)
+    }
+
+    func testShouldRegisterWorkgroupRestorationRespectsArchiveFlag() {
+        XCTAssertTrue(PTYSessionArrangementState.shouldRegisterWorkgroupRestoration(workgroupState: ["id": "wg"], isArchive: false))
+        XCTAssertFalse(PTYSessionArrangementState.shouldRegisterWorkgroupRestoration(workgroupState: ["id": "wg"], isArchive: true))
+        XCTAssertFalse(PTYSessionArrangementState.shouldRegisterWorkgroupRestoration(workgroupState: nil, isArchive: false))
+        XCTAssertFalse(PTYSessionArrangementState.shouldRegisterWorkgroupRestoration(workgroupState: "invalid", isArchive: false))
+    }
+
+    func testReconnectionInfosDecodingAndMalformedEntries() {
+        XCTAssertNil(PTYSessionArrangementState.reconnectionInfos(from: [:]))
+        let validInfo = SSHReconnectionInfoObjC(SSHReconnectionInfo(sshargs: "user@host", initialDirectory: "/srv", boolargs: "-t"))
+        let decoded = PTYSessionArrangementState.reconnectionInfos(from: [
+            PTYSessionArrangementState.Key.pendingJumps: [validInfo.serialized, Data("bad".utf8), "not-data"]
+        ])
+        XCTAssertEqual(decoded?.count, 1)
+        XCTAssertEqual(decoded?.first?.sshargs, "user@host")
+        XCTAssertEqual(decoded?.first?.initialDirectory, "/srv")
+        XCTAssertEqual(decoded?.first?.boolargs, "-t")
+        XCTAssertEqual(PTYSessionArrangementState.reconnectionInfos(from: [
+            PTYSessionArrangementState.Key.pendingJumps: "not-an-array"
+        ])?.count, 0)
+    }
+
+    @MainActor
+    func testEncodeArrangementIncludesCoreMetadataAndPromptMarkFlag() throws {
+        let session = try XCTUnwrap(PTYSession(synthetic: true))
+        let profile: [AnyHashable: Any] = [KEY_GUID: "test-guid", KEY_NAME: "Test Profile"]
+        session.profile = profile
+        let encoder = iTermMutableDictionaryEncoderAdapter.encoder()
+        let ok = PTYSessionArrangementState.encodeArrangement(
+            of: session,
+            includeContents: false,
+            encoder: encoder,
+            replacementProfile: nil,
+            saveProgram: false,
+            pendingJumps: nil,
+            options: nil
+        )
+        XCTAssertTrue(ok)
+        let dict = encoder.mutableDictionary
+        XCTAssertEqual(dict[PTYSessionArrangementState.Key.columns] as? Int32, session.screen.width())
+        XCTAssertEqual(dict[PTYSessionArrangementState.Key.rows] as? Int32, session.screen.height())
+        XCTAssertEqual(dict[SESSION_ARRANGEMENT_GUID] as? String, session.guid)
+        XCTAssertEqual(dict[SESSION_ARRANGEMENT_STABLE_ID] as? String, session.stableID)
+        XCTAssertEqual((dict[SESSION_ARRANGEMENT_BOOKMARK] as? [AnyHashable: Any])?[KEY_GUID] as? String, "test-guid")
+        XCTAssertNotNil(dict[PTYSessionArrangementState.Key.shouldExpectPromptMarks])
+        XCTAssertNotNil(dict[SESSION_ARRANGEMENT_WORKING_DIRECTORY])
+        XCTAssertNil(dict[SESSION_ARRANGEMENT_CONTENTS])
+    }
 }

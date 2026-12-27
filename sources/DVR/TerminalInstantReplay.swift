@@ -67,7 +67,8 @@ final class TerminalInstantReplay: NSObject, InstantReplayControlsDelegate {
         if let frame = terminal.window?.frame {
             synthetic.savedWindowFrameForInstantReplay = NSValue(rect: frame)
         }
-        tab.setDvrIn(synthetic)
+        guard tab.install(synthetic, replacing: session) else { return }
+        synthetic.setDvr(dvr, live: session)
         setVisible(true)
     }
 
@@ -147,14 +148,16 @@ extension TerminalInstantReplay {
 
     @objc(makeSyntheticSessionFor:)
     func makeSyntheticSession(for live: PTYSession) -> PTYSession? {
-        guard let terminal, let tab = terminal.currentTab() else { return nil }
+        guard let terminal, let tab = terminal.tab(for: live), tab.realParentWindow() === terminal,
+              let source = live.view, tab.session(for: source) === live,
+              source.isDescendant(of: tab.realRootView) else { return nil }
         let profile = profile(for: live)
         guard iTermSessionLauncher.profileIsWellFormed(profile),
               let synthetic = PTYSession(synthetic: true) else { return nil }
         synthetic.profile = profile
         terminal.setupSession(synthetic, with: nil)
         synthetic.setSize(live.screen.size)
-        if let source = live.view, let view = synthetic.view {
+        if let view = synthetic.view {
             view.viewId = source.viewId
             _ = view.setShowTitle(source.showTitle(), adjustScrollView: true)
             _ = view.setShowBottomStatusBar(source.showBottomStatusBar(), adjustScrollView: true)
@@ -168,25 +171,37 @@ extension TerminalInstantReplay {
     @objc(restoreIfNeeded:)
     func restoreIfNeeded(_ synthetic: PTYSession?) {
         guard let synthetic, let live = synthetic.live, let terminal else { return }
-        if live.screen.dvr?.readOnly == true {
-            DispatchQueue.main.async { terminal.close() }
-        }
-        restore(live, replacing: synthetic)
+        let readOnly = live.screen.dvr?.readOnly == true
+        guard restore(live, replacing: synthetic) else { return }
+        if readOnly { DispatchQueue.main.async { [weak terminal] in terminal?.close() } }
     }
 
+    @discardableResult
     @objc(restoreLiveSession:replacing:)
-    func restore(_ live: PTYSession, replacing synthetic: PTYSession) {
-        guard let terminal else { return }
-        let tab = terminal.tab(for: synthetic)
-        refresh()
-        // Maximized tabs re-fit the live pane and restore the layout on unmaximize.
-        let frame = tab?.hasMaximizedPane() == true ? nil : synthetic.savedWindowFrameForInstantReplay?.rectValue
-        synthetic.restoreLiveSession(live, in: tab)
-        tab?.parentWindow = terminal
-        if let frame {
-            terminal.window?.setFrame(frame, display: true)
+    func restore(_ live: PTYSession, replacing synthetic: PTYSession) -> Bool {
+        guard let terminal, let tab = terminal.tab(for: synthetic), tab.realParentWindow() === terminal,
+              synthetic.live === live else { return false }
+        let focused = tab === terminal.currentTab() && tab.activeSession === synthetic
+        let frame = focused && !tab.isMaximized ? synthetic.savedWindowFrameForInstantReplay?.rectValue : nil
+        guard tab.showLiveSession(live, inPlaceOf: synthetic) else { return false }
+        live.restoreState(forZoom: synthetic.savedStateForZoom)
+        synthetic.softTerminate()
+        if let frame { terminal.window?.setFrame(frame, display: true) }
+        if focused { refresh() }
+        return true
+    }
+
+    @objc(restorePanesBeforeClosingTab:)
+    func restorePanesBeforeClosing(_ tab: PTYTab) {
+        for pane in tab.sessions() ?? [] {
+            var current = pane
+            while let live = current.live, restore(live, replacing: current) {
+                current = live
+            }
+            if current !== pane, current.live == nil {
+                current.view?.findDriver?.setFilterWithoutSideEffects("")
+            }
         }
-        terminal.window?.makeFirstResponder(tab?.activeSession?.mainResponder)
     }
 
     @objc func zoomOnSelection() {
@@ -210,7 +225,7 @@ extension TerminalInstantReplay {
             state.cursorVisible = false
         })
         synthetic.appendLines(in: lines, from: live)
-        tab.replaceActiveSession(withSyntheticSession: synthetic)
+        guard tab.install(synthetic, replacing: live) else { return }
         synthetic.savedStateForZoom = state
     }
 }

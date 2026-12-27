@@ -14,6 +14,7 @@
 #import "PTYSession.h"
 #import "PTYSplitView.h"
 #import "PTYTab.h"
+#import "iTermArrangementKeys.h"
 #import "SessionView.h"
 #import "TaskNotifier.h"
 #import "iTerm2SharedARC-Swift.h"
@@ -24,9 +25,6 @@
 #import "TmuxLayoutParser.h"
 
 @interface PTYTab (TmuxFilteredPaneLayoutTesting)
-- (void)replaceViewHierarchyWithParseTree:(NSMutableDictionary *)parseTree
-                           tmuxController:(TmuxController *)tmuxController;
-- (void)replaceActiveSessionWithSyntheticSession:(PTYSession *)newSession;
 - (void)setTmuxWindow:(int)window;
 @end
 
@@ -142,7 +140,7 @@
                                                   profile:@{}
                                              profileModel:nil];
     // A tmux tab gets its controller when it is opened from a tmux layout.
-    [tab setValue:_controller forKey:@"tmuxController_"];
+    [tab setTmuxController:_controller];
     [tab setTmuxWindow:1];
     for (PTYSession *session in panes) {
         session.delegate = tab;
@@ -153,7 +151,7 @@
     PTYSession *standIn = [[PTYSession alloc] initSynthetic:YES];
     standIn.view = [[SessionView alloc] initWithFrame:panes[2].view.frame];
     standIn.delegate = tab;
-    [tab replaceActiveSessionWithSyntheticSession:standIn];
+    XCTAssertTrue([tab installSyntheticSession:standIn replacing:panes[2]]);
     XCTAssertEqual(tab.activeSession, standIn);
     XCTAssertEqual(standIn.liveSession, panes[2]);
 
@@ -174,8 +172,8 @@
     NSArray<PTYSession *> *panes = nil;
     PTYTab *tab = [self tabWithFilteredPaneTwo:&standIn panes:&panes];
 
-    [tab replaceViewHierarchyWithParseTree:[self parseTreeForLayout:@"abcd,80x24,0,0[80x8,0,0,0,80x7,0,9,1,80x7,0,17,2]"]
-                            tmuxController:_controller];
+    [tab setTmuxLayout:[self parseTreeForLayout:@"abcd,80x24,0,0[80x8,0,0,0,80x7,0,9,1,80x7,0,17,2]"]
+         visibleLayout:nil tmuxController:_controller zoomed:@NO];
 
     XCTAssertEqual(tab.activeSession, standIn, @"focus must stay on the filtered pane, not jump to %%0");
     NSArray<PTYSession *> *tiled = tab.sessions;
@@ -183,6 +181,138 @@
     XCTAssertEqual(tiled[0], panes[0], @"pane %%0 keeps its slot");
     XCTAssertEqual(tiled[1], panes[1]);
     XCTAssertEqual(tiled[2], standIn, @"the stand-in stays in %%2's slot");
+}
+
+- (TmuxPaneLayout *)measureTree:(NSMutableDictionary *)tree filling:(NSSize)target {
+    return [[TmuxPaneLayout alloc] initWithTree:tree
+                                      cellSize:NSMakeSize(7.5, 16)
+                              dividerThickness:1
+                                       filling:target
+                                       measure:^NSSize(int pane, NSSize grid) {
+        return NSMakeSize(grid.width * 7.5, grid.height * 16 + (pane == 2 ? 20 : 0));
+    }];
+}
+
+- (void)testNestedFramesUseLocalOriginsAndKeepPaneMetadata {
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,81x25,0,0{39x25,0,0,0,41x25,40,0[41x12,40,0,1,41x12,40,13,2]}"];
+    NSMutableDictionary *leaf = [[TmuxLayoutParser sharedInstance] windowPane:2 inParseTree:tree];
+    leaf[kLayoutDictHotkeyKey] = @{ @"key": @"test" };
+    NSData *before = [NSPropertyListSerialization dataWithPropertyList:tree format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+    TmuxPaneLayout *layout = [self measureTree:tree filling:NSZeroSize];
+    XCTAssertTrue(NSEqualSizes(layout.size, NSMakeSize(601, 405)));
+    NSMutableArray *order = [NSMutableArray array];
+    NSDictionary *arrangement = [layout arrangementWithActivePane:2 session:^NSDictionary *(NSDictionary *raw) {
+        [order addObject:raw[kLayoutDictWindowPaneKey]];
+        return raw;
+    }];
+    XCTAssertEqualObjects(order, (@[ @0, @1, @2 ]));
+    NSDictionary *root = arrangement[TAB_ARRANGEMENT_ROOT];
+    NSDictionary *column = root[SUBVIEWS][1];
+    NSDictionary *bottom = column[SUBVIEWS][1];
+    XCTAssertEqualObjects(column[TAB_ARRANGEMENT_SPLITTER_FRAME][TAB_X], @293.5);
+    XCTAssertEqualObjects(bottom[TAB_ARRANGEMENT_SESSIONVIEW_FRAME][TAB_X], @0);
+    XCTAssertEqualObjects(bottom[TAB_ARRANGEMENT_SESSIONVIEW_FRAME][TAB_Y], @193);
+    XCTAssertEqualObjects(bottom[TAB_ARRANGEMENT_IS_ACTIVE], @YES);
+    XCTAssertNil(column[SUBVIEWS][0][TAB_ARRANGEMENT_IS_ACTIVE]);
+    XCTAssertEqualObjects(bottom[TAB_ARRANGEMENT_SESSION][kLayoutDictHotkeyKey], leaf[kLayoutDictHotkeyKey]);
+    XCTAssertEqualObjects(tree, [NSPropertyListSerialization propertyListWithData:before options:0 format:nil error:nil]);
+}
+
+- (void)testGrowthIsBoundedPerCellAndDoesNotAccumulate {
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,81x24,0,0{40x24,0,0,0,40x24,41,0,1}"];
+    TmuxPaneLayout *layout = [self measureTree:tree filling:NSMakeSize(611, 900)];
+    XCTAssertTrue(NSEqualSizes(layout.size, NSMakeSize(611, 400)));
+    NSDictionary *arrangement = [layout arrangementWithActivePane:0 session:^NSDictionary *(NSDictionary *raw) {
+        return raw;
+    }];
+    NSArray *children = arrangement[TAB_ARRANGEMENT_ROOT][SUBVIEWS];
+    XCTAssertEqualObjects(children[0][TAB_ARRANGEMENT_SESSIONVIEW_FRAME][TAB_WIDTH], @307.5);
+    XCTAssertEqualObjects(children[1][TAB_ARRANGEMENT_SESSIONVIEW_FRAME][TAB_WIDTH], @302.5);
+    XCTAssertEqualObjects(children[1][TAB_ARRANGEMENT_SESSIONVIEW_FRAME][TAB_X], @308.5);
+    XCTAssertTrue(NSEqualSizes([self measureTree:tree filling:NSMakeSize(1, 1)].size, NSMakeSize(601, 384)));
+    XCTAssertTrue(NSEqualSizes([self measureTree:tree filling:NSMakeSize(900, 1)].size, NSMakeSize(616, 384)));
+}
+
+- (void)testBareLeafAndBorderAdjustedHeight {
+    TmuxLayoutParser *parser = [TmuxLayoutParser sharedInstance];
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,80x24,0,0,0"];
+    [parser parseTree:tree adjustedForPaneBorderStatus:iTermTmuxPaneBorderStatusTop];
+    TmuxPaneLayout *layout = [self measureTree:[parser windowPane:0 inParseTree:tree] filling:NSZeroSize];
+    XCTAssertTrue(NSEqualSizes(layout.size, NSMakeSize(600, 368)));
+    NSDictionary *arrangement = [layout arrangementWithActivePane:0 session:^NSDictionary *(NSDictionary *raw) {
+        return raw;
+    }];
+    XCTAssertEqualObjects(arrangement[TAB_ARRANGEMENT_ROOT][SPLITTER_IS_VERTICAL], @YES);
+    XCTAssertEqualObjects(arrangement[TAB_ARRANGEMENT_ROOT][SUBVIEWS][0][TAB_ARRANGEMENT_IS_ACTIVE], @YES);
+}
+
+- (void)testCustomDividersApplyOnBothAxes {
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,81x25,0,0{39x25,0,0,0,41x25,40,0[41x12,40,0,1,41x12,40,13,2]}"];
+    TmuxPaneLayout *layout = [[TmuxPaneLayout alloc] initWithTree:tree
+                                                       cellSize:NSMakeSize(1, 1)
+                                               dividerThickness:2.5
+                                                        filling:NSZeroSize
+                                                        measure:^NSSize(int pane, NSSize grid) {
+        return grid;
+    }];
+    XCTAssertTrue(NSEqualSizes(layout.size, NSMakeSize(82.5, 26.5)));
+}
+
+- (void)testZoomReloadAndRestoreWithPaneBorder {
+    PTYSession *standIn = nil;
+    NSArray<PTYSession *> *panes = nil;
+    PTYTab *tab = [self tabWithFilteredPaneTwo:&standIn panes:&panes];
+    [tab setActiveSession:panes[1]];
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,92x20,0,0{30x20,0,0,0,30x20,31,0,1,30x20,62,0,2}"];
+    [_controller setPaneBorderStatus:iTermTmuxPaneBorderStatusTop forWindow:1];
+    [[TmuxLayoutParser sharedInstance] parseTree:tree adjustedForPaneBorderStatus:iTermTmuxPaneBorderStatusTop];
+    [tab setTmuxLayout:tree visibleLayout:nil tmuxController:_controller zoomed:@YES];
+    XCTAssertTrue(tab.isMaximized);
+    XCTAssertEqual(tab.rootView.subviews.count, 1u);
+    XCTAssertEqual(panes[1].savedGridSize.width, 92);
+    XCTAssertEqual(panes[1].savedGridSize.height, 19);
+    [tab reloadTmuxLayout];
+    XCTAssertTrue(tab.isMaximized);
+    XCTAssertEqual(panes[1].savedGridSize.height, 19);
+    [tab setTmuxLayout:tree visibleLayout:nil tmuxController:_controller zoomed:@NO];
+    XCTAssertFalse(tab.isMaximized);
+    XCTAssertEqualObjects(tab.sessions, (@[panes[0], panes[1], standIn]));
+    XCTAssertEqual(panes[1].savedGridSize.width, 30);
+    XCTAssertEqual(panes[1].savedGridSize.height, 19);
+}
+
+- (void)testInvalidLayoutsDoNotDisplacePanes {
+    PTYSession *standIn = nil;
+    NSArray<PTYSession *> *panes = nil;
+    PTYTab *tab = [self tabWithFilteredPaneTwo:&standIn panes:&panes];
+    NSView *root = tab.rootView;
+    NSMutableDictionary *duplicate = [self parseTreeForLayout:@"abcd,81x24,0,0{40x24,0,0,0,40x24,41,0,0}"];
+    XCTAssertNil([self measureTree:duplicate filling:NSZeroSize]);
+    [tab setTmuxLayout:duplicate visibleLayout:nil tmuxController:_controller zoomed:@NO];
+    XCTAssertEqual(tab.rootView, root);
+    XCTAssertEqual(tab.activeSession, standIn);
+    XCTAssertEqualObjects(tab.sessions, (@[panes[0], panes[1], standIn]));
+}
+
+- (void)testResizeValidatesLastPaneBeforeTouchingEarlierPanes {
+    PTYSession *standIn = nil;
+    NSArray<PTYSession *> *panes = nil;
+    PTYTab *tab = [self tabWithFilteredPaneTwo:&standIn panes:&panes];
+    NSRect original = panes[0].view.frame;
+    NSMutableDictionary *tree = [self parseTreeForLayout:@"abcd,92x20,0,0{30x20,0,0,0,30x20,31,0,1,30x20,62,0,3}"];
+    TmuxPaneLayout *layout = [self measureTree:tree filling:NSZeroSize];
+    XCTAssertNotNil(layout);
+    XCTAssertNil([layout resizePlanForRoot:tab.rootView tab:tab]);
+    XCTAssertTrue(NSEqualRects(original, panes[0].view.frame));
+    tree = [self parseTreeForLayout:@"abcd,92x20,0,0{30x20,0,0,0,30x20,31,0,1,30x20,62,0,2}"];
+    layout = [self measureTree:tree filling:NSZeroSize];
+    TmuxPaneResizePlan *plan = [layout resizePlanForRoot:tab.rootView tab:tab];
+    XCTAssertNotNil(plan);
+    [plan apply];
+    XCTAssertEqual(tab.activeSession, standIn);
+    XCTAssertEqual(NSMinX(standIn.view.frame), 452);
+    XCTAssertEqual(NSHeight(standIn.view.frame), 340);
+    XCTAssertEqual(NSWidth(panes[0].view.frame), 225);
 }
 
 @end

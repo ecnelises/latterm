@@ -827,4 +827,75 @@ final class PTYSessionPasteCoordinator: NSObject, iTermPasteHelperDelegate, iTer
         scpFile.upload()
         return scpFile
     }
+
+    @objc(sendTextSlowly:)
+    func sendTextSlowly(_ text: String) {
+        guard let pasteHelper = session?.pasteHelper,
+              let event = pasteHelper.pasteEvent(
+                  with: text,
+                  slowly: false,
+                  escapeShellChars: false,
+                  isUpload: false,
+                  allowBracketing: true,
+                  tabTransform: .tabTransformNone,
+                  spacesPerTab: 0,
+                  progress: { _ in }
+              ) else { return }
+        event.defaultChunkSize = 80
+        event.defaultDelay = 0.02
+        event.chunkKey = ""
+        event.delayKey = ""
+        event.flags = .pasteFlagsDisableWarnings
+        pasteHelper.try(to: event)
+    }
+}
+
+// MARK: - Wave 29 Swift Implementations
+
+extension PTYSession {
+    @objc(runCommand:inDirectory:onHost:asUser:)
+    func runCommand(
+        _ command: String?,
+        inDirectory directory: String?,
+        onHost hostname: String?,
+        asUser username: String?
+    ) {
+        let text = PTYSessionTerminalPolicyCoordinator.formattedShellCommand(
+            command ?? "",
+            inDirectory: directory,
+            onHost: hostname,
+            asUser: username
+        )
+        swiftState.pasteCoordinator.pasteCommand(text)
+    }
+
+    // MARK: - Wave 32 Paste & Composer Actions
+
+    @objc(swiftOpenAdvancedPasteWithText:escaping:)
+    func swiftOpenAdvancedPaste(withText text: String, escaping: iTermSendTextEscaping) {
+        DLog("openAdvancedPasteWithText:\(text) escaping:\(escaping.rawValue)")
+        let escaped = iTermKeyBindingAction.escapedText(text, mode: escaping)
+        let pasteboard = NSPasteboard.general
+        pasteboard.declareTypes([.string], owner: self)
+        pasteboard.setString(escaped, forType: .string)
+        showAdvancedPasteWithZeroFlags()
+    }
+
+    @objc(openComposerWithString:escaping:)
+    func openComposer(with text: String?, escaping: iTermSendTextEscaping) {
+        let escaped = iTermKeyBindingAction.escapedText(text ?? "", mode: escaping)
+        composerManager.showOrAppendToDropdown(with: escaped)
+    }
+
+    // MARK: - Wave 37 Swift Implementations
+
+    @objc(pasteString:flags:)
+    func paste(_ theString: String, flags: PTYSessionPasteFlags) {
+        swiftState.pasteCoordinator.paste(theString, flags: flags)
+    }
+
+    @objc(pasteLiteralString:afterDelay:)
+    func pasteLiteralString(_ string: String, afterDelay delay: TimeInterval) {
+        pasteHelper?.pasteLiteralString(string, afterDelay: delay)
+    }
 }

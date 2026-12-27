@@ -206,4 +206,565 @@ import AppKit
             session.fetchAutoLogFilename(completion: resume)
         }
     }
+
+    @objc(finishRestorationForSession:)
+    static func finishRestoration(for session: PTYSession) {
+        if let filter = session.foundingArrangement?[PTYSessionArrangementState.Key.filter] as? String,
+           !filter.isEmpty {
+            session.delegate?.session(session, setFilter: filter)
+        }
+        if let noteModel = session.sessionNoteModel, noteModel.hasContent {
+            session.view?.restoreSessionNote(with: noteModel)
+        }
+    }
+
+    @objc(newSessionForChannelID:command:parentSession:)
+    static func newSession(
+        forChannelID channelID: String,
+        command: String,
+        parentSession: PTYSession
+    ) -> PTYSession? {
+        let arrangement = PTYSessionArrangementState.arrangement(
+            forChannelID: channelID,
+            profile: parentSession.profile ?? [:],
+            workingDirectory: parentSession.genericScope.value(forVariableName: iTermVariableKeySessionPath) as? String,
+            size: parentSession.screen.size
+        )
+        let frame = parentSession.view?.frame ?? .zero
+        return session(
+            fromArrangement: arrangement as NSDictionary,
+            named: command,
+            in: SessionView(frame: frame),
+            delegate: nil,
+            objectType: .paneObject,
+            partialAttachments: nil,
+            options: nil
+        )
+    }
+
+    @objc(sessionFromArrangement:named:inView:withDelegate:forObjectType:partialAttachments:options:)
+    static func session(
+        fromArrangement arrangement: NSDictionary,
+        named arrangementName: String?,
+        in sessionView: SessionView,
+        delegate: PTYSessionDelegate?,
+        objectType: iTermObjectType,
+        partialAttachments: NSDictionary?,
+        options: NSDictionary?
+    ) -> PTYSession? {
+        RLog("Restoring session from arrangement")
+
+        let restoredProfile = PTYSessionArrangementProfile(arrangement: arrangement)
+        let theBookmark = restoredProfile.profile ?? [:]
+        guard let session = PTYSession(synthetic: false) else {
+            return nil
+        }
+        let founding = (arrangement as? [AnyHashable: Any])?.filter {
+            ($0.key as? String) != SESSION_ARRANGEMENT_CONTENTS
+        }
+        session.foundingArrangement = founding
+        session.view = sessionView
+        session.swiftState.geometryAndBindingsCoordinator.savedGridSize =
+            PTYSessionArrangementState.savedGridSize(from: arrangement)
+        sessionView.findDriverDelegate = session
+        session.profile = theBookmark
+
+        session.setScreenSize(sessionView.frame.size, parent: delegate?.realParentWindow())
+
+        // Note: tmux panes are deliberately not seeded with focus reporting here. Each pane's
+        // emulator enables focus reporting only when its foreground app emits DECSET 1004 (which
+        // tmux forwards in %output), matching non-tmux sessions. Previously we force-enabled focus
+        // reporting on every pane whenever the tmux server had focus-events on, which injected stray
+        // focus reports into panes whose apps never asked for them (issue 12933).
+
+        let state = arrangement[PTYSessionArrangementState.Key.tmuxState] as? [AnyHashable: Any]
+        if state != nil, let fields = arrangement as? [AnyHashable: Any] {
+            // For tmux tabs, get the size from the arrangement instead of the containing view because
+            // it helps things to line up correctly.
+            session.restoreGridSize(from: fields)
+        }
+        session.setPreferencesFromAddressBookEntry(theBookmark)
+        session.loadInitialColorTableAndResetCursorGuide()
+        session.delegate = delegate
+
+        let savedProgram = PTYSessionArrangementProgram(arrangement: arrangement)
+        session.swiftState.launchProgram = savedProgram
+        if let pendingJumps = PTYSessionArrangementState.reconnectionInfos(from: arrangement) {
+            session.setPendingSSHJumps(pendingJumps)
+        }
+
+        session.shortLivedSingleUse =
+            (arrangement[PTYSessionArrangementState.Key.shortLivedSingleUse] as? NSNumber)?.boolValue ?? false
+        session.hostnameToShell =
+            (arrangement[PTYSessionArrangementState.Key.hostnameToShell] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary
+        _ = session.genericScope.setValue(
+            session.bestGuessAtUserShell(withPath: false),
+            forVariableNamed: iTermVariableKeyShell
+        )
+        let isArchive = options?[PTYSessionArrangementOptionsArchive] != nil
+        session.setArchiveFlag(isArchive)
+
+        let restoration = PTYSessionRestoration(
+            session: session,
+            arrangement: arrangement,
+            startingUp: iTermController.sharedInstance().startingUp
+        )
+        session.setArrangementGUID(restoration.guid)
+        if restoration.adoptIdentity, let guid = restoration.guid {
+            let stableID = (arrangement as? [AnyHashable: Any]).flatMap {
+                PTYSession.stableID(inArrangement: $0)
+            }
+            session.adoptRestoredIdentity(withGUID: guid, stableID: stableID)
+        }
+        weak let weakDelegate = delegate
+        restoration.resolve(
+            session,
+            arrangement: arrangement,
+            options: options,
+            attachments: partialAttachments
+        ) { current in
+            restoreSession(
+                current,
+                fromPlan: restoration,
+                arrangement: arrangement,
+                named: arrangementName,
+                objectType: objectType,
+                delegate: current.delegate ?? weakDelegate,
+                profile: restoredProfile,
+                options: options,
+                partialAttachments: partialAttachments
+            )
+        }
+        return session
+    }
+
+    private static func restoreSession(
+        _ session: PTYSession,
+        fromPlan restoration: PTYSessionRestoration,
+        arrangement: NSDictionary,
+        named arrangementName: String?,
+        objectType: iTermObjectType,
+        delegate: PTYSessionDelegate?,
+        profile restoredProfile: PTYSessionArrangementProfile,
+        options: NSDictionary?,
+        partialAttachments: NSDictionary?
+    ) {
+        session.setAbortBuryFlag(restoration.abortBury)
+        let sessionView = session.view
+        let state = arrangement[PTYSessionArrangementState.Key.tmuxState] as? [AnyHashable: Any]
+        if restoration.restoreContents, let contents = restoration.contents {
+            restoreContents(
+                of: session,
+                from: contents,
+                includeRestorationBanner: restoration.needsLaunch,
+                reattached: restoration.attached,
+                isArchive: session.isArchive,
+                largeContentProvider: options?[PTYSessionArrangementOptionsLargeContentProvider] as? iTermLargeContentProvider
+            )
+        }
+        if arrangement[SESSION_ARRANGEMENT_TMUX_PANE] == nil {
+            session.restoreKeyLabels(fromArrangement: arrangement as? [AnyHashable: Any] ?? [:],
+                                     updateStatusLine: restoration.restoreContents)
+        }
+        if restoration.needsLaunch {
+            session.resetForRelaunch()
+        }
+
+        if let selectionDict = arrangement[PTYSessionArrangementState.Key.selection] as? [AnyHashable: Any] {
+            session.textview?.selection.setFromDictionaryValue(
+                selectionDict,
+                width: session.screen.width(),
+                totalScrollbackOverflow: session.screen.totalScrollbackOverflow()
+            )
+        }
+        session.screen.performBlock(joinedThreads: { _, mutableState, screenDelegate in
+            if let screenDelegate {
+                mutableState.restoreInitialSize(with: screenDelegate)
+            }
+        })
+        session.swiftState.displayCoordinator.updateMarksMinimapRangeOfVisibleLines()
+
+        PTYSessionArrangementState.restoreLastPrompt(arrangement, session: session)
+
+        // If this session was the visible/anchor member of a workgroup peer
+        // group, hand the opaque descriptor to the restoration coordinator;
+        // it rebuilds the peer group (adopting the embedded buried members)
+        // once the window/tab finishes restoring.
+        let workgroupState = arrangement[SESSION_ARRANGEMENT_WORKGROUP]
+        if PTYSessionArrangementState.shouldRegisterWorkgroupRestoration(
+            workgroupState: workgroupState,
+            isArchive: session.isArchive
+        ), let workgroupDict = workgroupState as? [AnyHashable: Any] {
+            iTermWorkgroupRestoration.registerForRestoration(session: session, state: workgroupDict)
+        }
+
+        restoration.resume(
+            session,
+            arrangement: arrangement,
+            named: arrangementName,
+            type: objectType
+        ) {
+            finishInitializingArrangementOriginatedSession(
+                session,
+                arrangement: arrangement,
+                arrangementName: arrangementName,
+                attachedToServer: restoration.attached,
+                partialAttachments: partialAttachments,
+                delegate: delegate,
+                didRestoreContents: restoration.restoreContents,
+                needDivorce: restoredProfile.needsDivorce,
+                objectType: objectType,
+                sessionView: sessionView,
+                shouldEnterTmuxMode: restoration.shouldEnterTmuxMode,
+                state: state,
+                tmuxDCSIdentifier: arrangement[SESSION_ARRANGEMENT_TMUX_DCS_ID] as? String,
+                missingProfile: restoredProfile.missingProfile
+            )
+            session.didFinishInitialization()
+        }
+    }
+
+    // WARNING: This leaves the screen with the wrong size! Call -restoreInitialSize afterwards.
+    private static func restoreContents(
+        of session: PTYSession,
+        from dict: NSDictionary,
+        includeRestorationBanner: Bool,
+        reattached: Bool,
+        isArchive: Bool,
+        largeContentProvider: iTermLargeContentProvider?
+    ) {
+        let screen = session.screen
+        screen.restore(
+            from: dict as? [AnyHashable: Any] ?? [:],
+            includeRestorationBanner: includeRestorationBanner,
+            reattached: reattached,
+            isArchive: isArchive,
+            largeContentProvider: largeContentProvider
+        )
+        screen.enumeratePortholes { immutableMark in
+            PortholeRegistry.instance.set(immutableMark.uniqueIdentifier, mark: immutableMark)
+            if let porthole = session.textview?.hydratePorthole(immutableMark) {
+                session.textview?.addPorthole(porthole)
+            } else {
+                screen.mutateAsynchronously { _, mutableState, _ in
+                    if let progenitor = immutableMark.progenitor() {
+                        mutableState.mutableIntervalTree().remove(progenitor)
+                    }
+                }
+            }
+        }
+        if let lastRemoteHost = screen.lastRemoteHost() {
+            let pwd = screen.workingDirectory(onLine: screen.numberOfLines())
+            session.restoreCurrentRemoteHost(lastRemoteHost, pwd: pwd)
+        }
+
+        let enabled = screen.terminalSoftAlternateScreenMode
+        let showing = screen.showingAlternateScreen()
+        session.screenSoftAlternateScreenModeDidChange(to: enabled, showingAltScreen: showing)
+        // Do this to force the hostname variable to be updated.
+        _ = session.currentHost
+    }
+
+    private static func finishInitializingArrangementOriginatedSession(
+        _ session: PTYSession,
+        arrangement: NSDictionary,
+        arrangementName: String?,
+        attachedToServer: Bool,
+        partialAttachments: NSDictionary?,
+        delegate: PTYSessionDelegate?,
+        didRestoreContents: Bool,
+        needDivorce: Bool,
+        objectType: iTermObjectType,
+        sessionView: SessionView?,
+        shouldEnterTmuxMode: Bool,
+        state: [AnyHashable: Any]?,
+        tmuxDCSIdentifier: String?,
+        missingProfile: Bool
+    ) {
+        if needDivorce {
+            session.divorceAddressBookEntryFromPreferences()
+            session.sessionProfileDidChange()
+        }
+
+        // This is done after divorce out of paranoia, since it will modify the profile.
+        if let shortcutDictionary = arrangement[PTYSessionArrangementState.Key.hotkey] as? [AnyHashable: Any] {
+            session.restoreArrangementSessionHotkeyDictionary(shortcutDictionary)
+        }
+
+        let screen = session.screen
+        screen.performBlock(joinedThreads: { _, mutableState, _ in
+            if let history = arrangement[PTYSessionArrangementState.Key.tmuxHistory] as? TmuxHistory {
+                mutableState.setHistory(history)
+            }
+            if let altHistory = arrangement[PTYSessionArrangementState.Key.tmuxAltHistory] as? TmuxHistory {
+                mutableState.setAltScreen(altHistory.data)
+            }
+        })
+        PTYSessionArrangementState.restorePresentation(arrangement, session: session, attached: attachedToServer)
+
+        if didRestoreContents && attachedToServer {
+            let shouldExpect = PTYSessionArrangementState.shouldExpectPromptMarks(in: arrangement)
+            screen.performBlock(joinedThreads: { _, mutableState, _ in
+                mutableState.shouldExpectPromptMarks = shouldExpect
+            })
+        }
+
+        session.textview?.timestampBaseline =
+            (arrangement[PTYSessionArrangementState.Key.timestampBaseline] as? NSNumber)?.doubleValue ?? 0
+        session.channelUID = (arrangement[PTYSessionArrangementState.Key.channelID] as? String).map { $0 }
+        if let commands = arrangement[PTYSessionArrangementState.Key.commands] as? [Any] {
+            session.restoreShellCommandHistory(commands)
+        }
+        PTYSessionArrangementState.restoreClippings(arrangement, session: session)
+        session.restoreDirectoryTracker(fromArrangement: arrangement as? [AnyHashable: Any] ?? [:])
+
+        if let apsState = arrangement[PTYSessionArrangementState.Key.aps] as? [AnyHashable: Any] {
+            session.automaticProfileSwitcher = iTermAutomaticProfileSwitcher(
+                delegate: session.swiftState.profileAndLoggingCoordinator,
+                savedState: apsState
+            )
+        }
+        if didRestoreContents {
+            session.arrangementSSHState =
+                (arrangement[PTYSessionArrangementState.Key.sshState] as? NSNumber)?.uintValue ?? 0
+        }
+        session.cursorTypeOverride = arrangement[PTYSessionArrangementState.Key.cursorTypeOverride] as? NSNumber
+        if let tabStatusDict = arrangement[PTYSessionArrangementState.Key.tabStatus] as? NSDictionary {
+            let tabStatus = iTermSessionTabStatus.fromArrangementDictionary(tabStatusDict, sessionID: session.guid)
+            session.restoreTabStatus(tabStatus)
+        }
+        if let sessionNoteDict = arrangement[PTYSessionArrangementState.Key.sessionNote] as? NSDictionary {
+            session.sessionNoteModel = SessionNoteModel.fromArrangement(sessionNoteDict)
+        }
+        if didRestoreContents && attachedToServer {
+            if let alertOnNextMark = arrangement[PTYSessionArrangementState.Key.alertOnNextMark] as? NSNumber {
+                session.alertOnNextMark = alertOnNextMark.boolValue
+            }
+            if let locked = arrangement[PTYSessionArrangementState.Key.locked] as? NSNumber {
+                session.locked = locked.boolValue
+            }
+            if let cursorGuide = arrangement[PTYSessionArrangementState.Key.cursorGuide] as? NSNumber {
+                session.textview?.highlightCursorLine = cursorGuide.boolValue
+            }
+            session.recordLastRemoteHost(inDirectoryTracker: screen.lastRemoteHost())
+        }
+
+        // Clear any stale send-modifier state from the arrangement before applying
+        // tmux state, so that setTmuxState: (which may set sendModifiers[4] from
+        // pane_key_mode) is not subsequently wiped out by the reset.
+        if !attachedToServer {
+            screen.performBlock(joinedThreads: { terminal, _, _ in
+                terminal?.resetKeyReportingModeLocally()
+            })
+        }
+        if let state {
+            session.setTmuxState(state)
+        }
+        if let liveArrangement = arrangement[SESSION_ARRANGEMENT_LIVE_SESSION] as? NSDictionary {
+            let liveView = SessionView(frame: sessionView?.frame ?? .zero)
+            session.attachMetalGlueDataSource(to: liveView)
+            session.textview?.cursorVisible = false
+            let liveOptions: NSDictionary? = session.isArchive ? [PTYSessionArrangementOptionsArchive: true] : nil
+            if let liveSession = self.session(
+                fromArrangement: liveArrangement,
+                named: nil,
+                in: liveView,
+                delegate: delegate,
+                objectType: objectType,
+                partialAttachments: partialAttachments,
+                options: liveOptions
+            ) {
+                delegate?.session(session, setLive: liveSession)
+            }
+        }
+        if shouldEnterTmuxMode {
+            // Restored a tmux gateway session.
+            if let tmuxDCSIdentifier {
+                session.startTmuxMode(tmuxDCSIdentifier)
+            }
+            session.tmuxController?.sessionChanged(
+                to: arrangement[SESSION_ARRANGEMENT_TMUX_GATEWAY_SESSION_NAME] as? String ?? "",
+                sessionId: (arrangement[SESSION_ARRANGEMENT_TMUX_GATEWAY_SESSION_ID] as? NSNumber)?.int32Value ?? 0
+            )
+            session.kickOffTmux(forRestoration: true)
+        }
+        if missingProfile,
+           PTYSessionArrangementState.hasBrokenArrangementProfile(in: arrangement) {
+            session.naggingController.offerToFixSessionWithBrokenArrangementProfile(
+                in: arrangementName ?? "",
+                guid: arrangement[SESSION_ARRANGEMENT_GUID] as? String ?? ""
+            )
+        }
+        let path = screen.workingDirectory(onLine: screen.numberOfScrollbackLines() + screen.cursorY() - 1)
+        _ = session.genericScope.setValue(path, forVariableNamed: iTermVariableKeySessionPath)
+
+        session.nameController.setNeedsUpdate()
+        session.nameController.updateIfNeeded()
+        session.swiftState.naggingCoordinator.setOriginating(
+            arrangement: arrangement.copy() as? [AnyHashable: Any],
+            name: arrangementName
+        )
+    }
+}
+
+extension PTYSession {
+    @objc(prepareParserForRestoration:gateway:)
+    func prepareParser(forRestoration arrangement: [AnyHashable: Any], gateway: Bool) {
+        if let json = arrangement[SESSION_ARRANGEMENT_CONDUCTOR] as? String {
+            let newConductor = MainActor.assumeIsolated {
+                Conductor.create(json, delegate: swiftState.sshCoordinator)
+            }
+            replaceSSHConductor(with: newConductor, removeChannelClients: false)
+            if newConductor != nil {
+                swiftState.sshCoordinator.updateVariablesFromConductor()
+            }
+        }
+        let tree: [AnyHashable: Any]?
+        if conductor != nil, let data = arrangement["Conductor Parser Tree"] as? Data {
+            tree = NSDictionary.it_(fromKeyValueCodedData: data) as? [AnyHashable: Any]
+        } else {
+            tree = nil
+        }
+        let tmuxDCSID = arrangement[SESSION_ARRANGEMENT_TMUX_DCS_ID] as? String
+        let conductorDCSID = arrangement["Conductor DCS ID"] as? String
+        screen.performBlock(joinedThreads: { terminal, _, _ in
+            if gateway, let tmuxDCSID {
+                terminal?.parser?.startTmuxRecoveryMode(withID: tmuxDCSID)
+            }
+            if let tree, let conductorDCSID {
+                terminal?.parser?.startConductorRecoveryMode(withID: conductorDCSID, tree: tree)
+            }
+        })
+    }
+}
+
+// MARK: - Wave 29 Swift Implementations
+
+extension PTYSession {
+    @objc(drawArrangementPreview:frame:dark:)
+    static func drawArrangementPreview(_ arrangement: [AnyHashable: Any], frame: NSRect, dark: Bool) {
+        let bookmarkDict = arrangement[SESSION_ARRANGEMENT_BOOKMARK] as? [AnyHashable: Any]
+        let guid = bookmarkDict?[KEY_GUID] as? String
+        let modelBookmark = guid.flatMap { ProfileModel.sharedInstance()?.bookmark(withGuid: $0) }
+        let theBookmark = modelBookmark ?? bookmarkDict ?? [:]
+        let color = iTermProfilePreferences.color(forKey: KEY_BACKGROUND_COLOR, dark: dark, profile: theBookmark)
+        color?.set()
+        frame.fill()
+    }
+
+    @objc(setSizeFromArrangement:)
+    func restoreGridSize(from arrangement: [AnyHashable: Any]) {
+        setSize(PTYSessionArrangementState.savedGridSize(from: arrangement as NSDictionary))
+    }
+
+    @objc(repairedArrangement:settingCustomLocale:)
+    static func repairedArrangement(_ arrangement: [AnyHashable: Any], settingCustomLocale lang: String?) -> [AnyHashable: Any] {
+        (PTYSessionArrangementProfile.repair(arrangement: arrangement as NSDictionary, customLocale: lang) as? [AnyHashable: Any]) ?? [:]
+    }
+
+    @objc func didFinishRestoration() {
+        PTYSessionRestoration.finishRestoration(for: self)
+    }
+
+    @objc(newSessionForChannelID:command:)
+    func newSession(forChannelID channelID: String, command: String) -> PTYSession? {
+        PTYSessionRestoration.newSession(forChannelID: channelID, command: command, parentSession: self)
+    }
+
+    @objc(sessionFromArrangement:named:inView:withDelegate:forObjectType:partialAttachments:options:)
+    static func session(
+        fromArrangement arrangement: [AnyHashable: Any],
+        named arrangementName: String?,
+        in sessionView: SessionView?,
+        with delegate: PTYSessionDelegate?,
+        for objectType: iTermObjectType,
+        partialAttachments: [AnyHashable: Any]?,
+        options: [AnyHashable: Any]?
+    ) -> PTYSession? {
+        guard let sessionView else {
+            return nil
+        }
+        return PTYSessionRestoration.session(
+            fromArrangement: arrangement as NSDictionary,
+            named: arrangementName,
+            in: sessionView,
+            delegate: delegate,
+            objectType: objectType,
+            partialAttachments: partialAttachments as NSDictionary?,
+            options: options as NSDictionary?
+        )
+    }
+
+    @objc(arrangementWithName:hasBadPWD:)
+    func arrangement(withName arrangementName: String, hasBadPWD pwd: String) {
+        guard let guid = arrangementGUIDValue,
+              iTermController.sharedInstance().arrangement(withName: arrangementName, hasSessionWithGUID: guid, pwd: pwd) else {
+            return
+        }
+        naggingController.arrangement(withName: arrangementName, hasInvalidPWD: pwd, forSessionWithGuid: guid)
+    }
+
+    @discardableResult
+    @objc(encodeArrangementWithContents:encoder:)
+    func encodeArrangement(withContents includeContents: Bool, encoder result: iTermEncoderAdapter) -> Bool {
+        encodeArrangement(
+            withContents: includeContents,
+            encoder: result,
+            replacementProfile: nil,
+            saveProgram: true,
+            pendingJumps: nil,
+            options: nil
+        )
+    }
+
+    @discardableResult
+    @objc(encodeArrangementWithContents:encoder:replacementProfile:saveProgram:pendingJumps:options:)
+    func encodeArrangement(
+        withContents includeContents: Bool,
+        encoder result: iTermEncoderAdapter,
+        replacementProfile: [AnyHashable: Any]?,
+        saveProgram: Bool,
+        pendingJumps: [SSHReconnectionInfoObjC]?,
+        options: [AnyHashable: Any]?
+    ) -> Bool {
+        PTYSessionArrangementState.encodeArrangement(
+            of: self,
+            includeContents: includeContents,
+            encoder: result,
+            replacementProfile: replacementProfile,
+            saveProgram: saveProgram,
+            pendingJumps: pendingJumps,
+            options: options as NSDictionary?
+        )
+    }
+
+    @objc(arrangementForChannelID:profile:workingDirectory:size:)
+    static func arrangement(
+        forChannelID channelID: String,
+        profile: [AnyHashable: Any],
+        workingDirectory: String?,
+        size: VT100GridSize
+    ) -> [AnyHashable: Any] {
+        PTYSessionArrangementState.arrangement(
+            forChannelID: channelID,
+            profile: profile,
+            workingDirectory: workingDirectory,
+            size: size
+        )
+    }
+
+    @objc(arrangementFromTmuxParsedLayout:bookmark:tmuxController:window:)
+    static func arrangement(
+        fromTmuxParsedLayout parseNode: [AnyHashable: Any],
+        bookmark: [AnyHashable: Any],
+        tmuxController: TmuxController,
+        window: Int32
+    ) -> [AnyHashable: Any] {
+        PTYSessionArrangementState.arrangementFromTmuxParsedLayout(
+            parseNode,
+            bookmark: bookmark,
+            tmuxController: tmuxController,
+            window: window
+        )
+    }
 }
