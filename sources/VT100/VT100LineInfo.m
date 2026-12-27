@@ -200,6 +200,32 @@ int64_t VT100LineInfoAllocateGenerationBlock(int64_t count) {
     iTermMetadataRelease(mutableCopy);
 }
 
+- (void)copyMetadataFromLineInfo:(VT100LineInfo *)source {
+    if (!source || source == self) {
+        return;
+    }
+    if (source->_metadata.externalAttributes == NULL) {
+        if (_metadata.externalAttributes != NULL) {
+            iTermMetadataRelease(_metadata);
+            _metadata.externalAttributes = NULL;
+            _cachedEncodedMetadata = nil;
+        }
+        if (_metadata.timestamp != source->_metadata.timestamp ||
+            _metadata.rtlFound != source->_metadata.rtlFound ||
+            _metadata.lineAttribute != source->_metadata.lineAttribute) {
+            _metadata.timestamp = source->_metadata.timestamp;
+            _metadata.rtlFound = source->_metadata.rtlFound;
+            _metadata.lineAttribute = source->_metadata.lineAttribute;
+            _cachedEncodedMetadata = nil;
+        }
+        return;
+    }
+    iTermMetadata copy = iTermMetadataCopy(source->_metadata);
+    iTermMetadataRelease(_metadata);
+    _metadata = copy;
+    _cachedEncodedMetadata = nil;
+}
+
 - (iTermExternalAttributeIndex *)externalAttributesCreatingIfNeeded:(BOOL)create {
     _cachedEncodedMetadata = nil;
     return create ? iTermMetadataGetExternalAttributesIndexCreatingIfNeeded(&_metadata) : iTermMetadataGetExternalAttributesIndex(_metadata);

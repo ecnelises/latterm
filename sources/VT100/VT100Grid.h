@@ -243,6 +243,8 @@ makeCursorLineSoft:(BOOL)makeCursorLineSoft;
                           delegate:(id<VT100GridDelegate>)delegate;
 
 - (VT100Grid *)copy;
+// Returns YES when this grid and `other` currently share the same copy-on-write cell slab.
+- (BOOL)sharesCellStorageWithGrid:(VT100Grid *)other;
 
 - (screen_char_t *)screenCharsAtLineNumber:(int)lineNumber;
 

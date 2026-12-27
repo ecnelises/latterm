@@ -2058,7 +2058,7 @@ class VT100GridTests: XCTestCase {
 
         for y in 0..<frameHeight {
             let line = grid.screenChars(atLineNumber: y)
-            memcpy(&frame[offset], line, MemoryLayout<screen_char_t>.size * Int(frameWidth + 1))
+            memcpy(&frame[offset], line, MemoryLayout<screen_char_t>.size * Int(frameWidth))
             offset += Int(frameWidth)
         }
 
@@ -4453,7 +4453,9 @@ extension VT100GridTests {
         original[0].code = 90
         XCTAssertEqual(copy.immutableScreenChars(atLineNumber: 0)[0].code, 98)
         grid.size = VT100GridSize(width: 8, height: 2)
-        XCTAssertEqual(first.bytes.assumingMemoryBound(to: screen_char_t.self)[0].code, 90)
+        // Under CoW, mutating `grid` detaches it from the shared slab retained by `copy` and
+        // `first`, so `first` safely preserves the pre-mutation snapshot (98) across detach/resize.
+        XCTAssertEqual(first.bytes.assumingMemoryBound(to: screen_char_t.self)[0].code, 98)
         XCTAssertEqual(grid.immutableScreenChars(atLineNumber: 0)[0].code, 0)
         XCTAssertEqual(copy.immutableScreenChars(atLineNumber: 2)[0].code, 100)
     }
@@ -4693,5 +4695,87 @@ extension VT100GridTests {
 
         let restored = VT100Grid(dictionary: gridDict, delegate: nil)!
         XCTAssertEqual(restored.contentGeneration, gen)
+    }
+
+    func testCopyOnWriteCellStorageSharesAndDetachesOnWrite() {
+        let grid = VT100Grid(size: VT100GridSize(width: 8, height: 4), delegate: nil)!
+        append(strings: ["hello", "world"], toGrid: grid, lineBuffer: LineBuffer())
+
+        // copy() shares the underlying cell slab in O(1).
+        let snapshot = grid.copy()!
+        XCTAssertTrue(grid.sharesCellStorage(with: snapshot))
+        XCTAssertEqual(snapshot.immutableScreenChars(atLineNumber: 0)![0].code, UInt16(Character("h").asciiValue!))
+
+        // Mutating the source detaches without mutating the snapshot.
+        let mutableRow = grid.screenChars(atLineNumber: 0)!
+        mutableRow[0].code = UInt16(Character("H").asciiValue!)
+        XCTAssertFalse(grid.sharesCellStorage(with: snapshot))
+        XCTAssertEqual(grid.immutableScreenChars(atLineNumber: 0)![0].code, UInt16(Character("H").asciiValue!))
+        XCTAssertEqual(snapshot.immutableScreenChars(atLineNumber: 0)![0].code, UInt16(Character("h").asciiValue!))
+
+        // copyDirtyFromGrid:didScroll:YES also forks the slab in O(1).
+        let synced = VT100Grid(size: VT100GridSize(width: 8, height: 4), delegate: nil)!
+        synced.copyDirty(from: grid, didScroll: true)
+        XCTAssertTrue(synced.sharesCellStorage(with: grid))
+
+        // Retaining orderedLines across detach keeps DVR backing memory valid.
+        let dvrRows = synced.orderedLines() as! [NSData]
+        let firstByteBefore = dvrRows[0].bytes.load(fromByteOffset: 0, as: screen_char_t.self).code
+        XCTAssertEqual(firstByteBefore, UInt16(Character("H").asciiValue!))
+        synced.screenChars(atLineNumber: 0)![0].code = UInt16(Character("Z").asciiValue!)
+        XCTAssertFalse(synced.sharesCellStorage(with: grid))
+        XCTAssertEqual(grid.immutableScreenChars(atLineNumber: 0)![0].code, UInt16(Character("H").asciiValue!))
+        XCTAssertEqual(synced.immutableScreenChars(atLineNumber: 0)![0].code, UInt16(Character("Z").asciiValue!))
+        XCTAssertEqual(dvrRows[0].bytes.load(fromByteOffset: 0, as: screen_char_t.self).code, UInt16(Character("H").asciiValue!))
+    }
+
+    func testCopyDirtyFromGridPreservesMetadataFastAndSlowPaths() {
+        let source = VT100Grid(size: VT100GridSize(width: 10, height: 4), delegate: nil)!
+        append(strings: ["plain", "linked"], toGrid: source, lineBuffer: LineBuffer())
+
+        // Line 0: scalar metadata only (fast path, no external attributes).
+        let info0 = source.lineInfo(atLineNumber: 0)!
+        info0.setTimestamp(1234.5)
+        info0.setRTLFound(true)
+
+        // Line 1: external attributes (slow path).
+        var underlineColor = VT100TerminalColorValue()
+        underlineColor.red = 10
+        underlineColor.green = 20
+        underlineColor.blue = 30
+        underlineColor.mode = ColorModeNormal
+        let ea = iTermExternalAttribute(
+            havingUnderlineColor: true,
+            underlineColor: underlineColor,
+            url: nil,
+            blockIDList: nil,
+            controlCode: nil,
+            dualModeForeground: iTermDualModeColor(),
+            dualModeBackground: iTermDualModeColor()
+        )
+        let eaIndex = source.lineInfo(atLineNumber: 1)!.externalAttributesCreatingIfNeeded(true)!
+        eaIndex.setAttributes(ea, at: 0, count: 1)
+        source.markCharsDirty(true, inRectFrom: VT100GridCoordMake(0, 0), to: VT100GridCoordMake(9, 1))
+
+        let dest = VT100Grid(size: VT100GridSize(width: 10, height: 4), delegate: nil)!
+        dest.copyDirty(from: source, didScroll: false)
+
+        let destInfo0 = dest.lineInfo(atLineNumber: 0)!
+        XCTAssertEqual(destInfo0.immutableMetadata.timestamp, 1234.5)
+        XCTAssertTrue(destInfo0.rtlFound())
+        XCTAssertNil(dest.lineInfo(atLineNumber: 0)!.externalAttributesCreatingIfNeeded(false))
+
+        let destEA1 = dest.lineInfo(atLineNumber: 1)!.externalAttributesCreatingIfNeeded(false)
+        XCTAssertEqual(destEA1?.attribute(at: 0)?.underlineColor.red, 10)
+
+        // Clearing external attributes on source and re-syncing clears them on dest too.
+        source.lineInfo(atLineNumber: 1)!.externalAttributesCreatingIfNeeded(false)!.setAttributes(nil, at: 0, count: 1)
+        source.markCharsDirty(true, inRectFrom: VT100GridCoordMake(0, 1), to: VT100GridCoordMake(0, 1))
+        let plainSource = VT100Grid(size: VT100GridSize(width: 10, height: 4), delegate: nil)!
+        plainSource.lineInfo(atLineNumber: 1)!.setTimestamp(42.0)
+        plainSource.markCharsDirty(true, inRectFrom: VT100GridCoordMake(0, 1), to: VT100GridCoordMake(0, 1))
+        dest.copyDirty(from: plainSource, didScroll: false)
+        XCTAssertEqual(dest.lineInfo(atLineNumber: 1)!.immutableMetadata.timestamp, 42.0)
+        XCTAssertNil(dest.lineInfo(atLineNumber: 1)!.externalAttributesCreatingIfNeeded(false))
     }
 }

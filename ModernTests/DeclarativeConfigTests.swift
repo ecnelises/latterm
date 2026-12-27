@@ -27,7 +27,12 @@ final class DeclarativeConfigTests: XCTestCase {
         kPreferenceKeySelectionCopiesText,
         kPreferenceKeyCopyLastNewline,
         kPreferenceKeyCharactersConsideredPartOfAWordForSelection,
-        kPreferenceKeyUseMetal
+        kPreferenceKeyUseMetal,
+        kPreferenceKeyShowWindowNumber,
+        kPreferenceKeyPerPaneBackgroundImage,
+        kPreferenceKeyFocusFollowsMouse,
+        kPreferenceKeyTripleClickSelectsFullWrappedLines,
+        kPreferenceKeyAdjustWindowForFontSizeChange
     ]
 
     override func setUpWithError() throws {
@@ -384,5 +389,213 @@ final class DeclarativeConfigTests: XCTestCase {
         ])
         XCTAssertTrue(xdgURL.path.hasPrefix("/tmp/xdg-home/latterm"))
         XCTAssertEqual(xdgURL.lastPathComponent, "config.toml")
+    }
+
+    func testIncludesDeepMergeProfileOverlayCycleDetectionAndLiveReload() throws {
+        let themesDir = tempDirectoryURL.appendingPathComponent("themes", isDirectory: true)
+        try FileManager.default.createDirectory(at: themesDir, withIntermediateDirectories: true)
+        let themeURL = themesDir.appendingPathComponent("base.toml")
+        let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
+        let testGuid = "A7230099-DEAD-BEEF-CAFE-000000000042"
+        createdProfileGuids.append(testGuid)
+
+        try """
+        [appearance]
+        side_margins = 12
+        top_bottom_margins = 6
+
+        [[profiles]]
+        name = "Merged"
+        guid = "\(testGuid)"
+
+        [profiles.font]
+        family = "Menlo"
+        size = 13
+
+        [profiles.colors]
+        foreground = "#eeeeee"
+        background = "#111111"
+        """.write(to: themeURL, atomically: true, encoding: .utf8)
+
+        let mainTOML = """
+        includes = ["themes/base.toml"]
+
+        [appearance]
+        side_margins = 22
+
+        [[profiles]]
+        guid = "\(testGuid)"
+
+        [profiles.font]
+        size = 15
+
+        [profiles.colors]
+        background = "#222222"
+        """
+        try mainTOML.write(to: configURL, atomically: true, encoding: .utf8)
+
+        let manager = DeclarativeConfigManager(configURL: configURL, debounceInterval: 0.05)
+        try manager.reloadConfig()
+        XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeySideMargins), 22)
+        XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeyTopBottomMargins), 6)
+        XCTAssertEqual(manager.lastIncludedFiles.map(\.lastPathComponent), ["base.toml"])
+
+        let profile = try XCTUnwrap(ProfileModel.sharedInstance()?.bookmark(withGuid: testGuid))
+        // Font family preserved from include, size overridden by main config.
+        let fontStr = try XCTUnwrap(profile[KEY_NORMAL_FONT] as? String)
+        XCTAssertTrue(fontStr.contains("15"), "Expected overridden size 15 in \(fontStr)")
+        XCTAssertEqual(DeclarativeConfigManager.formatHexColorDictionary(profile[KEY_FOREGROUND_COLOR]), "#eeeeee")
+        XCTAssertEqual(DeclarativeConfigManager.formatHexColorDictionary(profile[KEY_BACKGROUND_COLOR]), "#222222")
+
+        // Editing the included file triggers live hot-reload.
+        manager.startWatching()
+        defer { manager.stopWatching() }
+        let reloaded = expectation(forNotification: DeclarativeConfigManager.didChangeNotification, object: manager) { _ in
+            iTermPreferences.int(forKey: kPreferenceKeyTopBottomMargins) == 18
+        }
+        try """
+        [appearance]
+        side_margins = 12
+        top_bottom_margins = 18
+        """.write(to: themeURL, atomically: true, encoding: .utf8)
+        wait(for: [reloaded], timeout: 3.0)
+        XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeyTopBottomMargins), 18)
+
+        // Circular include detection.
+        let cycleA = tempDirectoryURL.appendingPathComponent("cycle_a.toml")
+        let cycleB = tempDirectoryURL.appendingPathComponent("cycle_b.toml")
+        try "includes = [\"cycle_b.toml\"]\n".write(to: cycleA, atomically: true, encoding: .utf8)
+        try "includes = [\"cycle_a.toml\"]\n".write(to: cycleB, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try manager.validateTOMLString("includes = [\"cycle_b.toml\"]\n", baseURL: cycleA)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("circular include"), "Unexpected error: \(error)")
+        }
+    }
+
+    func testColorPresetInheritanceAndHexOverrides() throws {
+        let allPresets = iTermColorPresets.allColorPresets() ?? [:]
+        guard let presetName = allPresets.keys.sorted().first,
+              let presetDict = allPresets[presetName],
+              let expectedFG = DeclarativeConfigManager.formatHexColorDictionary(presetDict[KEY_FOREGROUND_COLOR]) else {
+            throw XCTSkip("No built-in color presets available in test host")
+        }
+
+        let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
+        let manager = DeclarativeConfigManager(configURL: configURL)
+        let testGuid = "A7230099-DEAD-BEEF-CAFE-000000000043"
+        createdProfileGuids.append(testGuid)
+
+        try manager.applyTOMLString("""
+        [[profiles]]
+        name = "Preset Child"
+        guid = "\(testGuid)"
+
+        [profiles.colors]
+        preset = "\(presetName)"
+        background = "#102030"
+        """)
+
+        let profile = try XCTUnwrap(ProfileModel.sharedInstance()?.bookmark(withGuid: testGuid))
+        XCTAssertEqual(DeclarativeConfigManager.formatHexColorDictionary(profile[KEY_FOREGROUND_COLOR]), expectedFG)
+        XCTAssertEqual(DeclarativeConfigManager.formatHexColorDictionary(profile[KEY_BACKGROUND_COLOR]), "#102030")
+
+        // Unknown preset returns a helpful error.
+        let misspelled = String(presetName.dropLast()) + "z"
+        XCTAssertThrowsError(try manager.validateTOMLString("""
+        [[profiles]]
+        name = "Bad Preset"
+        [profiles.colors]
+        preset = "\(misspelled)"
+        """)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Unknown color preset"), "Unexpected error: \(error)")
+        }
+    }
+
+    func testValidationWarningsAndDidYouMeanSuggestions() throws {
+        let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
+        try "[appearance]\nthem = \"minimal\"\ncompletely_unknown_key = true\n".write(to: configURL, atomically: true, encoding: .utf8)
+        let manager = DeclarativeConfigManager(configURL: configURL)
+
+        let before = iTermPreferences.int(forKey: kPreferenceKeySideMargins)
+        let report = try manager.validateTOMLString("""
+        [appearance]
+        them = "minimal"
+        side_margins = 99
+        totally_bogus = 1
+        """)
+        // Dry-run must not mutate preferences.
+        XCTAssertEqual(iTermPreferences.int(forKey: kPreferenceKeySideMargins), before)
+        XCTAssertEqual(report.warnings.count, 2)
+        XCTAssertTrue(report.warnings[0].contains("appearance.them"))
+        XCTAssertTrue(report.warnings[0].contains("did you mean ‘theme’?"))
+        XCTAssertTrue(report.warnings[1].contains("appearance.totally_bogus"))
+
+        try manager.reloadConfig()
+        XCTAssertEqual(manager.lastWarnings.count, 2)
+        XCTAssertTrue(manager.statusDescription.contains("2 warnings:"))
+    }
+
+    func testExpandedAppearanceBehaviorAndProfileSettingsRoundTrip() throws {
+        let configURL = tempDirectoryURL.appendingPathComponent("config.toml")
+        let manager = DeclarativeConfigManager(configURL: configURL)
+        let testGuid = "A7230099-DEAD-BEEF-CAFE-000000000044"
+        createdProfileGuids.append(testGuid)
+
+        try manager.applyTOMLString("""
+        [appearance]
+        show_window_number = false
+        per_pane_background_image = true
+
+        [behavior]
+        focus_follows_mouse = true
+        triple_click_selects_full_wrapped_lines = true
+        adjust_window_for_font_size_change = false
+
+        [[profiles]]
+        name = "Expanded"
+        guid = "\(testGuid)"
+
+        [profiles.font]
+        family = "Menlo"
+        size = 13
+        thin_strokes = "retina_dark"
+
+        [profiles.window]
+        window_type = "compact"
+        badge = "DEV"
+        custom_window_title = "Workspace"
+        lock_window_size = true
+
+        [profiles.terminal]
+        scrollback_with_status_bar = false
+        csi_u = true
+        ambiguous_double_width = true
+        unicode_version = 9
+        close_on_end = "restart"
+        prompt_before_closing = "if_jobs"
+        """)
+
+        let exported = try TOMLCodec.parse(manager.renderCurrentSettingsTOML())
+        let appearance = try XCTUnwrap(exported.table("appearance"))
+        XCTAssertEqual(appearance.bool("show_window_number"), false)
+        XCTAssertEqual(appearance.bool("per_pane_background_image"), true)
+
+        let behavior = try XCTUnwrap(exported.table("behavior"))
+        XCTAssertEqual(behavior.bool("focus_follows_mouse"), true)
+        XCTAssertEqual(behavior.bool("triple_click_selects_full_wrapped_lines"), true)
+        XCTAssertEqual(behavior.bool("adjust_window_for_font_size_change"), false)
+
+        let profiles = try XCTUnwrap(exported.tableArray("profiles"))
+        let expanded = try XCTUnwrap(profiles.first { $0.string("guid") == testGuid })
+        XCTAssertEqual(expanded.table("font")?.string("thin_strokes"), "retina_dark")
+        XCTAssertEqual(expanded.table("window")?.string("window_type"), "compact")
+        XCTAssertEqual(expanded.table("window")?.string("badge"), "DEV")
+        XCTAssertEqual(expanded.table("window")?.string("custom_window_title"), "Workspace")
+        XCTAssertEqual(expanded.table("window")?.bool("lock_window_size"), true)
+        XCTAssertEqual(expanded.table("terminal")?.bool("scrollback_with_status_bar"), false)
+        XCTAssertEqual(expanded.table("terminal")?.bool("csi_u"), true)
+        XCTAssertEqual(expanded.table("terminal")?.bool("ambiguous_double_width"), true)
+        XCTAssertEqual(expanded.table("terminal")?.int("unicode_version"), 9)
+        XCTAssertEqual(expanded.table("terminal")?.string("close_on_end"), "restart")
+        XCTAssertEqual(expanded.table("terminal")?.string("prompt_before_closing"), "if_jobs")
     }
 }

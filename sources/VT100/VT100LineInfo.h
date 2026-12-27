@@ -63,5 +63,7 @@ void VT100LineInfoEnableGenerationTracking(void);
 - (iTermExternalAttributeIndex *)externalAttributesCreatingIfNeeded:(BOOL)create;
 - (void)setExternalAttributeIndex:(iTermExternalAttributeIndex *)eaIndex;
 - (void)setMetadataFromImmutable:(iTermImmutableMetadata)metadata;
+// Copies metadata from source without allocating when neither line holds external attributes.
+- (void)copyMetadataFromLineInfo:(VT100LineInfo *)source;
 
 @end

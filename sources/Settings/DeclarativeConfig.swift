@@ -27,6 +27,11 @@ enum DeclarativeConfigError: LocalizedError {
     }
 }
 
+struct DeclarativeConfigValidationReport: Equatable {
+    let warnings: [String]
+    let includedFiles: [URL]
+}
+
 /// Manages Latterm's Git-friendly declarative TOML configuration (`~/.config/latterm/config.toml`),
 /// including bidirectional import/export and `DispatchSource` live hot-reloading.
 @objc(iTermDeclarativeConfigManager)
@@ -42,12 +47,16 @@ final class DeclarativeConfigManager: NSObject {
     private var directorySource: DispatchSourceFileSystemObject?
     private var fileFD: Int32 = -1
     private var fileSource: DispatchSourceFileSystemObject?
+    private var includedWatchSources: [DispatchSourceFileSystemObject] = []
+    private var watchedIncludedURLs: [URL] = []
     private var debounceWorkItem: DispatchWorkItem?
     private var suppressReloadUntil: Date = .distantPast
     private var isWatching = false
 
     private(set) var lastLoadedAt: Date?
     private(set) var lastErrorMessage: String?
+    private(set) var lastWarnings: [String] = []
+    private(set) var lastIncludedFiles: [URL] = []
 
     @objc override convenience init() {
         self.init(configURL: Self.defaultConfigURL(), debounceInterval: 0.15)
@@ -109,12 +118,33 @@ final class DeclarativeConfigManager: NSObject {
             )
         }
         if configFileExists {
+            let base: String
             if isWatching {
-                return NSLocalizedString("Loaded · Live reload active",
+                base = NSLocalizedString("Loaded · Live reload active",
                                          comment: "Declarative config loaded status")
+            } else {
+                base = NSLocalizedString("Configuration file ready",
+                                         comment: "Declarative config ready status")
             }
-            return NSLocalizedString("Configuration file ready",
-                                     comment: "Declarative config ready status")
+            if !lastWarnings.isEmpty {
+                let first = lastWarnings[0]
+                if lastWarnings.count == 1 {
+                    return String(
+                        format: NSLocalizedString("%@ (1 warning: %@)",
+                                                  comment: "Declarative config status with single warning"),
+                        base,
+                        first
+                    )
+                }
+                return String(
+                    format: NSLocalizedString("%@ (%ld warnings: %@)",
+                                              comment: "Declarative config status with multiple warnings"),
+                    base,
+                    lastWarnings.count,
+                    first
+                )
+            }
+            return base
         }
         return NSLocalizedString("Not created yet — click “Export Current Settings” or “Open Config File” to begin.",
                                  comment: "Declarative config missing status")
@@ -168,12 +198,14 @@ final class DeclarativeConfigManager: NSObject {
 
         attachFileSourceIfPresent()
         isWatching = true
+        updateIncludedWatchers(for: lastIncludedFiles)
         postStatusDidChange()
     }
 
     func stopWatching() {
         debounceWorkItem?.cancel()
         debounceWorkItem = nil
+        stopIncludedWatchers()
         if let fileSource {
             fileSource.cancel()
             self.fileSource = nil
@@ -185,6 +217,80 @@ final class DeclarativeConfigManager: NSObject {
             directoryFD = -1
         }
         isWatching = false
+    }
+
+    private func stopIncludedWatchers() {
+        for source in includedWatchSources {
+            source.cancel()
+        }
+        includedWatchSources.removeAll()
+        watchedIncludedURLs.removeAll()
+    }
+
+    private func updateIncludedWatchers(for includedURLs: [URL]) {
+        guard isWatching else {
+            return
+        }
+        let normalized = includedURLs.map { $0.standardizedFileURL }
+        if normalized == watchedIncludedURLs {
+            return
+        }
+        stopIncludedWatchers()
+        watchedIncludedURLs = normalized
+        var watchedDirectories = Set<URL>()
+        let mainDir = configURL.deletingLastPathComponent().standardizedFileURL
+        watchedDirectories.insert(mainDir)
+
+        for url in normalized {
+            let parentDir = url.deletingLastPathComponent().standardizedFileURL
+            if !watchedDirectories.contains(parentDir),
+               FileManager.default.fileExists(atPath: parentDir.path) {
+                let dirFD = open(parentDir.path, O_EVTONLY)
+                if dirFD >= 0 {
+                    let dirSource = DispatchSource.makeFileSystemObjectSource(
+                        fileDescriptor: dirFD,
+                        eventMask: [.write, .rename, .delete, .attrib],
+                        queue: .main
+                    )
+                    dirSource.setEventHandler { [weak self] in
+                        self?.handleFileSystemEvent()
+                    }
+                    dirSource.setCancelHandler {
+                        close(dirFD)
+                    }
+                    includedWatchSources.append(dirSource)
+                    dirSource.resume()
+                    watchedDirectories.insert(parentDir)
+                }
+            }
+
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                continue
+            }
+            let fd = open(url.path, O_EVTONLY)
+            guard fd >= 0 else {
+                continue
+            }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete, .attrib, .extend],
+                queue: .main
+            )
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                let flags = source.data
+                if flags.contains(.rename) || flags.contains(.delete) {
+                    self.watchedIncludedURLs.removeAll()
+                    self.updateIncludedWatchers(for: self.lastIncludedFiles)
+                }
+                self.scheduleDebouncedReload()
+            }
+            source.setCancelHandler {
+                close(fd)
+            }
+            includedWatchSources.append(source)
+            source.resume()
+        }
     }
 
     private func attachFileSourceIfPresent() {
@@ -286,14 +392,18 @@ final class DeclarativeConfigManager: NSObject {
     func reloadConfig() throws {
         guard configFileExists else {
             lastErrorMessage = nil
+            lastWarnings = []
+            lastIncludedFiles = []
+            stopIncludedWatchers()
             postStatusDidChange()
             return
         }
         do {
             let contents = try String(contentsOf: configURL, encoding: .utf8)
-            try applyTOMLString(contents)
+            try applyTOMLString(contents, baseURL: configURL)
             lastLoadedAt = Date()
             lastErrorMessage = nil
+            updateIncludedWatchers(for: lastIncludedFiles)
             postStatusDidChange()
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -313,12 +423,43 @@ final class DeclarativeConfigManager: NSObject {
         }
         lastLoadedAt = Date()
         lastErrorMessage = nil
+        lastWarnings = []
+        lastIncludedFiles = []
+        stopIncludedWatchers()
         postStatusDidChange()
     }
 
+    func validateTOMLString(_ source: String,
+                            baseURL: URL? = nil) throws -> DeclarativeConfigValidationReport {
+        var visited: [URL] = []
+        var includedFiles: [URL] = []
+        let resolvedBase = baseURL ?? configURL
+        let root = try resolveMergedTable(
+            from: source,
+            baseURL: resolvedBase,
+            visited: &visited,
+            depth: 0,
+            includedFiles: &includedFiles
+        )
+        let warnings = Self.collectValidationWarnings(in: root)
+        try Self.validateValues(in: root)
+        return DeclarativeConfigValidationReport(warnings: warnings, includedFiles: includedFiles)
+    }
+
     func applyTOMLString(_ source: String,
+                         baseURL: URL? = nil,
                          profileModel: ProfileModel? = nil) throws {
-        let root = try TOMLCodec.parse(source)
+        var visited: [URL] = []
+        var includedFiles: [URL] = []
+        let resolvedBase = baseURL ?? configURL
+        let root = try resolveMergedTable(
+            from: source,
+            baseURL: resolvedBase,
+            visited: &visited,
+            depth: 0,
+            includedFiles: &includedFiles
+        )
+        let warnings = Self.collectValidationWarnings(in: root)
         let targetModel = profileModel ?? ProfileModel.sharedInstance()
         guard let targetModel else {
             it_fatalError("ProfileModel.sharedInstance() must be available")
@@ -350,6 +491,9 @@ final class DeclarativeConfigManager: NSObject {
             try Self.applyProfiles(profiles, to: targetModel)
         }
 
+        lastWarnings = warnings
+        lastIncludedFiles = includedFiles
+
         for key in changedPrefKeys {
             NotificationCenter.default.post(
                 name: Notification.Name(rawValue: kPreferenceDidChangeFromOtherPanel),
@@ -367,6 +511,393 @@ final class DeclarativeConfigManager: NSObject {
             name: Notification.Name(rawValue: "kRefreshTerminalNotification"),
             object: nil
         )
+    }
+
+    // MARK: - Modular Includes & Merging
+
+    private static let maxIncludeDepth = 16
+
+    func resolveMergedTable(from source: String,
+                            baseURL: URL?,
+                            visited: inout [URL],
+                            depth: Int,
+                            includedFiles: inout [URL]) throws -> TOMLTable {
+        if depth > Self.maxIncludeDepth {
+            throw DeclarativeConfigError.invalidValue(
+                field: "includes",
+                message: "Include nesting exceeds maximum depth of \(Self.maxIncludeDepth)"
+            )
+        }
+        let currentURL = baseURL?.standardizedFileURL
+        if let currentURL {
+            visited.append(currentURL)
+        }
+        defer {
+            if currentURL != nil, !visited.isEmpty {
+                visited.removeLast()
+            }
+        }
+
+        let currentTable = try TOMLCodec.parse(source)
+        guard currentTable.contains("includes") else {
+            return currentTable
+        }
+        guard let includePaths = currentTable.stringArray("includes") else {
+            throw DeclarativeConfigError.invalidValue(
+                field: "includes",
+                message: "Expected an array of file path strings"
+            )
+        }
+
+        let baseDir = (baseURL ?? configURL).deletingLastPathComponent()
+        var merged = TOMLTable()
+        for (idx, rawPath) in includePaths.enumerated() {
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw DeclarativeConfigError.invalidValue(
+                    field: "includes[\(idx)]",
+                    message: "Include path must not be empty"
+                )
+            }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let targetURL: URL
+            if expanded.hasPrefix("/") {
+                targetURL = URL(fileURLWithPath: expanded).standardizedFileURL
+            } else {
+                targetURL = baseDir.appendingPathComponent(expanded).standardizedFileURL
+            }
+            if visited.contains(targetURL) {
+                let cycle = (visited + [targetURL]).map(\.lastPathComponent).joined(separator: " → ")
+                throw DeclarativeConfigError.invalidValue(
+                    field: "includes[\(idx)]",
+                    message: "Detected circular include: \(cycle)"
+                )
+            }
+            let includeSource: String
+            do {
+                includeSource = try String(contentsOf: targetURL, encoding: .utf8)
+            } catch {
+                throw DeclarativeConfigError.ioError(
+                    String(
+                        format: NSLocalizedString("Unable to read included config ‘%@’: %@",
+                                                  comment: "Declarative config include read error"),
+                        targetURL.path,
+                        error.localizedDescription
+                    )
+                )
+            }
+            if !includedFiles.contains(targetURL) {
+                includedFiles.append(targetURL)
+            }
+            let childTable = try resolveMergedTable(
+                from: includeSource,
+                baseURL: targetURL,
+                visited: &visited,
+                depth: depth + 1,
+                includedFiles: &includedFiles
+            )
+            merged = Self.mergeConfigTables(base: merged, overlay: childTable)
+        }
+        return Self.mergeConfigTables(base: merged, overlay: currentTable)
+    }
+
+    private static func mergeConfigTables(base: TOMLTable, overlay: TOMLTable) -> TOMLTable {
+        var result = base
+        for key in overlay.keys {
+            guard let overlayValue = overlay[key] else { continue }
+            if key == "includes" {
+                continue
+            }
+            if key == "appearance" || key == "behavior",
+               case let .table(baseSub) = result[key],
+               case let .table(overlaySub) = overlayValue {
+                result[key] = .table(mergeSimpleTables(base: baseSub, overlay: overlaySub))
+            } else if key == "keybindings",
+                      case let .array(baseBindings) = result[key],
+                      case let .array(overlayBindings) = overlayValue {
+                result[key] = .array(baseBindings + overlayBindings)
+            } else if key == "profiles",
+                      let baseProfiles = result.tableArray("profiles"),
+                      let overlayProfiles = overlay.tableArray("profiles") {
+                result[key] = .array(mergeProfileTables(base: baseProfiles, overlay: overlayProfiles).map { .table($0) })
+            } else {
+                result[key] = overlayValue
+            }
+        }
+        return result
+    }
+
+    private static func mergeSimpleTables(base: TOMLTable, overlay: TOMLTable) -> TOMLTable {
+        var result = base
+        for key in overlay.keys {
+            if let value = overlay[key] {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    private static func mergeProfileTables(base: [TOMLTable], overlay: [TOMLTable]) -> [TOMLTable] {
+        var merged = base
+        for candidate in overlay {
+            let candidateGUID = candidate.string("guid")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidateName = candidate.string("name")?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matchIndex = merged.firstIndex { existing in
+                if let candidateGUID, !candidateGUID.isEmpty,
+                   let existingGUID = existing.string("guid")?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !existingGUID.isEmpty {
+                    return existingGUID == candidateGUID
+                }
+                if let candidateName, !candidateName.isEmpty,
+                   let existingName = existing.string("name")?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !existingName.isEmpty {
+                    return existingName == candidateName
+                }
+                return false
+            }
+            if let matchIndex {
+                merged[matchIndex] = deepMergeTables(base: merged[matchIndex], overlay: candidate)
+            } else {
+                merged.append(candidate)
+            }
+        }
+        return merged
+    }
+
+    private static func deepMergeTables(base: TOMLTable, overlay: TOMLTable) -> TOMLTable {
+        var result = base
+        for key in overlay.keys {
+            guard let overlayValue = overlay[key] else { continue }
+            if case let .table(baseSub) = result[key],
+               case let .table(overlaySub) = overlayValue {
+                result[key] = .table(deepMergeTables(base: baseSub, overlay: overlaySub))
+            } else {
+                result[key] = overlayValue
+            }
+        }
+        return result
+    }
+
+    // MARK: - Schema Validation & Typo Diagnostics
+
+    static func levenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
+        let a = Array(lhs.lowercased())
+        let b = Array(rhs.lowercased())
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        var curr = Array(repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            curr[0] = i
+            for j in 1...b.count {
+                let cost = (a[i - 1] == b[j - 1]) ? 0 : 1
+                curr[j] = min(
+                    prev[j] + 1,
+                    curr[j - 1] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            swap(&prev, &curr)
+        }
+        return prev[b.count]
+    }
+
+    static func closestMatch(for key: String, in candidates: Set<String>) -> String? {
+        var best: (name: String, distance: Int)?
+        for candidate in candidates.sorted() {
+            let d = levenshteinDistance(key, candidate)
+            if d <= 2 && (best == nil || d < best!.distance) {
+                best = (candidate, d)
+            }
+        }
+        return best?.name
+    }
+
+    private static let rootAllowedKeys: Set<String> = [
+        "includes", "appearance", "behavior", "keybindings", "profiles"
+    ]
+    private static let appearanceAllowedKeys: Set<String> = [
+        "theme", "tab_bar_location", "status_bar_location", "always_show_tab_bar",
+        "show_tab_numbers", "show_tab_close_buttons", "stretch_tabs", "hide_scrollbars",
+        "show_pane_titles", "show_window_border", "show_window_number",
+        "per_pane_background_image", "side_margins", "top_bottom_margins",
+        "dim_amount", "dim_inactive_panes", "dim_background_windows", "dim_text_only"
+    ]
+    private static let behaviorAllowedKeys: Set<String> = [
+        "quit_when_all_windows_closed", "confirm_closing_multiple_sessions", "confirm_quit",
+        "copy_on_select", "copy_trailing_newline", "clipboard_access", "word_characters",
+        "gpu_rendering", "maximize_throughput", "native_fullscreen",
+        "focus_follows_mouse", "triple_click_selects_full_wrapped_lines",
+        "adjust_window_for_font_size_change"
+    ]
+    private static let keybindingAllowedKeys: Set<String> = [
+        "key", "serialized_key", "action", "parameter", "value", "label", "escaping", "apply_mode"
+    ]
+    private static let profileAllowedKeys: Set<String> = [
+        "name", "guid", "default", "tags", "command", "working_directory",
+        "font", "cursor", "window", "terminal", "colors"
+    ]
+    private static let profileFontAllowedKeys: Set<String> = [
+        "family", "size", "use_non_ascii", "non_ascii_family", "non_ascii_size",
+        "ligatures", "non_ascii_ligatures", "anti_aliased", "powerline_glyphs",
+        "use_bold_font", "use_italic_font", "horizontal_spacing", "vertical_spacing",
+        "thin_strokes", "language_rules"
+    ]
+    private static let languageRuleAllowedKeys: Set<String> = [
+        "script", "family", "scale_percent", "baseline_offset", "enabled"
+    ]
+    private static let profileCursorAllowedKeys: Set<String> = [
+        "style", "blink", "smooth_blink", "smooth_slide", "shadow", "hide_when_unfocused"
+    ]
+    private static let profileWindowAllowedKeys: Set<String> = [
+        "columns", "rows", "transparency", "blur", "blur_radius",
+        "keep_background_opaque", "show_status_bar",
+        "window_type", "badge", "custom_window_title", "lock_window_size"
+    ]
+    private static let profileTerminalAllowedKeys: Set<String> = [
+        "scrollback_lines", "unlimited_scrollback", "scrollback_with_status_bar",
+        "term", "mouse_reporting", "silence_bell", "visual_bell",
+        "option_as_alt", "right_option_as_alt",
+        "csi_u", "ambiguous_double_width", "unicode_version",
+        "close_on_end", "prompt_before_closing"
+    ]
+    private static let paletteAllowedKeys: Set<String> = {
+        var keys: Set<String> = [
+            "preset", "ansi",
+            "use_bold_color", "brighten_bold", "use_selected_text_color",
+            "smart_cursor_color", "use_cursor_guide", "use_tab_color",
+            "use_underline_color", "use_active_pane_border",
+            "minimum_contrast", "faint_text_alpha"
+        ]
+        for mapping in colorFieldMappings { keys.insert(mapping.tomlKey) }
+        for ansiName in ansiNamedKeys { keys.insert(ansiName) }
+        return keys
+    }()
+    private static let colorsTopAllowedKeys: Set<String> = paletteAllowedKeys.union([
+        "separate_light_dark", "light", "dark"
+    ])
+
+    private static func warnUnknownKeys(in table: TOMLTable,
+                                        allowed: Set<String>,
+                                        prefix: String,
+                                        warnings: inout [String]) {
+        for key in table.keys where !allowed.contains(key) {
+            let fullKey = prefix.isEmpty ? key : "\(prefix).\(key)"
+            if let suggestion = closestMatch(for: key, in: allowed) {
+                warnings.append("Unknown key ‘\(fullKey)’ — did you mean ‘\(suggestion)’?")
+            } else {
+                warnings.append("Unknown key ‘\(fullKey)’")
+            }
+        }
+    }
+
+    static func collectValidationWarnings(in root: TOMLTable) -> [String] {
+        var warnings: [String] = []
+        warnUnknownKeys(in: root, allowed: rootAllowedKeys, prefix: "", warnings: &warnings)
+        if let appearance = root.table("appearance") {
+            warnUnknownKeys(in: appearance, allowed: appearanceAllowedKeys, prefix: "appearance", warnings: &warnings)
+        }
+        if let behavior = root.table("behavior") {
+            warnUnknownKeys(in: behavior, allowed: behaviorAllowedKeys, prefix: "behavior", warnings: &warnings)
+        }
+        if let bindings = root.tableArray("keybindings") {
+            for (idx, binding) in bindings.enumerated() {
+                warnUnknownKeys(in: binding, allowed: keybindingAllowedKeys, prefix: "keybindings[\(idx)]", warnings: &warnings)
+            }
+        }
+        if let profiles = root.tableArray("profiles") {
+            for (idx, profile) in profiles.enumerated() {
+                let prefix = "profiles[\(idx)]"
+                warnUnknownKeys(in: profile, allowed: profileAllowedKeys, prefix: prefix, warnings: &warnings)
+                if let font = profile.table("font") {
+                    warnUnknownKeys(in: font, allowed: profileFontAllowedKeys, prefix: "\(prefix).font", warnings: &warnings)
+                    if let rules = font.tableArray("language_rules") {
+                        for (rIdx, rule) in rules.enumerated() {
+                            warnUnknownKeys(in: rule, allowed: languageRuleAllowedKeys, prefix: "\(prefix).font.language_rules[\(rIdx)]", warnings: &warnings)
+                        }
+                    }
+                }
+                if let cursor = profile.table("cursor") {
+                    warnUnknownKeys(in: cursor, allowed: profileCursorAllowedKeys, prefix: "\(prefix).cursor", warnings: &warnings)
+                }
+                if let window = profile.table("window") {
+                    warnUnknownKeys(in: window, allowed: profileWindowAllowedKeys, prefix: "\(prefix).window", warnings: &warnings)
+                }
+                if let terminal = profile.table("terminal") {
+                    warnUnknownKeys(in: terminal, allowed: profileTerminalAllowedKeys, prefix: "\(prefix).terminal", warnings: &warnings)
+                }
+                if let colors = profile.table("colors") {
+                    warnUnknownKeys(in: colors, allowed: colorsTopAllowedKeys, prefix: "\(prefix).colors", warnings: &warnings)
+                    if let light = colors.table("light") {
+                        warnUnknownKeys(in: light, allowed: paletteAllowedKeys, prefix: "\(prefix).colors.light", warnings: &warnings)
+                    }
+                    if let dark = colors.table("dark") {
+                        warnUnknownKeys(in: dark, allowed: paletteAllowedKeys, prefix: "\(prefix).colors.dark", warnings: &warnings)
+                    }
+                }
+            }
+        }
+        return warnings
+    }
+
+    private static func validateValues(in root: TOMLTable) throws {
+        var dummyKeys: [String] = []
+        if let appearance = root.table("appearance") {
+            try applyAppearance(appearance, changedKeys: &dummyKeys, dryRun: true)
+        }
+        if let behavior = root.table("behavior") {
+            try applyBehavior(behavior, changedKeys: &dummyKeys, dryRun: true)
+        }
+        if root.contains("keybindings") {
+            guard let bindings = root.tableArray("keybindings") else {
+                throw DeclarativeConfigError.invalidValue(
+                    field: "keybindings",
+                    message: "Expected an array of tables ([[keybindings]])"
+                )
+            }
+            for (idx, entry) in bindings.enumerated() {
+                guard let keySpec = entry.string("key"), !keySpec.isEmpty else {
+                    throw DeclarativeConfigError.invalidValue(
+                        field: "keybindings[\(idx)].key",
+                        message: "Missing key chord (for example, ‘cmd+shift+d’)"
+                    )
+                }
+                guard let actionSpec = entry.string("action"), !actionSpec.isEmpty else {
+                    throw DeclarativeConfigError.invalidValue(
+                        field: "keybindings[\(idx)].action",
+                        message: "Missing action name"
+                    )
+                }
+                _ = try parseKeystroke(keySpec, rawSerialized: entry.string("serialized_key"))
+                _ = try parseKeyAction(actionSpec, index: idx)
+            }
+        }
+        if root.contains("profiles") {
+            guard let profiles = root.tableArray("profiles") else {
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles",
+                    message: "Expected an array of tables ([[profiles]])"
+                )
+            }
+            for (idx, table) in profiles.enumerated() {
+                var scratch: [String: Any] = [:]
+                if let font = table.table("font") {
+                    try applyProfileFont(font, into: &scratch, profileIndex: idx)
+                }
+                if let cursor = table.table("cursor") {
+                    try applyProfileCursor(cursor, into: &scratch, profileIndex: idx)
+                }
+                if let window = table.table("window") {
+                    try applyProfileWindow(window, into: &scratch, profileIndex: idx)
+                }
+                if let terminal = table.table("terminal") {
+                    try applyProfileTerminal(terminal, into: &scratch, profileIndex: idx)
+                }
+                if let colors = table.table("colors") {
+                    try applyProfileColors(colors, into: &scratch, profileIndex: idx)
+                }
+            }
+        }
     }
 
     func renderCurrentSettingsTOML(profileModel: ProfileModel? = nil) -> String {
@@ -401,7 +932,11 @@ final class DeclarativeConfigManager: NSObject {
 
     // MARK: - [appearance]
 
-    private static func setPref(_ object: Any, forKey key: String, changedKeys: inout [String]) {
+    private static func setPref(_ object: Any,
+                                forKey key: String,
+                                changedKeys: inout [String],
+                                dryRun: Bool = false) {
+        if dryRun { return }
         iTermPreferences.setObject(object, forKey: key)
         changedKeys.append(key)
     }
@@ -410,7 +945,9 @@ final class DeclarativeConfigManager: NSObject {
         "top": .topTab, "bottom": .bottomTab, "left": .leftTab, "right": .rightTab
     ]
 
-    private static func applyAppearance(_ table: TOMLTable, changedKeys: inout [String]) throws {
+    private static func applyAppearance(_ table: TOMLTable,
+                                        changedKeys: inout [String],
+                                        dryRun: Bool = false) throws {
         if let theme = table.string("theme") {
             let raw: Int32
             switch theme.lowercased() {
@@ -427,7 +964,7 @@ final class DeclarativeConfigManager: NSObject {
                     message: "Expected automatic, minimal, compact, light, dark, light_high_contrast, or dark_high_contrast"
                 )
             }
-            setPref(NSNumber(value: raw), forKey: kPreferenceKeyTabStyle, changedKeys: &changedKeys)
+            setPref(NSNumber(value: raw), forKey: kPreferenceKeyTabStyle, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let tabLoc = table.string("tab_bar_location") {
             guard let position = tabLocations[tabLoc.lowercased()] else {
@@ -436,7 +973,7 @@ final class DeclarativeConfigManager: NSObject {
                     message: "Expected top, bottom, left, or right"
                 )
             }
-            setPref(NSNumber(value: position.rawValue), forKey: kPreferenceKeyTabPosition, changedKeys: &changedKeys)
+            setPref(NSNumber(value: position.rawValue), forKey: kPreferenceKeyTabPosition, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let statusLoc = table.string("status_bar_location") {
             let pos: UInt
@@ -449,46 +986,52 @@ final class DeclarativeConfigManager: NSObject {
                     message: "Expected top or bottom"
                 )
             }
-            setPref(NSNumber(value: pos), forKey: kPreferenceKeyStatusBarPosition, changedKeys: &changedKeys)
+            setPref(NSNumber(value: pos), forKey: kPreferenceKeyStatusBarPosition, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let alwaysShowTabs = table.bool("always_show_tab_bar") {
-            setPref(NSNumber(value: !alwaysShowTabs), forKey: kPreferenceKeyHideTabBar, changedKeys: &changedKeys)
+            setPref(NSNumber(value: !alwaysShowTabs), forKey: kPreferenceKeyHideTabBar, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let showTabNumbers = table.bool("show_tab_numbers") {
-            setPref(NSNumber(value: !showTabNumbers), forKey: kPreferenceKeyHideTabNumber, changedKeys: &changedKeys)
+            setPref(NSNumber(value: !showTabNumbers), forKey: kPreferenceKeyHideTabNumber, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let showClose = table.bool("show_tab_close_buttons") {
-            setPref(NSNumber(value: showClose), forKey: kPreferenceKeyTabsHaveCloseButton, changedKeys: &changedKeys)
+            setPref(NSNumber(value: showClose), forKey: kPreferenceKeyTabsHaveCloseButton, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let stretchTabs = table.bool("stretch_tabs") {
-            setPref(NSNumber(value: stretchTabs), forKey: kPreferenceKeyStretchTabsToFillBar, changedKeys: &changedKeys)
+            setPref(NSNumber(value: stretchTabs), forKey: kPreferenceKeyStretchTabsToFillBar, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let hideScrollbars = table.bool("hide_scrollbars") {
-            setPref(NSNumber(value: hideScrollbars), forKey: kPreferenceKeyHideScrollbar, changedKeys: &changedKeys)
+            setPref(NSNumber(value: hideScrollbars), forKey: kPreferenceKeyHideScrollbar, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let showPaneTitles = table.bool("show_pane_titles") {
-            setPref(NSNumber(value: showPaneTitles), forKey: kPreferenceKeyShowPaneTitles, changedKeys: &changedKeys)
+            setPref(NSNumber(value: showPaneTitles), forKey: kPreferenceKeyShowPaneTitles, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let showBorder = table.bool("show_window_border") {
-            setPref(NSNumber(value: showBorder), forKey: kPreferenceKeyShowWindowBorder, changedKeys: &changedKeys)
+            setPref(NSNumber(value: showBorder), forKey: kPreferenceKeyShowWindowBorder, changedKeys: &changedKeys, dryRun: dryRun)
+        }
+        if let showWindowNumber = table.bool("show_window_number") {
+            setPref(NSNumber(value: showWindowNumber), forKey: kPreferenceKeyShowWindowNumber, changedKeys: &changedKeys, dryRun: dryRun)
+        }
+        if let perPaneBg = table.bool("per_pane_background_image") {
+            setPref(NSNumber(value: perPaneBg), forKey: kPreferenceKeyPerPaneBackgroundImage, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let sideMargins = table.int("side_margins") {
-            setPref(NSNumber(value: max(0, min(200, sideMargins))), forKey: kPreferenceKeySideMargins, changedKeys: &changedKeys)
+            setPref(NSNumber(value: max(0, min(200, sideMargins))), forKey: kPreferenceKeySideMargins, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let verticalMargins = table.int("top_bottom_margins") {
-            setPref(NSNumber(value: max(0, min(200, verticalMargins))), forKey: kPreferenceKeyTopBottomMargins, changedKeys: &changedKeys)
+            setPref(NSNumber(value: max(0, min(200, verticalMargins))), forKey: kPreferenceKeyTopBottomMargins, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let dimAmount = table.double("dim_amount") {
-            setPref(NSNumber(value: max(0.0, min(1.0, dimAmount))), forKey: kPreferenceKeyDimmingAmount, changedKeys: &changedKeys)
+            setPref(NSNumber(value: max(0.0, min(1.0, dimAmount))), forKey: kPreferenceKeyDimmingAmount, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let dimPanes = table.bool("dim_inactive_panes") {
-            setPref(NSNumber(value: dimPanes), forKey: kPreferenceKeyDimInactiveSplitPanes, changedKeys: &changedKeys)
+            setPref(NSNumber(value: dimPanes), forKey: kPreferenceKeyDimInactiveSplitPanes, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let dimBgWindows = table.bool("dim_background_windows") {
-            setPref(NSNumber(value: dimBgWindows), forKey: kPreferenceKeyDimBackgroundWindows, changedKeys: &changedKeys)
+            setPref(NSNumber(value: dimBgWindows), forKey: kPreferenceKeyDimBackgroundWindows, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let dimTextOnly = table.bool("dim_text_only") {
-            setPref(NSNumber(value: dimTextOnly), forKey: kPreferenceKeyDimOnlyText, changedKeys: &changedKeys)
+            setPref(NSNumber(value: dimTextOnly), forKey: kPreferenceKeyDimOnlyText, changedKeys: &changedKeys, dryRun: dryRun)
         }
     }
 
@@ -520,6 +1063,8 @@ final class DeclarativeConfigManager: NSObject {
         table["hide_scrollbars"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyHideScrollbar))
         table["show_pane_titles"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyShowPaneTitles))
         table["show_window_border"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyShowWindowBorder))
+        table["show_window_number"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyShowWindowNumber))
+        table["per_pane_background_image"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyPerPaneBackgroundImage))
         table["side_margins"] = .integer(Int64(iTermPreferences.int(forKey: kPreferenceKeySideMargins)))
         table["top_bottom_margins"] = .integer(Int64(iTermPreferences.int(forKey: kPreferenceKeyTopBottomMargins)))
         table["dim_amount"] = .float(round(iTermPreferences.float(forKey: kPreferenceKeyDimmingAmount) * 1000.0) / 1000.0)
@@ -531,36 +1076,47 @@ final class DeclarativeConfigManager: NSObject {
 
     // MARK: - [behavior]
 
-    private static func applyBehavior(_ table: TOMLTable, changedKeys: inout [String]) throws {
+    private static func applyBehavior(_ table: TOMLTable,
+                                      changedKeys: inout [String],
+                                      dryRun: Bool = false) throws {
         if let v = table.bool("quit_when_all_windows_closed") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyQuitWhenAllWindowsClosed, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyQuitWhenAllWindowsClosed, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("confirm_closing_multiple_sessions") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyConfirmClosingMultipleTabs, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyConfirmClosingMultipleTabs, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("confirm_quit") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyPromptOnQuit, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyPromptOnQuit, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("copy_on_select") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeySelectionCopiesText, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeySelectionCopiesText, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("copy_trailing_newline") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyCopyLastNewline, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyCopyLastNewline, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("clipboard_access") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyAllowClipboardAccessFromTerminal, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyAllowClipboardAccessFromTerminal, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.string("word_characters") {
-            setPref(v, forKey: kPreferenceKeyCharactersConsideredPartOfAWordForSelection, changedKeys: &changedKeys)
+            setPref(v, forKey: kPreferenceKeyCharactersConsideredPartOfAWordForSelection, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("gpu_rendering") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyUseMetal, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyUseMetal, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("maximize_throughput") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyMaximizeThroughput, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyMaximizeThroughput, changedKeys: &changedKeys, dryRun: dryRun)
         }
         if let v = table.bool("native_fullscreen") {
-            setPref(NSNumber(value: v), forKey: kPreferenceKeyLionStyleFullscreen, changedKeys: &changedKeys)
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyLionStyleFullscreen, changedKeys: &changedKeys, dryRun: dryRun)
+        }
+        if let v = table.bool("focus_follows_mouse") {
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyFocusFollowsMouse, changedKeys: &changedKeys, dryRun: dryRun)
+        }
+        if let v = table.bool("triple_click_selects_full_wrapped_lines") {
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyTripleClickSelectsFullWrappedLines, changedKeys: &changedKeys, dryRun: dryRun)
+        }
+        if let v = table.bool("adjust_window_for_font_size_change") {
+            setPref(NSNumber(value: v), forKey: kPreferenceKeyAdjustWindowForFontSizeChange, changedKeys: &changedKeys, dryRun: dryRun)
         }
     }
 
@@ -578,6 +1134,9 @@ final class DeclarativeConfigManager: NSObject {
         table["gpu_rendering"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyUseMetal))
         table["maximize_throughput"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyMaximizeThroughput))
         table["native_fullscreen"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyLionStyleFullscreen))
+        table["focus_follows_mouse"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyFocusFollowsMouse))
+        table["triple_click_selects_full_wrapped_lines"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyTripleClickSelectsFullWrappedLines))
+        table["adjust_window_for_font_size_change"] = .boolean(iTermPreferences.bool(forKey: kPreferenceKeyAdjustWindowForFontSizeChange))
         return table
     }
 
@@ -1086,7 +1645,7 @@ final class DeclarativeConfigManager: NSObject {
                 try applyProfileCursor(cursorTable, into: &mutable, profileIndex: idx)
             }
             if let windowTable = table.table("window") {
-                applyProfileWindow(windowTable, into: &mutable)
+                try applyProfileWindow(windowTable, into: &mutable, profileIndex: idx)
             }
             if let terminalTable = table.table("terminal") {
                 try applyProfileTerminal(terminalTable, into: &mutable, profileIndex: idx)
@@ -1166,6 +1725,22 @@ final class DeclarativeConfigManager: NSObject {
         }
         if let vSpacing = font.double("vertical_spacing") {
             profile[KEY_VERTICAL_SPACING] = max(0.5, min(2.0, vSpacing))
+        }
+        if let thinStrokes = font.string("thin_strokes") {
+            let value: iTermThinStrokesSetting
+            switch thinStrokes.lowercased() {
+            case "never": value = .never
+            case "retina_dark": value = .retinaDarkBackgroundsOnly
+            case "dark": value = .darkBackgroundsOnly
+            case "always": value = .always
+            case "retina": value = .retinaOnly
+            default:
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles[\(profileIndex)].font.thin_strokes",
+                    message: "Expected never, retina_dark, dark, always, or retina"
+                )
+            }
+            profile[KEY_THIN_STROKES] = value.rawValue
         }
 
         if font.contains("language_rules") {
@@ -1284,7 +1859,24 @@ final class DeclarativeConfigManager: NSObject {
         }
     }
 
-    private static func applyProfileWindow(_ window: TOMLTable, into profile: inout [String: Any]) {
+    private static let windowTypeNames: [(String, iTermWindowType)] = [
+        ("normal", .WINDOW_TYPE_NORMAL),
+        ("compact", .WINDOW_TYPE_COMPACT),
+        ("maximized", .WINDOW_TYPE_MAXIMIZED),
+        ("compact_maximized", .WINDOW_TYPE_COMPACT_MAXIMIZED),
+        ("fullscreen", .WINDOW_TYPE_LION_FULL_SCREEN),
+        ("traditional_fullscreen", .WINDOW_TYPE_TRADITIONAL_FULL_SCREEN),
+        ("no_title_bar", .WINDOW_TYPE_NO_TITLE_BAR),
+        ("top", .WINDOW_TYPE_TOP_PERCENTAGE),
+        ("bottom", .WINDOW_TYPE_BOTTOM_PERCENTAGE),
+        ("left", .WINDOW_TYPE_LEFT_PERCENTAGE),
+        ("right", .WINDOW_TYPE_RIGHT_PERCENTAGE),
+        ("centered", .WINDOW_TYPE_CENTERED)
+    ]
+
+    private static func applyProfileWindow(_ window: TOMLTable,
+                                           into profile: inout [String: Any],
+                                           profileIndex: Int) throws {
         if let cols = window.int("columns") {
             profile[KEY_COLUMNS] = max(10, min(1000, cols))
         }
@@ -1308,6 +1900,25 @@ final class DeclarativeConfigManager: NSObject {
         if let showStatusBar = window.bool("show_status_bar") {
             profile[KEY_SHOW_STATUS_BAR] = showStatusBar
         }
+        if let windowTypeName = window.string("window_type") {
+            guard let matched = windowTypeNames.first(where: { $0.0 == windowTypeName.lowercased() }) else {
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles[\(profileIndex)].window.window_type",
+                    message: "Expected normal, compact, maximized, compact_maximized, fullscreen, traditional_fullscreen, no_title_bar, top, bottom, left, right, or centered"
+                )
+            }
+            profile[KEY_WINDOW_TYPE] = matched.1.rawValue
+        }
+        if let badge = window.string("badge") {
+            profile[KEY_BADGE_FORMAT] = badge
+        }
+        if let customTitle = window.string("custom_window_title") {
+            profile[KEY_CUSTOM_WINDOW_TITLE] = customTitle
+            profile[KEY_USE_CUSTOM_WINDOW_TITLE] = !customTitle.isEmpty
+        }
+        if let lockSize = window.bool("lock_window_size") {
+            profile[KEY_LOCK_WINDOW_SIZE_AUTOMATICALLY] = lockSize
+        }
     }
 
     private static func applyProfileTerminal(_ terminal: TOMLTable,
@@ -1318,6 +1929,9 @@ final class DeclarativeConfigManager: NSObject {
         }
         if let unlimited = terminal.bool("unlimited_scrollback") {
             profile[KEY_UNLIMITED_SCROLLBACK] = unlimited
+        }
+        if let scrollbackWithStatusBar = terminal.bool("scrollback_with_status_bar") {
+            profile[KEY_SCROLLBACK_WITH_STATUS_BAR] = scrollbackWithStatusBar
         }
         if let term = terminal.string("term"), !term.isEmpty {
             profile[KEY_TERMINAL_TYPE] = term
@@ -1342,6 +1956,49 @@ final class DeclarativeConfigManager: NSObject {
                 rightOptMode,
                 field: "profiles[\(profileIndex)].terminal.right_option_as_alt"
             )
+        }
+        if let csiU = terminal.bool("csi_u") {
+            profile[KEY_USE_LIBTICKIT_PROTOCOL] = csiU
+        }
+        if let ambiguousDouble = terminal.bool("ambiguous_double_width") {
+            profile[KEY_AMBIGUOUS_DOUBLE_WIDTH] = ambiguousDouble
+        }
+        if let unicodeVersion = terminal.int("unicode_version") {
+            guard unicodeVersion == 8 || unicodeVersion == 9 else {
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles[\(profileIndex)].terminal.unicode_version",
+                    message: "Expected 8 or 9"
+                )
+            }
+            profile[KEY_UNICODE_VERSION] = unicodeVersion
+        }
+        if let closeOnEnd = terminal.string("close_on_end") {
+            let action: iTermSessionEndAction
+            switch closeOnEnd.lowercased() {
+            case "default": action = .default
+            case "close": action = .close
+            case "restart": action = .restart
+            default:
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles[\(profileIndex)].terminal.close_on_end",
+                    message: "Expected default, close, or restart"
+                )
+            }
+            profile[KEY_SESSION_END_ACTION] = action.rawValue
+        }
+        if let promptClose = terminal.string("prompt_before_closing") {
+            let raw: Int
+            switch promptClose.lowercased() {
+            case "never": raw = Int(PROMPT_NEVER)
+            case "always": raw = Int(PROMPT_ALWAYS)
+            case "if_jobs": raw = Int(PROMPT_EX_JOBS)
+            default:
+                throw DeclarativeConfigError.invalidValue(
+                    field: "profiles[\(profileIndex)].terminal.prompt_before_closing",
+                    message: "Expected never, always, or if_jobs"
+                )
+            }
+            profile[KEY_PROMPT_CLOSE] = raw
         }
     }
 
@@ -1387,6 +2044,30 @@ final class DeclarativeConfigManager: NSObject {
                                           suffix: String,
                                           into profile: inout [String: Any],
                                           fieldPrefix: String) throws {
+        if let presetName = palette.string("preset") {
+            let allPresets = iTermColorPresets.allColorPresets() ?? [:]
+            let matchedPreset: [String: Any]?
+            if let exact = allPresets[presetName] {
+                matchedPreset = exact
+            } else if let insensitiveKey = allPresets.keys.first(where: { $0.caseInsensitiveCompare(presetName) == .orderedSame }) {
+                matchedPreset = allPresets[insensitiveKey]
+            } else {
+                matchedPreset = nil
+            }
+            guard let matchedPreset else {
+                let suggestion = closestMatch(for: presetName, in: Set(allPresets.keys))
+                let message: String
+                if let suggestion {
+                    message = "Unknown color preset ‘\(presetName)’ — did you mean ‘\(suggestion)’?"
+                } else {
+                    message = "Unknown color preset ‘\(presetName)’"
+                }
+                throw DeclarativeConfigError.invalidValue(field: "\(fieldPrefix).preset", message: message)
+            }
+            for (presetColorKey, colorValue) in matchedPreset {
+                profile[presetColorKey + suffix] = colorValue
+            }
+        }
         for (tomlKey, profileKey) in colorFieldMappings {
             if let hex = palette.string(tomlKey) {
                 profile[profileKey + suffix] = try parseHexColorDictionary(
@@ -1550,6 +2231,16 @@ final class DeclarativeConfigManager: NSObject {
         font["use_italic_font"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_USE_ITALIC_FONT, inProfile: profile))
         font["horizontal_spacing"] = .float(round(iTermProfilePreferences.double(forKey: KEY_HORIZONTAL_SPACING, inProfile: profile) * 1000.0) / 1000.0)
         font["vertical_spacing"] = .float(round(iTermProfilePreferences.double(forKey: KEY_VERTICAL_SPACING, inProfile: profile) * 1000.0) / 1000.0)
+        let rawThinStrokes = iTermProfilePreferences.int(forKey: KEY_THIN_STROKES, inProfile: profile)
+        let thinStrokesName: String
+        switch iTermThinStrokesSetting(rawValue: Int(rawThinStrokes)) {
+        case .retinaDarkBackgroundsOnly: thinStrokesName = "retina_dark"
+        case .darkBackgroundsOnly: thinStrokesName = "dark"
+        case .always: thinStrokesName = "always"
+        case .retinaOnly: thinStrokesName = "retina"
+        default: thinStrokesName = "never"
+        }
+        font["thin_strokes"] = .string(thinStrokesName)
 
         let useNonASCII = iTermProfilePreferences.bool(forKey: KEY_USE_NONASCII_FONT, inProfile: profile)
         font["use_non_ascii"] = .boolean(useNonASCII)
@@ -1606,6 +2297,18 @@ final class DeclarativeConfigManager: NSObject {
         window["blur_radius"] = .float(round(iTermProfilePreferences.double(forKey: KEY_BLUR_RADIUS, inProfile: profile) * 100.0) / 100.0)
         window["keep_background_opaque"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_TRANSPARENCY_AFFECTS_ONLY_DEFAULT_BACKGROUND_COLOR, inProfile: profile))
         window["show_status_bar"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_SHOW_STATUS_BAR, inProfile: profile))
+        let rawWindowType = (profile[KEY_WINDOW_TYPE] as? NSNumber)?.int32Value ?? iTermProfilePreferences.int(forKey: KEY_WINDOW_TYPE, inProfile: profile)
+        if let match = windowTypeNames.first(where: { $0.1.rawValue == rawWindowType }) {
+            window["window_type"] = .string(match.0)
+        }
+        if let badge = iTermProfilePreferences.string(forKey: KEY_BADGE_FORMAT, inProfile: profile), !badge.isEmpty {
+            window["badge"] = .string(badge)
+        }
+        if iTermProfilePreferences.bool(forKey: KEY_USE_CUSTOM_WINDOW_TITLE, inProfile: profile),
+           let customTitle = iTermProfilePreferences.string(forKey: KEY_CUSTOM_WINDOW_TITLE, inProfile: profile) {
+            window["custom_window_title"] = .string(customTitle)
+        }
+        window["lock_window_size"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_LOCK_WINDOW_SIZE_AUTOMATICALLY, inProfile: profile))
         return window
     }
 
@@ -1613,6 +2316,7 @@ final class DeclarativeConfigManager: NSObject {
         var terminal = TOMLTable()
         terminal["scrollback_lines"] = .integer(Int64(iTermProfilePreferences.int(forKey: KEY_SCROLLBACK_LINES, inProfile: profile)))
         terminal["unlimited_scrollback"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_UNLIMITED_SCROLLBACK, inProfile: profile))
+        terminal["scrollback_with_status_bar"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_SCROLLBACK_WITH_STATUS_BAR, inProfile: profile))
         if let term = iTermProfilePreferences.string(forKey: KEY_TERMINAL_TYPE, inProfile: profile) {
             terminal["term"] = .string(term)
         }
@@ -1621,6 +2325,27 @@ final class DeclarativeConfigManager: NSObject {
         terminal["visual_bell"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_VISUAL_BELL, inProfile: profile))
         terminal["option_as_alt"] = .string(formatOptionKeyMode(iTermProfilePreferences.int(forKey: KEY_OPTION_KEY_SENDS, inProfile: profile)))
         terminal["right_option_as_alt"] = .string(formatOptionKeyMode(iTermProfilePreferences.int(forKey: KEY_RIGHT_OPTION_KEY_SENDS, inProfile: profile)))
+        terminal["csi_u"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_USE_LIBTICKIT_PROTOCOL, inProfile: profile))
+        terminal["ambiguous_double_width"] = .boolean(iTermProfilePreferences.bool(forKey: KEY_AMBIGUOUS_DOUBLE_WIDTH, inProfile: profile))
+        terminal["unicode_version"] = .integer(Int64(iTermProfilePreferences.int(forKey: KEY_UNICODE_VERSION, inProfile: profile)))
+        let rawEndAction = UInt(iTermProfilePreferences.int(forKey: KEY_SESSION_END_ACTION, inProfile: profile))
+        let endActionName: String
+        switch iTermSessionEndAction(rawValue: rawEndAction) {
+        case .close: endActionName = "close"
+        case .restart: endActionName = "restart"
+        default: endActionName = "default"
+        }
+        terminal["close_on_end"] = .string(endActionName)
+        let rawPromptClose = Int(iTermProfilePreferences.int(forKey: KEY_PROMPT_CLOSE, inProfile: profile))
+        let promptCloseName: String
+        if rawPromptClose == Int(PROMPT_ALWAYS) {
+            promptCloseName = "always"
+        } else if rawPromptClose == Int(PROMPT_EX_JOBS) {
+            promptCloseName = "if_jobs"
+        } else {
+            promptCloseName = "never"
+        }
+        terminal["prompt_before_closing"] = .string(promptCloseName)
         return terminal
     }
 

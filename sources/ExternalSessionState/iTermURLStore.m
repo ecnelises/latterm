@@ -16,6 +16,7 @@
 #import "iTermTuple.h"
 
 #import <Cocoa/Cocoa.h>
+#import <stdatomic.h>
 
 @implementation iTermURLStore {
     // { "url": NSURL.absoluteString, "params": NSString } -> @(NSInteger)
@@ -28,6 +29,7 @@
 
     // Will never be zero.
     NSInteger _nextCode;
+    _Atomic bool _invalidationPending;
 }
 
 + (instancetype)sharedInstance {
@@ -57,12 +59,23 @@
     return self;
 }
 
+- (void)scheduleInvalidateRestorableState {
+    if (!atomic_exchange_explicit(&_invalidationPending, true, memory_order_acq_rel)) {
+        __weak __typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong __typeof(self) strongSelf = weakSelf;
+            if (strongSelf) {
+                atomic_store_explicit(&strongSelf->_invalidationPending, false, memory_order_release);
+            }
+            [NSApp invalidateRestorableState];
+        });
+    }
+}
+
 - (void)retainCode:(unsigned int)code {
     @synchronized (self) {
         _generation++;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSApp invalidateRestorableState];
-        });
+        [self scheduleInvalidateRestorableState];
         DLog(@"Retain %@. New rc=%@",
               [_reverseStore[@(code)] firstObject],
               @(_referenceCounts[@(code)].integerValue + 1));
@@ -73,9 +86,7 @@
 - (void)releaseCode:(unsigned int)code {
     @synchronized (self) {
         _generation++;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSApp invalidateRestorableState];
-        });
+        [self scheduleInvalidateRestorableState];
         DLog(@"Release %@. New rc=%@",
               [_reverseStore[@(code)] firstObject],
               @(_referenceCounts[@(code)].integerValue - 1));
@@ -123,9 +134,7 @@
         _store[key] = number;
         _reverseStore[number] = [iTermTuple tupleWithObject:url andObject:params];
 
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSApp invalidateRestorableState];
-        });
+        [self scheduleInvalidateRestorableState];
         _generation++;
         return number.unsignedIntValue;
     }

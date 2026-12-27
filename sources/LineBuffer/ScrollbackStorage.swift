@@ -150,3 +150,66 @@ final class ScrollbackRowSnapshot: NSObject {
         return withExtendedLifetime(shared) { shared.storage.duplicate() }
     }
 }
+
+/// Copy-on-write slab storage for `VT100Grid` cell rows.
+/// Snapshots (`copy()` and full/scrolled `copyDirtyFromGrid:`) fork the handle
+/// in O(1); the first subsequent write on a shared handle duplicates the slab.
+@objc(GridCellStorage)
+final class GridCellStorage: NSObject {
+    private final class Allocation {
+        let bytes: UnsafeMutableRawPointer
+        let byteCount: Int
+
+        init(byteCount: Int) {
+            self.byteCount = byteCount
+            let allocated = max(1, byteCount)
+            bytes = iTermUninitializedCalloc(allocated, 1)
+        }
+
+        deinit {
+            free(bytes)
+        }
+
+        func duplicate() -> Allocation {
+            let copy = Allocation(byteCount: byteCount)
+            if byteCount > 0 {
+                memcpy(copy.bytes, bytes, byteCount)
+            }
+            return copy
+        }
+    }
+
+    private var allocation: Allocation
+
+    @objc(initWithByteCount:)
+    init(byteCount: Int) {
+        allocation = Allocation(byteCount: max(0, byteCount))
+    }
+
+    private init(sharing allocation: Allocation) {
+        self.allocation = allocation
+    }
+
+    @objc var byteCount: Int { allocation.byteCount }
+    @objc var pointer: UnsafePointer<screen_char_t> {
+        UnsafePointer(allocation.bytes.assumingMemoryBound(to: screen_char_t.self))
+    }
+    @objc var mutablePointer: UnsafeMutablePointer<screen_char_t> {
+        allocation.bytes.assumingMemoryBound(to: screen_char_t.self)
+    }
+    @objc var backingOwner: AnyObject { allocation }
+
+    @objc func fork() -> GridCellStorage {
+        GridCellStorage(sharing: allocation)
+    }
+
+    @objc(sharesAllocationWith:)
+    func sharesAllocation(with other: GridCellStorage) -> Bool {
+        allocation === other.allocation
+    }
+
+    @objc func prepareForWrite() {
+        guard !isKnownUniquelyReferenced(&allocation) else { return }
+        allocation = withExtendedLifetime(allocation) { allocation.duplicate() }
+    }
+}
