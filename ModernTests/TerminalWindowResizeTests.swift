@@ -794,6 +794,19 @@ final class TerminalWindowResizeTests: XCTestCase {
         )
     }
 
+    func testPerformCloseLeavesOtherTerminalOpen() {
+        let other = TerminalWindowTestFixture()
+        defer { other.close() }
+        let target = TerminalWindowTestFixture()
+        let window = target.window
+        XCTAssertTrue(window.isVisible)
+        // Unlike close(), performClose sends windowShouldClose: first.
+        window.performClose(nil)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(other.window.isVisible)
+        XCTAssertNotNil(other.terminal.currentSession())
+    }
+
     func testWindowCloseAndLiveResizePolicies() {
         XCTAssertTrue(PseudoTerminal.shouldPromptOnWindowClose(hasPromptOnCloseReason: true, confirmClosingMultipleTabs: false, numRunningSessions: 1))
         XCTAssertTrue(PseudoTerminal.shouldPromptOnWindowClose(hasPromptOnCloseReason: false, confirmClosingMultipleTabs: true, numRunningSessions: 2))

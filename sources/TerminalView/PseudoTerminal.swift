@@ -556,8 +556,7 @@ extension PseudoTerminal {
         !windowTitleIsVisible && !anyFullScreen
     }
 
-    @objc(windowShouldCloseImpl:)
-    func windowShouldCloseImpl(_ notification: Notification?) -> Bool {
+    @objc func windowShouldCloseImpl() -> Bool {
         RLog("windowShouldClose \(self)")
         (iTermApplication.shared().delegate as? iTermApplicationDelegate)?.userDidInteractWithASession()
         let needPrompt = Self.shouldPromptOnWindowClose(

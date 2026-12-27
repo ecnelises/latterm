@@ -1677,8 +1677,8 @@ ITERM_WEAKLY_REFERENCEABLE
     return [self numRunningSessionsImpl];
 }
 
-- (BOOL)windowShouldClose:(NSNotification *)aNotification {
-    return [self windowShouldCloseImpl:aNotification];
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    return [self windowShouldCloseImpl];
 }
 
 // If controller is nil, then do all of them.

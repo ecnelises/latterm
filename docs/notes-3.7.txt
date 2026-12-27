@@ -1,3 +1,7 @@
+Version 26.12.6
+
+- Fix a crash when closing a terminal window.
+
 Version 26.12.5
 
 - Retire the last three non-MainMenu XIBs into
