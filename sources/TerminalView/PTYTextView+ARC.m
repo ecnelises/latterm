@@ -2517,6 +2517,10 @@ toggleAnimationOfImage:(id<iTermImageInfoReading>)imageInfo {
     return [self.delegate textViewSmartSelectionActionsShouldUseInterpolatedStrings];
 }
 
+- (void)contextMenu:(iTermTextViewContextMenuHelper *)contextMenu compareOutputForCommandID:(NSString *)commandID {
+    [self.delegate textViewCompareOutputForCommandID:commandID];
+}
+
 - (void)contextMenu:(iTermTextViewContextMenuHelper *)contextMenu showCommandInfoForMark:(id<VT100ScreenMarkReading>)mark {
     if (!mark.startDate) {
         return;

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Immutable rows from one captured command. Filtering and selecting hints
+/// Immutable rows from a capture or comparison. Filtering and selecting hints
 /// always refer back to the same zero-based indices, even after a new query.
 struct CommandOutputModel: Sendable {
     enum Source: String, Sendable, Encodable {
@@ -18,22 +18,45 @@ struct CommandOutputModel: Sendable {
     }
 
     struct Line: Sendable {
+        enum Change: Sendable { case added, removed }
+
         let number: Int
         let text: String
         let severity: Scope
         fileprivate(set) var location: Location?
+        var change: Change?
+
+        var copyText: String {
+            switch change {
+            case .added: return "+ " + text
+            case .removed: return "- " + text
+            case nil: return text
+            }
+        }
+    }
+
+    struct Counts: Sendable {
+        var total = 0
+        var errors = 0
+        var warnings = 0
+
+        mutating func include(_ severity: Scope) {
+            total += 1
+            switch severity {
+            case .errors: errors += 1
+            case .warnings: warnings += 1
+            case .all: break
+            }
+        }
     }
 
     let source: Source
     let lines: [Line]
-    let errorCount: Int
-    let warningCount: Int
+    let counts: Counts
+    let additions: Counts
 
     init(text: String, source: Source = .command) {
-        self.source = source
         var rows = [Line]()
-        var errors = 0
-        var warnings = 0
         // Preserve intervening blank lines. A final line terminator does
         // not start another row. Swift treats CRLF as one character.
         for part in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -45,11 +68,6 @@ struct CommandOutputModel: Sendable {
             let range = NSRange(location: 0, length: header.utf16.count)
             let severity = Self.severity(in: header, range: range)
             let location = Self.location(in: header, range: range)
-            switch severity {
-            case .errors: errors += 1
-            case .warnings: warnings += 1
-            case .all: break
-            }
             // rustc puts the source location on the next line. Keep the
             // diagnostic actionable even when the arrow is filtered out.
             if let location, header.drop(while: \.isWhitespace).hasPrefix("-->"),
@@ -58,15 +76,27 @@ struct CommandOutputModel: Sendable {
             }
             rows.append(Line(number: rows.count + 1, text: original, severity: severity, location: location))
         }
-        lines = rows
-        errorCount = errors
-        warningCount = warnings
+        self.init(lines: rows, source: source)
     }
 
-    func filtered(scope: Scope, query: String) -> [Int] {
+    init(lines: [Line], source: Source) {
+        self.source = source
+        self.lines = lines
+        var all = Counts()
+        var added = Counts()
+        for line in lines {
+            all.include(line.severity)
+            if line.change == .added { added.include(line.severity) }
+        }
+        counts = all
+        additions = added
+    }
+
+    func filtered(scope: Scope, query: String, addedOnly: Bool = false) -> [Int] {
         lines.indices.filter { index in
             let line = lines[index]
-            return (scope == .all || line.severity == scope) &&
+            return (!addedOnly || line.change == .added) &&
+                (scope == .all || line.severity == scope) &&
                 (query.isEmpty || line.text.range(of: query, options: .caseInsensitive) != nil)
         }
     }

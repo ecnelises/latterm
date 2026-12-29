@@ -162,6 +162,7 @@ runCommandInBackground:(NSString *)command;
 - (id<iTermObject>)contextMenuOwner:(iTermTextViewContextMenuHelper *)contextMenu;
 - (BOOL)contextMenuSmartSelectionActionsShouldUseInterpolatedStrings:(iTermTextViewContextMenuHelper *)contextMenu;
 - (void)contextMenu:(iTermTextViewContextMenuHelper *)contextMenu showCommandInfoForMark:(id<VT100ScreenMarkReading>)mark;
+- (void)contextMenu:(iTermTextViewContextMenuHelper *)contextMenu compareOutputForCommandID:(NSString *)commandID;
 - (void)contextMenu:(iTermTextViewContextMenuHelper *)contextMenu
     removeNamedMark:(id<VT100ScreenMarkReading>)mark;
 - (BOOL)contextMenuCurrentTabHasMultipleSessions:(iTermTextViewContextMenuHelper *)contextMenu;

@@ -2792,6 +2792,25 @@
 
 /* Command output browser */
 "Command Output" = "命令输出";
+"Compare" = "对比";
+"Compare with Previous Run…" = "与上次运行对比…";
+"Changes since previous run" = "与上次运行对比";
+"Exit %@ → %@" = "退出码 %@ → %@";
+"Compare with the previous run of this command (⌘D)" = "与这条命令的上次运行结果对比（⌘D）";
+"No complete previous run found. Select lines to compare manually." = "没有找到上次运行的完整输出。可以选中两段输出手动对比。";
+"Set Baseline" = "设为基准";
+"Clear Baseline" = "取消基准";
+"Added line" = "新增行";
+"Removed line" = "删除行";
+"Select lines to set a baseline (⌘D)" = "选中几行设为基准（⌘D）";
+"Use these lines as the first selection for comparison (⌘D)" = "将选中的行作为对比基准（⌘D）";
+"Select the second set of lines and press ⌘D. Esc cancels." = "选择第二段后按 ⌘D 对比，按 Esc 取消。";
+"Line %ld" = "第 %ld 行";
+"Lines %ld–%ld" = "第 %ld–%ld 行";
+"Added lines only" = "仅显示新增行";
+"Back to output (Esc)" = "返回命令输出（Esc）";
+"No output changes" = "输出没有变化";
+"Too many lines to compare. Select smaller ranges." = "对比的行数过多，请缩小选区。";
 "Previous command" = "上一条命令";
 "Next command" = "下一条命令";
 "Scrollback · No command marks" = "滚屏记录 · 未检测到命令标记";

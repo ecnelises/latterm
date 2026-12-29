@@ -201,6 +201,7 @@ extern const CGFloat PTYTextViewMarginClickGraceWidth;
 // text into the clipboard.
 - (NSArray<iTermSubSelection *> *)textViewSubSelectionsOfCurrentCommand;
 - (BOOL)textViewCanSelectOutputOfLastCommand;
+- (void)textViewCompareOutputForCommandID:(NSString *)commandID;
 - (BOOL)textViewCanSelectCurrentCommand;
 - (NSColor *)textViewCursorGuideColor;
 - (iTermUnicodeNormalization)textViewUnicodeNormalizationForm;

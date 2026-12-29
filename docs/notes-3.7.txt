@@ -1,3 +1,10 @@
+Unreleased
+
+- Right-click a completed command to compare
+  its output with the previous run.
+- In Browse Command Output, use Command-D to
+  compare runs or two selections in scrollback.
+
 Version 26.12.6
 
 - Fix a crash when closing a terminal window.

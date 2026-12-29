@@ -225,6 +225,14 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
         markItem.representedObject = mark;
         [contextMenu insertItem:markItem atIndex:0];
         NSInteger nextIndex = 1;
+        if (mark.hasCode || mark.endDate) {
+            NSMenuItem *compare = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Compare with Previous Run…", @"Command context menu")
+                                                            action:@selector(compareCommandOutput:)
+                                                     keyEquivalent:@""];
+            compare.target = self;
+            compare.representedObject = mark.guid;
+            [contextMenu insertItem:compare atIndex:nextIndex++];
+        }
 #if DEBUG
         NSMenuItem *aidItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"aid: %@ (parent: %@)",
                                                                  mark.aid ?: @"(none)",
@@ -314,6 +322,7 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
         [item action] == @selector(replaceWithBase64Decoded:) ||
         [item action] == @selector(replaceWithBase64Encoded:) ||
         [item action] == @selector(revealCommandInfo:) ||
+        [item action] == @selector(compareCommandOutput:) ||
         [item action] == @selector(removeNamedMark:)) {
         return YES;
     }
@@ -949,6 +958,10 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
     if (mark.name) {
         [_delegate contextMenu:self removeNamedMark:mark];
     }
+}
+
+- (void)compareCommandOutput:(NSMenuItem *)sender {
+    [self.delegate contextMenu:self compareOutputForCommandID:sender.representedObject];
 }
 
 - (void)revealCommandInfo:(id)sender {

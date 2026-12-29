@@ -1936,6 +1936,10 @@ extendResultsAcrossSoftBoundaries:(BOOL)extendResultsAcrossSoftBoundaries {
     return _commandSelection.canSelectOutputOfLastCommand;
 }
 
+- (void)textViewCompareOutputForCommandID:(NSString *)commandID {
+    [self compareOutputForCommandID:commandID];
+}
+
 - (BOOL)textViewCanSelectCurrentCommand {
     return _commandSelection.canSelectCurrentCommand;
 }

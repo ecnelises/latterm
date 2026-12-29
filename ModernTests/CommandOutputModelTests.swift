@@ -41,6 +41,33 @@ final class CommandOutputModelTests: XCTestCase {
         XCTAssertEqual(model.filtered(scope: .all, query: "  "), [1])
     }
 
+    func testChangesPreserveOrderDuplicatesNumbersAndDiagnostics() throws {
+        let old = CommandOutputModel(text: "same\nrepeat\nrepeat\nold\nend")
+        let new = CommandOutputModel(text: "same\nrepeat\nFile.swift:42: error: new\nend\n\n尾")
+        let diff = try XCTUnwrap(CommandOutputModel.changes(from: old.lines, to: new.lines, source: .command))
+        XCTAssertEqual(diff.lines.map(\.copyText), ["- repeat", "- old", "+ File.swift:42: error: new", "+ ", "+ 尾"])
+        XCTAssertEqual(diff.lines.map(\.number), [3, 4, 3, 5, 6])
+        XCTAssertEqual(diff.lines[2].location?.line, 42)
+        XCTAssertEqual(diff.additions.total, 3)
+        XCTAssertEqual(diff.filtered(scope: .errors, query: "NEW", addedOnly: true), [2])
+        XCTAssertEqual(diff.filtered(scope: .all, query: "", addedOnly: true), [2, 3, 4])
+        XCTAssertEqual(diff.filtered(scope: .all, query: "+ "), [])
+    }
+
+    func testChangesHandleEmptyAndByteDistinctLines() throws {
+        func changes(_ a: String, _ b: String) throws -> [String] {
+            try XCTUnwrap(CommandOutputModel.changes(from: CommandOutputModel(text: a).lines,
+                                                     to: CommandOutputModel(text: b).lines,
+                                                     source: .scrollback)).lines.map(\.copyText)
+        }
+        XCTAssertEqual(try changes("", ""), [])
+        XCTAssertEqual(try changes("ok", "ok"), [])
+        XCTAssertEqual(try changes("a", ""), ["- a"])
+        XCTAssertEqual(try changes("", "b"), ["+ b"])
+        XCTAssertEqual(try changes("é\n x", "e\u{301}\nx"), ["- é", "-  x", "+ e\u{301}", "+ x"])
+        XCTAssertEqual(try changes("a\nb\nc", "c\na\nb"), ["+ c", "- c"])
+    }
+
     func testDiagnosticScopesCombineWithCaseInsensitiveLiteralSearch() {
         let model = CommandOutputModel(text: """
         Sources/My App/main.swift:128:12: error: undefined [Name]
@@ -51,8 +78,8 @@ final class CommandOutputModelTests: XCTestCase {
         npm ERR! build failed
         errorCount=0, 0 errors and 0 warnings
         """)
-        XCTAssertEqual(model.errorCount, 4)
-        XCTAssertEqual(model.warningCount, 2)
+        XCTAssertEqual(model.counts.errors, 4)
+        XCTAssertEqual(model.counts.warnings, 2)
         XCTAssertEqual(model.filtered(scope: .all, query: "[nAme]"), [0, 1])
         XCTAssertEqual(model.filtered(scope: .errors, query: "[Name]"), [0])
         XCTAssertEqual(model.filtered(scope: .warnings, query: ""), [1, 3])

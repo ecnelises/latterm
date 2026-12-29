@@ -162,6 +162,42 @@ final class PTYSessionCommandOutputTests: XCTestCase {
         XCTAssertEqual(history.older()?.command, "earlier")
     }
 
+    func testPreviousRunIsRelativeToSelectionAndDoesNotMoveIt() throws {
+        let harness = TerminalTestHarness(width: 64, height: 30)
+        harness.sendCurrentDirectory(path: "/one")
+        command("build", lines: ["original"], code: 1, in: harness)
+        harness.sendCurrentDirectory(path: "/two")
+        command("build", lines: ["other project"], code: 0, in: harness)
+        harness.sendCurrentDirectory(path: "/one")
+        command("build --debug", lines: ["different flags"], code: 0, in: harness)
+        command("build", lines: ["fixed"], code: 0, in: harness)
+        let id = try XCTUnwrap(harness.lastPromptMark?.guid)
+        command("build", lines: ["newest"], code: 2, in: harness)
+        let history = PTYSessionCommandOutput(screen: harness.screen)
+        let newest = try XCTUnwrap(history.latest())
+        XCTAssertEqual(history.previousRun(of: newest)?.text, "fixed")
+        let selected = try XCTUnwrap(history.select(commandID: id))
+        let previous = try XCTUnwrap(history.previousRun(of: selected))
+        XCTAssertEqual(previous.text, "original")
+        XCTAssertEqual(previous.exitCode, 1)
+        XCTAssertEqual(history.older()?.command, "build --debug")
+        XCTAssertEqual(history.newer()?.text, "fixed")
+    }
+
+    func testPreviousRunSkipsOtherHostsAndAccounts() throws {
+        let harness = TerminalTestHarness()
+        for (user, host, message) in [("dev", "a.invalid", "first"), ("other", "a.invalid", "wrong user"),
+                                     ("dev", "b.invalid", "wrong host"), ("dev", "a.invalid", "current")] {
+            harness.sendRemoteHost(user: user, host: host)
+            command("make", lines: [message], code: 0, in: harness)
+        }
+        let history = PTYSessionCommandOutput(screen: harness.screen)
+        let current = try XCTUnwrap(history.latest())
+        let previous = try XCTUnwrap(history.previousRun(of: current))
+        XCTAssertEqual(previous.text, "first")
+        XCTAssertTrue(previous.isRemote)
+    }
+
     func testReturnCodeBeforeNextPromptAndRunningSuccessor() throws {
         let harness = TerminalTestHarness()
         command("finished", lines: ["last result"], code: 3, in: harness)
@@ -311,6 +347,7 @@ final class PTYSessionCommandOutputTests: XCTestCase {
         XCTAssertFalse(history.hasOlder)
         XCTAssertFalse(history.hasNewer)
         XCTAssertNil(history.newer())
+        XCTAssertNil(history.previousRun(of: original))
         XCTAssertEqual(history.latest()?.text, "new")
         XCTAssertEqual(original.text, "original")
         XCTAssertEqual(history.status(commandID: originalID), .notRetained)

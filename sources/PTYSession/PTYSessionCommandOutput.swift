@@ -100,9 +100,16 @@ final class PTYSessionCommandOutput {
     }
 
     /// Returns true when the budget ran out before the visitor stopped.
-    private func visitRecentMarks(limit: Int, visit: (VT100ScreenMarkReading, VT100Screen) -> Bool) -> Bool {
+    private func visitRecentMarks(limit: Int, before mark: VT100ScreenMarkReading? = nil,
+                                  visit: (VT100ScreenMarkReading, VT100Screen) -> Bool) -> Bool {
         guard let screen else { return false }
-        var candidates = screen.lastMarks()
+        var candidates: [VT100ScreenMarkReading]?
+        if let mark {
+            guard let interval = mark.entry?.interval, interval.limit >= 0, screen.contains(mark) else { return false }
+            candidates = screen.marks(before: interval)
+        } else {
+            candidates = screen.lastMarks()
+        }
         // Count groups, including empty prompt redraws.
         for _ in 0..<max(0, limit) {
             guard let group = candidates, let interval = group.first?.entry?.interval, interval.limit >= 0 else {
@@ -190,6 +197,29 @@ final class PTYSessionCommandOutput {
 
     func older() -> CommandOutputSnapshot? { adjacent(.older).flatMap(snapshot) }
     func newer() -> CommandOutputSnapshot? { adjacent(.newer).flatMap(snapshot) }
+
+    /// Look behind the displayed command, even when opened from the task timeline.
+    /// Never move the history cursor or use arbitrary scrollback as a baseline.
+    func previousRun(of output: CommandOutputSnapshot) -> CommandOutputSnapshot? {
+        guard session?.passwordInput != true, let screen, let selected,
+              let command = output.command, !command.isEmpty, !output.isFallback,
+              completed(selected, in: screen), outputRetained(selected, in: screen) else { return nil }
+        let currentLine = screen.lineNumberRange(of: selected.entry?.interval).location
+        let host = screen.remoteHost(onLine: currentLine - 1)
+        var previous: CommandOutputSnapshot?
+        _ = visitRecentMarks(limit: 256, before: selected) { mark, screen in
+            guard mark.fullCommand?.utf8.elementsEqual(command.utf8) == true,
+                  completed(mark, in: screen), outputRetained(mark, in: screen) else { return false }
+            let line = screen.lineNumberRange(of: mark.entry?.interval).location
+            let otherHost = screen.remoteHost(onLine: line - 1)
+            guard screen.workingDirectory(onLine: line) == output.directory,
+                  host?.hostname == otherHost?.hostname, host?.username == otherHost?.username else { return false }
+            let candidate = capture(screen: screen, mark: mark, includeCommand: false)
+            if candidate.isRemote == output.isRemote { previous = candidate }
+            return true
+        }
+        return previous
+    }
 
     private enum Direction { case older, newer }
 

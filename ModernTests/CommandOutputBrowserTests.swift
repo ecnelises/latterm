@@ -224,6 +224,235 @@ final class CommandOutputBrowserTests: XCTestCase {
         XCTAssertEqual(browser.outputText, "error: missing file")
     }
 
+    func testUnmarkedOutputComparesOnlySelectedRowsAndRestoresSelection() throws {
+        let text = "private\nalpha\nbeta\nfirst\nhidden\nalpha\nbeta\nsecond\nprivate"
+        let snapshot = CommandOutputSnapshot(command: nil, directory: nil, isRemote: false, exitCode: nil,
+                                             duration: nil, text: text, truncated: false, isFallback: true)
+        let browser = CommandOutputBrowser(snapshot: snapshot)
+        let panel = browser.panel
+        let compare = try key("d", code: kVK_ANSI_D, flags: .command)
+        XCTAssertFalse(panel.compare.isEnabled)
+        panel.table.selectRowIndexes(IndexSet(integersIn: 1...3), byExtendingSelection: false)
+        XCTAssertTrue(panel.compare.isEnabled)
+        XCTAssertTrue(panel.performKeyEquivalent(with: compare))
+        XCTAssertEqual(panel.table.numberOfSelectedRows, 0)
+        let selection = IndexSet(integersIn: 5...7)
+        panel.table.selectRowIndexes(selection, byExtendingSelection: false)
+        XCTAssertTrue(panel.performKeyEquivalent(with: compare))
+        XCTAssertFalse(panel.backToOutput.isHidden)
+        XCTAssertTrue(panel.context.isHidden)
+        var copied = ""
+        browser.copy = { copied = $0 }
+        browser.copyOutput()
+        XCTAssertEqual(copied, "- first\n+ second")
+        panel.addedOnly.state = .on
+        browser.applyFilter()
+        XCTAssertEqual(browser.outputText, "+ second")
+        browser.cancel()
+        XCTAssertTrue(panel.backToOutput.isHidden)
+        XCTAssertEqual(panel.table.selectedRowIndexes, selection)
+        XCTAssertEqual(browser.outputText, "alpha\nbeta\nsecond")
+        browser.compareOutput()
+        browser.cancel()
+        XCTAssertFalse(panel.compare.isEnabled)
+        XCTAssertEqual(browser.outputText, text)
+    }
+
+    func testComparePreviousRunWithFileHintsAndFilterRestoration() throws {
+        let harness = TerminalTestHarness()
+        harness.sendCurrentDirectory(path: "/project")
+        for message in ["old.swift:18: error: old", "new.swift:31: error: new"] {
+            harness.sendPromptStart()
+            harness.appendText("$ ")
+            harness.sendCommandStart()
+            harness.appendText("swift build")
+            harness.newline()
+            harness.sendCommandEnd()
+            harness.appendText(message)
+            harness.newline()
+            harness.sendReturnCode(1)
+        }
+        harness.sync()
+        let history = PTYSessionCommandOutput(screen: harness.screen)
+        let browser = CommandOutputBrowser(snapshot: try XCTUnwrap(history.latest()), history: history)
+        let panel = browser.panel
+        panel.scope.selectedSegment = 1
+        panel.filter.stringValue = "new"
+        browser.applyFilter()
+        browser.compareOutput()
+        XCTAssertEqual(browser.outputText, "- old.swift:18: error: old\n+ new.swift:31: error: new")
+        XCTAssertEqual(panel.filter.stringValue, "")
+        var opened = [String]()
+        browser.openLocation = { location, _ in opened.append(location.path); return true }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        browser.toggleHints()
+        XCTAssertEqual(browser.hints, [1: "a"])
+        XCTAssertTrue(browser.handleKey(try key("a", code: kVK_ANSI_A)))
+        XCTAssertEqual(opened, ["new.swift"])
+        browser.cancel()
+        XCTAssertEqual(panel.scope.selectedSegment, 1)
+        XCTAssertEqual(panel.filter.stringValue, "new")
+        XCTAssertEqual(browser.outputText, "new.swift:31: error: new")
+    }
+
+    func testQuickComparisonDuringIndexingAndEscapeDuringFilter() throws {
+        let harness = TerminalTestHarness(width: 100, height: 24)
+        let longLine = String(repeating: "abcdefgh", count: 650)
+        for message in ["old.swift:4: error: removed", longLine] {
+            harness.sendPromptStart()
+            harness.appendText("$ ")
+            harness.sendCommandStart()
+            harness.appendText("make")
+            harness.newline()
+            harness.sendCommandEnd()
+            harness.appendText(message)
+            harness.newline()
+            harness.sendReturnCode(0)
+        }
+        harness.sync()
+        let history = PTYSessionCommandOutput(screen: harness.screen)
+        let browser = CommandOutputBrowser(snapshot: try XCTUnwrap(history.latest()), history: history)
+        let panel = browser.panel
+        XCTAssertTrue(browser.rows.isEmpty)
+        browser.compareOutput()
+        let ready = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated { !panel.backToOutput.isHidden && browser.rows.count == 2 }
+        }, evaluatedWith: nil)
+        wait(for: [ready], timeout: 10)
+        panel.addedOnly.state = .on
+        browser.applyFilter()
+        XCTAssertEqual(browser.outputText, "+ " + longLine)
+        XCTAssertTrue(panel.scope.label(forSegment: 1)?.hasSuffix("0") == true)
+        panel.filter.stringValue = "old"
+        browser.applyFilter()
+        XCTAssertFalse(panel.copyLines.isEnabled)
+        browser.cancel()
+        XCTAssertEqual(browser.outputText, longLine)
+        XCTAssertTrue(panel.backToOutput.isHidden)
+        browser.compareOutput()
+        XCTAssertFalse(panel.copyLines.isEnabled)
+        browser.cancel()
+        XCTAssertEqual(browser.outputText, longLine)
+        browser.previousCommand()
+        XCTAssertEqual(browser.outputText, "old.swift:4: error: removed")
+    }
+
+    func testContextMenuComparesClickedCommandInsteadOfLatest() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let view = try XCTUnwrap(session.textview)
+        let screen = session.screen
+        func run(_ message: String) {
+            screen.performBlock(joinedThreads: { _, state, _ in
+                state.terminalEnabled = true
+                state.terminalPromptDidStart(false, kind: .initial, freshLine: true, aid: nil)
+                state.appendString(atCursor: "$ ")
+                state.terminalCommandDidStart()
+                state.appendString(atCursor: "make")
+                state.appendCarriageReturnLineFeed()
+                state.terminalCommandDidEnd()
+                state.appendString(atCursor: message)
+                state.appendCarriageReturnLineFeed()
+                state.terminalReturnCode(ofLastCommandWas: 0, aid: nil)
+            })
+            screen.performBlock(joinedThreads: { _, _, _ in })
+        }
+        run("first")
+        run("second")
+        let mark = try XCTUnwrap(screen.lastPromptMark())
+        run("latest")
+        let line = screen.lineNumberRange(of: mark.entry?.interval).location
+        let point = NSPoint(x: CGFloat(iTermPreferences.sideMargins()) + 3.5 * view.charWidth,
+                            y: (CGFloat(line) + 0.5) * view.lineHeight)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(point, to: nil),
+                                                    modifierFlags: [], timestamp: 0, windowNumber: fixture.window.windowNumber,
+                                                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(view.menu(for: event))
+        let item = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("compareCommandOutput:") })
+        XCTAssertEqual(item.representedObject as? String, mark.guid)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        let browser = try XCTUnwrap(session.swiftState.commandOutputBrowser)
+        XCTAssertEqual(browser.outputText, "- first\n+ second")
+        browser.cancel()
+        XCTAssertEqual(browser.outputText, "second")
+        browser.nextCommand()
+        XCTAssertEqual(browser.outputText, "latest")
+        let closed = expectation(forNotification: NSWindow.didEndSheetNotification, object: fixture.window)
+        browser.dismiss()
+        await fulfillment(of: [closed], timeout: 5)
+    }
+
+    func testCompareFromTerminalAndReturnInBothAppearances() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let before = ["Building for debugging…", "Sources/Parser.swift:72:12: error: missing return",
+                      "Sources/Token.swift:17:5: warning: unused variable", "Build failed"]
+        let after = ["Building for debugging…", "Sources/Lexer.swift:39:5: warning: unused variable",
+                     "Sources/Token.swift:17:5: warning: unused variable", "Build complete! (1.43s)"]
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalEnabled = true
+            for (lines, status) in [(before, 1), (after, 0)] {
+                state.terminalPromptDidStart(false, kind: .initial, freshLine: true, aid: nil)
+                state.appendString(atCursor: "$ ")
+                state.terminalCommandDidStart()
+                state.appendString(atCursor: "swift build")
+                state.appendCarriageReturnLineFeed()
+                state.terminalCommandDidEnd()
+                for line in lines {
+                    state.appendString(atCursor: line)
+                    state.appendCarriageReturnLineFeed()
+                }
+                state.terminalReturnCode(ofLastCommandWas: NSNumber(value: status), aid: nil)
+            }
+        })
+        session.screen.performBlock(joinedThreads: { _, _, _ in })
+        XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("browseCommandOutput:"), to: fixture.terminal, from: nil))
+        let browser = try XCTUnwrap(session.swiftState.commandOutputBrowser)
+        let panel = browser.panel
+        let view = try XCTUnwrap(panel.contentView)
+        let compare = try key("d", code: kVK_ANSI_D, flags: .command)
+        let escape = try key("\u{1b}", code: kVK_Escape)
+        for (appearance, size) in [(NSAppearance.Name.aqua, NSSize(width: 840, height: 510)),
+                                   (.darkAqua, panel.contentMinSize)] {
+            panel.appearance = NSAppearance(named: appearance)
+            panel.setContentSize(size)
+            for mode in ["Output", "Changes"] {
+                if mode == "Changes" {
+                    XCTAssertTrue(panel.performKeyEquivalent(with: compare))
+                    XCTAssertFalse(panel.backToOutput.isHidden)
+                    XCTAssertTrue(panel.result.stringValue.contains("1"))
+                    XCTAssertEqual(browser.rows.count, 4)
+                    XCTAssertTrue(browser.outputText.contains("- Build failed"))
+                    XCTAssertFalse(browser.outputText.contains("Token.swift"))
+                }
+                view.layoutSubtreeIfNeeded()
+                panel.displayIfNeeded()
+                XCTAssertLessThanOrEqual(panel.heading.frame.maxX, panel.result.frame.minX)
+                XCTAssertGreaterThan(panel.heading.frame.width, 100)
+                XCTAssertLessThanOrEqual(panel.filter.frame.maxX, panel.scope.frame.minX)
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: view.bounds.size)
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "Command \(mode) \(appearance.rawValue)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            panel.sendEvent(escape)
+            XCTAssertIdentical(fixture.window.attachedSheet, panel)
+            XCTAssertEqual(browser.outputText, after.joined(separator: "\n"))
+        }
+        let closed = expectation(forNotification: NSWindow.didEndSheetNotification, object: fixture.window)
+        panel.sendEvent(escape)
+        await fulfillment(of: [closed], timeout: 5)
+        XCTAssertIdentical(fixture.terminal.currentSession(), session)
+        XCTAssertNil(session.swiftState.commandOutputBrowser)
+    }
+
     func testLiveSheetKeyboardNavigationAndEscape() throws {
         try OnscreenTestGate.skipUnlessEnabled()
         let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),

@@ -8,6 +8,10 @@ final class CommandOutputPanel: NSPanel {
     let previous = NSButton()
     let next = NSButton()
     let failure = NSButton()
+    let compare = NSButton()
+    let backToOutput = NSButton()
+    let addedOnly = NSButton(checkboxWithTitle: NSLocalizedString("Added lines only", comment: ""),
+                             target: nil, action: nil)
     let heading = NSTextField(labelWithString: "")
     let result = NSTextField(labelWithString: "")
     let filter = NSSearchField()
@@ -36,6 +40,12 @@ final class CommandOutputPanel: NSPanel {
 
     private final class Canvas: NSView {
         override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.windowBackgroundColor.setFill()
+            dirtyRect.fill()
+        }
+
         override func layout() {
             super.layout()
             (window as? CommandOutputPanel)?.layoutControls(in: bounds.size)
@@ -53,7 +63,8 @@ final class CommandOutputPanel: NSPanel {
         contentMinSize = NSSize(width: 640, height: 300)
         canvas.frame = contentView?.bounds ?? .zero
         contentView = canvas
-        let controls: [NSView] = [previous, next, failure, heading, result, filter, scope, scroll, empty, summary,
+        let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
+                                  heading, result, filter, scope, scroll, empty, summary,
                                   pick, copyLines, save, context, closeButton, preview, format, includeCommand, nearby,
                                   back, copyPreview]
         controls.forEach { canvas.addSubview($0) }
@@ -98,7 +109,7 @@ final class CommandOutputPanel: NSPanel {
         for box in [scroll, preview] {
             box.borderType = .bezelBorder
         }
-        showPreview(false)
+        show(.output)
         initialFirstResponder = filter
     }
 
@@ -121,6 +132,11 @@ final class CommandOutputPanel: NSPanel {
         }
         button(failure, NSLocalizedString("Last Failure", comment: ""), #selector(browser.lastFailure),
                tooltip: NSLocalizedString("Show the last command with a nonzero exit code", comment: ""))
+        button(compare, NSLocalizedString("Compare", comment: ""), #selector(browser.compareOutput))
+        button(backToOutput, NSLocalizedString("Back", comment: ""), #selector(browser.leaveComparison),
+               tooltip: NSLocalizedString("Back to output (Esc)", comment: ""))
+        addedOnly.target = browser
+        addedOnly.action = #selector(browser.applyFilter)
         button(pick, NSLocalizedString("Pick File", comment: "Keyboard picker"), #selector(browser.toggleHints),
                tooltip: NSLocalizedString("Choose a visible file by letter (⌘J)", comment: ""))
         button(copyLines, NSLocalizedString("Copy", comment: ""), #selector(browser.copyOutput))
@@ -141,12 +157,17 @@ final class CommandOutputPanel: NSPanel {
         table.doubleAction = #selector(browser.openClickedRow)
     }
 
-    func showPreview(_ visible: Bool) {
-        let outputControls: [NSView] = [previous, next, failure, result, filter, scope, scroll,
-                                        pick, copyLines, save, context, closeButton]
+    enum Mode { case output, comparison, preview }
+
+    func show(_ mode: Mode) {
+        let outputControls: [NSView] = [previous, next, failure, compare, context]
+        let tableControls: [NSView] = [result, filter, scope, scroll, pick, copyLines, save, closeButton]
         let previewControls: [NSView] = [preview, format, includeCommand, nearby, back, copyPreview]
-        outputControls.forEach { $0.isHidden = visible }
-        previewControls.forEach { $0.isHidden = !visible }
+        outputControls.forEach { $0.isHidden = mode != .output }
+        tableControls.forEach { $0.isHidden = mode == .preview }
+        previewControls.forEach { $0.isHidden = mode != .preview }
+        backToOutput.isHidden = mode != .comparison
+        addedOnly.isHidden = mode != .comparison
         empty.isHidden = true
         canvas.needsLayout = true
     }
@@ -156,10 +177,13 @@ final class CommandOutputPanel: NSPanel {
         previous.frame = NSRect(x: 12, y: 10, width: 36, height: 30)
         next.frame = NSRect(x: 52, y: 10, width: 36, height: 30)
         failure.frame = NSRect(x: 93, y: 10, width: 112, height: 30)
-        heading.frame = preview.isHidden
-            ? NSRect(x: 216, y: 16, width: width - 404, height: 20)
-            : NSRect(x: 20, y: 16, width: width - 40, height: 20)
-        result.frame = NSRect(x: width - 182, y: 16, width: 162, height: 20)
+        compare.frame = NSRect(x: width - 136, y: 10, width: 124, height: 30)
+        backToOutput.frame = NSRect(x: 12, y: 10, width: 86, height: 30)
+        let left = !preview.isHidden ? 20.0 : (backToOutput.isHidden ? 216.0 : 106.0)
+        let right = compare.isHidden ? width - 20 : compare.frame.minX - 8
+        let resultWidth = result.isHidden || result.stringValue.isEmpty ? 0 : min(195, result.fittingSize.width + 6)
+        result.frame = NSRect(x: right - resultWidth, y: 16, width: resultWidth, height: 20)
+        heading.frame = NSRect(x: left, y: 16, width: result.frame.minX - left - 8, height: 20)
         let segmentWidth = max(300, scope.fittingSize.width + 6)
         filter.frame = NSRect(x: 18, y: 48, width: width - 48 - segmentWidth, height: 26)
         scope.frame = NSRect(x: width - 18 - segmentWidth, y: 46, width: segmentWidth, height: 30)
@@ -176,6 +200,7 @@ final class CommandOutputPanel: NSPanel {
         copyLines.frame = NSRect(x: 125, y: y, width: 130, height: 32)
         save.frame = NSRect(x: 261, y: y, width: 82, height: 32)
         context.frame = NSRect(x: width - 255, y: y, width: 144, height: 32)
+        addedOnly.frame = NSRect(x: width - 272, y: y + 4, width: 161, height: 24)
         closeButton.frame = NSRect(x: width - 104, y: y, width: 93, height: 32)
         back.frame = NSRect(x: 11, y: y, width: 94, height: 32)
         copyPreview.frame = NSRect(x: width - 156, y: y, width: 145, height: 32)

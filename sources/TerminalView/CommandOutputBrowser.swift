@@ -8,6 +8,15 @@ extension PTYSession {
         _ = showCommandOutput(commandID: nil, in: parent)
     }
 
+    @MainActor @objc(compareOutputForCommandID:)
+    func compareOutput(forCommandID id: String) {
+        guard let parent = textview?.window, showCommandOutput(commandID: id, in: parent) else {
+            NSSound.beep()
+            return
+        }
+        swiftState.commandOutputBrowser?.comparePreviousRun()
+    }
+
     @MainActor
     func showCommandOutput(commandID: String?, in parent: NSWindow) -> Bool {
         guard parent.attachedSheet == nil, swiftState.commandOutputBrowser == nil else { return false }
@@ -44,6 +53,22 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     private let history: PTYSessionCommandOutput?
     private var snapshot: CommandOutputSnapshot
     private var model: CommandOutputModel?
+    // A comparison lives only in this sheet. Save the exact table state, not
+    // a scrollback range that could disappear while a command is running.
+    private struct OutputState {
+        let model: CommandOutputModel
+        let rows: [Int]
+        let width: CGFloat
+        let query: String
+        let scope: Int
+        let selection: IndexSet
+        let origin: NSPoint
+        let wasSearching: Bool
+    }
+    private var original: OutputState?
+    private var baseline: [CommandOutputModel.Line]?
+    private var comparing: Bool { original != nil }
+    private var compareWhenReady = false
     private(set) var rows = [Int]()
     private(set) var lineWidth: CGFloat = 0
     private(set) var hints = [Int: String]()
@@ -93,26 +118,34 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     private func load(_ output: CommandOutputSnapshot) {
-        indexWork?.cancel()
-        indexWork = nil
-        revision += 1
+        baseline = nil
+        compareWhenReady = false
         snapshot = output
-        model = nil
-        lineWidth = 0
         updateHeading()
-        applyFilter()
         panel.previous.isEnabled = history?.hasOlder == true
         panel.next.isEnabled = history?.hasNewer == true
         panel.failure.isEnabled = !output.isFallback && history != nil
+        indexOutput(bytes: output.text.utf8.count) {
+            CommandOutputModel(text: output.text, source: output.isFallback ? .scrollback : .command)
+        }
+    }
+
+    private func indexOutput(bytes: Int, build: @escaping @Sendable () -> CommandOutputModel?) {
+        indexWork?.cancel()
+        indexWork = nil
+        revision += 1
+        model = nil
+        lineWidth = 0
+        applyFilter()
         let current = revision
-        // Large captures may require many path/diagnostic matches. Keep them
-        // off the UI thread. A late result cannot replace a newer command.
-        let index: @Sendable () -> (CommandOutputModel, Int) = {
-            let model = CommandOutputModel(text: output.text, source: output.isFallback ? .scrollback : .command)
+        // A late index or diff must not replace a newer command or the
+        // original rows after the user has already pressed Escape.
+        let index: @Sendable () -> (CommandOutputModel, Int)? = {
+            guard let model = build() else { return nil }
             let width = model.lines.reduce(0) { max($0, $1.text.utf8.count) }
             return (model, width)
         }
-        if output.text.utf8.count < 4096 {
+        if bytes < 4096 {
             install(index())
         } else {
             let item = DispatchWorkItem { [weak self] in
@@ -128,9 +161,14 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         }
     }
 
-    private func install(_ result: (CommandOutputModel, Int)) {
+    private func install(_ result: (CommandOutputModel, Int)?) {
+        guard let result else {
+            leaveComparison()
+            panel.summary.stringValue = NSLocalizedString("Too many lines to compare. Select smaller ranges.", comment: "")
+            return
+        }
         model = result.0
-        lineWidth = 88 + CGFloat(result.1) * CommandOutputPanel.outputFont.maximumAdvancement.width
+        lineWidth = (comparing ? 108 : 88) + CGFloat(result.1) * CommandOutputPanel.outputFont.maximumAdvancement.width
         panel.contentView?.needsLayout = true
         applyFilter()
     }
@@ -172,6 +210,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         applyFilter()
     }
 
+    private var addedOnly: Bool { comparing && panel.addedOnly.state == .on }
+
     @objc func applyFilter() {
         finishHints()
         panel.table.deselectAll(nil)
@@ -181,15 +221,16 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         filterRevision += 1
         guard let model else { display([], loading: true); return }
         let query = panel.filter.stringValue
-        if query.isEmpty || snapshot.text.utf8.count < 32_768 {
-            display(model.filtered(scope: scope, query: query), loading: false)
+        let addedOnly = self.addedOnly
+        if query.isEmpty || (!comparing && snapshot.text.utf8.count < 32_768) {
+            display(model.filtered(scope: scope, query: query, addedOnly: addedOnly), loading: false)
             return
         }
         // Do not let Copy or Save act on rows from the previous query.
         display([], loading: true)
         let current = filterRevision
         let item = DispatchWorkItem { [weak self] in
-            let matches = model.filtered(scope: scope, query: query)
+            let matches = model.filtered(scope: scope, query: query, addedOnly: addedOnly)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.filterRevision == current else { return }
                 self.filterWork = nil
@@ -204,7 +245,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         rows = matches
         let titles = [NSLocalizedString("All", comment: ""), NSLocalizedString("Errors", comment: ""),
                       NSLocalizedString("Warnings", comment: "")]
-        let counts = [model?.lines.count ?? 0, model?.errorCount ?? 0, model?.warningCount ?? 0]
+        let totals = (addedOnly ? model?.additions : model?.counts) ?? .init()
+        let counts = [totals.total, totals.errors, totals.warnings]
         for (i, title) in titles.enumerated() {
             panel.scope.setLabel("\(title)  \(counts[i])", forSegment: i)
         }
@@ -213,17 +255,23 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         panel.empty.isHidden = !rows.isEmpty
         if loading {
             panel.empty.stringValue = NSLocalizedString("Reading output…", comment: "")
+        } else if comparing && model?.lines.isEmpty == true {
+            panel.empty.stringValue = NSLocalizedString("No output changes", comment: "")
         } else if model?.lines.isEmpty == true {
             panel.empty.stringValue = NSLocalizedString("No output", comment: "Command output")
         } else {
             panel.empty.stringValue = NSLocalizedString("No matching lines", comment: "")
         }
         panel.save.isEnabled = !rows.isEmpty
-        panel.context.isEnabled = !rows.isEmpty
+        panel.context.isEnabled = !comparing && !rows.isEmpty
         panel.copyLines.isEnabled = !rows.isEmpty
         panel.pick.isEnabled = !snapshot.isRemote && rows.indices.contains { location(at: $0) != nil }
         panel.contentView?.needsLayout = true
         updateSummary()
+        if !loading && compareWhenReady {
+            compareWhenReady = false
+            comparePreviousRun()
+        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -240,6 +288,11 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         var fields = [String(format: NSLocalizedString("%ld of %ld lines", comment: ""),
                              rows.count, model?.lines.count ?? 0)]
         if count > 0 { fields.append(String(format: NSLocalizedString("%ld selected", comment: ""), count)) }
+        if comparing, let model {
+            fields.insert("+\(model.additions.total)   −\(model.lines.count - model.additions.total)", at: 0)
+        } else if !comparing {
+            updateCompareButton(selectionCount: count, fields: &fields)
+        }
         if snapshot.truncated { fields.append(NSLocalizedString("Earlier output omitted", comment: "")) }
         if snapshot.isRemote {
             fields.append(NSLocalizedString("Remote output", comment: ""))
@@ -247,6 +300,132 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             fields.append(NSLocalizedString("Double-click a file or press ⌘J", comment: ""))
         }
         panel.summary.stringValue = fields.joined(separator: "   ·   ")
+    }
+
+    private var canCompareRun: Bool {
+        history != nil && !snapshot.isFallback && !snapshot.truncated && panel.previous.isEnabled
+    }
+
+    private func updateCompareButton(selectionCount count: Int, fields: inout [String]) {
+        let title: String
+        let help: String
+        if let baseline {
+            title = count == 0 ? NSLocalizedString("Clear Baseline", comment: "") : NSLocalizedString("Compare", comment: "")
+            help = NSLocalizedString("Select the second set of lines and press ⌘D. Esc cancels.", comment: "")
+            fields.insert(Self.selectionLabel(baseline) + "   ·   " + help, at: 0)
+        } else if count > 0 {
+            title = NSLocalizedString("Set Baseline", comment: "")
+            help = NSLocalizedString("Use these lines as the first selection for comparison (⌘D)", comment: "")
+        } else {
+            title = NSLocalizedString("Compare", comment: "")
+            if canCompareRun {
+                help = NSLocalizedString("Compare with the previous run of this command (⌘D)", comment: "")
+            } else {
+                help = NSLocalizedString("Select lines to set a baseline (⌘D)", comment: "")
+                fields.append(help)
+            }
+        }
+        panel.compare.title = title
+        panel.compare.setAccessibilityLabel(title)
+        panel.compare.toolTip = help
+        panel.compare.isEnabled = canCompareRun || count > 0 || baseline != nil
+    }
+
+    private static func selectionLabel(_ lines: [CommandOutputModel.Line]) -> String {
+        if let first = lines.first?.number, let last = lines.last?.number, last - first + 1 == lines.count {
+            return first == last ? String(format: NSLocalizedString("Line %ld", comment: ""), first)
+                : String(format: NSLocalizedString("Lines %ld–%ld", comment: ""), first, last)
+        }
+        return String(format: NSLocalizedString("%ld selected", comment: ""), lines.count)
+    }
+
+    @objc func compareOutput() {
+        if comparing { leaveComparison(); return }
+        guard panel.preview.isHidden, panel.compare.isEnabled else { return }
+        finishHints()
+        if let model, panel.table.numberOfSelectedRows > 0 {
+            let selection = included.map { model.lines[$0] }
+            guard let baseline else {
+                self.baseline = selection
+                panel.table.deselectAll(nil)
+                panel.makeFirstResponder(panel.table)
+                updateSummary()
+                return
+            }
+            let title = Self.selectionLabel(baseline) + "  →  " + Self.selectionLabel(selection)
+            let source = model.source
+            showChanges(in: model, title: title, result: "", bytes: snapshot.text.utf8.count) {
+                CommandOutputModel.changes(from: baseline, to: selection, source: source)
+            }
+        } else if baseline != nil {
+            baseline = nil
+            updateSummary()
+        } else {
+            comparePreviousRun()
+        }
+    }
+
+    fileprivate func comparePreviousRun() {
+        // A command’s context menu or a fast ⌘D can arrive before indexing
+        // or filtering finishes. Navigation cancels that request.
+        guard let model, filterWork == nil else { compareWhenReady = true; return }
+        guard !snapshot.truncated, let previous = history?.previousRun(of: snapshot), !previous.truncated else {
+            panel.summary.stringValue = NSLocalizedString("No complete previous run found. Select lines to compare manually.", comment: "")
+            return
+        }
+        let title = panel.heading.stringValue + "   ·   " + NSLocalizedString("Changes since previous run", comment: "")
+        let before = previous.exitCode.map(String.init) ?? "—"
+        let after = snapshot.exitCode.map(String.init) ?? "—"
+        let status = String(format: NSLocalizedString("Exit %@ → %@", comment: "Previous and current exit codes"), before, after)
+        let known = previous.exitCode != nil || snapshot.exitCode != nil
+        let bytes = previous.text.utf8.count + snapshot.text.utf8.count
+        showChanges(in: model, title: title, result: known ? status : "", bytes: bytes) {
+            let old = CommandOutputModel(text: previous.text)
+            return CommandOutputModel.changes(from: old.lines, to: model.lines, source: model.source)
+        }
+    }
+
+    private func showChanges(in model: CommandOutputModel, title: String, result: String, bytes: Int,
+                             build: @escaping @Sendable () -> CommandOutputModel?) {
+        original = OutputState(model: model, rows: rows, width: lineWidth, query: panel.filter.stringValue,
+                              scope: panel.scope.selectedSegment, selection: panel.table.selectedRowIndexes,
+                              origin: panel.scroll.contentView.bounds.origin,
+                              wasSearching: panel.filter.currentEditor() != nil)
+        baseline = nil
+        panel.show(.comparison)
+        panel.heading.stringValue = title
+        panel.heading.toolTip = title
+        panel.result.stringValue = result
+        panel.result.textColor = .labelColor
+        panel.addedOnly.state = .off
+        panel.filter.stringValue = ""
+        panel.scope.selectedSegment = 0
+        panel.makeFirstResponder(panel.table)
+        indexOutput(bytes: bytes, build: build)
+    }
+
+    @objc func leaveComparison() {
+        guard let original else { return }
+        finishHints()
+        indexWork?.cancel()
+        indexWork = nil
+        revision += 1
+        filterWork?.cancel()
+        filterWork = nil
+        filterRevision += 1
+        self.original = nil
+        model = original.model
+        lineWidth = original.width
+        panel.show(.output)
+        updateHeading()
+        panel.filter.stringValue = original.query
+        panel.scope.selectedSegment = original.scope
+        panel.table.deselectAll(nil)
+        display(original.rows, loading: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.table.selectRowIndexes(original.selection, byExtendingSelection: false)
+        panel.table.scroll(original.origin)
+        panel.makeFirstResponder(original.wasSearching ? panel.filter : panel.table)
     }
 
     private var included: [Int] {
@@ -257,8 +436,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     var outputText: String {
         guard let model, !rows.isEmpty else { return "" }
-        if panel.table.numberOfSelectedRows == 0 && rows.count == model.lines.count { return snapshot.text }
-        return included.map { model.lines[$0].text }.joined(separator: "\n")
+        if !comparing && panel.table.numberOfSelectedRows == 0 && rows.count == model.lines.count { return snapshot.text }
+        return included.map { model.lines[$0].copyText }.joined(separator: "\n")
     }
 
     @objc func copyOutput() {
@@ -271,7 +450,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         guard !rows.isEmpty, panel.attachedSheet == nil else { return }
         let output = outputText
         let destination = NSSavePanel()
-        destination.nameFieldStringValue = "output.txt"
+        destination.nameFieldStringValue = comparing ? "changes.txt" : "output.txt"
         destination.allowedContentTypes = [.plainText]
         destination.beginSheetModal(for: panel) { [weak self] response in
             guard let self, response == .OK, let url = destination.url else { return }
@@ -285,13 +464,13 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     @objc func previewContext() {
-        guard !rows.isEmpty else { return }
+        guard !comparing, !rows.isEmpty else { return }
         finishHints()
         panel.nearby.state = .off
         panel.nearby.isEnabled = included.count != model?.lines.count
         panel.includeCommand.state = .off
         panel.includeCommand.isEnabled = snapshot.command != nil
-        panel.showPreview(true)
+        panel.show(.preview)
         updatePreview()
         panel.makeFirstResponder(panel.previewText)
     }
@@ -319,7 +498,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     @objc func leavePreview() {
-        panel.showPreview(false)
+        panel.show(.output)
         updateHeading()
         updateSummary()
         panel.makeFirstResponder(panel.table)
@@ -336,7 +515,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     private func location(at row: Int) -> Location? {
-        guard !snapshot.isRemote, rows.indices.contains(row), let location = model?.lines[rows[row]].location,
+        guard !snapshot.isRemote, rows.indices.contains(row), let line = model?.lines[rows[row]],
+              line.change != .removed, let location = line.location,
               snapshot.directory != nil || location.path.hasPrefix("/") || location.path.hasPrefix("~/") else { return nil }
         return location
     }
@@ -395,6 +575,11 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             finishHints()
         } else if !panel.preview.isHidden {
             leavePreview()
+        } else if comparing {
+            leaveComparison()
+        } else if baseline != nil {
+            baseline = nil
+            updateSummary()
         } else {
             dismiss()
         }
@@ -437,8 +622,9 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         if key == "w" { dismiss(); return true }
         guard panel.preview.isHidden else { return false }
         switch key {
-        case "[" where panel.previous.isEnabled: previousCommand()
-        case "]" where panel.next.isEnabled: nextCommand()
+        case "d": compareOutput()
+        case "[" where !comparing && panel.previous.isEnabled: previousCommand()
+        case "]" where !comparing && panel.next.isEnabled: nextCommand()
         case "j": toggleHints()
         case "f": panel.makeFirstResponder(panel.filter)
         case "s": saveOutput()
@@ -451,6 +637,10 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
 private final class OutputLineCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("CommandOutputLine")
+    private static let additionInk = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .systemGreen : NSColor(srgbRed: 0.07, green: 0.46, blue: 0.20, alpha: 1)
+    }
     private static let warningInk = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? .systemOrange : NSColor(srgbRed: 0.62, green: 0.32, blue: 0.03, alpha: 1)
@@ -460,6 +650,7 @@ private final class OutputLineCell: NSTableCellView {
             ? .systemRed : NSColor(srgbRed: 0.78, green: 0.12, blue: 0.15, alpha: 1)
     }
     private let number = NSTextField(labelWithString: "")
+    private let sign = NSTextField(labelWithString: "")
     private let body = NSTextField(labelWithString: "")
 
     init() {
@@ -467,9 +658,12 @@ private final class OutputLineCell: NSTableCellView {
         identifier = Self.id
         number.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         number.alignment = .right
+        sign.font = .monospacedSystemFont(ofSize: 14, weight: .bold)
+        sign.alignment = .center
         body.font = CommandOutputPanel.outputFont
         body.lineBreakMode = .byClipping
         addSubview(number)
+        addSubview(sign)
         addSubview(body)
     }
 
@@ -479,10 +673,29 @@ private final class OutputLineCell: NSTableCellView {
         super.layout()
         let width: CGFloat = number.drawsBackground ? 30 : 54
         number.frame = NSRect(x: 56 - width, y: 2, width: width, height: 17)
-        body.frame = NSRect(x: 68, y: 1, width: max(0, bounds.width - 72), height: 19)
+        sign.frame = NSRect(x: 60, y: 1, width: 20, height: 20)
+        let left: CGFloat = sign.isHidden ? 68 : 86
+        body.frame = NSRect(x: left, y: 1, width: max(0, bounds.width - left - 4), height: 19)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if !sign.isHidden && backgroundStyle != .emphasized {
+            sign.textColor?.withAlphaComponent(0.105).setFill()
+            dirtyRect.fill()
+        }
+        super.draw(dirtyRect)
     }
 
     func display(_ line: CommandOutputModel.Line, hint: String?, canOpen: Bool) {
+        sign.isHidden = line.change == nil
+        if let change = line.change {
+            let added = change == .added
+            sign.stringValue = added ? "+" : "−"
+            sign.textColor = added ? Self.additionInk : Self.errorInk
+            sign.setAccessibilityLabel(added ? NSLocalizedString("Added line", comment: "") :
+                                        NSLocalizedString("Removed line", comment: ""))
+        }
+        needsDisplay = true
         number.stringValue = hint?.uppercased() ?? String(line.number)
         number.textColor = hint != nil ? .white : canOpen ? .linkColor : .secondaryLabelColor
         number.alignment = hint != nil ? .center : .right
@@ -492,7 +705,8 @@ private final class OutputLineCell: NSTableCellView {
         number.font = hint == nil ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             : .monospacedSystemFont(ofSize: 13, weight: .bold)
         body.stringValue = line.text
-        switch line.severity {
+        // Red and green encode removal and addition here, not severity.
+        switch line.change == nil ? line.severity : .all {
         case .errors: body.textColor = Self.errorInk
         case .warnings: body.textColor = Self.warningInk
         case .all: body.textColor = .labelColor
