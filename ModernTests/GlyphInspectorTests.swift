@@ -175,6 +175,43 @@ final class GlyphInspectorTests: XCTestCase {
         XCTAssertEqual(try cell(CGFloat(String(top).count) + 2.5, in: view).text, "骨")
     }
 
+    func testANSIPaletteComparison() throws {
+        let fixture = TerminalWindowTestFixture(showWindow: false)
+        defer { fixture.close() }
+        let view = try prepare(fixture, "\u{1b}[38;2;255;255;255;48;2;0;0;0mX")
+        let point = point(0.5, in: view)
+        XCTAssertTrue(try XCTUnwrap(GlyphCell(at: point, in: view)).palette.isEmpty)
+        let target = try XCTUnwrap(GlyphCell(at: point, in: view, forContextMenu: true))
+        let inspector = GlyphInspectorView(cell: target, interactive: true)
+        let original = inspector.details
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        inspector.copyPasteboard = board
+        let open = try XCTUnwrap(inspector.subviews.compactMap { $0 as? NSButton }.first { $0.title == "ANSI…" })
+        XCTAssertTrue(open.sendAction(open.action, to: open.target))
+        let mode = try XCTUnwrap(inspector.subviews.flatMap { $0.subviews }
+            .compactMap { $0 as? NSSegmentedControl }.first { $0.target === inspector })
+        let panel = try XCTUnwrap(mode.superview)
+        let rows = panel.subviews.compactMap { $0 as? NSButton }.filter { !$0.isBordered }
+        XCTAssertEqual(rows.count, 16)
+        let first = try XCTUnwrap(rows.first)
+        let before = try XCTUnwrap(first.toolTip)
+        XCTAssertTrue(first.sendAction(first.action, to: first.target))
+        let copied = try XCTUnwrap(board.string(forType: .string))
+        XCTAssertEqual(copied.count, 7)
+        XCTAssertTrue(before.contains(copied))
+        XCTAssertTrue(inspector.details.contains(before))
+        try capture(inspector, name: "ANSI Foreground")
+        mode.selectedSegment = 1
+        XCTAssertTrue(mode.sendAction(mode.action, to: mode.target))
+        XCTAssertNotEqual(first.toolTip, before)
+        try capture(inspector, name: "ANSI Background")
+        let back = try XCTUnwrap(panel.subviews.compactMap { $0 as? NSButton }.first { $0.isBordered })
+        XCTAssertTrue(back.sendAction(back.action, to: back.target))
+        XCTAssertEqual(inspector.details, original)
+        XCTAssertFalse(open.isHidden)
+    }
+
     func testColorInspector() throws {
         let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
@@ -327,7 +364,7 @@ final class GlyphInspectorTests: XCTestCase {
         let table = FontTable(defaultFont: PTYFontInfo(font: font), nonAsciiFont: nil, configString: nil)
         view.setFontTable(table, horizontalSpacing: 1, verticalSpacing: 1)
         func operatorCell(_ x: CGFloat) throws -> GlyphCell {
-            try XCTUnwrap(GlyphCell(at: point(x, in: view), in: view, includeOperators: true),
+            try XCTUnwrap(GlyphCell(at: point(x, in: view), in: view, forContextMenu: true),
                           "Point \(point(x, in: view)) in \(view.visibleRect), adjusted to \(view.adjustedDocumentVisibleRect())")
         }
         view.asciiLigatures = false

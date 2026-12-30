@@ -2886,6 +2886,8 @@
 "Terminal drawing" = "终端内置绘制";
 "⌃⌥⌘ + ⇧ Colors" = "⌃⌥⌘ + ⇧ 查看颜色";
 "Reversed" = "反色";
+"Compare ANSI colors" = "对照 ANSI 配色";
+"Click a color to copy its hex value" = "点按颜色复制十六进制色值";
 "Index %u" = "索引 %u";
 "Dual mode" = "双模式";
 "Contrast" = "对比度";

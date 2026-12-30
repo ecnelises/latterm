@@ -12,6 +12,7 @@ struct GlyphCell {
     let doubleWidthLine: Bool
     let scale: CGFloat
     let colors: (foreground: NSColor, background: NSColor)
+    let palette: [NSColor]
     let colorSources: (foreground: ColorSource, background: ColorSource)
 
     enum ColorSource: Equatable {
@@ -52,7 +53,7 @@ struct GlyphCell {
     let bold, italic, useBoldFont, useItalicFont, ligatures, nativePowerline: Bool
     private var symbols: (bytes: [UInt8], index: Int)?
 
-    init?(at point: NSPoint, in view: PTYTextView, includeOperators: Bool = false) {
+    init?(at point: NSPoint, in view: PTYTextView, forContextMenu: Bool = false) {
         guard view.visibleRect.contains(point), view.charWidth > 0, view.lineHeight > 0,
               let source = view.dataSource, let table = view.fontTable, let map = view.colorMap,
               view.delegate?.textViewPasswordInput() != true else { return nil }
@@ -90,6 +91,8 @@ struct GlyphCell {
                         ColorSource(c.backgroundColorMode, c.backgroundColor, c.bgGreen, c.bgBlue))
         colors = map.cellColors(c, externalAttributes: attributes?[x],
                                 useCustomBoldColor: view.useCustomBoldColor, brightenBold: view.brightenBold)
+        // Freeze the palette with the menu target, even if OSC 4 later changes it.
+        palette = forContextMenu ? (0..<16).compactMap { map.color(forKey: kColorMap8bitBase + Int32($0)) } : []
         self.table = table
         bold = c.bold != 0
         italic = c.italic != 0
@@ -102,7 +105,7 @@ struct GlyphCell {
 
         // Only capture a small, uniformly styled punctuation run for a
         // context click. Never collect surrounding words, even for previews.
-        guard includeOperators, ascii, ligatures, bidi == nil, columns == 1 else { return }
+        guard forContextMenu, ascii, ligatures, bidi == nil, columns == 1 else { return }
         let cursorRow = source.numberOfScrollbackLines() + source.cursorY() - 1
         let cursor = y == cursorRow && view.drawingHelper.cursorIsSolidRectangle ? Int(source.cursorX() - 1) : -1
         func matches(_ index: Int) -> Bool {
@@ -244,7 +247,7 @@ final class GlyphInspector: NSObject {
     func menuItem(for event: NSEvent, in view: NSView) -> NSMenuItem? {
         guard let view = view as? PTYTextView,
               let cell = GlyphCell(at: view.convert(event.locationInWindow, from: nil), in: view,
-                                   includeOperators: true) else { return nil }
+                                   forContextMenu: true) else { return nil }
         let item = NSMenuItem(title: NSLocalizedString("Inspect Glyph", comment: "Terminal context menu"),
                               action: #selector(inspectGlyph(_:)), keyEquivalent: "")
         item.target = self

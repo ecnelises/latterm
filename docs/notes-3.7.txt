@@ -15,6 +15,8 @@ Unreleased
 - Add Shift while inspecting a glyph on hover
   to see cell colors and contrast. Copy sRGB
   hex values from the Inspect Glyph menu.
+- Compare all 16 ANSI colors against a cell’s
+  foreground or background in Inspect Glyph.
 
 Version 26.12.6
 

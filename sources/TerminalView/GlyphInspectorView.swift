@@ -116,6 +116,12 @@ private struct InspectorRGB {
     let hex: String
     let luminance: Double
 
+    func contrast(with other: InspectorRGB) -> String {
+        let light = max(luminance, other.luminance)
+        let dark = min(luminance, other.luminance)
+        return String(format: "%.2f:1", (light + 0.05) / (dark + 0.05))
+    }
+
     init?(_ color: NSColor) {
         guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
         func linear(_ component: CGFloat) -> Double {
@@ -140,12 +146,18 @@ final class GlyphInspectorView: NSView {
     private lazy var background = InspectorRGB(cell.colors.background)
     private let hoverHint = NSLocalizedString("⌃⌥⌘ + ⇧ Colors", comment: "Glyph inspector")
     private var comparison: GlyphComparisonView?
+    private final class PaletteButton: NSButton {
+        var hex = ""
+    }
+    private var paletteView: NSView?
+    private var paletteReport = [String]()
+    private weak var fontButton: NSButton?
     private var bodyViews = [NSView]()
     private var copyFeedback: NSTextField?
     var copyPasteboard: NSPasteboard?
     private let copyTitle = NSLocalizedString("Copy Details", comment: "Glyph inspector")
     private let compareTitle = NSLocalizedString("Compare Fonts", comment: "Glyph inspector")
-    var details: String { (report + (comparison?.report ?? [])).joined(separator: "\n") }
+    var details: String { (report + (comparison?.report ?? paletteReport)).joined(separator: "\n") }
     override var isFlipped: Bool { true }
 
     init(cell: GlyphCell, interactive: Bool, showColors: Bool = false) {
@@ -196,11 +208,18 @@ final class GlyphInspectorView: NSView {
         }
         channel(NSLocalizedString("Foreground", comment: ""), cell.colorSources.foreground, foreground.hex, at: y)
         channel(NSLocalizedString("Background", comment: ""), cell.colorSources.background, background.hex, at: y + 22)
-        let (a, b) = (foreground.luminance, background.luminance)
-        let ratio = String(format: "%.2f:1", (max(a, b) + 0.05) / (min(a, b) + 0.05))
+        let ratio = foreground.contrast(with: background)
         let contrast = NSLocalizedString("Contrast", comment: "Cell color")
         label(contrast, x: 15, y: y + 44, width: 106, secondary: true)
-        label(ratio, x: 124, y: y + 44, width: 102, font: mono)
+        label(ratio, x: 124, y: y + 44, width: 62, font: mono)
+        if interactive, cell.palette.count == 16 {
+            let button = NSButton(title: "ANSI…", target: self, action: #selector(showPalette))
+            button.controlSize = .small
+            button.toolTip = NSLocalizedString("Compare ANSI colors", comment: "Glyph inspector")
+            button.setAccessibilityLabel(button.toolTip)
+            button.frame = NSRect(x: 188, y: y + 40, width: 64, height: 24)
+            addSubview(button)
+        }
         report.append("\(contrast)  \(ratio)")
         let sample = NSTextField(labelWithString: "Aa 012")
         sample.frame = NSRect(x: bounds.width - 104, y: y + 42, width: 80, height: 19)
@@ -273,6 +292,7 @@ final class GlyphInspectorView: NSView {
             let compare = NSButton(title: compareTitle, target: self, action: #selector(toggleComparison(_:)))
             compare.sizeToFit()
             compare.setFrameOrigin(NSPoint(x: 9, y: y - 3))
+            fontButton = compare
             addSubview(compare)
             hintStart = compare.frame.maxX
         }
@@ -293,6 +313,78 @@ final class GlyphInspectorView: NSView {
         addSubview(hintLabel)
         copyFeedback = hintLabel
         setFrameSize(NSSize(width: bounds.width, height: y + 37))
+    }
+
+    @objc private func showPalette() {
+        let panel = NSView(frame: NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - 43))
+        let mode = NSSegmentedControl(labels: [NSLocalizedString("Foreground", comment: ""),
+                                               NSLocalizedString("Background", comment: "")],
+                                      trackingMode: .selectOne, target: self, action: #selector(updatePalette(_:)))
+        mode.selectedSegment = 0
+        mode.frame = NSRect(x: 12, y: panel.bounds.height - 37, width: 206, height: 28)
+        panel.addSubview(mode)
+        let back = NSButton(title: NSLocalizedString("Back", comment: ""), target: self, action: #selector(closePalette))
+        back.frame = NSRect(x: 264, y: panel.bounds.height - 37, width: 88, height: 28)
+        panel.addSubview(back)
+        let rowHeight = floor((panel.bounds.height - 42) / 8)
+        for index in cell.palette.indices {
+            let button = PaletteButton(title: "", target: self, action: #selector(copyPaletteColor(_:)))
+            button.isBordered = false
+            let top = 41 + CGFloat(index % 8) * rowHeight
+            button.frame = NSRect(x: index < 8 ? 10 : 184, y: panel.bounds.height - top - rowHeight,
+                                  width: 170, height: rowHeight)
+            panel.addSubview(button)
+        }
+        bodyViews.forEach { $0.isHidden = true }
+        fontButton?.isHidden = true
+        addSubview(panel)
+        paletteView = panel
+        updatePalette(mode)
+        needsDisplay = true
+    }
+
+    @objc private func updatePalette(_ mode: NSSegmentedControl) {
+        guard let panel = paletteView, let foreground, let background else { return }
+        let varyText = mode.selectedSegment == 0
+        let fixed = varyText ? background : foreground
+        paletteReport = ["ANSI · " + (mode.label(forSegment: mode.selectedSegment) ?? "")]
+        copyFeedback?.stringValue = NSLocalizedString("Click a color to copy its hex value", comment: "Glyph inspector")
+        let buttons = panel.subviews.compactMap { $0 as? PaletteButton }
+        for (index, button) in buttons.enumerated() {
+            let color = cell.palette[index]
+            guard let rgb = InspectorRGB(color) else { continue }
+            let ratio = rgb.contrast(with: fixed)
+            let description = "ANSI \(index)  \(rgb.hex)  \(ratio)"
+            paletteReport.append(description)
+            button.hex = rgb.hex
+            let title = NSMutableAttributedString(string: String(format: "%2d ", index),
+                                                  attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+            title.append(NSAttributedString(string: " Aa ", attributes: [
+                .foregroundColor: varyText ? color : cell.colors.foreground,
+                .backgroundColor: varyText ? cell.colors.background : color
+            ]))
+            title.append(NSAttributedString(string: " \(rgb.hex) " + (ratio.count < 7 ? " " : "") + ratio,
+                                            attributes: [.foregroundColor: NSColor.labelColor]))
+            title.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+                               range: NSRange(location: 0, length: title.length))
+            button.attributedTitle = title
+            button.toolTip = description
+            button.setAccessibilityLabel(description)
+        }
+    }
+
+    @objc private func copyPaletteColor(_ sender: PaletteButton) {
+        copyText(sender.hex)
+    }
+
+    @objc private func closePalette() {
+        paletteView?.removeFromSuperview()
+        paletteView = nil
+        paletteReport.removeAll()
+        bodyViews.forEach { $0.isHidden = false }
+        fontButton?.isHidden = false
+        copyFeedback?.stringValue = hoverHint
+        needsDisplay = true
     }
 
     @objc func toggleComparison(_ sender: NSButton) {
@@ -369,7 +461,7 @@ final class GlyphInspectorView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        guard let colorY, comparison == nil else { return }
+        guard let colorY, comparison == nil, paletteView == nil else { return }
         if interactive {
             NSColor.separatorColor.setFill()
             NSRect(x: 15, y: 102, width: bounds.width - 30, height: 1).fill()
