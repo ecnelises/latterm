@@ -454,10 +454,21 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
             NSString *text = [self.delegate contextMenuSelectedText:self capped:0];
             NSInteger initialCount = theMenu.itemArray.count;
             if (text.length >= 3 && text.length <= 32768) {
+                NSView *view = [self.delegate contextMenuViewForMenu:self];
                 NSMenuItem *statistics = [LattermSelectionStatisticsMenu itemForText:text
-                                                                              inView:[self.delegate contextMenuViewForMenu:self]
+                                                                              inView:view
                                                                               target:self
                                                                               action:@selector(copyString:)];
+                if ([text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) {
+                    NSMenuItem *table = [LattermSelectionTableMenu itemForText:text
+                                                                        inView:view
+                                                                        target:self
+                                                                        action:@selector(copyString:)];
+                    if (table) {
+                        [theMenu addItem:table];
+                        needSeparator = YES;
+                    }
+                }
                 if (statistics) {
                     [theMenu addItem:statistics];
                     needSeparator = YES;
