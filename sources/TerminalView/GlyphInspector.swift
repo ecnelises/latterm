@@ -12,6 +12,42 @@ struct GlyphCell {
     let doubleWidthLine: Bool
     let scale: CGFloat
     let colors: (foreground: NSColor, background: NSColor)
+    let colorSources: (foreground: ColorSource, background: ColorSource)
+
+    enum ColorSource: Equatable {
+        case indexed(UInt32)
+        case rgb(UInt32, UInt32, UInt32)
+        case semantic(UInt32)
+        case dual
+
+        init(_ mode: UInt32, _ red: UInt32, _ green: UInt32, _ blue: UInt32) {
+            switch mode {
+            case ColorModeNormal.rawValue: self = .indexed(red)
+            case ColorMode24bit.rawValue: self = .rgb(red, green, blue)
+            case ColorModeExternal.rawValue: self = .dual
+            default: self = .semantic(red)
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .indexed(let index):
+                if index < 16 { return "ANSI \(index)" }
+                return String(format: NSLocalizedString("Index %u", comment: "256-color palette"), index)
+            case .rgb(let r, let g, let b): return String(format: "RGB #%02X%02X%02X", r, g, b)
+            case .dual: return NSLocalizedString("Dual mode", comment: "Cell color")
+            case .semantic(let code):
+                switch Int32(code) {
+                case ALTSEM_REVERSED_DEFAULT: return NSLocalizedString("Reversed", comment: "Cell color")
+                case ALTSEM_SELECTED: return NSLocalizedString("Selection", comment: "")
+                case ALTSEM_CURSOR: return NSLocalizedString("Cursor", comment: "")
+                case ALTSEM_SYSTEM_MESSAGE: return NSLocalizedString("System", comment: "")
+                default: return NSLocalizedString("Default", comment: "")
+                }
+            }
+        }
+    }
+
     let table: FontTable
     let bold, italic, useBoldFont, useItalicFont, ligatures, nativePowerline: Bool
     private var symbols: (bytes: [UInt8], index: Int)?
@@ -50,6 +86,8 @@ struct GlyphCell {
                       width: CGFloat(span.length) * view.charWidth, height: view.lineHeight)
         scale = view.window?.backingScaleFactor ?? 1
         let attributes: iTermExternalAttributeIndexReading? = row.eaIndex
+        colorSources = (ColorSource(c.foregroundColorMode, c.foregroundColor, c.fgGreen, c.fgBlue),
+                        ColorSource(c.backgroundColorMode, c.backgroundColor, c.bgGreen, c.bgBlue))
         colors = map.cellColors(c, externalAttributes: attributes?[x],
                                 useCustomBoldColor: view.useCustomBoldColor, brightenBold: view.brightenBold)
         self.table = table
@@ -91,7 +129,7 @@ struct GlyphCell {
     func matchesHover(_ other: GlyphCell) -> Bool {
         rect == other.rect && scale == other.scale && table === other.table &&
             text.utf8.elementsEqual(other.text.utf8) && doubleWidthLine == other.doubleWidthLine &&
-            colors == other.colors && bold == other.bold && italic == other.italic &&
+            colorSources == other.colorSources && colors == other.colors && bold == other.bold && italic == other.italic &&
             useBoldFont == other.useBoldFont && useItalicFont == other.useItalicFont &&
             nativePowerline == other.nativePowerline
     }
@@ -187,6 +225,7 @@ final class GlyphInspector: NSObject {
     private static let modifiers: NSEvent.ModifierFlags = [.control, .option, .command]
     private weak var owner: PTYTextView?
     private var hoverCell: GlyphCell?
+    private var showingColors = false
     private var panel: NSPanel?
     private var monitor: Any?
     private(set) weak var popover: NSPopover?
@@ -229,7 +268,7 @@ final class GlyphInspector: NSObject {
     }
 
     private static func wantsHover(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.command, .control, .option, .shift]) == modifiers
+        event.modifierFlags.contains(modifiers)
     }
 
     @objc(updateWithEvent:inView:)
@@ -242,6 +281,11 @@ final class GlyphInspector: NSObject {
         }
         let location = event.type == .flagsChanged ? window.mouseLocationOutsideOfEventStream : event.locationInWindow
         let point = view.convert(location, from: nil)
+        let colors = event.modifierFlags.contains(.shift)
+        if showingColors != colors {
+            showingColors = colors
+            hoverCell = nil
+        }
         if view === owner, hoverCell?.rect.contains(point) == true { return }
         show(at: point, in: view)
     }
@@ -280,7 +324,7 @@ final class GlyphInspector: NSObject {
         }
         guard let panel else { return }
         hoverCell = cell
-        let content = GlyphInspectorView(cell: cell, interactive: false)
+        let content = GlyphInspectorView(cell: cell, interactive: false, showColors: showingColors)
         let anchor = window.convertToScreen(view.convert(cell.rect, to: nil))
         let bounds = screen.visibleFrame.insetBy(dx: 6, dy: 6)
         let size = content.frame.size

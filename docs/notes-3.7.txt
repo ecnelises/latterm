@@ -9,6 +9,12 @@ Unreleased
   Glyph to see its font, code points and width.
 - Compare fonts and preview size and baseline
   changes without editing your profile.
+- In Inspect Glyph, use the Copy Details menu
+  to copy characters, operators, code points,
+  UTF-8 hex bytes or Swift escapes.
+- Add Shift while inspecting a glyph on hover
+  to see cell colors and contrast. Copy sRGB
+  hex values from the Inspect Glyph menu.
 
 Version 26.12.6
 

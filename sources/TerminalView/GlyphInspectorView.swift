@@ -111,6 +111,23 @@ private extension GlyphCell {
     }
 }
 
+// Cell colors precede selection, pane dimming and renderer contrast adjustments.
+private struct InspectorRGB {
+    let hex: String
+    let luminance: Double
+
+    init?(_ color: NSColor) {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        func linear(_ component: CGFloat) -> Double {
+            component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        func byte(_ component: CGFloat) -> Int { Int((component * 255).rounded()) }
+        let (r, g, b) = (rgb.redComponent, rgb.greenComponent, rgb.blueComponent)
+        hex = String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+        luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+}
+
 @MainActor
 final class GlyphInspectorView: NSView {
     private let cell: GlyphCell
@@ -118,26 +135,32 @@ final class GlyphInspectorView: NSView {
     private let sample: GlyphFace?
     private let interactive: Bool
     private var report: [String] = []
-    private var colorY: CGFloat = 0
+    private var colorY: CGFloat?
+    private lazy var foreground = InspectorRGB(cell.colors.foreground)
+    private lazy var background = InspectorRGB(cell.colors.background)
+    private let hoverHint = NSLocalizedString("⌃⌥⌘ + ⇧ Colors", comment: "Glyph inspector")
     private var comparison: GlyphComparisonView?
     private var bodyViews = [NSView]()
-    private var copyButton: NSButton?
+    private var copyFeedback: NSTextField?
+    var copyPasteboard: NSPasteboard?
     private let copyTitle = NSLocalizedString("Copy Details", comment: "Glyph inspector")
     private let compareTitle = NSLocalizedString("Compare Fonts", comment: "Glyph inspector")
     var details: String { (report + (comparison?.report ?? [])).joined(separator: "\n") }
     override var isFlipped: Bool { true }
 
-    init(cell: GlyphCell, interactive: Bool) {
+    init(cell: GlyphCell, interactive: Bool, showColors: Bool = false) {
         self.cell = cell
-        self.face = GlyphFace(cell)
+        self.face = showColors && !interactive ? nil : GlyphFace(cell)
         self.sample = interactive ? cell.operatorSample() : nil
         self.interactive = interactive
-        let size = interactive ? NSSize(width: 364, height: 300) : NSSize(width: 272, height: 86)
+        let size = interactive ? NSSize(width: 364, height: 300) : NSSize(width: showColors ? 340 : 272, height: 86)
         super.init(frame: NSRect(origin: .zero, size: size))
         autoresizesSubviews = false
         report = [cell.text, cell.codePoints]
         if interactive {
             addDetails()
+        } else if showColors {
+            addColors(at: 12)
         } else {
             addSummary()
         }
@@ -159,6 +182,34 @@ final class GlyphInspectorView: NSView {
             let name = cell.scalar.properties.name?.replacingOccurrences(of: "BOX DRAWINGS ", with: "") ?? ""
             label(name, x: 88, y: 55, font: .systemFont(ofSize: 11), secondary: true)
         }
+    }
+
+    private func addColors(at y: CGFloat) {
+        guard let foreground, let background else { return }
+        colorY = y
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        func channel(_ name: String, _ source: GlyphCell.ColorSource, _ hex: String, at top: CGFloat) {
+            label(name, x: 15, y: top, width: 106, secondary: true)
+            label(source.title, x: 124, y: top, width: 102, font: mono)
+            label(hex, x: bounds.width - 87, y: top, font: mono)
+            report.append("\(name) (sRGB)  \(source.title)  →  \(hex)")
+        }
+        channel(NSLocalizedString("Foreground", comment: ""), cell.colorSources.foreground, foreground.hex, at: y)
+        channel(NSLocalizedString("Background", comment: ""), cell.colorSources.background, background.hex, at: y + 22)
+        let (a, b) = (foreground.luminance, background.luminance)
+        let ratio = String(format: "%.2f:1", (max(a, b) + 0.05) / (min(a, b) + 0.05))
+        let contrast = NSLocalizedString("Contrast", comment: "Cell color")
+        label(contrast, x: 15, y: y + 44, width: 106, secondary: true)
+        label(ratio, x: 124, y: y + 44, width: 102, font: mono)
+        report.append("\(contrast)  \(ratio)")
+        let sample = NSTextField(labelWithString: "Aa 012")
+        sample.frame = NSRect(x: bounds.width - 104, y: y + 42, width: 80, height: 19)
+        sample.alignment = .center
+        sample.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+        sample.drawsBackground = true
+        sample.backgroundColor = cell.colors.background
+        sample.textColor = cell.colors.foreground
+        addSubview(sample)
     }
 
     private func addDetails() {
@@ -213,34 +264,34 @@ final class GlyphInspectorView: NSView {
             row(NSLocalizedString("Renderer", comment: "Glyph inspector"),
                 NSLocalizedString("Terminal drawing", comment: "Glyph inspector"))
         }
-        colorY = y
-        let title = NSLocalizedString("Text / fill", comment: "Glyph inspector")
-        let fg = cell.colors.foreground.srgbHexString().uppercased()
-        let bg = cell.colors.background.srgbHexString().uppercased()
-        label(title, x: 15, y: y, width: 106, secondary: true)
-        label(fg, x: 142, y: y, width: 80, font: mono)
-        label(bg, x: 241, y: y, width: 80, font: mono)
-        report.append("\(title) (sRGB)  \(fg) / \(bg)")
+        addColors(at: y)
         bodyViews = subviews
-        y += 32
-        let hint = NSLocalizedString("Hold ⌃⌥⌘ to inspect", comment: "Glyph inspector")
+        y += 76
+        let hint = hoverHint
+        var hintStart: CGFloat = 12
         if face != nil {
             let compare = NSButton(title: compareTitle, target: self, action: #selector(toggleComparison(_:)))
             compare.sizeToFit()
             compare.setFrameOrigin(NSPoint(x: 9, y: y - 3))
             addSubview(compare)
+            hintStart = compare.frame.maxX
         }
-        let button = NSButton(title: copyTitle, target: self, action: #selector(copyDetails(_:)))
+        let button = NSComboButton(title: copyTitle, menu: copyMenu(), target: self, action: #selector(copyDetails))
         button.sizeToFit()
         button.setFrameOrigin(NSPoint(x: bounds.width - button.frame.width - 9, y: y - 3))
         addSubview(button)
-        copyButton = button
         let hintLabel = NSTextField(labelWithString: hint)
         hintLabel.font = .systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.sizeToFit()
-        hintLabel.setFrameOrigin(NSPoint(x: bounds.midX - hintLabel.frame.width / 2, y: y + 5))
+        let available = button.frame.minX - hintStart
+        hintLabel.frame.size.width = max(0, available)
+        hintLabel.alignment = .center
+        hintLabel.lineBreakMode = .byTruncatingTail
+        hintLabel.toolTip = hint
+        hintLabel.setFrameOrigin(NSPoint(x: hintStart, y: y + 5))
         addSubview(hintLabel)
+        copyFeedback = hintLabel
         setFrameSize(NSSize(width: bounds.width, height: y + 37))
     }
 
@@ -257,19 +308,51 @@ final class GlyphInspectorView: NSView {
             self.comparison = comparison
             sender.title = NSLocalizedString("Back", comment: "Glyph inspector")
         }
-        copyButton?.title = copyTitle
+        copyFeedback?.stringValue = hoverHint
         bodyViews.forEach { $0.isHidden = comparison != nil }
         needsDisplay = true
     }
 
-    @objc private func copyDetails(_ sender: NSButton) {
-        writeDetails(to: .general)
-        sender.title = NSLocalizedString("Copied", comment: "Glyph inspector")
+    private func copyMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ text: String) {
+            let item = menu.addItem(withTitle: title, action: #selector(copyValue(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = text
+            item.subtitle = text.count > 48 ? String(text.prefix(47)) + "…" : text
+        }
+        // Use the original cluster even when the font remaps its first scalar.
+        add(NSLocalizedString("Copy Character", comment: "Glyph inspector"), cell.text)
+        if let sequence = sample?.sample {
+            add(NSLocalizedString("Copy Operator", comment: "Glyph inspector"), sequence)
+        }
+        add(NSLocalizedString("Copy Code Points", comment: "Glyph inspector"), cell.codePoints)
+        add(NSLocalizedString("Copy UTF-8 Bytes", comment: "Glyph inspector"),
+            cell.text.utf8.map { String(format: "%02X", $0) }.joined(separator: " "))
+        add(NSLocalizedString("Copy Swift Escapes", comment: "Glyph inspector"),
+            cell.text.unicodeScalars.map { String(format: "\\u{%04X}", $0.value) }.joined())
+        if let foreground, let background {
+            menu.addItem(.separator())
+            add(NSLocalizedString("Copy Foreground Color", comment: "Glyph inspector"), foreground.hex)
+            add(NSLocalizedString("Copy Background Color", comment: "Glyph inspector"), background.hex)
+        }
+        return menu
     }
 
-    func writeDetails(to pasteboard: NSPasteboard) {
+    @objc private func copyDetails() {
+        copyText(details)
+    }
+
+    @objc private func copyValue(_ item: NSMenuItem) {
+        if let text = item.representedObject as? String { copyText(text) }
+    }
+
+    private func copyText(_ text: String) {
+        let pasteboard = copyPasteboard ?? .general
         pasteboard.clearContents()
-        pasteboard.setString(details, forType: .string)
+        if pasteboard.setString(text, forType: .string) {
+            copyFeedback?.stringValue = NSLocalizedString("Copied", comment: "Glyph inspector")
+        }
     }
 
     private func label(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat? = nil,
@@ -286,11 +369,13 @@ final class GlyphInspectorView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        guard interactive, comparison == nil else { return }
-        NSColor.separatorColor.setFill()
-        NSRect(x: 15, y: 102, width: bounds.width - 30, height: 1).fill()
-        for (x, color) in [(125, cell.colors.foreground), (224, cell.colors.background)] {
-            let rect = NSRect(x: CGFloat(x), y: colorY + 2, width: 12, height: 12)
+        guard let colorY, comparison == nil else { return }
+        if interactive {
+            NSColor.separatorColor.setFill()
+            NSRect(x: 15, y: 102, width: bounds.width - 30, height: 1).fill()
+        }
+        for (y, color) in [(colorY, cell.colors.foreground), (colorY + 22, cell.colors.background)] {
+            let rect = NSRect(x: bounds.width - 104, y: y + 2, width: 12, height: 12)
             let dot = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
             color.setFill()
             dot.fill()

@@ -87,6 +87,29 @@ final class GlyphInspectorTests: XCTestCase {
         XCTAssertTrue(report.contains(try XCTUnwrap(face.fonts.first)))
     }
 
+    func testCopyMenuPreservesJoinedEmojiAndCombiningMarks() throws {
+        let fixture = TerminalWindowTestFixture(showWindow: false)
+        defer { fixture.close() }
+        let view = try prepare(fixture, "👩‍💻x\u{301}")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func check(_ column: CGFloat, _ expected: [String]) throws {
+            let inspector = try GlyphInspectorView(cell: cell(column, in: view), interactive: true)
+            inspector.copyPasteboard = board
+            let button = try XCTUnwrap(inspector.subviews.compactMap { $0 as? NSComboButton }.first)
+            let menu = button.menu
+            XCTAssertEqual(menu.items.prefix { !$0.isSeparatorItem }.count, expected.count)
+            for (item, value) in zip(menu.items, expected) {
+                XCTAssertEqual(item.subtitle, value)
+                XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+                XCTAssertEqual(board.string(forType: .string), value)
+            }
+        }
+        try check(1.5, ["👩‍💻", "U+1F469 U+200D U+1F4BB", "F0 9F 91 A9 E2 80 8D F0 9F 92 BB",
+                        "\\u{1F469}\\u{200D}\\u{1F4BB}"])
+        try check(2.5, ["x\u{301}", "U+0078 U+0301", "78 CC 81", "\\u{0078}\\u{0301}"])
+    }
+
     func testJoinedEmojiAndNativePowerlineToggle() throws {
         let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
@@ -150,6 +173,34 @@ final class GlyphInspectorTests: XCTestCase {
         XCTAssertEqual(hit.text, String(String(top).prefix(1)))
         XCTAssertTrue(hit.rect.contains(point(0.5, in: view)))
         XCTAssertEqual(try cell(CGFloat(String(top).count) + 2.5, in: view).text, "骨")
+    }
+
+    func testColorInspector() throws {
+        let fixture = TerminalWindowTestFixture(showWindow: false)
+        defer { fixture.close() }
+        let text = "\u{1b}[38;5;196;48;2;0;0;0mX\u{1b}[38;2;255;255;255mY" +
+            "\u{1b}[38;2;0;0;0mZ\u{1b}[31mA\u{1b}[38;2;128;128;128mG"
+        let view = try prepare(fixture, text)
+        let red = try cell(0.5, in: view)
+        XCTAssertEqual(red.colorSources.foreground, .indexed(196))
+        XCTAssertEqual(red.colorSources.background, .rgb(0, 0, 0))
+        XCTAssertEqual(try cell(3.5, in: view).colorSources.foreground, .indexed(1))
+        let inspector = GlyphInspectorView(cell: red, interactive: true)
+        try capture(inspector, name: "Color Inspector")
+        let white = try GlyphInspectorView(cell: cell(1.5, in: view), interactive: true)
+        XCTAssertTrue(white.details.contains("21.00:1"), white.details)
+        let black = try GlyphInspectorView(cell: cell(2.5, in: view), interactive: true)
+        XCTAssertTrue(black.details.contains("1.00:1"), black.details)
+        let gray = try GlyphInspectorView(cell: cell(4.5, in: view), interactive: true)
+        XCTAssertTrue(gray.details.contains("5.32:1"), gray.details)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        white.copyPasteboard = board
+        let button = try XCTUnwrap(white.subviews.compactMap { $0 as? NSComboButton }.first)
+        for (item, value) in zip(button.menu.items.suffix(2), ["#FFFFFF", "#000000"]) {
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+            XCTAssertEqual(board.string(forType: .string), value)
+        }
     }
 
     func testSGRColorsAndNoInspectionOfConcealedOrEmptyCells() throws {
@@ -227,6 +278,10 @@ final class GlyphInspectorTests: XCTestCase {
         view.flagsChanged(with: try flags(chord))
         XCTAssertTrue(try XCTUnwrap(hover()).details.contains("U+0041"))
         XCTAssertNotNil(view.glyphHoverRefresh)
+        view.flagsChanged(with: try flags(chord.union(.shift)))
+        XCTAssertTrue(try XCTUnwrap(hover()).details.contains("(sRGB)"))
+        view.flagsChanged(with: try flags(chord))
+        XCTAssertFalse(try XCTUnwrap(hover()).details.contains("(sRGB)"))
         // A running command can repaint the cell with no mouse movement.
         TerminalTestHarness.feedEscapeSequence(Array("\rXB".utf8), into: session.screen)
         session.screen.performBlock(joinedThreads: { _, _, _ in })
@@ -299,6 +354,8 @@ final class GlyphInspectorTests: XCTestCase {
         let inspector = try GlyphInspectorView(cell: operatorCell(3.5), interactive: true)
         XCTAssertTrue(inspector.details.contains(arrow))
         XCTAssertFalse(inspector.details.contains("a<-->b"))
+        let button = try XCTUnwrap(inspector.subviews.compactMap { $0 as? NSComboButton }.first)
+        XCTAssertEqual(button.menu.items.prefix(2).compactMap { $0.representedObject as? String }, ["-", arrow])
         inspector.appearance = NSAppearance(named: .darkAqua)
         try capture(inspector, name: "Programming ligature")
     }
@@ -337,6 +394,13 @@ final class GlyphInspectorTests: XCTestCase {
         XCTAssertIdentical(window.firstResponder, focus)
         try move(2.8, chord)
         XCTAssertIdentical(hover(), han)
+        try move(2.8, chord.union(.shift))
+        let colors = try XCTUnwrap(hover())
+        XCTAssertTrue(colors.details.contains("(sRGB)"))
+        XCTAssertIdentical(window.firstResponder, focus)
+        try capture(colors, name: "Color hover")
+        try move(2.8, chord)
+        XCTAssertFalse(try XCTUnwrap(hover()).details.contains("(sRGB)"))
         try move(4.5, chord)
         let emoji = try XCTUnwrap(hover())
         XCTAssertTrue(emoji.details.contains("U+1F98A"))
@@ -368,7 +432,9 @@ final class GlyphInspectorTests: XCTestCase {
         XCTAssertFalse(pinned.details.contains("U+0042"))
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        pinned.writeDetails(to: pasteboard)
+        pinned.copyPasteboard = pasteboard
+        let copy = try XCTUnwrap(pinned.subviews.compactMap { $0 as? NSComboButton }.first)
+        XCTAssertTrue(copy.sendAction(copy.action, to: copy.target))
         XCTAssertEqual(pasteboard.string(forType: .string), pinned.details)
         pinned.appearance = NSAppearance(named: .aqua)
         try capture(pinned, name: "Inspect Glyph")

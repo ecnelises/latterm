@@ -2855,6 +2855,11 @@
 "Inspect Glyph" = "检查字形";
 "Hold ⌃⌥⌘ to inspect" = "按住 ⌃⌥⌘ 悬停检查";
 "Copy Details" = "拷贝详情";
+"Copy Character" = "拷贝字符";
+"Copy Operator" = "拷贝运算符";
+"Copy Code Points" = "拷贝 Unicode 码位";
+"Copy UTF-8 Bytes" = "拷贝 UTF-8 十六进制字节";
+"Copy Swift Escapes" = "拷贝 Swift 转义序列";
 "1 cell" = "1 格";
 "%d cells" = "%d 格";
 "Primary font" = "主字体";
@@ -2879,7 +2884,13 @@
 "Style" = "样式";
 "Renderer" = "绘制方式";
 "Terminal drawing" = "终端内置绘制";
-"Text / fill" = "前景 / 背景";
+"⌃⌥⌘ + ⇧ Colors" = "⌃⌥⌘ + ⇧ 查看颜色";
+"Reversed" = "反色";
+"Index %u" = "索引 %u";
+"Dual mode" = "双模式";
+"Contrast" = "对比度";
+"Copy Foreground Color" = "复制前景色";
+"Copy Background Color" = "复制背景色";
 
 /* Latterm updates */
 "Couldn’t check for updates." = "无法检查更新。";
