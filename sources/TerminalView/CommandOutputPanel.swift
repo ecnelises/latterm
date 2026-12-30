@@ -20,6 +20,9 @@ final class CommandOutputPanel: NSPanel {
     let table = NSTableView()
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("output"))
     let empty = NSTextField(labelWithString: "")
+    let reveal = NSButton()
+    let previousMatch = NSButton()
+    let nextMatch = NSButton()
     let summary = NSTextField(labelWithString: "")
     let pick = NSButton()
     let copyLines = NSButton()
@@ -64,7 +67,7 @@ final class CommandOutputPanel: NSPanel {
         canvas.frame = contentView?.bounds ?? .zero
         contentView = canvas
         let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
-                                  heading, result, filter, scope, scroll, empty, summary,
+                                  heading, result, filter, scope, scroll, empty, summary, reveal, previousMatch, nextMatch,
                                   pick, copyLines, save, context, closeButton, preview, format, includeCommand, nearby,
                                   back, copyPreview]
         controls.forEach { canvas.addSubview($0) }
@@ -132,6 +135,16 @@ final class CommandOutputPanel: NSPanel {
         }
         button(failure, NSLocalizedString("Last Failure", comment: ""), #selector(browser.lastFailure),
                tooltip: NSLocalizedString("Show the last command with a nonzero exit code", comment: ""))
+        button(previousMatch, NSLocalizedString("Previous match (⇧⌘G)", comment: ""), #selector(browser.previousMatch))
+        button(nextMatch, NSLocalizedString("Next match (⌘G)", comment: ""), #selector(browser.nextMatch))
+        for (control, symbol) in [(previousMatch, SFSymbol.chevronLeft), (nextMatch, .chevronRight)] {
+            control.controlSize = .small
+            control.toolTip = control.title
+            control.image = NSImage(systemSymbolName: symbol.rawValue, accessibilityDescription: control.title)
+            control.imagePosition = .imageOnly
+        }
+        reveal.controlSize = .small
+        button(reveal, NSLocalizedString("Show in Output", comment: ""), #selector(browser.toggleReveal))
         button(compare, NSLocalizedString("Compare", comment: ""), #selector(browser.compareOutput))
         button(backToOutput, NSLocalizedString("Back", comment: ""), #selector(browser.leaveComparison),
                tooltip: NSLocalizedString("Back to output (Esc)", comment: ""))
@@ -166,6 +179,9 @@ final class CommandOutputPanel: NSPanel {
         outputControls.forEach { $0.isHidden = mode != .output }
         tableControls.forEach { $0.isHidden = mode == .preview }
         previewControls.forEach { $0.isHidden = mode != .preview }
+        previousMatch.isHidden = true
+        nextMatch.isHidden = true
+        reveal.isHidden = true
         backToOutput.isHidden = mode != .comparison
         addedOnly.isHidden = mode != .comparison
         empty.isHidden = true
@@ -194,7 +210,12 @@ final class CommandOutputPanel: NSPanel {
         preview.frame = scroll.frame
         column.width = max(scroll.contentSize.width, browser?.lineWidth ?? 0)
         empty.frame = NSRect(x: 28, y: scroll.frame.midY - 10, width: width - 56, height: 20)
-        summary.frame = NSRect(x: 20, y: size.height - 72, width: width - 40, height: 17)
+        reveal.frame = NSRect(x: width - 178, y: size.height - 75, width: 164, height: 26)
+        previousMatch.frame = NSRect(x: width - 255, y: reveal.frame.minY, width: 36, height: 26)
+        nextMatch.frame = NSRect(x: width - 217, y: reveal.frame.minY, width: 36, height: 26)
+        let firstButton = previousMatch.isHidden ? reveal : previousMatch
+        let summaryEnd = reveal.isHidden ? width - 20 : firstButton.frame.minX - 6
+        summary.frame = NSRect(x: 20, y: size.height - 72, width: summaryEnd - 20, height: 17)
         let y = size.height - 45
         pick.frame = NSRect(x: 11, y: y, width: 108, height: 32)
         copyLines.frame = NSRect(x: 125, y: y, width: 130, height: 32)

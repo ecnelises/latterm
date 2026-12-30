@@ -1,5 +1,9 @@
 Unreleased
 
+- Press Space on a filtered command output
+  line to see it in context. Use Command-G
+  and Shift-Command-G to move between matches.
+  Press Space or Escape to return.
 - Right-click a completed command to compare
   its output with the previous run.
 - In Browse Command Output, use Command-D to

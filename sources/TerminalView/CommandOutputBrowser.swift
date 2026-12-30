@@ -66,6 +66,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         let wasSearching: Bool
     }
     private var original: OutputState?
+    private var matchesBeforeReveal: OutputState?
+    private var matchIndex = 0
     private var baseline: [CommandOutputModel.Line]?
     private var comparing: Bool { original != nil }
     private var compareWhenReady = false
@@ -213,6 +215,9 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     private var addedOnly: Bool { comparing && panel.addedOnly.state == .on }
 
     @objc func applyFilter() {
+        // Editing a filter or navigating to another capture starts a new search.
+        // A nested diff has its own filters and must not discard this one.
+        if !comparing { matchesBeforeReveal = nil }
         finishHints()
         panel.table.deselectAll(nil)
         let scope = CommandOutputModel.Scope(rawValue: panel.scope.selectedSegment) ?? .all
@@ -281,12 +286,31 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     private func updateSummary() {
         let count = panel.table.numberOfSelectedRows
         let filtered = rows.count != model?.lines.count
+        let returning = matchesBeforeReveal != nil
+        let hideReveal = comparing || !panel.preview.isHidden || rows.isEmpty || (!returning && !filtered)
+        let hideNavigation = hideReveal || (matchesBeforeReveal?.rows.count ?? 0) < 2
+        if panel.reveal.isHidden != hideReveal || panel.previousMatch.isHidden != hideNavigation {
+            panel.previousMatch.isHidden = hideNavigation
+            panel.nextMatch.isHidden = hideNavigation
+            panel.reveal.isHidden = hideReveal
+            panel.contentView?.needsLayout = true
+        }
+        panel.reveal.isEnabled = returning || count == 1
+        panel.reveal.title = returning ? NSLocalizedString("Back to Matches", comment: "") :
+            NSLocalizedString("Show in Output", comment: "")
+        panel.reveal.setAccessibilityLabel(panel.reveal.title)
+        panel.reveal.toolTip = returning ? NSLocalizedString("Return to filtered results (Esc)", comment: "") :
+            NSLocalizedString("Select a line and press Space to see it in the full output", comment: "")
         let title = count > 0 ? NSLocalizedString("Copy Selection", comment: "") :
             (filtered ? NSLocalizedString("Copy Matches", comment: "") : NSLocalizedString("Copy All", comment: ""))
         panel.copyLines.title = title
         panel.copyLines.setAccessibilityLabel(title)
         var fields = [String(format: NSLocalizedString("%ld of %ld lines", comment: ""),
                              rows.count, model?.lines.count ?? 0)]
+        if let saved = matchesBeforeReveal, !comparing {
+            fields.insert(String(format: NSLocalizedString("Match %ld of %ld", comment: ""),
+                                 matchIndex + 1, saved.rows.count), at: 0)
+        }
         if count > 0 { fields.append(String(format: NSLocalizedString("%ld selected", comment: ""), count)) }
         if comparing, let model {
             fields.insert("+\(model.additions.total)   −\(model.lines.count - model.additions.total)", at: 0)
@@ -387,10 +411,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     private func showChanges(in model: CommandOutputModel, title: String, result: String, bytes: Int,
                              build: @escaping @Sendable () -> CommandOutputModel?) {
-        original = OutputState(model: model, rows: rows, width: lineWidth, query: panel.filter.stringValue,
-                              scope: panel.scope.selectedSegment, selection: panel.table.selectedRowIndexes,
-                              origin: panel.scroll.contentView.bounds.origin,
-                              wasSearching: panel.filter.currentEditor() != nil)
+        original = captureState(model)
         baseline = nil
         panel.show(.comparison)
         panel.heading.stringValue = title
@@ -418,6 +439,59 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         lineWidth = original.width
         panel.show(.output)
         updateHeading()
+        restoreState(original)
+    }
+
+    private func captureState(_ model: CommandOutputModel) -> OutputState {
+        OutputState(model: model, rows: rows, width: lineWidth, query: panel.filter.stringValue,
+                    scope: panel.scope.selectedSegment, selection: panel.table.selectedRowIndexes,
+                    origin: panel.scroll.contentView.bounds.origin,
+                    wasSearching: panel.filter.currentEditor() != nil)
+    }
+
+    @objc func toggleReveal() {
+        guard !comparing, panel.preview.isHidden, let model, filterWork == nil else { return }
+        finishHints()
+        if let saved = matchesBeforeReveal {
+            matchesBeforeReveal = nil
+            restoreState(saved)
+            if saved.selection.first != matchIndex {
+                panel.table.selectRowIndexes(IndexSet(integer: matchIndex), byExtendingSelection: false)
+                panel.table.scrollRowToVisible(matchIndex)
+            }
+            return
+        }
+        let table = panel.table
+        guard table.numberOfSelectedRows == 1, rows.count < model.lines.count,
+              rows.indices.contains(table.selectedRow) else { return }
+        // Duplicate messages are common. Follow the source index, never a text search.
+        matchIndex = table.selectedRow
+        matchesBeforeReveal = captureState(model)
+        panel.filter.stringValue = ""
+        panel.scope.selectedSegment = 0
+        table.deselectAll(nil)
+        display(Array(model.lines.indices), loading: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        revealMatch(offset: 0)
+    }
+
+    @objc func previousMatch() { revealMatch(offset: -1) }
+    @objc func nextMatch() { revealMatch(offset: 1) }
+
+    private func revealMatch(offset: Int) {
+        guard let saved = matchesBeforeReveal, !comparing, panel.preview.isHidden else { return }
+        finishHints()
+        let table = panel.table
+        matchIndex = (matchIndex + offset + saved.rows.count) % saved.rows.count
+        let index = saved.rows[matchIndex]
+        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        updateSummary()
+        let y = table.rect(ofRow: index).midY - table.visibleRect.height / 2
+        table.scroll(NSPoint(x: 0, y: max(0, y)))
+        panel.makeFirstResponder(table)
+    }
+
+    private func restoreState(_ original: OutputState) {
         panel.filter.stringValue = original.query
         panel.scope.selectedSegment = original.scope
         panel.table.deselectAll(nil)
@@ -577,6 +651,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             leavePreview()
         } else if comparing {
             leaveComparison()
+        } else if matchesBeforeReveal != nil {
+            toggleReveal()
         } else if baseline != nil {
             baseline = nil
             updateSummary()
@@ -604,6 +680,11 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             return true
         }
+        if event.keyCode == kVK_Space, panel.firstResponder === panel.table,
+           !panel.reveal.isHidden, panel.reveal.isEnabled {
+            if !event.isARepeat { toggleReveal() }
+            return true
+        }
         if event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter {
             if panel.firstResponder === panel.table, panel.table.numberOfSelectedRows == 1 {
                 open(row: panel.table.selectedRow)
@@ -617,8 +698,14 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     func handleShortcut(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "g", !panel.nextMatch.isHidden, panel.firstResponder === panel.table,
+           flags == .command || flags == [.command, .shift] {
+            revealMatch(offset: flags.contains(.shift) ? -1 : 1)
+            return true
+        }
+        guard flags == .command else { return false }
         if key == "w" { dismiss(); return true }
         guard panel.preview.isHidden else { return false }
         switch key {

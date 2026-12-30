@@ -2903,3 +2903,11 @@
 "Download ZIP" = "下载 ZIP";
 "Later" = "稍后";
 "Skip This Version" = "跳过此版本";
+
+"Show in Output" = "在完整输出中查看";
+"Back to Matches" = "返回筛选结果";
+"Return to filtered results (Esc)" = "返回筛选结果（Esc）";
+"Select a line and press Space to see it in the full output" = "选中一行后按空格键，在完整输出中查看";
+"Previous match (⇧⌘G)" = "上一条匹配（⇧⌘G）";
+"Next match (⌘G)" = "下一条匹配（⌘G）";
+"Match %ld of %ld" = "第 %ld 条匹配，共 %ld 条";

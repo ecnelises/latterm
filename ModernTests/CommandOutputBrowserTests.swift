@@ -157,6 +157,39 @@ final class CommandOutputBrowserTests: XCTestCase {
         XCTAssertFalse(panel.empty.isHidden)
     }
 
+    func testRevealTracksDuplicateByIndexAndRestoresScrolledMatches() throws {
+        let text = (0..<100).map { "step \($0)\nerror: duplicate" }.joined(separator: "\n")
+        let browser = makeBrowser(output: text)
+        let panel = browser.panel
+        panel.scope.selectedSegment = 1
+        panel.filter.stringValue = "duplicate"
+        browser.applyFilter()
+        XCTAssertEqual(browser.rows.count, 100)
+        XCTAssertFalse(panel.reveal.isEnabled)
+        panel.table.selectRowIndexes(IndexSet(integersIn: 64...65), byExtendingSelection: false)
+        XCTAssertFalse(panel.reveal.isEnabled)
+        panel.table.selectRowIndexes(IndexSet(integer: 65), byExtendingSelection: false)
+        panel.table.scrollRowToVisible(65)
+        let origin = panel.scroll.contentView.bounds.origin
+        XCTAssertGreaterThan(origin.y, 0)
+        XCTAssertTrue(panel.reveal.sendAction(panel.reveal.action, to: panel.reveal.target))
+        XCTAssertEqual(panel.table.selectedRow, 131)
+        XCTAssertTrue(panel.table.visibleRect.contains(panel.table.rect(ofRow: 131).origin))
+        XCTAssertEqual(browser.outputText, "error: duplicate")
+        panel.table.deselectAll(nil)
+        XCTAssertTrue(panel.reveal.isEnabled)
+        browser.cancel()
+        XCTAssertEqual(panel.scope.selectedSegment, 1)
+        XCTAssertEqual(panel.filter.stringValue, "duplicate")
+        XCTAssertEqual(panel.table.selectedRow, 65)
+        XCTAssertEqual(panel.scroll.contentView.bounds.origin, origin)
+        browser.toggleReveal()
+        panel.filter.stringValue = "step 99"
+        browser.applyFilter()
+        XCTAssertEqual(browser.rows, [198])
+        XCTAssertFalse(panel.reveal.isEnabled)
+    }
+
     func testLayoutAtMinimumAndWideSizes() {
         let browser = makeBrowser()
         let panel = browser.panel
@@ -473,6 +506,43 @@ final class CommandOutputBrowserTests: XCTestCase {
         let escape = try key("\u{1b}", code: kVK_Escape)
         panel.sendEvent(escape)
         XCTAssertTrue(browser.hints.isEmpty)
+        XCTAssertIdentical(parent.attachedSheet, panel)
+        panel.scope.selectedSegment = 1
+        browser.applyFilter()
+        let space = try key(" ", code: kVK_Space)
+        panel.makeFirstResponder(panel.filter)
+        XCTAssertFalse(browser.handleKey(space))
+        panel.makeFirstResponder(panel.table)
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        panel.sendEvent(space)
+        XCTAssertEqual(panel.table.selectedRow, 4)
+        XCTAssertEqual(browser.rows.count, 9)
+        let view = try XCTUnwrap(panel.contentView)
+        view.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        XCTAssertFalse(panel.nextMatch.isHidden)
+        XCTAssertLessThan(panel.summary.frame.maxX, panel.previousMatch.frame.minX)
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: view.bounds.size)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Reveal output"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let next = try key("g", code: kVK_ANSI_G, flags: .command)
+        let previous = try key("G", code: kVK_ANSI_G, flags: [.command, .shift])
+        XCTAssertTrue(panel.performKeyEquivalent(with: previous))
+        XCTAssertEqual(panel.table.selectedRow, 7)
+        XCTAssertTrue(panel.performKeyEquivalent(with: next))
+        XCTAssertEqual(panel.table.selectedRow, 4)
+        XCTAssertTrue(panel.nextMatch.sendAction(panel.nextMatch.action, to: panel.nextMatch.target))
+        panel.sendEvent(space)
+        XCTAssertEqual(browser.rows, [4, 7])
+        XCTAssertEqual(panel.table.selectedRow, 1)
+        XCTAssertTrue(panel.nextMatch.isHidden)
+        panel.sendEvent(space)
+        panel.sendEvent(escape)
+        XCTAssertEqual(browser.rows, [4, 7])
         XCTAssertIdentical(parent.attachedSheet, panel)
         browser.previewContext()
         panel.sendEvent(escape)
