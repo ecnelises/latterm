@@ -2911,3 +2911,15 @@
 "Previous match (⇧⌘G)" = "上一条匹配（⇧⌘G）";
 "Next match (⌘G)" = "下一条匹配（⌘G）";
 "Match %ld of %ld" = "第 %ld 条匹配，共 %ld 条";
+
+"Statistics for %ld values" = "统计 %ld 个数值";
+"Sum %@  ·  Average %@" = "总和 %@  ·  平均值 %@";
+"Sum" = "总和";
+"Average" = "平均值";
+"Median" = "中位数";
+"Minimum" = "最小值";
+"Maximum" = "最大值";
+"Count" = "数量";
+"Copy value" = "复制数值";
+"Peak %@  ·  Sample %ld" = "峰值 %@  ·  第 %ld 项";
+"All values equal %@" = "所有数值均为 %@";

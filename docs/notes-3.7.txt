@@ -1,5 +1,7 @@
 Unreleased
 
+- Right-click selected numbers to see their
+  trend and copy summary statistics.
 - Press Space on a filtered command output
   line to see it in context. Use Command-G
   and Shift-Command-G to move between matches.

@@ -453,6 +453,16 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
         if ([self.delegate contextMenuSelectionIsReasonable:self]) {
             NSString *text = [self.delegate contextMenuSelectedText:self capped:0];
             NSInteger initialCount = theMenu.itemArray.count;
+            if (text.length >= 3 && text.length <= 32768) {
+                NSMenuItem *statistics = [LattermSelectionStatisticsMenu itemForText:text
+                                                                              inView:[self.delegate contextMenuViewForMenu:self]
+                                                                              target:self
+                                                                              action:@selector(copyString:)];
+                if (statistics) {
+                    [theMenu addItem:statistics];
+                    needSeparator = YES;
+                }
+            }
             [iTermContextMenuUtilities addMenuItemsForNumericConversions:text menu:theMenu index:theMenu.itemArray.count selector:@selector(copyString:) target:nil];
 
             NSString *unstrippedSelectedText = [self.delegate contextMenuUnstrippedSelectedText:self capped:0];
