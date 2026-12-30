@@ -2851,6 +2851,36 @@
 "No failed command in retained output" = "保留的输出中没有失败的命令";
 "Include 2 lines before and after" = "包含前后各两行";
 
+/* Glyph inspector */
+"Inspect Glyph" = "检查字形";
+"Hold ⌃⌥⌘ to inspect" = "按住 ⌃⌥⌘ 悬停检查";
+"Copy Details" = "拷贝详情";
+"1 cell" = "1 格";
+"%d cells" = "%d 格";
+"Primary font" = "主字体";
+"Non-ASCII font" = "非 ASCII 字体";
+"Font rule" = "字体规则";
+"Selected font" = "选用字体";
+"Fallback font" = "系统回退字体";
+"From %@" = "回退自 %@";
+"Ligature preview" = "连字试排";
+"Isolated glyph ID" = "单字符字形 ID";
+"Cell %d of %d  ·  %.1f pt wide" = "第 %d 格，共 %d 格  ·  总宽 %.1f pt";
+"Compare Fonts" = "对照字体";
+"Preview font" = "预览字体";
+"Current" = "当前";
+"Size %.1f pt" = "字号 %.1f pt";
+"Shift %+.1f pt" = "偏移 %+.1f pt";
+"Glyph ID" = "字形 ID";
+"Baseline shift" = "基线偏移";
+"Ligatures" = "连字";
+"Synthetic bold" = "模拟粗体";
+"Synthetic italic" = "模拟斜体";
+"Style" = "样式";
+"Renderer" = "绘制方式";
+"Terminal drawing" = "终端内置绘制";
+"Text / fill" = "前景 / 背景";
+
 /* Latterm updates */
 "Couldn’t check for updates." = "无法检查更新。";
 "Latterm is up to date." = "Latterm 已是最新版本。";

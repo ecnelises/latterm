@@ -162,6 +162,10 @@ class TerminalTestHarness {
     /// This exercises the actual DECSET/DECRST code path rather than calling a
     /// delegate method directly.
     func feedEscapeSequence(_ bytes: [UInt8]) {
+        Self.feedEscapeSequence(bytes, into: screen)
+    }
+
+    static func feedEscapeSequence(_ bytes: [UInt8], into screen: VT100Screen) {
         screen.performBlock(joinedThreads: { terminal, mutableState, _ in
             guard let terminal = terminal else {
                 return

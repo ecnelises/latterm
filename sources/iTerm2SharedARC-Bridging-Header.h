@@ -147,6 +147,7 @@
 #import "iTermTTYState.h"
 #import "iTermTemporaryDoubleBufferedGridController.h"
 #import "iTermTextDataSource.h"
+#import "iTermBoxDrawingBezierCurveFactory.h"
 #import "iTermTextDrawingHelper.h"
 #import "iTermTextExtractor.h"
 #import "iTermTheme.h"

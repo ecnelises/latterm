@@ -55,6 +55,8 @@ NSMenuItemValidation> {
 }
 
 @property(nonatomic, strong) iTermSelection *selection;
+// Installed only while this pane has a visible glyph hover panel.
+@property(nonatomic, copy) void (^glyphHoverRefresh)(void);
 @property(nonatomic, strong) iTermSemanticHistoryController *semanticHistoryController;
 @property(nonatomic, strong) iTermFindCursorView *findCursorView;
 @property(nonatomic, strong) NSWindow *findCursorWindow;  // For find-cursor animation

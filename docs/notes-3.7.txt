@@ -4,6 +4,11 @@ Unreleased
   its output with the previous run.
 - In Browse Command Output, use Command-D to
   compare runs or two selections in scrollback.
+- Hold Control-Option-Command and hover over a
+  glyph, or right-click it and choose Inspect
+  Glyph to see its font, code points and width.
+- Compare fonts and preview size and baseline
+  changes without editing your profile.
 
 Version 26.12.6
 

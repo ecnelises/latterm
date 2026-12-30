@@ -268,6 +268,7 @@
 		307E444E87AC1B58031A53B4 /* iTermWorkgroupModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DB9037425C749B5A0E7E089 /* iTermWorkgroupModel.swift */; };
 		327F17F173E2B159F7339E6D /* TerminalFileDropOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23DA65E7817B319B3A273997 /* TerminalFileDropOverlay.swift */; };
 		329255FAF6BE419BCB700B39 /* CodeReviewPromptStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F0C4D86ED1181AF4DA5A4F /* CodeReviewPromptStore.swift */; };
+		32A39FD5924551C89A33272F /* GlyphInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD559269872806049D7927D /* GlyphInspectorView.swift */; };
 		3315B6D91C3C484CE94F5DEA /* MultiServerEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB3AF716116D0D713CE0AF51 /* MultiServerEndpoint.swift */; };
 		33AB98CDE1F9DF6F255C91AA /* PTYWriteBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AFBC375336C27A7638E7852 /* PTYWriteBuffer.swift */; };
 		340A543DA5281932C378C551 /* PTYSessionTerminalClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ABE92ECBF4828C066F4B3C7 /* PTYSessionTerminalClipboard.swift */; };
@@ -595,6 +596,7 @@
 		8C0F7E2726F527A7B084127A /* iTermSubSelection+Ranges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF18DDDE924148DE5E04B7C /* iTermSubSelection+Ranges.swift */; };
 		8C9C1CC3BE3240B2A1CA1FAE /* BetterFontPicker in Frameworks */ = {isa = PBXBuildFile; productRef = 80857953AEB545D0BE07E9F4 /* BetterFontPicker */; };
 		8CC791771826659671A3A1DD /* NSTextView+iTermUndoSafety.h in Sources */ = {isa = PBXBuildFile; fileRef = FBC5951FDE6F5011159D4A7E /* NSTextView+iTermUndoSafety.h */; };
+		8CF4679C6F67A46B9B0664AD /* GlyphInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE75E7930116B04EB752F93 /* GlyphInspector.swift */; };
 		8D371DBE9C2C548B8D0E1AFE /* ClippingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234916CDB04523CFD1E0390B /* ClippingsView.swift */; };
 		8E9796208C12DD69744D3606 /* iTermLocatedString+ScreenCharArray.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81E145AE29B68F8F2A69891A /* iTermLocatedString+ScreenCharArray.swift */; };
 		8EA9D682DE4199E114D920A5 /* iTermStreamingScreenshotEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B9A9D7BB06953CE9297F1FC /* iTermStreamingScreenshotEncoder.swift */; };
@@ -2900,6 +2902,7 @@
 		0E403008EA58864DB2A3AED2 /* ClippingsGutterPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClippingsGutterPanel.swift; sourceTree = "<group>"; };
 		0E65C20F7A64EFAA07504B08 /* ProcessTreeMonitor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProcessTreeMonitor.swift; sourceTree = "<group>"; };
 		0EFEE715056A4A188EEC0B03 /* GlobalSearchOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalSearchOutlineView.swift; sourceTree = "<group>"; };
+		0FE75E7930116B04EB752F93 /* GlyphInspector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GlyphInspector.swift; sourceTree = "<group>"; };
 		104C821988B6D8E0FCCC5700 /* PTYSession+CodeReviewPrompt.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "PTYSession+CodeReviewPrompt.swift"; sourceTree = "<group>"; };
 		10914CB04BC4D2847EC8EB23 /* ToolStatusCellView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ToolStatusCellView.swift; sourceTree = "<group>"; };
 		1179CD897A4780286BB29AAC /* iTermDockBadgeController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iTermDockBadgeController.swift; sourceTree = "<group>"; };
@@ -3481,6 +3484,7 @@
 		5B0621789AFFEA6B7046DF40 /* HighContrastTabStyles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HighContrastTabStyles.swift; sourceTree = "<group>"; };
 		5B0D00D2981D6E3F8C42B79F /* PTYSessionReportRecovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PTYSessionReportRecovery.swift; sourceTree = "<group>"; };
 		5B686BCDF76FA9118F116990 /* VT100ScreenMutableState+RCDataSource.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "VT100ScreenMutableState+RCDataSource.m"; sourceTree = "<group>"; };
+		5DD559269872806049D7927D /* GlyphInspectorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GlyphInspectorView.swift; sourceTree = "<group>"; };
 		5DE59950A3BBFD1F24AE8C4A /* SessionCloseHistory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionCloseHistory.swift; sourceTree = "<group>"; };
 		5E02D44A9E1C1B28D6C40090 /* iTermTmuxControlModeKeyName.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermTmuxControlModeKeyName.m; sourceTree = "<group>"; };
 		60884ED8C599CCA130F47597 /* iTermGitStringMaker.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = iTermGitStringMaker.m; sourceTree = "<group>"; };
@@ -8693,6 +8697,8 @@
 				F384C8A0F5548C91D3649860 /* TerminalTabPresentation.swift */,
 				831DB0FDACDF9485C5C816C7 /* TerminalTabTmuxCoordinator.swift */,
 				E950BBAF25AC07E8E8FD627A /* CommandOutputDiff.swift */,
+				0FE75E7930116B04EB752F93 /* GlyphInspector.swift */,
+				5DD559269872806049D7927D /* GlyphInspectorView.swift */,
 			);
 			path = TerminalView;
 			sourceTree = "<group>";
@@ -12931,6 +12937,8 @@
 				09F9582384F68F6A1379379A /* TerminalTabPresentation.swift in Sources */,
 				BEA33B1E947D87A492FB954D /* TerminalTabTmuxCoordinator.swift in Sources */,
 				2FEA80BD788D7810D4158818 /* CommandOutputDiff.swift in Sources */,
+				8CF4679C6F67A46B9B0664AD /* GlyphInspector.swift in Sources */,
+				32A39FD5924551C89A33272F /* GlyphInspectorView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

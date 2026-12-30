@@ -47,60 +47,13 @@ class CharacterAttributesProvider: NSObject {
         self.fontTable = fontTable
     }
 
-    // For ColorModeExternal cells with a valid dual-mode entry on the EA,
-    // returns the appearance-resolved variant; otherwise returns the cell's
-    // stored fallback in its native mode.
-    private func resolvedCellColor(red: Int32,
-                                   green: Int32,
-                                   blue: Int32,
-                                   cellMode: UInt32,
-                                   dual: iTermDualModeColor) -> (Int32, Int32, Int32, ColorMode) {
-        if cellMode == ColorModeExternal.rawValue && dual.valid.boolValue {
-            let v = colorMap.resolvedDualModeColor(dual)
-            return (v.red, v.green, v.blue, v.mode)
-        }
-        return (red, green, blue, ColorMode(rawValue: cellMode))
-    }
-
     @objc
     func attributes(_ c: screen_char_t, externalAttributes: iTermExternalAttribute, metadata: UnsafePointer<iTermImmutableMetadata>?) -> [AnyHashable: Any] {
         var isBold = ObjCBool(c.bold != 0)
-        let isFaint = c.faint != 0
-        let (bgRed, bgGreen, bgBlue, bgMode) =
-            resolvedCellColor(red: Int32(c.backgroundColor),
-                              green: Int32(c.bgGreen),
-                              blue: Int32(c.bgBlue),
-                              cellMode: c.backgroundColorMode,
-                              dual: externalAttributes.dualModeBackground)
-        var bgColor = colorMap.color(forCode: bgRed,
-                                     green: bgGreen,
-                                     blue: bgBlue,
-                                     colorMode: bgMode,
-                                     bold: false,
-                                     faint: false,
-                                     isBackground: true,
-                                     useCustomBoldColor: useCustomBoldColor,
-                                     brightenBold: brightenBold)!
-        let fgColor: NSColor
-        if c.invisible != 0 {
-            fgColor = bgColor
-        } else {
-            let (fgRed, fgGreen, fgBlue, fgMode) =
-                resolvedCellColor(red: Int32(c.foregroundColor),
-                                  green: Int32(c.fgGreen),
-                                  blue: Int32(c.fgBlue),
-                                  cellMode: c.foregroundColorMode,
-                                  dual: externalAttributes.dualModeForeground)
-            fgColor = colorMap.color(forCode: fgRed,
-                                     green: fgGreen,
-                                     blue: fgBlue,
-                                     colorMode: fgMode,
-                                     bold: isBold.boolValue,
-                                     faint: isFaint,
-                                     isBackground: false,
-                                     useCustomBoldColor: useCustomBoldColor,
-                                     brightenBold: brightenBold)!.premultiplyingAlpha(with: bgColor)
-        }
+        let colors = colorMap.cellColors(c, externalAttributes: externalAttributes,
+                                         useCustomBoldColor: useCustomBoldColor, brightenBold: brightenBold)
+        var bgColor = colors.background
+        let fgColor = colors.foreground
         let underlineStyle: NSUnderlineStyle = (externalAttributes.url != nil || c.underline != 0) ? [.single, .byWord] : []
         var isItalic = ObjCBool(c.italic != 0)
 
@@ -139,7 +92,7 @@ class CharacterAttributesProvider: NSObject {
                                        blue: uc.blue,
                                        colorMode: uc.mode,
                                        bold: isBold.boolValue,
-                                       faint: isFaint,
+                                       faint: c.faint != 0,
                                        isBackground: false,
                                        useCustomBoldColor: useCustomBoldColor,
                                        brightenBold: brightenBold)
@@ -166,5 +119,64 @@ class CharacterAttributesProvider: NSObject {
             return NSFont.boldSystemFont(ofSize: size)
         }
         return NSFont.systemFont(ofSize: size)
+    }
+}
+
+// The inspector and styled copy both need the cell colors before selection,
+// cursor overlays, dimming, contrast adjustments or pasteboard preferences.
+extension iTermColorMapReading {
+    // For ColorModeExternal cells with a valid dual-mode entry on the EA,
+    // returns the appearance-resolved variant; otherwise returns the cell's
+    // stored fallback in its native mode.
+    private func resolvedCellColor(red: Int32,
+                                   green: Int32,
+                                   blue: Int32,
+                                   cellMode: UInt32,
+                                   dual: iTermDualModeColor?) -> (Int32, Int32, Int32, ColorMode) {
+        if cellMode == ColorModeExternal.rawValue, let dual, dual.valid.boolValue {
+            let v = self.resolvedDualModeColor(dual)
+            return (v.red, v.green, v.blue, v.mode)
+        }
+        return (red, green, blue, ColorMode(rawValue: cellMode))
+    }
+
+    func cellColors(_ c: screen_char_t, externalAttributes: iTermExternalAttribute?,
+                    useCustomBoldColor: Bool, brightenBold: Bool) -> (foreground: NSColor, background: NSColor) {
+        let (bgRed, bgGreen, bgBlue, bgMode) =
+            resolvedCellColor(red: Int32(c.backgroundColor),
+                              green: Int32(c.bgGreen),
+                              blue: Int32(c.bgBlue),
+                              cellMode: c.backgroundColorMode,
+                              dual: externalAttributes?.dualModeBackground)
+        let bgColor = color(forCode: bgRed,
+                            green: bgGreen,
+                            blue: bgBlue,
+                            colorMode: bgMode,
+                            bold: false,
+                            faint: false,
+                            isBackground: true,
+                            useCustomBoldColor: useCustomBoldColor,
+                            brightenBold: brightenBold)!
+        let fgColor: NSColor
+        if c.invisible != 0 {
+            fgColor = bgColor
+        } else {
+            let (fgRed, fgGreen, fgBlue, fgMode) =
+                resolvedCellColor(red: Int32(c.foregroundColor),
+                                  green: Int32(c.fgGreen),
+                                  blue: Int32(c.fgBlue),
+                                  cellMode: c.foregroundColorMode,
+                                  dual: externalAttributes?.dualModeForeground)
+            fgColor = color(forCode: fgRed,
+                            green: fgGreen,
+                            blue: fgBlue,
+                            colorMode: fgMode,
+                            bold: c.bold != 0,
+                            faint: c.faint != 0,
+                            isBackground: false,
+                            useCustomBoldColor: useCustomBoldColor,
+                            brightenBold: brightenBold)!.premultiplyingAlpha(with: bgColor)
+        }
+        return (fgColor, bgColor)
     }
 }

@@ -542,6 +542,9 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
           !!(theEvent.it_modifierFlags & NSEventModifierFlagControl));
     [_delegate textViewDidReceiveFlagsChangedEvent:theEvent];
     [self updateUnderlinedURLs:theEvent];
+    if (self.window.isKeyWindow) {
+        [[LattermGlyphInspector shared] updateWithEvent:theEvent inView:self];
+    }
     NSString *string = [_keyboardHandler.keyMapper keyMapperStringForPreCocoaEvent:theEvent];
     if (string) {
         [_delegate insertText:string];
@@ -744,6 +747,9 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)win {
+    if (win != self.window) {
+        [[LattermGlyphInspector shared] hideInView:self];
+    }
     if (!win && [self window]) {
         [self updateFileDropTargetsAtWindowPoint:NSZeroPoint visible:NO];
         [self removeAllTrackingAreas];
@@ -858,6 +864,9 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
 // If this changes also update -wantsMouseMovementEvents.
 - (void)mouseMoved:(NSEvent *)event {
     DLog(@"mouseMoved:%@", event);
+    if ((event.modifierFlags & NSEventModifierFlagCommand) && self.window.isKeyWindow) {
+        [[LattermGlyphInspector shared] updateWithEvent:event inView:self];
+    }
     [self updateUnderlinedURLs:event];
     [self updateButtonHover:event.locationInWindow pressed:!!([NSEvent pressedMouseButtons] & 1)];
     [self updateCursor:event];
@@ -935,6 +944,7 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
 }
 
 - (void)mouseExited:(NSEvent *)event {
+    [[LattermGlyphInspector shared] hideInView:self];
     [self swiftMouseExited:event];
 }
 
@@ -2151,6 +2161,9 @@ static CGFloat iTermQuantizeCharacterWidth(CGFloat width, CGFloat scale) {
         // Update accessibility.
         if (foundDirty) {
             [self refreshAccessibility];
+            if (self->_glyphHoverRefresh) {
+                self->_glyphHoverRefresh();
+            }
         }
         [self searchForVisibleBlocks];
     }];

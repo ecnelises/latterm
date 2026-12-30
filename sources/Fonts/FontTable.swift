@@ -214,8 +214,19 @@ class FontTable: NSObject, FontProviderProtocol {
     @objc static let unicodeLimit = 0x110000
     private let rangeMap: RangeMap<FontBox>
 
+    // Record the winning rule when the map is built. Inspecting a glyph
+    // should not have to reconstruct precedence from overlapping scripts.
+    enum Origin: Equatable {
+        case primary, nonASCII, exception(Entry), language(LanguageRule)
+    }
+
+    func origin(for codePoint: UTF32Char) -> Origin {
+        rangeMap[Int(codePoint)]?.value.origin ?? .primary
+    }
+
     private class FontBox: NSObject {
         let delta: Int?
+        let origin: Origin
         var font: PTYFontInfo {
             didSet {
                 font.boldVersion = font.computedBoldVersion()
@@ -229,6 +240,7 @@ class FontTable: NSObject, FontProviderProtocol {
         }
 
         required init(dictionary dict: [AnyHashable : Any]) {
+            origin = .primary
             guard let name = dict["name"] as? String,
                   let size = dict["size"] as? CGFloat else {
                 font = Self.defaultFont
@@ -284,12 +296,13 @@ class FontTable: NSObject, FontProviderProtocol {
         }
 
         func copyOf() -> Self {
-            return FontBox(font, delta: delta) as! Self
+            return FontBox(font, delta: delta, origin: origin) as! Self
         }
 
-        init(_ font: PTYFontInfo, delta: Int?) {
+        init(_ font: PTYFontInfo, delta: Int?, origin: Origin = .primary) {
             self.font = font
             self.delta = delta
+            self.origin = origin
         }
     }
 
@@ -298,6 +311,7 @@ class FontTable: NSObject, FontProviderProtocol {
 
     @objc
     let defaultNonASCIIFont: PTYFontInfo?
+    private let hasSeparateNonASCIIFont: Bool
 
     @objc
     let anyASCIIDefaultLigatures: Bool
@@ -547,7 +561,7 @@ class FontTable: NSObject, FontProviderProtocol {
                 font.italicVersion = font.computedItalicVersion()
                 font.boldItalicVersion = font.computedBoldItalicVersion()
                 rangeMap.insert(range: entry.range,
-                                value: FontBox(font, delta: entry.delta))
+                                value: FontBox(font, delta: entry.delta, origin: .exception(entry)))
                 unassignedCodePoints.remove(integersIn: entry.range)
             }
             for rule in config.languageRules where rule.enabled {
@@ -555,13 +569,15 @@ class FontTable: NSObject, FontProviderProtocol {
                     .intersection(unassignedCodePoints)
                     .intersection(IndexSet(integersIn: asciiLimit..<FontTable.unicodeLimit))
                 guard !effectivePoints.isEmpty else { continue }
-                let box = FontBox(rule.fontInfo(defaultPointSize: defaultFont.font.pointSize), delta: nil)
+                let box = FontBox(rule.fontInfo(defaultPointSize: defaultFont.font.pointSize),
+                                  delta: nil, origin: .language(rule))
                 for range in effectivePoints.rangeView {
                     rangeMap.insert(range: range, value: box)
                 }
                 unassignedCodePoints.subtract(effectivePoints)
             }
         }
+        hasSeparateNonASCIIFont = nonAsciiFont != nil
         defaultNonASCIIFont = nonAsciiFont ?? defaultFont
 
         for range in unassignedCodePoints.rangeView {
@@ -574,7 +590,7 @@ class FontTable: NSObject, FontProviderProtocol {
             if !nonASCIIRange.isEmpty {
                 rangeMap.insert(range: nonASCIIRange,
                                 value: FontBox(nonAsciiFont ?? defaultFont,
-                                               delta: nil))
+                                               delta: nil, origin: nonAsciiFont == nil ? .primary : .nonASCII))
             }
         }
         anyASCIIDefaultLigatures = Self.rangeMapHasLigatures(rangeMap: rangeMap, ascii: true)
@@ -695,9 +711,11 @@ class FontTable: NSObject, FontProviderProtocol {
         let grownConfig = config?.byAddingPointSize(delta)
         return FontTable(
             defaultFont: PTYFontInfo(font: asciiFont.font.it_fontByAdding(toPointSize: delta)),
-            nonAsciiFont: defaultNonASCIIFont.map {
+            // The resolved non-ASCII font may simply be the primary one.
+            // Preserve that distinction through successive zooms.
+            nonAsciiFont: hasSeparateNonASCIIFont ? defaultNonASCIIFont.map {
                 PTYFontInfo(font: $0.font.it_fontByAdding(toPointSize: delta))
-            },
+            } : nil,
             config: grownConfig.map { ($0.stringValue, $0) })
     }
 

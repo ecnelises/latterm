@@ -199,7 +199,7 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
     } else if (clickedInExistingSelection && [self.delegate contextMenuSelectionIsShort:self]) {
         _savedSelectedText = [[self.delegate contextMenuSelectedText:self capped:0] copy];
     }
-    NSMenu *contextMenu = [self menuAtCoord:coord];
+    NSMenu *contextMenu = [self menuAtCoord:coord event:event];
 
     id<VT100ScreenMarkReading> mark = [self.delegate contextMenu:self markOnLine:y];
     // The mark's first line is a command line the user ran, and -[mark description]
@@ -373,7 +373,7 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
 #pragma mark - Private
 
 
-- (NSMenu *)menuAtCoord:(VT100GridCoord)coord {
+- (NSMenu *)menuAtCoord:(VT100GridCoord)coord event:(NSEvent *)event {
     NSMenu *theMenu;
 
     // Allocate a menu
@@ -515,6 +515,14 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
                 [theMenu addItem:theItem];
             }
         }];
+    }
+
+    if (event) {
+        NSMenuItem *inspect = [[LattermGlyphInspector shared] menuItemForEvent:event
+                                                                      inView:[self.delegate contextMenuViewForMenu:self]];
+        if (inspect) {
+            [theMenu addItem:inspect];
+        }
     }
 
     // Menu items for acting on text selections
@@ -1326,7 +1334,7 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
 
 - (NSMenu *)titleBarMenu {
     _validationClickPoint = VT100GridCoordMake(-1, -1);
-    NSMenu *menu = [self menuAtCoord:VT100GridCoordMake(-1, -1)];
+    NSMenu *menu = [self menuAtCoord:VT100GridCoordMake(-1, -1) event:nil];
     [self applyWindowAppearanceToMenu:menu];
     return menu;
 }
