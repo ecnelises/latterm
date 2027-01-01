@@ -1,5 +1,8 @@
 Unreleased
 
+- In Browse Command Output, choose Copy
+  Context and PNG to share selected lines as
+  an image with line numbers and exit status.
 - Right-click a selected table to copy TSV,
   CSV, Markdown or a single column. Hold Option
   to include the first row in a column.

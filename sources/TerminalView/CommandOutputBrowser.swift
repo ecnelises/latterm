@@ -81,6 +81,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     private var filterWork: DispatchWorkItem?
     private var filterRevision = 0
     var openLocation: ((Location, String?) -> Bool)?
+    private var image: CommandOutputImage?
+    var imagePasteboard: NSPasteboard?
     var copy: (String) -> Void = { text in
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -280,14 +282,14 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if panel.preview.isHidden { updateSummary() }
+        if !panel.isPreviewing { updateSummary() }
     }
 
     private func updateSummary() {
         let count = panel.table.numberOfSelectedRows
         let filtered = rows.count != model?.lines.count
         let returning = matchesBeforeReveal != nil
-        let hideReveal = comparing || !panel.preview.isHidden || rows.isEmpty || (!returning && !filtered)
+        let hideReveal = comparing || panel.isPreviewing || rows.isEmpty || (!returning && !filtered)
         let hideNavigation = hideReveal || (matchesBeforeReveal?.rows.count ?? 0) < 2
         if panel.reveal.isHidden != hideReveal || panel.previousMatch.isHidden != hideNavigation {
             panel.previousMatch.isHidden = hideNavigation
@@ -365,7 +367,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     @objc func compareOutput() {
         if comparing { leaveComparison(); return }
-        guard panel.preview.isHidden, panel.compare.isEnabled else { return }
+        guard !panel.isPreviewing, panel.compare.isEnabled else { return }
         finishHints()
         if let model, panel.table.numberOfSelectedRows > 0 {
             let selection = included.map { model.lines[$0] }
@@ -450,7 +452,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     @objc func toggleReveal() {
-        guard !comparing, panel.preview.isHidden, let model, filterWork == nil else { return }
+        guard !comparing, !panel.isPreviewing, let model, filterWork == nil else { return }
         finishHints()
         if let saved = matchesBeforeReveal {
             matchesBeforeReveal = nil
@@ -479,7 +481,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     @objc func nextMatch() { revealMatch(offset: 1) }
 
     private func revealMatch(offset: Int) {
-        guard let saved = matchesBeforeReveal, !comparing, panel.preview.isHidden else { return }
+        guard let saved = matchesBeforeReveal, !comparing, !panel.isPreviewing else { return }
         finishHints()
         let table = panel.table
         matchIndex = (matchIndex + offset + saved.rows.count) % saved.rows.count
@@ -546,32 +548,65 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         panel.includeCommand.isEnabled = snapshot.command != nil
         panel.show(.preview)
         updatePreview()
-        panel.makeFirstResponder(panel.previewText)
+        if !panel.preview.isHidden { panel.makeFirstResponder(panel.previewText) }
     }
 
     @objc func updatePreview() {
         guard let model else { return }
         let command = panel.includeCommand.state == .on ? snapshot.command : nil
         let indices = panel.nearby.state == .on ? model.includingContext(2, around: included) : included
+        panel.heading.stringValue = NSLocalizedString("Review Context", comment: "Command output")
+        panel.heading.toolTip = nil
+        let png = panel.format.selectedSegment == 2
+        panel.preview.isHidden = png
+        panel.copyPreview.title = png ? NSLocalizedString("Copy Image", comment: "") :
+            NSLocalizedString("Copy Context", comment: "")
+        panel.copyPreview.setAccessibilityLabel(panel.copyPreview.title)
+        image = png ? CommandOutputImage(model: model, indices: indices, command: command,
+                                         exitCode: snapshot.exitCode, truncated: snapshot.truncated) : nil
+        panel.imagePreview.image = image?.preview
+        panel.imageScroll.isHidden = image == nil
+        if image != nil {
+            panel.contentView?.needsLayout = true
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.imagePreview.scroll(.zero)
+        }
+        panel.copyPreview.isEnabled = !png || image != nil
+        panel.empty.isHidden = panel.copyPreview.isEnabled
+        if png {
+            panel.previewText.string = ""
+            panel.empty.stringValue = NSLocalizedString("Cannot render this selection. Try fewer or shorter lines.", comment: "")
+            panel.summary.stringValue = NSLocalizedString("Check for sensitive text. Only the preview is copied as PNG (up to 40 lines).", comment: "")
+            panel.makeFirstResponder(panel.format)
+            return
+        }
         let json = panel.format.selectedSegment == 1
         let text = json
             ? model.jsonExcerpt(indices: indices, command: command, exitCode: snapshot.exitCode, truncated: snapshot.truncated)
             : model.excerpt(indices: indices, command: command, exitCode: snapshot.exitCode, truncated: snapshot.truncated)
         panel.previewText.string = text
         panel.previewText.scrollRangeToVisible(NSRange(location: 0, length: 0))
-        panel.heading.stringValue = NSLocalizedString("Review Context", comment: "Command output")
-        panel.heading.toolTip = nil
         panel.summary.stringValue = NSLocalizedString("Check for sensitive text. Only this preview goes to the clipboard (16 KiB max).", comment: "")
     }
 
     @objc func copyContext() {
-        guard !panel.preview.isHidden else { return }
-        copy(panel.previewText.string)
+        guard panel.isPreviewing, panel.copyPreview.isEnabled else { return }
+        if let image {
+            let board = imagePasteboard ?? .general
+            board.clearContents()
+            guard board.setData(image.png, forType: .png) else {
+                panel.summary.stringValue = NSLocalizedString("Could not copy image.", comment: "")
+                return
+            }
+        } else {
+            copy(panel.previewText.string)
+        }
         leavePreview()
         panel.summary.stringValue = NSLocalizedString("Context copied", comment: "")
     }
 
     @objc func leavePreview() {
+        image = nil
         panel.show(.output)
         updateHeading()
         updateSummary()
@@ -647,7 +682,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     func cancel() {
         if !hints.isEmpty {
             finishHints()
-        } else if !panel.preview.isHidden {
+        } else if panel.isPreviewing {
             leavePreview()
         } else if comparing {
             leaveComparison()
@@ -665,7 +700,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard flags.isEmpty, (panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         if event.keyCode == kVK_Escape { cancel(); return true }
-        guard panel.preview.isHidden else { return false }
+        guard !panel.isPreviewing else { return false }
         if !hints.isEmpty {
             let prefix = hintPrefix + (event.charactersIgnoringModifiers?.lowercased() ?? "")
             let matches = hints.filter { $0.value.hasPrefix(prefix) }
@@ -707,7 +742,11 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         }
         guard flags == .command else { return false }
         if key == "w" { dismiss(); return true }
-        guard panel.preview.isHidden else { return false }
+        if key == "c", panel.isPreviewing, panel.format.selectedSegment == 2 {
+            copyContext()
+            return true
+        }
+        guard !panel.isPreviewing else { return false }
         switch key {
         case "d": compareOutput()
         case "[" where !comparing && panel.previous.isEnabled: previousCommand()

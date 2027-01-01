@@ -30,8 +30,14 @@ final class CommandOutputPanel: NSPanel {
     let context = NSButton()
     let closeButton = NSButton()
     let preview = NSTextView.scrollableTextView()
+    private final class ImageDocument: NSImageView {
+        override var isFlipped: Bool { true }
+    }
+    let imagePreview: NSImageView = ImageDocument()
+    let imageScroll = NSScrollView()
+    var isPreviewing: Bool { !format.isHidden }
     var previewText: NSTextView { preview.documentView as! NSTextView }
-    let format = NSSegmentedControl(labels: [NSLocalizedString("Text", comment: ""), "JSON"],
+    let format = NSSegmentedControl(labels: [NSLocalizedString("Text", comment: ""), "JSON", "PNG"],
                                     trackingMode: .selectOne, target: nil, action: nil)
     let includeCommand = NSButton(checkboxWithTitle: NSLocalizedString("Include command", comment: "Output preview"),
                                   target: nil, action: nil)
@@ -68,7 +74,7 @@ final class CommandOutputPanel: NSPanel {
         contentView = canvas
         let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
                                   heading, result, filter, scope, scroll, empty, summary, reveal, previousMatch, nextMatch,
-                                  pick, copyLines, save, context, closeButton, preview, format, includeCommand, nearby,
+                                  pick, copyLines, save, context, closeButton, preview, imageScroll, format, includeCommand, nearby,
                                   back, copyPreview]
         controls.forEach { canvas.addSubview($0) }
         heading.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
@@ -102,6 +108,13 @@ final class CommandOutputPanel: NSPanel {
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = table
+        imageScroll.drawsBackground = false
+        imageScroll.hasVerticalScroller = true
+        imageScroll.hasHorizontalScroller = true
+        imageScroll.autohidesScrollers = true
+        imageScroll.documentView = imagePreview
+        imagePreview.imageScaling = .scaleNone
+        imagePreview.setAccessibilityLabel(NSLocalizedString("Command Output", comment: ""))
         previewText.isRichText = false
         previewText.isEditable = false
         previewText.isAutomaticLinkDetectionEnabled = false
@@ -179,6 +192,8 @@ final class CommandOutputPanel: NSPanel {
         outputControls.forEach { $0.isHidden = mode != .output }
         tableControls.forEach { $0.isHidden = mode == .preview }
         previewControls.forEach { $0.isHidden = mode != .preview }
+        imageScroll.isHidden = true
+        imagePreview.image = nil
         previousMatch.isHidden = true
         nextMatch.isHidden = true
         reveal.isHidden = true
@@ -195,7 +210,7 @@ final class CommandOutputPanel: NSPanel {
         failure.frame = NSRect(x: 93, y: 10, width: 112, height: 30)
         compare.frame = NSRect(x: width - 136, y: 10, width: 124, height: 30)
         backToOutput.frame = NSRect(x: 12, y: 10, width: 86, height: 30)
-        let left = !preview.isHidden ? 20.0 : (backToOutput.isHidden ? 216.0 : 106.0)
+        let left = isPreviewing ? 20.0 : (backToOutput.isHidden ? 216.0 : 106.0)
         let right = compare.isHidden ? width - 20 : compare.frame.minX - 8
         let resultWidth = result.isHidden || result.stringValue.isEmpty ? 0 : min(195, result.fittingSize.width + 6)
         result.frame = NSRect(x: right - resultWidth, y: 16, width: resultWidth, height: 20)
@@ -203,11 +218,17 @@ final class CommandOutputPanel: NSPanel {
         let segmentWidth = max(300, scope.fittingSize.width + 6)
         filter.frame = NSRect(x: 18, y: 48, width: width - 48 - segmentWidth, height: 26)
         scope.frame = NSRect(x: width - 18 - segmentWidth, y: 46, width: segmentWidth, height: 30)
-        format.frame = NSRect(x: 16, y: 46, width: 155, height: 30)
-        includeCommand.frame = NSRect(x: 186, y: 49, width: 158, height: 24)
-        nearby.frame = NSRect(x: 352, y: 49, width: width - 370, height: 24)
+        format.frame = NSRect(x: 16, y: 46, width: 190, height: 30)
+        includeCommand.frame = NSRect(x: 216, y: 49, width: 150, height: 24)
+        nearby.frame = NSRect(x: 374, y: 49, width: width - 390, height: 24)
         scroll.frame = NSRect(x: 16, y: 85, width: width - 32, height: size.height - 162)
         preview.frame = scroll.frame
+        imageScroll.frame = scroll.frame
+        if let image = imagePreview.image {
+            // Preserve legible text even for tall images in a small sheet.
+            imagePreview.setFrameSize(NSSize(width: max(image.size.width, imageScroll.contentSize.width),
+                                             height: max(image.size.height, imageScroll.contentSize.height)))
+        }
         column.width = max(scroll.contentSize.width, browser?.lineWidth ?? 0)
         empty.frame = NSRect(x: 28, y: scroll.frame.midY - 10, width: width - 56, height: 20)
         reveal.frame = NSRect(x: width - 178, y: size.height - 75, width: 164, height: 26)

@@ -88,6 +88,103 @@ final class CommandOutputBrowserTests: XCTestCase {
         XCTAssertEqual(copies.count, 2)
     }
 
+    func testPNGPreviewCopiesOnlyReviewedRowsAndResetsCommand() throws {
+        let browser = makeBrowser()
+        let panel = browser.panel
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        browser.imagePasteboard = board
+        browser.copy = { _ in XCTFail("Unexpected text copy") }
+        panel.scope.selectedSegment = 1
+        browser.applyFilter()
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        browser.previewContext()
+        panel.format.selectedSegment = 2
+        XCTAssertTrue(panel.format.sendAction(panel.format.action, to: panel.format.target))
+        XCTAssertTrue(panel.preview.isHidden)
+        XCTAssertTrue(panel.previewText.string.isEmpty)
+        XCTAssertFalse(panel.imageScroll.isHidden)
+        let model = CommandOutputModel(text: example)
+        func expected(_ indices: [Int], command: String? = nil) throws -> CommandOutputImage {
+            try XCTUnwrap(CommandOutputImage(model: model, indices: indices, command: command, exitCode: 1, truncated: false))
+        }
+        let single = try expected([4])
+        XCTAssertEqual(panel.imagePreview.image?.tiffRepresentation, single.preview.tiffRepresentation)
+        panel.nearby.state = .on
+        panel.includeCommand.state = .on
+        browser.updatePreview()
+        let expanded = try expected(Array(2...6), command: "swift build")
+        XCTAssertNotEqual(expanded.png, single.png)
+        XCTAssertEqual(panel.imagePreview.image?.tiffRepresentation, expanded.preview.tiffRepresentation)
+        XCTAssertTrue(browser.handleShortcut(try key("c", code: kVK_ANSI_C, flags: .command)))
+        let data = try XCTUnwrap(board.data(forType: .png))
+        XCTAssertEqual(data, expanded.png)
+        XCTAssertNil(board.string(forType: .string))
+        XCTAssertNil(panel.imagePreview.image)
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        attachment.name = "Output PNG"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        browser.previewContext()
+        XCTAssertEqual(panel.imagePreview.image?.tiffRepresentation, single.preview.tiffRepresentation)
+        browser.cancel()
+        XCTAssertFalse(panel.isPreviewing)
+        XCTAssertEqual(panel.table.selectedRow, 0)
+    }
+
+    func testPNGWrapsLongRowsAndScrollsTallPreviews() throws {
+        let message = "warning: " + String(repeating: "资源文件未找到 ", count: 12) + "END"
+        let model = CommandOutputModel(text: [message, "not included", "完成 📝"].joined(separator: "\n"))
+        let wrapped = try XCTUnwrap(CommandOutputImage(model: model, indices: [0, 2], command: nil,
+                                                      exitCode: 0, truncated: true))
+        let attachment = XCTAttachment(data: wrapped.png, uniformTypeIdentifier: "public.png")
+        attachment.name = "Wrapped PNG"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let browser = makeBrowser(output: Array(repeating: "data", count: 32).joined(separator: "\n"))
+        let panel = browser.panel
+        panel.setContentSize(panel.contentMinSize)
+        panel.format.selectedSegment = 2
+        browser.previewContext()
+        let image = try XCTUnwrap(panel.imagePreview.image)
+        XCTAssertGreaterThan(image.size.height, panel.imageScroll.contentSize.height)
+        XCTAssertEqual(image.size.height, panel.imagePreview.frame.height)
+        XCTAssertEqual(panel.imageScroll.documentVisibleRect.minY, 0)
+        panel.imagePreview.scroll(NSPoint(x: 0, y: 100))
+        XCTAssertGreaterThan(panel.imageScroll.documentVisibleRect.minY, 0)
+        browser.updatePreview()
+        XCTAssertEqual(panel.imageScroll.documentVisibleRect.minY, 0)
+    }
+
+    func testOversizedImageNeverCopiesStalePreview() throws {
+        let browser = makeBrowser(output: Array(repeating: "test", count: 41).joined(separator: "\n"))
+        let panel = browser.panel
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("unchanged", forType: .string)
+        browser.imagePasteboard = board
+        panel.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        panel.format.selectedSegment = 2
+        browser.previewContext()
+        XCTAssertNotNil(panel.imagePreview.image)
+        browser.cancel()
+        panel.table.deselectAll(nil)
+        browser.previewContext()
+        XCTAssertFalse(panel.copyPreview.isEnabled)
+        XCTAssertFalse(panel.empty.isHidden)
+        XCTAssertNil(panel.imagePreview.image)
+        browser.copyContext()
+        XCTAssertEqual(board.string(forType: .string), "unchanged")
+        panel.format.selectedSegment = 0
+        browser.updatePreview()
+        XCTAssertTrue(panel.copyPreview.isEnabled)
+        XCTAssertFalse(panel.preview.isHidden)
+        XCTAssertTrue(panel.empty.isHidden)
+        XCTAssertTrue(panel.previewText.string.contains("41 | test"))
+        let huge = CommandOutputModel(text: String(repeating: "字", count: 10000))
+        XCTAssertNil(CommandOutputImage(model: huge, indices: [0], command: nil, exitCode: nil, truncated: false))
+    }
+
     func testHintsRespectFilterAndNeverOpenRemotePaths() throws {
         for remote in [false, true] {
             let browser = makeBrowser(remote: remote)
