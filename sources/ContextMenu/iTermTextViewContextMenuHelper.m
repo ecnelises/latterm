@@ -455,6 +455,13 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
             NSInteger initialCount = theMenu.itemArray.count;
             if (text.length >= 3 && text.length <= 32768) {
                 NSView *view = [self.delegate contextMenuViewForMenu:self];
+                if (event) {
+                    NSMenuItem *json = [[LattermSelectionJSONInspector shared] itemForText:text event:event inView:view];
+                    if (json) {
+                        [theMenu addItem:json];
+                        needSeparator = YES;
+                    }
+                }
                 NSMenuItem *statistics = [LattermSelectionStatisticsMenu itemForText:text
                                                                               inView:view
                                                                               target:self

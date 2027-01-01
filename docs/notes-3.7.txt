@@ -1,5 +1,8 @@
 Unreleased
 
+- Right-click selected JSON to search paths
+  and values, then copy a value, the original
+  JSON fragment or its JSON Pointer.
 - Click error and warning markers beside long
   command output, or press Option-Up or
   Option-Down in the list to jump between them.

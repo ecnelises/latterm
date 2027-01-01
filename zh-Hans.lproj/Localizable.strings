@@ -2938,3 +2938,10 @@
 "Could not copy image." = "无法复制图像。";
 "Click to jump to an error or warning. Use ⌥↑ and ⌥↓ in the list." = "点按可跳至错误或警告，也可以在列表中按 ⌥↑ 或 ⌥↓。";
 "Errors and warnings" = "错误和警告";
+"Inspect JSON" = "检查 JSON";
+"Filter JSON paths and values…" = "筛选 JSON 路径和值…";
+"Copy Pointer" = "复制 JSON 指针";
+"Copy JSON" = "复制 JSON";
+"Copy Value" = "复制值";
+"[%ld items]" = "[%ld 项]";
+"{%ld keys}" = "{%ld 个键}";
