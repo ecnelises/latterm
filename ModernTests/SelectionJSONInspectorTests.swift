@@ -50,11 +50,11 @@ final class SelectionJSONInspectorTests: XCTestCase {
                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let menu = try XCTUnwrap(view.menu(for: event))
         menu.update()
-        let item = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("inspectJSON:") })
+        let item = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("showDetail:") })
         TerminalTestHarness.feedEscapeSequence(Array("\rchanged".utf8), into: session.screen)
         session.screen.performBlock(joinedThreads: { _, _, _ in })
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
-        let popover = try XCTUnwrap(SelectionJSONInspector.shared.popover)
+        let popover = try XCTUnwrap(SelectionActions.terminal.popover)
         defer { popover.close() }
         let content = try XCTUnwrap(popover.contentViewController?.view as? SelectionJSONView)
         let board = NSPasteboard.withUniqueName()

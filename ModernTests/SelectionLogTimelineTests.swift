@@ -66,10 +66,10 @@ final class SelectionLogTimelineTests: XCTestCase {
                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let menu = try XCTUnwrap(view.menu(for: event))
         menu.update()
-        let item = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("showLogTimeline:") })
+        let item = try XCTUnwrap(menu.items.first { $0.action == NSSelectorFromString("showDetail:") })
         XCTAssertTrue(item.subtitle?.contains("4.11 s") == true)
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
-        let popover = try XCTUnwrap(LogTimeline.shared.popover)
+        let popover = try XCTUnwrap(SelectionActions.terminal.popover)
         defer { popover.close() }
         let content = try XCTUnwrap(popover.contentViewController?.view as? LogTimelineView)
         let board = NSPasteboard.withUniqueName()

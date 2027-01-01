@@ -1,5 +1,18 @@
 Unreleased
 
+- Press Command-D in Task Timeline to compare
+  a command with its previous run.
+- In Browse Command Output, select consecutive
+  lines and press Command-I to inspect JSON,
+  URLs, logs, tables or numbers. Right-click
+  for the same actions as in the terminal.
+- Find overlapping formats under More Selection
+  Actions. Table exports and column statistics
+  load when you open the table menu.
+
+- Right-click a selected HTTP or HTTPS URL
+  to inspect parameters, copy decoded values
+  or omit tracking tags before copying.
 - Right-click timestamped log lines to see
   gaps, jump to the longest interval and copy
   the two entries around it.

@@ -97,55 +97,6 @@ struct SelectionLogTimeline {
 }
 
 @MainActor
-@objc(LattermLogTimeline)
-final class LogTimeline: NSObject {
-    @objc static let shared = LogTimeline()
-    private(set) weak var popover: NSPopover?
-
-    @MainActor private final class Target {
-        weak var view: PTYTextView?
-        let point: NSPoint
-        let timeline: SelectionLogTimeline
-
-        init(_ view: PTYTextView, _ event: NSEvent, _ timeline: SelectionLogTimeline) {
-            self.view = view
-            self.point = view.convert(event.locationInWindow, from: nil)
-            self.timeline = timeline
-        }
-    }
-
-    @objc(itemForText:event:inView:)
-    func item(for text: String, event: NSEvent, in view: NSView) -> NSMenuItem? {
-        guard let view = view as? PTYTextView, view.delegate?.textViewPasswordInput() != true,
-              let timeline = SelectionLogTimeline(text) else { return nil }
-        let item = NSMenuItem(title: NSLocalizedString("Log Timeline", comment: "Terminal selection"),
-                              action: #selector(showLogTimeline(_:)), keyEquivalent: "")
-        item.subtitle = String(format: NSLocalizedString("Elapsed %@  ·  Longest gap %@", comment: "Log timeline"),
-                               SelectionLogTimeline.duration(timeline.elapsed),
-                               SelectionLogTimeline.duration(timeline.entries[timeline.longest].gap))
-        item.target = self
-        item.representedObject = Target(view, event, timeline)
-        return item
-    }
-
-    @objc private func showLogTimeline(_ sender: NSMenuItem) {
-        guard let target = sender.representedObject as? Target, let view = target.view,
-              view.window != nil, view.delegate?.textViewPasswordInput() != true else { return }
-        popover?.close()
-        let controller = NSViewController()
-        let content = LogTimelineView(target.timeline)
-        controller.view = content
-        let panel = NSPopover()
-        panel.behavior = .transient
-        panel.contentViewController = controller
-        panel.show(relativeTo: NSRect(origin: target.point, size: NSSize(width: 1, height: 1)),
-                   of: view, preferredEdge: .maxY)
-        popover = panel
-        content.window?.makeFirstResponder(content.table)
-    }
-}
-
-@MainActor
 final class LogTimelineView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
     let copyGap = NSButton()

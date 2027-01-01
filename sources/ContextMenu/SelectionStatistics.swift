@@ -56,17 +56,7 @@ struct SelectionStatistics {
 }
 
 @MainActor
-@objc(LattermSelectionStatisticsMenu)
-final class SelectionStatisticsMenu: NSObject {
-    @objc(itemForText:inView:target:action:)
-    static func item(for text: String, in view: NSView, target: AnyObject, action: Selector) -> NSMenuItem? {
-        guard let terminal = view as? PTYTextView, terminal.delegate?.textViewPasswordInput() != true,
-              let stats = SelectionStatistics(text) else { return nil }
-        let title = String(format: NSLocalizedString("Statistics for %ld values", comment: "Selection menu"),
-                           stats.samples.count)
-        return item(for: stats, title: title, target: target, action: action)
-    }
-
+enum SelectionStatisticsMenu {
     static func item(for stats: SelectionStatistics, title: String, target: AnyObject, action: Selector) -> NSMenuItem {
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)

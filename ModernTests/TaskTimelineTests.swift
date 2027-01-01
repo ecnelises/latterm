@@ -62,6 +62,33 @@ final class TaskTimelineTests: XCTestCase {
         XCTAssertTrue(panel.rows.isEmpty)
     }
 
+    func testCompareFromTimelineKeepsFailedTaskSelected() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        let panel = TaskTimelinePanel()
+        panel.workspace = { TaskSession.current().filter { $0.id == session.guid } }
+        defer {
+            session.swiftState.commandOutputBrowser?.dismiss()
+            panel.close()
+        }
+        run("make", in: session, exit: 0, output: "passed")
+        run("make", in: session, exit: 1, output: "failed")
+        panel.present()
+        panel.scope.selectedSegment = TaskTimeline.Scope.failed.rawValue
+        panel.changeScope()
+        let selected = try XCTUnwrap(panel.selection?.key)
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key("d", code: kVK_ANSI_D, modifiers: .command)))
+        let browser = try XCTUnwrap(session.swiftState.commandOutputBrowser)
+        XCTAssertIdentical(panel.attachedSheet, browser.panel)
+        XCTAssertEqual(browser.outputText, "- passed\n+ failed")
+        XCTAssertTrue(browser.panel.inspect.isHidden)
+        browser.cancel()
+        XCTAssertFalse(browser.panel.inspect.isHidden)
+        XCTAssertEqual(panel.selection?.key, selected)
+    }
+
     func testInspectFailureInBackgroundWithoutReattachingIt() async throws {
         try OnscreenTestGate.skipUnlessEnabled()
         let fixture = TerminalWindowTestFixture()

@@ -2952,3 +2952,15 @@
 "Copy Interval" = "复制间隔";
 "Copy Both Lines" = "复制两行原文";
 "Events %ld → %ld" = "第 %ld 条 → 第 %ld 条";
+"Inspect URL" = "检查网址";
+"URL components" = "网址组成部分";
+"Remove Tracking Tags" = "移除跟踪参数";
+"Restore URL" = "还原网址";
+"Fragment" = "片段";
+
+"Inspect Selection" = "检查选区";
+"Select consecutive lines (up to 512 lines, 32 KiB)" = "请选择连续的原文行（最多 512 行，32 KiB）";
+"Select JSON, a URL with parameters, logs, a table or numbers" = "请选择 JSON、带参数的网址、日志、表格或数字";
+"More Selection Actions" = "更多选区操作";
+"Inspect selected JSON, URLs, logs, tables or numbers (⌘I)" = "检查选中的 JSON、网址、日志、表格或数字 (⌘I)";
+"View output (Return) or compare with the previous run (⌘D)" = "查看输出 (Return) 或与上一次运行比较 (⌘D)";

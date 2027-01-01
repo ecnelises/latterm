@@ -76,18 +76,44 @@ struct SelectionTable {
 }
 
 @MainActor
-@objc(LattermSelectionTableMenu)
-final class SelectionTableMenu: NSObject {
-    @objc(itemForText:inView:target:action:)
-    static func item(for text: String, in view: NSView, target: AnyObject, action: Selector) -> NSMenuItem? {
-        guard let terminal = view as? PTYTextView, terminal.delegate?.textViewPasswordInput() != true,
-              let table = SelectionTable(text) else { return nil }
+enum SelectionTableMenu {
+    static func item(for table: SelectionTable, target: AnyObject, action: Selector) -> NSMenuItem {
         let title = NSLocalizedString("Copy Table", comment: "Terminal selection")
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         root.subtitle = String(format: NSLocalizedString("%ld rows × %ld columns", comment: "Terminal selection"),
                                table.rows.count, table.width)
-        let menu = NSMenu(title: title)
+        let menu = ColumnMenu(title: title)
+        menu.delegate = menu
+        menu.populate = { [weak target] menu in
+            guard let target else { return }
+            populate(menu, table: table, target: target, action: action)
+        }
         root.submenu = menu
+        return root
+    }
+
+    // Formatting exports and calculating per-column medians can wait until
+    // the table submenu opens. AppKit may ask for updates more than once.
+    private final class ColumnMenu: NSMenu, NSMenuDelegate {
+        var populate: ((NSMenu) -> Void)?
+
+        override func update() {
+            populateIfNeeded()
+            super.update()
+        }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            populateIfNeeded()
+        }
+
+        private func populateIfNeeded() {
+            let build = populate
+            populate = nil
+            build?(self)
+        }
+    }
+
+    private static func populate(_ menu: NSMenu, table: SelectionTable, target: AnyObject, action: Selector) {
         let preview = NSMenuItem()
         preview.view = TableSample(table)
         menu.addItem(preview)
@@ -129,7 +155,6 @@ final class SelectionTableMenu: NSObject {
             menu.addItem(.sectionHeader(title: NSLocalizedString("Column Statistics", comment: "Table menu")))
             statistics.forEach { menu.addItem($0) }
         }
-        return root
     }
 }
 

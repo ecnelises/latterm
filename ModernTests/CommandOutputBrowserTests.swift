@@ -34,6 +34,123 @@ final class CommandOutputBrowserTests: XCTestCase {
                                       isARepeat: false, keyCode: UInt16(code)))
     }
 
+    func testInspectionRequiresContiguousSourceLines() {
+        let browser = makeBrowser(output: "10:00:00 test\nother\n10:00:10 test")
+        let table = browser.panel.table
+        table.deselectAll(nil)
+        XCTAssertNil(browser.inspectionText())
+        table.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+        XCTAssertNil(browser.inspectionText())
+        browser.panel.filter.stringValue = "test"
+        browser.applyFilter()
+        table.selectAll(nil)
+        XCTAssertEqual(browser.rows, [0, 2])
+        XCTAssertNil(browser.inspectionText())
+        browser.inspectSelection()
+        XCTAssertNil(browser.inspector)
+        XCTAssertEqual(browser.outputText, "10:00:00 test\n10:00:10 test")
+    }
+
+    func testSelectionMenuDefersExportsAndPreservesCopyTargets() throws {
+        let browser = makeBrowser(output: "service  time\napi      12ms\nworker   24ms")
+        let table = browser.panel.table
+        table.selectAll(nil)
+        var copied = ""
+        browser.copy = { copied = $0 }
+        let menu = try XCTUnwrap(browser.selectionMenu(for: 1))
+        let formats = try XCTUnwrap(menu.items.first?.submenu)
+        menu.update()
+        XCTAssertEqual(formats.numberOfItems, 0)
+        formats.delegate?.menuNeedsUpdate?(formats)
+        XCTAssertGreaterThan(formats.numberOfItems, 0)
+        let count = formats.numberOfItems
+        formats.update()
+        XCTAssertEqual(formats.numberOfItems, count)
+        let csv = try XCTUnwrap(formats.items.firstIndex { $0.title == "CSV" })
+        formats.performActionForItem(at: csv)
+        XCTAssertEqual(copied, try XCTUnwrap(SelectionTable(browser.outputText)).csv)
+        XCTAssertEqual(table.numberOfSelectedRows, 3)
+        let column = try XCTUnwrap(formats.items.compactMap(\.submenu).first)
+        let sum = try XCTUnwrap(column.items.firstIndex { ($0.representedObject as? String) == "36ms" })
+        column.performActionForItem(at: sum)
+        XCTAssertEqual(copied, "36ms")
+        XCTAssertNotNil(browser.selectionMenu(for: 0))
+        XCTAssertNil(browser.selectionMenu(for: -1))
+    }
+
+    func testSelectionMenuRanksOverlappingFormats() throws {
+        let browser = makeBrowser(output: "10:00:00  start\n10:00:08  end")
+        browser.panel.table.selectAll(nil)
+        let menu = try XCTUnwrap(browser.selectionMenu(for: 0))
+        XCTAssertEqual(menu.items.first?.action, NSSelectorFromString("showDetail:"))
+        let more = try XCTUnwrap(menu.items.dropFirst().first?.submenu)
+        XCTAssertEqual(more.items.count, 1)
+        XCTAssertTrue(more.items.first?.subtitle?.contains("×") == true)
+        let numbers = makeBrowser(output: "1ms 2ms 3ms")
+        let stats = try XCTUnwrap(numbers.selectionMenu(for: 0)?.items.first?.submenu)
+        XCTAssertTrue(stats.items.contains { ($0.representedObject as? String) == "6ms" })
+        XCTAssertEqual(numbers.panel.table.selectedRow, 0)
+    }
+
+    func testInspectionBoundsLargeOutputBeforeJoining() {
+        let wide = String(repeating: "界", count: 10922)
+        let browser = makeBrowser(output: wide + "\nx\ny" + String(repeating: "\nz", count: 9997))
+        let ready = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated { browser.rows.count == 10000 }
+        }, evaluatedWith: nil)
+        wait(for: [ready], timeout: 10)
+        let table = browser.panel.table
+        table.selectAll(nil)
+        XCTAssertNil(browser.inspectionText())
+        table.selectRowIndexes(IndexSet(0..<2), byExtendingSelection: false)
+        XCTAssertEqual(browser.inspectionText()?.utf8.count, 32768)
+        table.selectRowIndexes(IndexSet(0..<3), byExtendingSelection: false)
+        XCTAssertNil(browser.inspectionText())
+        table.selectRowIndexes(IndexSet(9487..<10000), byExtendingSelection: false)
+        XCTAssertNil(browser.inspectionText())
+        table.selectRowIndexes(IndexSet(9488..<10000), byExtendingSelection: false)
+        XCTAssertEqual(browser.inspectionText()?.utf8.count, 1023)
+    }
+
+    func testInspectOutputFromSheet() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let browser = makeBrowser(output: "https://example.org/?q=reader\n[1,2]\n10:00:00 start\n10:00:08 done")
+        let panel = browser.panel
+        browser.present(in: fixture.window) {}
+        defer { browser.dismiss() }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertTrue(panel.inspect.isEnabled)
+        panel.inspect.performClick(nil)
+        let url = try XCTUnwrap(browser.inspector)
+        XCTAssertTrue(url.contentViewController?.view is SelectionURLView)
+        url.close()
+        panel.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        panel.makeFirstResponder(panel.table)
+        XCTAssertTrue(panel.performKeyEquivalent(with: try key("i", code: kVK_ANSI_I, flags: .command)))
+        let json = try XCTUnwrap(browser.inspector)
+        XCTAssertTrue(json.contentViewController?.view is SelectionJSONView)
+        json.close()
+        XCTAssertEqual(panel.table.selectedRow, 1)
+        panel.filter.stringValue = "10:00"
+        browser.applyFilter()
+        panel.table.selectAll(nil)
+        let rect = panel.table.rect(ofRow: 1)
+        let point = panel.table.convert(NSPoint(x: 10, y: rect.midY), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point,
+                                                    modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(panel.table.menu(for: event))
+        menu.performActionForItem(at: 0)
+        let logs = try XCTUnwrap(browser.inspector)
+        XCTAssertTrue(logs.contentViewController?.view is LogTimelineView)
+        logs.close()
+        XCTAssertEqual(panel.filter.stringValue, "10:00")
+        XCTAssertEqual(panel.table.selectedRowIndexes, IndexSet(0..<2))
+    }
+
     func testFilteredRowsSelectionAndAgentPreviewAreDistinct() throws {
         let browser = makeBrowser()
         let panel = browser.panel
@@ -373,8 +490,10 @@ final class CommandOutputBrowserTests: XCTestCase {
             XCTAssertLessThan(panel.filter.frame.maxX, panel.scope.frame.minX)
             XCTAssertGreaterThan(panel.scroll.frame.height, 120)
             XCTAssertLessThan(panel.scroll.frame.maxY, panel.summary.frame.minY)
-            XCTAssertLessThan(panel.save.frame.maxX, panel.context.frame.minX)
+            XCTAssertLessThan(panel.save.frame.maxX, panel.inspect.frame.minX)
+            XCTAssertLessThan(panel.inspect.frame.maxX, panel.context.frame.minX)
             XCTAssertGreaterThan(panel.scroll.contentSize.width, 550)
+            XCTAssertEqual(panel.inspect.imagePosition, size.width == panel.contentMinSize.width ? .imageOnly : .imageLeading)
         }
     }
 
@@ -447,6 +566,8 @@ final class CommandOutputBrowserTests: XCTestCase {
         XCTAssertTrue(panel.performKeyEquivalent(with: compare))
         XCTAssertFalse(panel.backToOutput.isHidden)
         XCTAssertTrue(panel.context.isHidden)
+        XCTAssertNil(browser.selectionMenu(for: 0))
+        XCTAssertEqual(panel.table.numberOfSelectedRows, 0)
         var copied = ""
         browser.copy = { copied = $0 }
         browser.copyOutput()

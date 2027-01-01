@@ -18,7 +18,14 @@ final class CommandOutputPanel: NSPanel {
     let scope = NSSegmentedControl(labels: ["", "", ""], trackingMode: .selectOne, target: nil, action: nil)
     let scroll = NSScrollView()
     let overview = OutputDiagnosticOverview()
-    let table = NSTableView()
+    private final class OutputTable: NSTableView {
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let index = row(at: convert(event.locationInWindow, from: nil))
+            return (window as? CommandOutputPanel)?.browser?.selectionMenu(for: index)
+        }
+    }
+
+    let table: NSTableView = OutputTable()
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("output"))
     let empty = NSTextField(labelWithString: "")
     let reveal = NSButton()
@@ -26,6 +33,7 @@ final class CommandOutputPanel: NSPanel {
     let nextMatch = NSButton()
     let summary = NSTextField(labelWithString: "")
     let pick = NSButton()
+    let inspect = NSButton()
     let copyLines = NSButton()
     let save = NSButton()
     let context = NSButton()
@@ -75,7 +83,7 @@ final class CommandOutputPanel: NSPanel {
         contentView = canvas
         let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
                                   heading, result, filter, scope, scroll, overview, empty, summary, reveal, previousMatch, nextMatch,
-                                  pick, copyLines, save, context, closeButton, preview, imageScroll, format, includeCommand, nearby,
+                                  pick, copyLines, save, inspect, context, closeButton, preview, imageScroll, format, includeCommand, nearby,
                                   back, copyPreview]
         controls.forEach { canvas.addSubview($0) }
         heading.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
@@ -170,6 +178,10 @@ final class CommandOutputPanel: NSPanel {
         addedOnly.action = #selector(browser.applyFilter)
         button(pick, NSLocalizedString("Pick File", comment: "Keyboard picker"), #selector(browser.toggleHints),
                tooltip: NSLocalizedString("Choose a visible file by letter (⌘J)", comment: ""))
+        button(inspect, NSLocalizedString("Inspect", comment: ""), #selector(browser.inspectSelection),
+               tooltip: NSLocalizedString("Inspect selected JSON, URLs, logs, tables or numbers (⌘I)", comment: ""))
+        inspect.setAccessibilityLabel(NSLocalizedString("Inspect Selection", comment: "Command output"))
+        inspect.image = NSImage(systemSymbolName: SFSymbol.magnifyingglass.rawValue, accessibilityDescription: nil)
         button(copyLines, NSLocalizedString("Copy", comment: ""), #selector(browser.copyOutput))
         button(save, NSLocalizedString("Save…", comment: ""), #selector(browser.saveOutput))
         button(context, NSLocalizedString("Copy Context…", comment: ""), #selector(browser.previewContext),
@@ -191,7 +203,7 @@ final class CommandOutputPanel: NSPanel {
     enum Mode { case output, comparison, preview }
 
     func show(_ mode: Mode) {
-        let outputControls: [NSView] = [previous, next, failure, compare, context]
+        let outputControls: [NSView] = [previous, next, failure, compare, inspect, context]
         let tableControls: [NSView] = [result, filter, scope, scroll, pick, copyLines, save, closeButton]
         let previewControls: [NSView] = [preview, format, includeCommand, nearby, back, copyPreview]
         outputControls.forEach { $0.isHidden = mode != .output }
@@ -253,6 +265,10 @@ final class CommandOutputPanel: NSPanel {
         copyLines.frame = NSRect(x: 125, y: y, width: 130, height: 32)
         save.frame = NSRect(x: 261, y: y, width: 82, height: 32)
         context.frame = NSRect(x: width - 255, y: y, width: 144, height: 32)
+        let compact = width < 724
+        inspect.imagePosition = compact ? .imageOnly : .imageLeading
+        let inspectWidth: CGFloat = compact ? 34 : 110
+        inspect.frame = NSRect(x: context.frame.minX - inspectWidth - 5, y: y, width: inspectWidth, height: 32)
         addedOnly.frame = NSRect(x: width - 272, y: y + 4, width: 161, height: 24)
         closeButton.frame = NSRect(x: width - 104, y: y, width: 93, height: 32)
         back.frame = NSRect(x: 11, y: y, width: 94, height: 32)

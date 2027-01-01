@@ -123,53 +123,6 @@ struct SelectionJSON {
 }
 
 @MainActor
-@objc(LattermSelectionJSONInspector)
-final class SelectionJSONInspector: NSObject {
-    @objc static let shared = SelectionJSONInspector()
-    private(set) weak var popover: NSPopover?
-
-    private final class Target {
-        weak var view: PTYTextView?
-        let point: NSPoint
-        let document: SelectionJSON
-
-        init(view: PTYTextView, point: NSPoint, document: SelectionJSON) {
-            self.view = view
-            self.point = point
-            self.document = document
-        }
-    }
-
-    @objc(itemForText:event:inView:)
-    func item(for text: String, event: NSEvent, in view: NSView) -> NSMenuItem? {
-        guard let view = view as? PTYTextView, view.delegate?.textViewPasswordInput() != true,
-              let document = SelectionJSON(text) else { return nil }
-        let item = NSMenuItem(title: NSLocalizedString("Inspect JSON", comment: "Terminal selection"),
-                              action: #selector(inspectJSON(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = Target(view: view, point: view.convert(event.locationInWindow, from: nil),
-                                        document: document)
-        return item
-    }
-
-    @objc private func inspectJSON(_ sender: NSMenuItem) {
-        guard let target = sender.representedObject as? Target, let view = target.view,
-              view.window != nil, view.delegate?.textViewPasswordInput() != true else { return }
-        popover?.close()
-        let controller = NSViewController()
-        let content = SelectionJSONView(target.document)
-        controller.view = content
-        let panel = NSPopover()
-        panel.behavior = .transient
-        panel.contentViewController = controller
-        panel.show(relativeTo: NSRect(origin: target.point, size: NSSize(width: 1, height: 1)),
-                   of: view, preferredEdge: .maxY)
-        popover = panel
-        content.window?.makeFirstResponder(content.search)
-    }
-}
-
-@MainActor
 final class SelectionJSONView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     private static let valueColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

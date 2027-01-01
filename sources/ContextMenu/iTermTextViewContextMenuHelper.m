@@ -455,36 +455,13 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
             NSInteger initialCount = theMenu.itemArray.count;
             if (text.length >= 3 && text.length <= 32768) {
                 NSView *view = [self.delegate contextMenuViewForMenu:self];
-                if (event) {
-                    NSMenuItem *json = [[LattermSelectionJSONInspector shared] itemForText:text event:event inView:view];
-                    if (json) {
-                        [theMenu addItem:json];
-                        needSeparator = YES;
-                    }
-                }
-                NSMenuItem *statistics = [LattermSelectionStatisticsMenu itemForText:text
-                                                                              inView:view
-                                                                              target:self
-                                                                              action:@selector(copyString:)];
-                if ([text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) {
-                    if (event) {
-                        NSMenuItem *timeline = [[LattermLogTimeline shared] itemForText:text event:event inView:view];
-                        if (timeline) {
-                            [theMenu addItem:timeline];
-                            needSeparator = YES;
-                        }
-                    }
-                    NSMenuItem *table = [LattermSelectionTableMenu itemForText:text
-                                                                        inView:view
-                                                                        target:self
-                                                                        action:@selector(copyString:)];
-                    if (table) {
-                        [theMenu addItem:table];
-                        needSeparator = YES;
-                    }
-                }
-                if (statistics) {
-                    [theMenu addItem:statistics];
+                NSArray<NSMenuItem *> *items = [[LattermSelectionActions terminal] itemsForText:text
+                                                                                         event:event
+                                                                                        inView:view
+                                                                                        target:self
+                                                                                        action:@selector(copyString:)];
+                for (NSMenuItem *item in items) {
+                    [theMenu addItem:item];
                     needSeparator = YES;
                 }
             }

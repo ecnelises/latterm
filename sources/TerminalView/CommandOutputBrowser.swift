@@ -10,15 +10,14 @@ extension PTYSession {
 
     @MainActor @objc(compareOutputForCommandID:)
     func compareOutput(forCommandID id: String) {
-        guard let parent = textview?.window, showCommandOutput(commandID: id, in: parent) else {
+        guard let parent = textview?.window, showCommandOutput(commandID: id, in: parent, compare: true) else {
             NSSound.beep()
             return
         }
-        swiftState.commandOutputBrowser?.comparePreviousRun()
     }
 
     @MainActor
-    func showCommandOutput(commandID: String?, in parent: NSWindow) -> Bool {
+    func showCommandOutput(commandID: String?, in parent: NSWindow, compare: Bool = false) -> Bool {
         guard parent.attachedSheet == nil, swiftState.commandOutputBrowser == nil else { return false }
         let history = PTYSessionCommandOutput(session: self)
         let output: CommandOutputSnapshot?
@@ -40,6 +39,7 @@ extension PTYSession {
             guard let self, self.swiftState.commandOutputBrowser === browser else { return }
             self.swiftState.commandOutputBrowser = nil
         }
+        if compare { browser.comparePreviousRun() }
         return true
     }
 }
@@ -307,6 +307,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             NSLocalizedString("Select a line and press Space to see it in the full output", comment: "")
         let title = count > 0 ? NSLocalizedString("Copy Selection", comment: "") :
             (filtered ? NSLocalizedString("Copy Matches", comment: "") : NSLocalizedString("Copy All", comment: ""))
+        panel.inspect.isEnabled = allowsInspection && count > 0
         panel.copyLines.title = title
         panel.copyLines.setAccessibilityLabel(title)
         var fields = [String(format: NSLocalizedString("%ld of %ld lines", comment: ""),
@@ -516,6 +517,90 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         return selection.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
     }
 
+    private let actions = SelectionActions()
+    var inspector: NSPopover? { actions.popover }
+
+    private var allowsInspection: Bool { !comparing && !panel.isPreviewing && hints.isEmpty }
+
+    func selectionMenu(for row: Int) -> NSMenu? {
+        guard allowsInspection, rows.indices.contains(row) else { return nil }
+        if !panel.table.isRowSelected(row) {
+            panel.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        let menu = NSMenu()
+        if let text = inspectionText() {
+            let items = selectionActions(for: text, row: row)
+            for item in items { menu.addItem(item) }
+            if !items.isEmpty { menu.addItem(.separator()) }
+        }
+        menu.addItem(withTitle: NSLocalizedString("Copy", comment: ""),
+                     action: #selector(copyOutput), keyEquivalent: "c").target = self
+        menu.addItem(withTitle: panel.context.title, action: #selector(previewContext), keyEquivalent: "").target = self
+        return menu
+    }
+
+    private func selectionActions(for text: String, row: Int) -> [NSMenuItem] {
+        let table = panel.table
+        let anchor = table.rect(ofRow: row).intersection(table.visibleRect)
+        return actions.items(for: text, in: table, anchor: anchor.isEmpty ? table.visibleRect : anchor,
+                             target: self, action: #selector(copyValue(_:)))
+    }
+
+    @objc private func copyValue(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String else { return }
+        copy(value)
+        panel.summary.stringValue = NSLocalizedString("Output copied", comment: "")
+    }
+
+    // Bound work before joining lines. Adjacent matches can hide intervening source rows.
+    func inspectionText() -> String? {
+        let table = panel.table
+        let count = table.numberOfSelectedRows
+        guard allowsInspection, let model, (1...512).contains(count) else { return nil }
+        let selection = table.selectedRowIndexes
+        guard let first = selection.first, let last = selection.last,
+              last - first + 1 == count, rows.indices.contains(last),
+              rows[last] - rows[first] + 1 == count else { return nil }
+        var remaining = 32768 - (count - 1)
+        var text = ""
+        for row in first...last {
+            let line = model.lines[rows[row]].text
+            remaining -= line.utf8.count
+            guard remaining >= 0 else { return nil }
+            if row != first { text.append("\n") }
+            text.append(line)
+        }
+        return text
+    }
+
+    @objc func inspectSelection() {
+        guard let text = inspectionText() else {
+            panel.summary.stringValue = NSLocalizedString("Select consecutive lines (up to 512 lines, 32 KiB)", comment: "Command output")
+            return
+        }
+        let table = panel.table
+        let items = selectionActions(for: text, row: table.selectedRow)
+        guard let first = items.first else {
+            panel.summary.stringValue = NSLocalizedString("Select JSON, a URL with parameters, logs, a table or numbers", comment: "Command output")
+            return
+        }
+        panel.makeFirstResponder(table)
+        if items.count == 1, let action = first.action {
+            NSApp.sendAction(action, to: first.target, from: first)
+            return
+        }
+        let choices: NSMenu
+        if items.count == 1, let submenu = first.submenu {
+            first.submenu = nil
+            choices = submenu
+        } else {
+            choices = NSMenu()
+            for item in items { choices.addItem(item) }
+        }
+        let point = NSPoint(x: panel.inspect.bounds.minX, y: panel.inspect.bounds.maxY)
+        choices.popUp(positioning: nil, at: point, in: panel.inspect)
+    }
+
     var outputText: String {
         guard let model, !rows.isEmpty else { return "" }
         if !comparing && panel.table.numberOfSelectedRows == 0 && rows.count == model.lines.count { return snapshot.text }
@@ -669,6 +754,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             } while capacity / keys.count < targets.count
             hints[row] = key
         }
+        panel.inspect.isEnabled = false
         panel.summary.stringValue = NSLocalizedString("Type a file label to open it. Press Esc to cancel.", comment: "")
         table.reloadData()
     }
@@ -776,6 +862,8 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         case "d": compareOutput()
         case "[" where !comparing && panel.previous.isEnabled: previousCommand()
         case "]" where !comparing && panel.next.isEnabled: nextCommand()
+        case "i" where panel.firstResponder === panel.table && allowsInspection:
+            if !event.isARepeat { inspectSelection() }
         case "j": toggleHints()
         case "f": panel.makeFirstResponder(panel.filter)
         case "s": saveOutput()

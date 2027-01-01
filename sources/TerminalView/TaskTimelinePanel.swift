@@ -102,6 +102,7 @@ final class TaskTimelinePanel: NSPanel, NSWindowDelegate, NSTableViewDataSource,
         configure(detach, NSLocalizedString("Move to Background", comment: ""), #selector(moveToBackground))
         configure(reveal, NSLocalizedString("Show Session", comment: ""), #selector(showSession))
         configure(inspect, NSLocalizedString("View Output", comment: ""), #selector(viewOutput))
+        inspect.toolTip = NSLocalizedString("View output (Return) or compare with the previous run (⌘D)", comment: "")
         let actionsWidth = actions.reduce(CGFloat.zero) { $0 + actionWidth($1) + 6 }
         contentMinSize = NSSize(width: max(642, actionsWidth + 180), height: 296)
         detach.toolTip = NSLocalizedString("Keep the session running without a visible pane while Latterm is open.",
@@ -280,9 +281,11 @@ final class TaskTimelinePanel: NSPanel, NSWindowDelegate, NSTableViewDataSource,
         summary.stringValue = NSLocalizedString("CLI query copied", comment: "")
     }
 
-    @objc func viewOutput() {
+    @objc func viewOutput() { openOutput(compare: false) }
+
+    private func openOutput(compare: Bool) {
         guard let row = selection, row.hasOutput, let id = row.key.commandID, let pane = resolve(row) else { return }
-        guard !pane.session.passwordInput, pane.session.showCommandOutput(commandID: id, in: self) else {
+        guard !pane.session.passwordInput, pane.session.showCommandOutput(commandID: id, in: self, compare: compare) else {
             refresh()
             summary.stringValue = NSLocalizedString("Output is no longer available.", comment: "")
             return
@@ -321,11 +324,17 @@ final class TaskTimelinePanel: NSPanel, NSWindowDelegate, NSTableViewDataSource,
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if attachedSheet == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-           event.charactersIgnoringModifiers == "f" {
-            makeFirstResponder(search)
-            search.selectText(nil)
-            return true
+        if attachedSheet == nil, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "d" where selection?.hasOutput == true:
+                if !event.isARepeat { openOutput(compare: true) }
+                return true
+            case "f":
+                makeFirstResponder(search)
+                search.selectText(nil)
+                return true
+            default: break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
