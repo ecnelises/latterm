@@ -46,10 +46,12 @@ final class LattermCLITests: XCTestCase {
     func testUsageAndInvalidOptionsDoNotNeedARunningTerminal() async throws {
         let help = try await runCLI(["--help"])
         XCTAssertEqual(help.code, 0)
+        XCTAssertTrue(help.output.contains("latterm screen"))
         XCTAssertTrue(help.output.contains("latterm wait"))
         XCTAssertTrue(help.output.contains("latterm watch"))
         XCTAssertTrue(help.output.contains("latterm timeline"))
-        for args in [["output"], ["output", "--errors", "--warnings"], ["output", "--context", "21"],
+        for args in [["screen"], ["screen", "--all"], ["screen", "--errors"], ["screen", "--context", "0"],
+                     ["screen", "--command", UUID().uuidString], ["screen", "--include-command"], ["output"], ["output", "--errors", "--warnings"], ["output", "--context", "21"],
                      ["output", "--session", "0"], ["output", "--session", "3", "--command", "invalid"],
                      ["output", "--session", "1", "--command", UUID().uuidString, "--last-failed"],
                      ["sessions", "--include-command"], ["wait", "--timeout", "nan"], ["watch"],
@@ -224,6 +226,147 @@ final class LattermCLITests: XCTestCase {
         XCTAssertEqual(stale.events?.last?.cursor, stale.cursor)
     }
 
+    private func snapshot(_ harness: TerminalTestHarness) throws -> LattermQuery.Screen {
+        let pane = LattermQueryService.Pane(id: UUID().uuidString,
+                                            history: PTYSessionCommandOutput(screen: harness.screen),
+                                            screen: harness.screen)
+        guard case .immediate(let reply) = try LattermQueryService.prepare(
+            .init(operation: .screen, session: "1"), panes: [pane]) else {
+            throw LattermQuery.Failure.transportError
+        }
+        return try XCTUnwrap(reply.screen)
+    }
+
+    func testOfflineScreenDiffTracksPhysicalRowsAndLayout() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let id = UUID().uuidString
+        func write(_ name: String, _ lines: [String], session: String? = nil, rows: Int? = nil,
+                   alternate: Bool = false) throws -> String {
+            let url = folder.appendingPathComponent(name)
+            let screen = LattermQuery.Screen(formatVersion: 1, sessionID: session ?? id,
+                                              columns: 24, rows: rows ?? lines.count,
+                                              cursor: .init(column: 2, row: 1),
+                                              alternateScreen: alternate, lines: lines)
+            try JSONEncoder().encode(screen).write(to: url)
+            return url.path
+        }
+        let old = try write("old", ["👩‍💻", "50%", ""])
+        let new = try write("new", ["👩‍💻", "80%"], alternate: true)
+        let plain = try await runCLI(["screen-diff", old, new])
+        XCTAssertEqual(plain.code, 0, plain.diagnostics)
+        XCTAssertEqual(plain.output, "@@ main 24x3 cursor 2,1 -> alternate 24x2 cursor 2,1 @@\n- 2 | 50%\n+ 2 | 80%\n- 3 | \n")
+        let response = try await runCLI(["screen-diff", old, new, "--json"])
+        let body = try response.json()
+        XCTAssertEqual(body["sessionID"] as? String, id)
+        let changes = try XCTUnwrap(body["changes"] as? [[String: Any]])
+        XCTAssertEqual(changes.compactMap { $0["row"] as? Int }, [2, 3])
+        XCTAssertEqual(changes.last?["before"] as? String, "")
+        XCTAssertNil(changes.last?["after"])
+        let same = try await runCLI(["screen-diff", old, old])
+        XCTAssertEqual(same.code, 0)
+        XCTAssertTrue(same.output.isEmpty)
+        for invalid in [try write("other", ["x"], session: UUID().uuidString),
+                        try write("shape", ["x"], rows: 2), try write("control", ["\u{1b}[2J"])] {
+            let rejected = try await runCLI(["screen-diff", old, invalid, "--json"])
+            XCTAssertEqual(rejected.code, 2)
+            XCTAssertTrue(rejected.output.isEmpty)
+            XCTAssertEqual(try rejected.json()["error"] as? String, "invalidSnapshot")
+        }
+    }
+
+    func testScreenRetainsPhysicalRowsAndOverwritesWithoutHistory() throws {
+        let harness = TerminalTestHarness(width: 12, height: 3)
+        harness.feedEscapeSequence(Array("old\r\n  one\r\n\r\n10%\r80%".utf8))
+        let value = try snapshot(harness)
+        XCTAssertEqual(value.columns, 12)
+        XCTAssertEqual(value.rows, 3)
+        XCTAssertEqual(value.cursor.column, 4)
+        XCTAssertEqual(value.cursor.row, 3)
+        XCTAssertEqual(value.lines, ["  one", "", "80%"])
+        XCTAssertEqual(value.plainText, "  one\n\n80%\n")
+        XCTAssertFalse(value.alternateScreen)
+        harness.feedEscapeSequence(Array("\u{1b}[2J\u{1b}[H123456789012A".utf8))
+        XCTAssertEqual(try snapshot(harness).lines, ["123456789012", "A", ""])
+        XCTAssertEqual(value.lines.last, "80%")
+    }
+
+    func testScreenAlternateGridAndConcealedCells() throws {
+        let harness = TerminalTestHarness(width: 24, height: 3)
+        harness.feedEscapeSequence(Array("main\u{1b}[?1049h\u{1b}[H\u{1b}[2J".utf8))
+        harness.feedEscapeSequence(Array("文e\u{301} \u{1b}[8msecret\u{1b}[0m!\r\nA\tB".utf8))
+        let value = try snapshot(harness)
+        XCTAssertTrue(value.alternateScreen)
+        XCTAssertEqual(value.lines, ["文e\u{301}       !", "A       B", ""])
+        XCTAssertFalse(try LattermQuery.jsonString(value).contains("secret"))
+        harness.feedEscapeSequence(Array("\u{1b}[?1049l".utf8))
+        XCTAssertEqual(try snapshot(harness).lines, ["main", "", ""])
+    }
+
+    func testScreenRowMasksHiddenWideCharactersAndPlaceholders() {
+        var cells = Array(repeating: screen_char_t(), count: 8)
+        cells[0].code = 65
+        cells[1].code = 0x6587
+        cells[1].invisible = 1
+        ScreenCharSetDWC_RIGHT(&cells[2])
+        cells[3].image = 1
+        cells[3].code = 80
+        cells[4].virtualPlaceholder = 1
+        cells[4].code = 81
+        cells[5].code = 27
+        cells[6].code = 66
+        let width = Int32(cells.count)
+        let capacity = width * kMaxParts
+        var units = [UInt16](repeating: 0, count: Int(capacity))
+        XCTAssertEqual(ScreenCharCopyVisibleRow(cells, width, &units, capacity - 1), -1)
+        let count = ScreenCharCopyVisibleRow(cells, width, &units, capacity)
+        XCTAssertEqual(count, 7)
+        XCTAssertEqual(String(decoding: units.prefix(7), as: UTF16.self), "A     B")
+    }
+
+    func testScreenRefusesOversizedGrids() {
+        let harness = TerminalTestHarness(width: 513, height: 256)
+        XCTAssertThrowsError(try snapshot(harness)) {
+            XCTAssertEqual($0 as? LattermQuery.Failure, .screenTooLarge)
+        }
+    }
+
+    func testScreenAppleEventAndBundledHelper() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer { fixture.close() }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalEnabled = true
+            state.appendString(atCursor: "screen sample")
+        })
+        session.screen.performBlock(joinedThreads: { _, _, _ in })
+        let other = fixture.addTab()
+        let reply = try await send(.init(operation: .screen, session: session.guid, json: true))
+        let grid = try XCTUnwrap(reply.screen)
+        XCTAssertEqual(grid.sessionID, session.guid)
+        XCTAssertEqual(grid.lines.first, "screen sample")
+        XCTAssertEqual(grid.lines.count, grid.rows)
+        let encoded = try LattermQuery.jsonString(grid)
+        let decodedGrid = try JSONDecoder().decode(LattermQuery.Screen.self, from: Data(encoded.utf8))
+        XCTAssertEqual(decodedGrid.plainText, grid.plainText)
+        let second = try await send(.init(operation: .screen, session: other.guid))
+        XCTAssertFalse(try XCTUnwrap(second.screen).plainText.contains("screen sample"))
+        let result = try await runCLI(["screen", "--json"], caller: session.guid)
+        if result.code == 4 {
+            let reason = try XCTUnwrap(result.json()["error"] as? String)
+            XCTAssertTrue(["automationRequired", "automationDenied"].contains(reason), result.diagnostics)
+            return
+        }
+        XCTAssertEqual(result.code, 0, result.diagnostics)
+        let decoded = try JSONDecoder().decode(LattermQuery.Screen.self, from: Data(result.output.utf8))
+        XCTAssertEqual(decoded.lines, grid.lines)
+        let plain = try await runCLI(["screen", "--session", session.guid])
+        XCTAssertEqual(plain.code, 0, plain.diagnostics)
+        XCTAssertEqual(plain.output, grid.plainText)
+    }
+
     func testServiceRefusesInvalidRequestsAndRestrictedSessions() throws {
         let screen = TerminalTestHarness()
         let id = UUID().uuidString
@@ -246,10 +389,15 @@ final class LattermCLITests: XCTestCase {
         rejects(.init(operation: .output, session: id, lastFailed: true), .noFailedCommand)
         rejects(.init(operation: .output, session: "w0t1p0:" + UUID().uuidString), .sessionNotFound)
         rejects(.init(operation: .output, session: "wrong:" + id), .sessionNotFound)
+        rejects(.init(operation: .screen, session: id, commandID: id), .invalidRequest)
+        rejects(.init(operation: .screen, session: id, includeCommand: true), .invalidRequest)
+        pane.screen = screen.screen
         pane.exited = true
+        rejects(.init(operation: .screen, session: id), .sessionExited)
         rejects(.init(operation: .output, session: id), .sessionExited)
         pane.exited = false
         pane.restricted = true
+        rejects(.init(operation: .screen, session: id), .restricted)
         rejects(.init(operation: .output, session: id), .restricted)
         rejects(.init(operation: .status, session: id), .restricted)
         guard case .immediate(let list) = try LattermQueryService.prepare(.init(operation: .sessions), panes: [pane]) else {

@@ -3,6 +3,99 @@ import Carbon
 
 private typealias Failure = LattermQuery.Failure
 
+/// Compare physical rows locally. Never send a saved snapshot to the app or
+/// replay terminal controls from files on standard output.
+private struct ScreenDiff: Encodable {
+    typealias Screen = LattermQuery.Screen
+
+    struct Layout: Encodable, Equatable {
+        let columns: Int
+        let rows: Int
+        let cursor: Screen.Cursor
+        let alternateScreen: Bool
+
+        init(_ screen: Screen) {
+            columns = screen.columns
+            rows = screen.rows
+            cursor = screen.cursor
+            alternateScreen = screen.alternateScreen
+        }
+
+        var description: String {
+            let buffer = alternateScreen ? "alternate" : "main"
+            return "\(buffer) \(columns)x\(rows) cursor \(cursor.column),\(cursor.row)"
+        }
+    }
+
+    struct Change: Encodable {
+        let row: Int
+        let before: String?
+        let after: String?
+    }
+
+    let formatVersion = LattermQuery.version
+    let sessionID: String
+    let before: Layout
+    let after: Layout
+    let changes: [Change]
+
+    init(_ old: Screen, _ new: Screen) throws {
+        guard old.sessionID == new.sessionID else { throw Failure.invalidSnapshot }
+        sessionID = old.sessionID
+        before = Layout(old)
+        after = Layout(new)
+        changes = (0..<max(old.rows, new.rows)).compactMap { index in
+            let left = index < old.rows ? old.lines[index] : nil
+            let right = index < new.rows ? new.lines[index] : nil
+            if let left, let right, left.utf8.elementsEqual(right.utf8) { return nil }
+            return Change(row: index + 1, before: left, after: right)
+        }
+    }
+
+    static func read(_ path: String) throws -> Screen {
+        guard let file = path == "-" ? FileHandle.standardInput : FileHandle(forReadingAtPath: path)
+        else { throw Failure.invalidSnapshot }
+        defer { if path != "-" { try? file.close() } }
+        // JSON escaping can expand a byte to six characters. Bound input
+        // before decoding, including when the snapshot arrives through a pipe.
+        let limit = 7 * Screen.maxBytes
+        var data = Data()
+        do {
+            while let chunk = try file.read(upToCount: min(65536, limit + 1 - data.count)), !chunk.isEmpty {
+                data.append(chunk)
+                if data.count > limit { throw Failure.invalidSnapshot }
+            }
+        } catch { throw Failure.invalidSnapshot }
+        guard let screen = try? JSONDecoder().decode(Screen.self, from: data),
+              screen.formatVersion == LattermQuery.version,
+              UUID(uuidString: screen.sessionID) != nil,
+              (1...Screen.maxRows).contains(screen.rows), screen.lines.count == screen.rows,
+              (1...(Screen.maxCells / screen.rows)).contains(screen.columns),
+              (1...screen.columns).contains(screen.cursor.column),
+              (1...screen.rows).contains(screen.cursor.row) else { throw Failure.invalidSnapshot }
+        var remaining = Screen.maxBytes
+        for line in screen.lines {
+            remaining -= line.utf8.count + 1
+            guard remaining >= 0, !line.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+                throw Failure.invalidSnapshot
+            }
+        }
+        return screen
+    }
+
+    func write(json: Bool) throws {
+        if json {
+            print(try LattermQuery.jsonString(self))
+            return
+        }
+        if before != after { print("@@ \(before.description) -> \(after.description) @@") }
+        for change in changes {
+            if let text = change.before { print("- \(change.row) | \(text)") }
+            if let text = change.after { print("+ \(change.row) | \(text)") }
+        }
+    }
+}
+
 private struct Invocation {
     var query: LattermQuery
     let caller: String?
@@ -14,6 +107,7 @@ private struct Invocation {
         watching = arguments.first == "watch"
         switch arguments.first {
         case "sessions": query = LattermQuery(operation: .sessions)
+        case "screen": query = LattermQuery(operation: .screen)
         case "output": query = LattermQuery(operation: .output)
         case "wait": query = LattermQuery(operation: .status)
         case "watch": query = LattermQuery(operation: .events)
@@ -115,6 +209,8 @@ enum LattermCLI {
 
       latterm authorize
       latterm sessions [--json]
+      latterm screen [--session ID] [--json]
+      latterm screen-diff BEFORE.json AFTER.json [--json]
       latterm output [--session ID] [--last-failed | --command UUID]
                      [--errors | --warnings] [--context N] [--include-command] [--json]
       latterm wait [--session ID] [--command UUID] [--timeout SECONDS] [--json]
@@ -127,6 +223,10 @@ enum LattermCLI {
     PANE shows the window, tab and split numbers. COMMAND_ID identifies one run.
     Inside Latterm the default is the calling pane. Outside, supply --session.
     Timeline defaults to all panes, including detached sessions and peers.
+    Screen captures the active grid once, excluding scrollback. Use another pane
+    to inspect a TUI. JSON includes physical rows and 1-based cursor coordinates.
+    Screen-diff compares two snapshots of the same session by row number.
+    Use - for one input from stdin. It runs offline and exits 0 on success.
     Output uses completed OSC 133 marks only. Context adds 0–20 lines either side.
     Excerpts are capped at 16 KiB. Review output for sensitive text before sharing.
     Wait follows the running command or reports the last completed one. Run it
@@ -138,6 +238,7 @@ enum LattermCLI {
     Events contain no output or command text. Ctrl-C stops a watch.
     Default wait timeout and watch duration are 60 seconds, maximum 86400.
     Examples:
+      latterm screen --session 3 --json
       latterm output --last-failed --errors --context 2 --json
       latterm wait --session 3 --timeout 120 --json
       latterm timeline --limit 20 --json
@@ -167,6 +268,15 @@ enum LattermCLI {
             print("macOS Automation access to Latterm is enabled.")
             return 0
         }
+        if arguments.first == "screen-diff" {
+            let json = arguments.last == "--json"
+            guard arguments.count == (json ? 4 : 3), !(arguments[1] == "-" && arguments[2] == "-"),
+                  !arguments[1].hasPrefix("--"), !arguments[2].hasPrefix("--") else { throw Failure.invalidRequest }
+            let old = try ScreenDiff.read(arguments[1])
+            let new = try ScreenDiff.read(arguments[2])
+            try ScreenDiff(old, new).write(json: json)
+            return 0
+        }
         let invocation = try Invocation(arguments: arguments, environment: ProcessInfo.processInfo.environment)
         let connection = try Connection()
         let query = invocation.query
@@ -179,6 +289,14 @@ enum LattermCLI {
             } else {
                 print("INDEX\tPANE\tSESSION_ID\tSTATE\tCOMMAND_ID\tEXIT")
                 for session in sessions { print(row(session)) }
+            }
+        case .screen:
+            let reply = try connection.send(query, timeout: 10)
+            guard let screen = reply.screen else { throw Failure.transportError }
+            if query.json {
+                print(try LattermQuery.jsonString(screen))
+            } else {
+                print(screen.plainText, terminator: "")
             }
         case .output:
             let reply = try connection.send(query, timeout: 10)
@@ -236,6 +354,8 @@ enum LattermCLI {
         case .noCompletedCommand: (code, message) = (3, "No completed command is available.")
         case .noFailedCommand: (code, message) = (3, "No retained command reported a nonzero exit code.")
         case .restricted: (code, message) = (3, "This session is temporarily restricted.")
+        case .invalidSnapshot: (code, message) = (2, "Supply two valid screen JSON snapshots from the same session.")
+        case .screenTooLarge: (code, message) = (3, "The screen is too large to capture. Resize the pane and try again.")
         case .sessionExited: (code, message) = (3, "The session has exited.")
         case .appNotRunning: (code, message) = (4, "This copy of Latterm is not running.")
         case .ambiguousApp: (code, message) = (4, "Multiple instances of Latterm match this tool.")

@@ -522,6 +522,10 @@ UTF32Char BaseCharacterForComplexChar(unichar code);
 // unichars. Returns the number of code points appended to dest.
 int ExpandScreenChar(const screen_char_t *sct, unichar* dest);
 
+// Copy one display row without exporting hidden text or terminal control codes.
+// Returns the UTF-16 length, or -1 if capacity is below width * kMaxParts.
+int ScreenCharCopyVisibleRow(const screen_char_t *row, int width, unichar *dest, int capacity);
+
 // Add a code point to the end of an existing complex char. A replacement key is
 // returned.
 unichar AppendToComplexChar(unichar key, unichar codePoint);

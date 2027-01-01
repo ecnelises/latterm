@@ -181,6 +181,43 @@ int ExpandScreenChar(const screen_char_t *sct, unichar* dest) {
     return [GetComplexCharRegistry() expandScreenChar:sct[0] to:dest];
 }
 
+int ScreenCharCopyVisibleRow(const screen_char_t *row, int width, unichar *dest, int capacity) {
+    if (width < 0 || capacity < 0 || width > capacity / kMaxParts) {
+        return -1;
+    }
+    int length = 0;
+    BOOL hidden = NO;
+    for (int x = 0; x < width; x++) {
+        const screen_char_t cell = row[x];
+        if (ScreenCharIsDWC_RIGHT(cell)) {
+            // A concealed wide glyph must leave two blank columns.
+            if (hidden) {
+                dest[length++] = ' ';
+            }
+            continue;
+        }
+        hidden = cell.invisible || cell.image || cell.virtualPlaceholder;
+        if (hidden) {
+            dest[length++] = ' ';
+            continue;
+        }
+        // Internal fillers, including tabs and double-width line spacers,
+        // occupy control-code slots. Keep their columns as spaces.
+        const int count = ExpandScreenChar(&row[x], dest + length);
+        for (int i = 0; i < count; i++) {
+            const unichar c = dest[length];
+            if (c < 32 || (c >= 127 && c <= 159)) {
+                dest[length] = ' ';
+            }
+            length++;
+        }
+    }
+    while (length > 0 && dest[length - 1] == ' ') {
+        length--;
+    }
+    return length;
+}
+
 screen_char_t ImageCharForNewImage(NSString *name,
                                    int width,
                                    int height,

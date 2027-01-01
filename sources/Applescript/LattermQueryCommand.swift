@@ -13,6 +13,7 @@ enum LattermQueryService {
         var location: String?
         var exited = false
         var restricted = false
+        weak var screen: VT100Screen?
     }
 
     struct Excerpt: Sendable {
@@ -78,6 +79,10 @@ enum LattermQueryService {
         let pane = paneAt(offset)
         guard !pane.restricted else { throw Failure.restricted }
         guard !pane.exited else { throw Failure.sessionExited }
+        if query.operation == .screen {
+            guard let screen = pane.screen else { throw Failure.sessionExited }
+            return .immediate(Reply(screen: try capture(screen, sessionID: pane.id)))
+        }
         if query.operation == .status {
             let current = try status(pane, index: offset + 1, commandID: query.commandID)
             var reply = Reply(status: current, cursor: journal?.cursor)
@@ -105,6 +110,32 @@ enum LattermQueryService {
             throw query.lastFailed ? Failure.noFailedCommand : Failure.noCompletedCommand
         }
         return .excerpt(Excerpt(sessionID: pane.id, commandID: id, snapshot: snapshot, query: query))
+    }
+
+    // Read the immutable active grid directly. No scrollback scan, redraw,
+    // command mark or ongoing observer is needed, including on the alternate screen.
+    private static func capture(_ screen: VT100Screen, sessionID: String) throws -> LattermQuery.Screen {
+        let grid = screen.immutableState.currentGrid
+        let width = Int(grid.size.width)
+        let height = Int(grid.size.height)
+        guard width > 0, height > 0 else { throw Failure.sessionExited }
+        guard height <= LattermQuery.Screen.maxRows, width * height <= LattermQuery.Screen.maxCells else { throw Failure.screenTooLarge }
+        var remaining = LattermQuery.Screen.maxBytes
+        var lines = [String]()
+        let capacity = grid.size.width * kMaxParts
+        var units = [UInt16](repeating: 0, count: Int(capacity))
+        for y in 0..<height {
+            guard let row = grid.immutableScreenChars(atLineNumber: Int32(y)) else { throw Failure.sessionExited }
+            let count = ScreenCharCopyVisibleRow(row, grid.size.width, &units, capacity)
+            guard count >= 0 else { throw Failure.screenTooLarge }
+            let line = String(decoding: units.prefix(Int(count)), as: UTF16.self)
+            remaining -= line.utf8.count + 1
+            guard remaining >= 0 else { throw Failure.screenTooLarge }
+            lines.append(line)
+        }
+        return .init(formatVersion: LattermQuery.version, sessionID: sessionID, columns: width, rows: height,
+                     cursor: .init(column: min(width, Int(grid.cursorX) + 1), row: Int(grid.cursorY) + 1),
+                     alternateScreen: screen.showingAlternateScreen(), lines: lines)
     }
 
     private static func events(_ query: LattermQuery, offsets: Range<Int>, paneAt: (Int) -> Pane,
@@ -267,7 +298,8 @@ final class LattermQueryCommand: NSScriptCommand {
             let session = sessions[index].session
             return .init(id: session.guid, history: PTYSessionCommandOutput(session: session),
                          location: sessions[index].pane,
-                         exited: session.exited, restricted: session.passwordInput)
+                         exited: session.exited, restricted: session.passwordInput,
+                         screen: query.operation == .screen ? session.screen : nil)
         }
     }
 

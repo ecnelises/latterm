@@ -11,13 +11,13 @@ struct LattermQuery: Codable {
     static let pageLimit = 128
     static let heartbeatMilliseconds = 8_000
 
-    enum Operation: String, Codable { case sessions, output, status, events }
+    enum Operation: String, Codable { case sessions, screen, output, status, events }
     enum Filter: String, Codable { case all, errors, warnings }
     enum State: String, Codable { case unavailable, idle, running, completed, exited, restricted }
     enum Failure: String, Codable, Error {
         case invalidRequest, missingSession, incompatibleVersion, sessionNotFound, commandNotFound, noCommandMarks
         case noCompletedCommand, noFailedCommand, restricted, sessionExited
-        case tooManyObservers, cursorExpired
+        case tooManyObservers, cursorExpired, screenTooLarge, invalidSnapshot
         case appNotRunning, ambiguousApp, automationRequired, automationDenied, transportError, timeout, selfWait
     }
 
@@ -42,9 +42,31 @@ struct LattermQuery: Codable {
         }
     }
 
+    struct Screen: Codable {
+        static let maxRows = 4096
+        static let maxCells = 131072
+        static let maxBytes = 1_048_576
+
+        struct Cursor: Codable, Equatable {
+            let column: Int
+            let row: Int
+        }
+
+        let formatVersion: Int
+        let sessionID: String
+        let columns: Int
+        let rows: Int
+        let cursor: Cursor
+        let alternateScreen: Bool
+        let lines: [String]
+
+        var plainText: String { lines.joined(separator: "\n") + "\n" }
+    }
+
     struct Reply: Codable {
         var formatVersion = LattermQuery.version
         var sessions: [Session]?
+        var screen: Screen?
         var status: Session?
         var updates: [Session]?
         var gap: Bool?
@@ -81,7 +103,7 @@ struct LattermQuery: Codable {
         } else if operation != .sessions && operation != .events {
             throw Failure.invalidRequest
         }
-        if operation == .sessions || operation == .events {
+        if operation == .sessions || operation == .events || operation == .screen {
             guard commandID == nil else { throw Failure.invalidRequest }
         }
         if let cursor {
