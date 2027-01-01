@@ -94,6 +94,9 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         self.history = history
         super.init()
         panel.connect(to: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(pinChanged(_:)),
+                                               name: OutputPin.changed, object: nil)
+        updatePinButton()
         NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged(_:)),
                                                name: NSView.boundsDidChangeNotification,
                                                object: panel.scroll.contentView)
@@ -308,6 +311,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         let title = count > 0 ? NSLocalizedString("Copy Selection", comment: "") :
             (filtered ? NSLocalizedString("Copy Matches", comment: "") : NSLocalizedString("Copy All", comment: ""))
         panel.inspect.isEnabled = allowsInspection && count > 0
+        panel.pin.isEnabled = allowsInspection && (count > 0 || OutputPin.current != nil)
         panel.copyLines.title = title
         panel.copyLines.setAccessibilityLabel(title)
         var fields = [String(format: NSLocalizedString("%ld of %ld lines", comment: ""),
@@ -533,6 +537,14 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             for item in items { menu.addItem(item) }
             if !items.isEmpty { menu.addItem(.separator()) }
         }
+        if OutputPin.current == nil {
+            menu.addItem(withTitle: NSLocalizedString("Pin Selection", comment: ""),
+                         action: #selector(pinSelection), keyEquivalent: "").target = self
+        } else {
+            let item = NSMenuItem(title: panel.pin.title, action: nil, keyEquivalent: "")
+            item.submenu = pinMenu()
+            menu.addItem(item)
+        }
         menu.addItem(withTitle: NSLocalizedString("Copy", comment: ""),
                      action: #selector(copyOutput), keyEquivalent: "c").target = self
         menu.addItem(withTitle: panel.context.title, action: #selector(previewContext), keyEquivalent: "").target = self
@@ -552,8 +564,83 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         panel.summary.stringValue = NSLocalizedString("Output copied", comment: "")
     }
 
-    // Bound work before joining lines. Adjacent matches can hide intervening source rows.
-    func inspectionText() -> String? {
+    @objc private func pinChanged(_ note: Notification) {
+        updatePinButton()
+    }
+
+    private func updatePinButton() {
+        let pinned = OutputPin.current != nil
+        let symbol: SFSymbol = pinned ? .pinFill : .pin
+        panel.pin.image = NSImage(systemSymbolName: symbol.rawValue, accessibilityDescription: nil)
+        panel.pin.toolTip = pinned ? NSLocalizedString("Show, compare or clear pinned output", comment: "")
+            : NSLocalizedString("Keep selected lines above other tabs until closed", comment: "")
+        panel.pin.isEnabled = allowsInspection && (pinned || panel.table.numberOfSelectedRows > 0)
+    }
+
+    @objc func openPinMenu() {
+        guard allowsInspection else { return }
+        guard OutputPin.current != nil else { pinSelection(); return }
+        pinMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: panel.pin.bounds.maxY), in: panel.pin)
+    }
+
+    func pinMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        guard let pin = OutputPin.current else { return menu }
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+        }
+        let selected = panel.table.numberOfSelectedRows > 0
+        menu.addItem(.sectionHeader(title: pin.title))
+        add(NSLocalizedString("Show Pinned Output", comment: ""), #selector(showPin))
+        add(NSLocalizedString("Copy Pinned Output", comment: ""), #selector(copyPin))
+        add(NSLocalizedString("Compare Selection with Pin", comment: ""), #selector(comparePin),
+            enabled: selected && baseline == nil)
+        menu.addItem(.separator())
+        add(NSLocalizedString("Replace Pin with Selection", comment: ""), #selector(pinSelection), enabled: selected)
+        add(NSLocalizedString("Clear Pin", comment: ""), #selector(clearPin))
+        return menu
+    }
+
+    @objc private func showPin() {
+        guard let pin = OutputPin.current else { return }
+        pin.place(near: panel)
+        pin.orderFront(nil)
+    }
+
+    @objc private func copyPin() {
+        guard let pin = OutputPin.current else { return }
+        copy(pin.text)
+        panel.summary.stringValue = NSLocalizedString("Output copied", comment: "")
+    }
+
+    @objc private func clearPin() { OutputPin.current?.close() }
+
+    @objc func pinSelection() {
+        guard let lines = selectedExcerpt() else { showSelectionLimit(); return }
+        OutputPin.show(lines, label: Self.selectionLabel(lines), near: panel)
+    }
+
+    @objc func comparePin() {
+        guard let pin = OutputPin.current, let model, baseline == nil else { return }
+        guard let selected = selectedExcerpt() else { showSelectionLimit(); return }
+        let pinned = pin.lines
+        let source = model.source
+        let title = pin.title + "  →  " + Self.selectionLabel(selected)
+        let bytes = pinned.reduce(0) { $0 + $1.text.utf8.count } + selected.reduce(0) { $0 + $1.text.utf8.count }
+        showChanges(in: model, title: title, result: "", bytes: bytes) {
+            CommandOutputModel.changes(from: pinned, to: selected, source: source)
+        }
+    }
+
+    private func showSelectionLimit() {
+        panel.summary.stringValue = NSLocalizedString("Select consecutive lines (up to 512 lines, 32 KiB)", comment: "Command output")
+    }
+
+    // Bound work before copying lines. Adjacent matches can hide intervening source rows.
+    private func selectedExcerpt() -> [CommandOutputModel.Line]? {
         let table = panel.table
         let count = table.numberOfSelectedRows
         guard allowsInspection, let model, (1...512).contains(count) else { return nil }
@@ -561,21 +648,22 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
         guard let first = selection.first, let last = selection.last,
               last - first + 1 == count, rows.indices.contains(last),
               rows[last] - rows[first] + 1 == count else { return nil }
+        let lines = model.lines[rows[first]...rows[last]]
         var remaining = 32768 - (count - 1)
-        var text = ""
-        for row in first...last {
-            let line = model.lines[rows[row]].text
-            remaining -= line.utf8.count
+        for line in lines {
+            remaining -= line.text.utf8.count
             guard remaining >= 0 else { return nil }
-            if row != first { text.append("\n") }
-            text.append(line)
         }
-        return text
+        return Array(lines)
+    }
+
+    func inspectionText() -> String? {
+        selectedExcerpt()?.map(\.text).joined(separator: "\n")
     }
 
     @objc func inspectSelection() {
         guard let text = inspectionText() else {
-            panel.summary.stringValue = NSLocalizedString("Select consecutive lines (up to 512 lines, 32 KiB)", comment: "Command output")
+            showSelectionLimit()
             return
         }
         let table = panel.table
@@ -755,6 +843,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
             hints[row] = key
         }
         panel.inspect.isEnabled = false
+        panel.pin.isEnabled = false
         panel.summary.stringValue = NSLocalizedString("Type a file label to open it. Press Esc to cancel.", comment: "")
         table.reloadData()
     }
@@ -874,7 +963,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 }
 
-private final class OutputLineCell: NSTableCellView {
+final class OutputLineCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("CommandOutputLine")
     private static let additionInk = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

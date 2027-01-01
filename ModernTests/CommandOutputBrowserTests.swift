@@ -34,6 +34,118 @@ final class CommandOutputBrowserTests: XCTestCase {
                                       isARepeat: false, keyCode: UInt16(code)))
     }
 
+    func testPinnedOutputOutlivesTerminalWindow() async throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        let fixture = TerminalWindowTestFixture()
+        defer {
+            if fixture.window.isVisible { fixture.close() }
+            OutputPin.current?.close()
+        }
+        let session = try XCTUnwrap(fixture.terminal.currentSession())
+        session.screen.performBlock(joinedThreads: { _, state, _ in
+            state.terminalEnabled = true
+            state.appendString(atCursor: "Build complete in 2.73s")
+        })
+        session.screen.performBlock(joinedThreads: { _, _, _ in })
+        session.showCommandOutputBrowser()
+        let browser = try XCTUnwrap(session.swiftState.commandOutputBrowser)
+        let first = try XCTUnwrap(browser.outputText.components(separatedBy: "\n").firstIndex(of: "Build complete in 2.73s"))
+        browser.panel.table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false)
+        browser.panel.pin.performClick(nil)
+        let pin = try XCTUnwrap(OutputPin.current)
+        XCTAssertEqual(pin.text, "Build complete in 2.73s")
+        XCTAssertIdentical(fixture.window.attachedSheet, browser.panel)
+        let closed = expectation(forNotification: NSWindow.didEndSheetNotification, object: fixture.window)
+        browser.dismiss()
+        await fulfillment(of: [closed], timeout: 5)
+        let second = fixture.addTab()
+        XCTAssertFalse(second === session)
+        XCTAssertTrue(pin.isVisible)
+        fixture.close()
+        XCTAssertTrue(pin.isVisible)
+        XCTAssertEqual(pin.text, "Build complete in 2.73s")
+    }
+
+    func testPinSurvivesBrowserAndComparesAnotherSelection() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        defer { OutputPin.current?.close() }
+        let other = makeBrowser(output: "outside\nitem same\nitem new\noutside")
+        XCTAssertFalse(other.panel.pin.isEnabled)
+        weak var previous: CommandOutputBrowser?
+        try autoreleasepool {
+            let browser = makeBrowser(remote: true, output: "private\nitem same\n/path/a.swift:2: error: old\nprivate")
+            previous = browser
+            let table = browser.panel.table
+            table.selectRowIndexes(IndexSet(1...2), byExtendingSelection: false)
+            let menu = try XCTUnwrap(browser.selectionMenu(for: 1))
+            let index = try XCTUnwrap(menu.items.firstIndex { $0.action == #selector(browser.pinSelection) })
+            menu.performActionForItem(at: index)
+        }
+        XCTAssertNil(previous)
+        let pin = try XCTUnwrap(OutputPin.current)
+        XCTAssertTrue(pin.isVisible)
+        XCTAssertEqual(pin.table.numberOfRows, 2)
+        XCTAssertEqual(pin.lines.map(\.number), [2, 3])
+        pin.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        XCTAssertEqual(pin.selectedText, "/path/a.swift:2: error: old")
+        XCTAssertFalse(pin.isRestorable)
+        XCTAssertEqual(pin.text, "item same\n/path/a.swift:2: error: old")
+        XCTAssertTrue(pin.lines.allSatisfy { $0.location == nil })
+        XCTAssertTrue(other.panel.pin.isEnabled)
+        var copied = ""
+        other.copy = { copied = $0 }
+        let menu = other.pinMenu()
+        let copyIndex = try XCTUnwrap(menu.items.firstIndex { $0.action == NSSelectorFromString("copyPin") })
+        menu.performActionForItem(at: copyIndex)
+        XCTAssertEqual(copied, pin.text)
+        other.panel.filter.stringValue = "item"
+        other.applyFilter()
+        other.panel.table.selectAll(nil)
+        let options = other.pinMenu()
+        let compare = try XCTUnwrap(options.items.firstIndex { $0.action == #selector(other.comparePin) })
+        options.performActionForItem(at: compare)
+        XCTAssertTrue(other.panel.pin.isHidden)
+        XCTAssertEqual(other.outputText, "- /path/a.swift:2: error: old\n+ item new")
+        XCTAssertFalse(other.panel.pick.isEnabled)
+        other.cancel()
+        XCTAssertFalse(other.panel.pin.isHidden)
+        XCTAssertEqual(other.panel.filter.stringValue, "item")
+        XCTAssertEqual(other.panel.table.selectedRowIndexes, IndexSet(0...1))
+        other.panel.table.deselectAll(nil)
+        pin.performClose(nil)
+        XCTAssertNil(OutputPin.current)
+        XCTAssertEqual(pin.text, "")
+        XCTAssertTrue(pin.lines.isEmpty)
+        XCTAssertEqual(pin.table.numberOfRows, 0)
+        XCTAssertFalse(other.panel.pin.isEnabled)
+    }
+
+    func testPinRejectsGapsAndOversizeWithoutReplacingCurrentSelection() throws {
+        try OnscreenTestGate.skipUnlessEnabled()
+        defer { OutputPin.current?.close() }
+        let browser = makeBrowser(output: "zero\n\nsecond\n" + String(repeating: "x\n", count: 514))
+        let table = browser.panel.table
+        table.selectRowIndexes(IndexSet(0...2), byExtendingSelection: false)
+        browser.panel.pin.performClick(nil)
+        let pin = try XCTUnwrap(OutputPin.current)
+        XCTAssertEqual(pin.text, "zero\n\nsecond")
+        table.selectAll(nil)
+        browser.pinSelection()
+        XCTAssertEqual(pin.text, "zero\n\nsecond")
+        table.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+        browser.pinSelection()
+        XCTAssertEqual(pin.text, "zero\n\nsecond")
+        table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        browser.pinSelection()
+        XCTAssertIdentical(OutputPin.current, pin)
+        XCTAssertEqual(pin.text, "second")
+        XCTAssertEqual(pin.table.numberOfSelectedRows, 0)
+        let clear = browser.pinMenu()
+        let clearIndex = try XCTUnwrap(clear.items.firstIndex { $0.action == NSSelectorFromString("clearPin") })
+        clear.performActionForItem(at: clearIndex)
+        XCTAssertNil(OutputPin.current)
+    }
+
     func testInspectionRequiresContiguousSourceLines() {
         let browser = makeBrowser(output: "10:00:00 test\nother\n10:00:10 test")
         let table = browser.panel.table
@@ -490,6 +602,9 @@ final class CommandOutputBrowserTests: XCTestCase {
             XCTAssertLessThan(panel.filter.frame.maxX, panel.scope.frame.minX)
             XCTAssertGreaterThan(panel.scroll.frame.height, 120)
             XCTAssertLessThan(panel.scroll.frame.maxY, panel.summary.frame.minY)
+            XCTAssertGreaterThanOrEqual(panel.heading.frame.width, 72)
+            XCTAssertLessThan(panel.result.frame.maxX, panel.pin.frame.minX)
+            XCTAssertLessThan(panel.pin.frame.maxX, panel.compare.frame.minX)
             XCTAssertLessThan(panel.save.frame.maxX, panel.inspect.frame.minX)
             XCTAssertLessThan(panel.inspect.frame.maxX, panel.context.frame.minX)
             XCTAssertGreaterThan(panel.scroll.contentSize.width, 550)

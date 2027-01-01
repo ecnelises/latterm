@@ -9,6 +9,7 @@ final class CommandOutputPanel: NSPanel {
     let next = NSButton()
     let failure = NSButton()
     let compare = NSButton()
+    let pin = NSButton()
     let backToOutput = NSButton()
     let addedOnly = NSButton(checkboxWithTitle: NSLocalizedString("Added lines only", comment: ""),
                              target: nil, action: nil)
@@ -81,7 +82,7 @@ final class CommandOutputPanel: NSPanel {
         contentMinSize = NSSize(width: 640, height: 300)
         canvas.frame = contentView?.bounds ?? .zero
         contentView = canvas
-        let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
+        let controls: [NSView] = [previous, next, failure, pin, compare, backToOutput, addedOnly,
                                   heading, result, filter, scope, scroll, overview, empty, summary, reveal, previousMatch, nextMatch,
                                   pick, copyLines, save, inspect, context, closeButton, preview, imageScroll, format, includeCommand, nearby,
                                   back, copyPreview]
@@ -102,21 +103,7 @@ final class CommandOutputPanel: NSPanel {
         format.selectedSegment = 0
         scope.setAccessibilityLabel(NSLocalizedString("Filter by severity", comment: ""))
         format.setAccessibilityLabel(NSLocalizedString("Context format", comment: ""))
-        table.headerView = nil
-        table.rowHeight = 22
-        table.intercellSpacing = .zero
-        table.style = .plain
-        table.usesAlternatingRowBackgroundColors = false
-        table.allowsMultipleSelection = true
-        table.columnAutoresizingStyle = .noColumnAutoresizing
-        column.maxWidth = 10_000_000
-        column.resizingMask = []
-        table.addTableColumn(column)
-        table.setAccessibilityLabel(title)
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = table
+        Self.configure(table, column: column, scroll: scroll, title: title)
         overview.table = table
         overview.toolTip = NSLocalizedString("Click to jump to an error or warning. Use ⌥↑ and ⌥↓ in the list.", comment: "")
         overview.setAccessibilityLabel(NSLocalizedString("Errors and warnings", comment: ""))
@@ -139,6 +126,24 @@ final class CommandOutputPanel: NSPanel {
         }
         show(.output)
         initialFirstResponder = filter
+    }
+
+    static func configure(_ table: NSTableView, column: NSTableColumn, scroll: NSScrollView, title: String) {
+        table.headerView = nil
+        table.rowHeight = 22
+        table.intercellSpacing = .zero
+        table.style = .plain
+        table.usesAlternatingRowBackgroundColors = false
+        table.allowsMultipleSelection = true
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        column.maxWidth = 10_000_000
+        column.resizingMask = []
+        table.addTableColumn(column)
+        table.setAccessibilityLabel(title)
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = table
     }
 
     func connect(to browser: CommandOutputBrowser) {
@@ -171,6 +176,8 @@ final class CommandOutputPanel: NSPanel {
         }
         reveal.controlSize = .small
         button(reveal, NSLocalizedString("Show in Output", comment: ""), #selector(browser.toggleReveal))
+        button(pin, NSLocalizedString("Output Pin", comment: ""), #selector(browser.openPinMenu))
+        pin.imagePosition = .imageOnly
         button(compare, NSLocalizedString("Compare", comment: ""), #selector(browser.compareOutput))
         button(backToOutput, NSLocalizedString("Back", comment: ""), #selector(browser.leaveComparison),
                tooltip: NSLocalizedString("Back to output (Esc)", comment: ""))
@@ -203,7 +210,7 @@ final class CommandOutputPanel: NSPanel {
     enum Mode { case output, comparison, preview }
 
     func show(_ mode: Mode) {
-        let outputControls: [NSView] = [previous, next, failure, compare, inspect, context]
+        let outputControls: [NSView] = [previous, next, failure, pin, compare, inspect, context]
         let tableControls: [NSView] = [result, filter, scope, scroll, pick, copyLines, save, closeButton]
         let previewControls: [NSView] = [preview, format, includeCommand, nearby, back, copyPreview]
         outputControls.forEach { $0.isHidden = mode != .output }
@@ -227,10 +234,11 @@ final class CommandOutputPanel: NSPanel {
         next.frame = NSRect(x: 52, y: 10, width: 36, height: 30)
         failure.frame = NSRect(x: 93, y: 10, width: 112, height: 30)
         compare.frame = NSRect(x: width - 136, y: 10, width: 124, height: 30)
+        pin.frame = NSRect(x: compare.frame.minX - 40, y: 10, width: 36, height: 30)
         backToOutput.frame = NSRect(x: 12, y: 10, width: 86, height: 30)
         let left = isPreviewing ? 20.0 : (backToOutput.isHidden ? 216.0 : 106.0)
-        let right = compare.isHidden ? width - 20 : compare.frame.minX - 8
-        let resultWidth = result.isHidden || result.stringValue.isEmpty ? 0 : min(195, result.fittingSize.width + 6)
+        let right = compare.isHidden ? width - 20 : pin.frame.minX - 8
+        let resultWidth = result.isHidden || result.stringValue.isEmpty ? 0 : min(195, right - left - 80, result.fittingSize.width + 6)
         result.frame = NSRect(x: right - resultWidth, y: 16, width: resultWidth, height: 20)
         heading.frame = NSRect(x: left, y: 16, width: result.frame.minX - left - 8, height: 20)
         let segmentWidth = max(300, scope.fittingSize.width + 6)

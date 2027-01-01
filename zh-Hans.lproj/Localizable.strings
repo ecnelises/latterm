@@ -2964,3 +2964,14 @@
 "More Selection Actions" = "更多选区操作";
 "Inspect selected JSON, URLs, logs, tables or numbers (⌘I)" = "检查选中的 JSON、网址、日志、表格或数字 (⌘I)";
 "View output (Return) or compare with the previous run (⌘D)" = "查看输出 (Return) 或与上一次运行比较 (⌘D)";
+
+"Output Pin" = "固定输出";
+"Pin Selection" = "固定选区";
+"Pinned Output" = "已固定的输出";
+"Show, compare or clear pinned output" = "显示、对比或清除已固定的输出";
+"Keep selected lines above other tabs until closed" = "置顶显示所选行，切换标签页时保留，关闭后清除";
+"Show Pinned Output" = "显示已固定的输出";
+"Copy Pinned Output" = "复制已固定的输出";
+"Compare Selection with Pin" = "将选区与固定输出对比";
+"Replace Pin with Selection" = "用选区替换固定输出";
+"Clear Pin" = "清除固定输出";
