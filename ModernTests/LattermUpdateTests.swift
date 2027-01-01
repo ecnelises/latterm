@@ -33,6 +33,13 @@ final class LattermUpdateTests: XCTestCase {
         XCTAssertEqual(try LattermRelease.offer(from: newer, installed: "26.11.1", system: system), .incompatible("15.0.2"))
     }
 
+    func testJanuaryReleaseUpgradesDecemberBuilds() throws {
+        let data = try feed(["version": "27.1.1", "build": 27010001])
+        XCTAssertEqual(try LattermRelease.offer(from: data, installed: "26.12.6", system: system),
+                       .available(version: "27.1.1", download: URL(string: "https://aozy.app/downloads/com.ecnelises.latterm/27.1.1-27010001.zip")!))
+        XCTAssertEqual(try LattermRelease.offer(from: data, installed: "27.1.1", system: system), .current)
+    }
+
     func testRejectsMalformedOrUnboundedResponses() throws {
         let cases: [[String: Any]] = [
             ["bundleID": "com.example.app"], ["version": "../27.1.0"], ["version": "26.13.0"],

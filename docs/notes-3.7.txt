@@ -1,58 +1,65 @@
 Unreleased
 
-- Press Command-D in Task Timeline to compare
-  a command with its previous run.
-- In Browse Command Output, select consecutive
-  lines and press Command-I to inspect JSON,
-  URLs, logs, tables or numbers. Right-click
-  for the same actions as in the terminal.
-- Find overlapping formats under More Selection
-  Actions. Table exports and column statistics
-  load when you open the table menu.
+Version 27.1.1
 
-- Right-click a selected HTTP or HTTPS URL
-  to inspect parameters, copy decoded values
-  or omit tracking tags before copying.
-- Right-click timestamped log lines to see
-  gaps, jump to the longest interval and copy
-  the two entries around it.
-- Right-click selected JSON to search paths
-  and values, then copy a value, the original
-  JSON fragment or its JSON Pointer.
-- Click error and warning markers beside long
-  command output, or press Option-Up or
-  Option-Down in the list to jump between them.
-- In Browse Command Output, choose Copy
-  Context and PNG to share selected lines as
-  an image with line numbers and exit status.
-- Right-click a selected table to copy TSV,
-  CSV, Markdown or a single column. Hold Option
-  to include the first row in a column.
-- View trends and copy statistics for numeric
-  columns in the Copy Table menu.
-- Right-click selected numbers to see their
-  trend and copy summary statistics.
-- Press Space on a filtered command output
-  line to see it in context. Use Command-G
-  and Shift-Command-G to move between matches.
+Command output
+
+- Open Task Timeline and press Command-D to
+  compare a command with its previous run.
+- Press Control-Command-O to browse output.
+  Command-D compares runs or two selections.
+  You can also right-click a completed command
+  to compare it with the previous run.
+- Click error and warning markers or press
+  Option-Up and Option-Down to visit issues.
+- Select a filtered match and press Space to
+  see it in context. Use Command-G and
+  Shift-Command-G to move between matches.
   Press Space or Escape to return.
-- Right-click a completed command to compare
-  its output with the previous run.
-- In Browse Command Output, use Command-D to
-  compare runs or two selections in scrollback.
-- Hold Control-Option-Command and hover over a
-  glyph, or right-click it and choose Inspect
-  Glyph to see its font, code points and width.
-- Compare fonts and preview size and baseline
-  changes without editing your profile.
-- In Inspect Glyph, use the Copy Details menu
-  to copy characters, operators, code points,
-  UTF-8 hex bytes or Swift escapes.
-- Add Shift while inspecting a glyph on hover
-  to see cell colors and contrast. Copy sRGB
-  hex values from the Inspect Glyph menu.
-- Compare all 16 ANSI colors against a cell’s
-  foreground or background in Inspect Glyph.
+- Pin selected lines across tabs and compare
+  them with a second selection. Closing the
+  floating window clears the pin.
+- Choose Copy Context and PNG to share lines
+  with their numbers and exit status.
+
+Selection tools
+
+- Right-click text in the terminal or select
+  consecutive output rows and press Command-I.
+  Check More Selection Actions when several
+  formats match.
+- Search JSON fields and copy a value, the
+  original fragment or its JSON Pointer.
+- Inspect HTTP and HTTPS URLs, decode values
+  and omit tracking tags before copying.
+- Find the longest gap in timestamped logs
+  and copy the two entries around it.
+- View trends and statistics for numbers
+  and numeric table columns.
+- Copy tables as TSV, CSV or Markdown. Hold
+  Option to include the first row when
+  copying a column.
+
+Glyphs and colors
+
+- Hold Control-Option-Command and hover over
+  a glyph to see its font, code points and
+  width. Add Shift for colors and contrast.
+- Right-click and choose Inspect Glyph to
+  preview fonts, size and baseline changes
+  without editing the profile.
+- Compare 16 ANSI colors against the cell.
+  Copy hex colors, characters, operators,
+  code points, UTF-8 bytes or Swift escapes.
+
+Command line
+
+- Run latterm screen to read the active grid
+  without scrollback. Use --json for physical
+  rows, cursor position and buffer type.
+- Run latterm screen-diff on two saved JSON
+  snapshots of the same pane. Compare rows
+  offline or pipe in a fresh snapshot.
 
 Version 26.12.6
 
