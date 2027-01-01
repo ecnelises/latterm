@@ -1,5 +1,8 @@
 Unreleased
 
+- Click error and warning markers beside long
+  command output, or press Option-Up or
+  Option-Down in the list to jump between them.
 - In Browse Command Output, choose Copy
   Context and PNG to share selected lines as
   an image with line numbers and exit status.

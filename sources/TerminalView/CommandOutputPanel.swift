@@ -17,6 +17,7 @@ final class CommandOutputPanel: NSPanel {
     let filter = NSSearchField()
     let scope = NSSegmentedControl(labels: ["", "", ""], trackingMode: .selectOne, target: nil, action: nil)
     let scroll = NSScrollView()
+    let overview = OutputDiagnosticOverview()
     let table = NSTableView()
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("output"))
     let empty = NSTextField(labelWithString: "")
@@ -73,7 +74,7 @@ final class CommandOutputPanel: NSPanel {
         canvas.frame = contentView?.bounds ?? .zero
         contentView = canvas
         let controls: [NSView] = [previous, next, failure, compare, backToOutput, addedOnly,
-                                  heading, result, filter, scope, scroll, empty, summary, reveal, previousMatch, nextMatch,
+                                  heading, result, filter, scope, scroll, overview, empty, summary, reveal, previousMatch, nextMatch,
                                   pick, copyLines, save, context, closeButton, preview, imageScroll, format, includeCommand, nearby,
                                   back, copyPreview]
         controls.forEach { canvas.addSubview($0) }
@@ -108,6 +109,9 @@ final class CommandOutputPanel: NSPanel {
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = table
+        overview.table = table
+        overview.toolTip = NSLocalizedString("Click to jump to an error or warning. Use ⌥↑ and ⌥↓ in the list.", comment: "")
+        overview.setAccessibilityLabel(NSLocalizedString("Errors and warnings", comment: ""))
         imageScroll.drawsBackground = false
         imageScroll.hasVerticalScroller = true
         imageScroll.hasHorizontalScroller = true
@@ -131,6 +135,7 @@ final class CommandOutputPanel: NSPanel {
 
     func connect(to browser: CommandOutputBrowser) {
         self.browser = browser
+        overview.jump = { [weak browser] row in browser?.jumpToOutputRow(row) }
         func button(_ control: NSButton, _ title: String, _ selector: Selector, tooltip: String? = nil) {
             control.title = title
             control.bezelStyle = .rounded
@@ -192,6 +197,7 @@ final class CommandOutputPanel: NSPanel {
         outputControls.forEach { $0.isHidden = mode != .output }
         tableControls.forEach { $0.isHidden = mode == .preview }
         previewControls.forEach { $0.isHidden = mode != .preview }
+        overview.isHidden = true
         imageScroll.isHidden = true
         imagePreview.image = nil
         previousMatch.isHidden = true
@@ -221,7 +227,12 @@ final class CommandOutputPanel: NSPanel {
         format.frame = NSRect(x: 16, y: 46, width: 190, height: 30)
         includeCommand.frame = NSRect(x: 216, y: 49, width: 150, height: 24)
         nearby.frame = NSRect(x: 374, y: 49, width: width - 390, height: 24)
-        scroll.frame = NSRect(x: 16, y: 85, width: width - 32, height: size.height - 162)
+        let outputHeight = size.height - 162
+        overview.isHidden = isPreviewing || overview.diagnostics.isEmpty ||
+            CGFloat(table.numberOfRows) * table.rowHeight <= outputHeight
+        let inset: CGFloat = overview.isHidden ? 0 : 28
+        scroll.frame = NSRect(x: 16, y: 85, width: width - 32 - inset, height: outputHeight)
+        overview.frame = NSRect(x: width - 40, y: 85, width: 24, height: outputHeight)
         preview.frame = scroll.frame
         imageScroll.frame = scroll.frame
         if let image = imagePreview.image {
@@ -264,5 +275,101 @@ final class CommandOutputPanel: NSPanel {
 
     @objc func closeCurrentSession(_ sender: Any?) {
         browser?.dismiss()
+    }
+}
+
+/// Positions refer to displayed rows, including when the list is filtered.
+/// Keep the two severity lanes separate so a dense warning cluster cannot
+/// obscure an error at the same pixel.
+@MainActor
+final class OutputDiagnosticOverview: NSView {
+    weak var table: NSTableView?
+    var jump: ((Int) -> Void)?
+    private(set) var diagnostics = IndexSet()
+    private var errors = IndexSet()
+    private var warnings = IndexSet()
+    private var count = 0
+    override var isFlipped: Bool { true }
+
+    func update(model: CommandOutputModel?, rows: [Int]) {
+        count = rows.count
+        errors.removeAll()
+        warnings.removeAll()
+        if let model, model.counts.errors + model.counts.warnings > 0 {
+            for (row, index) in rows.enumerated() {
+                switch model.lines[index].severity {
+                case .errors: errors.insert(row)
+                case .warnings: warnings.insert(row)
+                case .all: break
+                }
+            }
+        }
+        diagnostics = errors.union(warnings)
+        needsDisplay = true
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard count > 0, bounds.height > 0 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let lane = point.x < bounds.midX ? errors : warnings
+        let target = min(count - 1, max(0, Int(point.y / bounds.height * CGFloat(count))))
+        func nearest(_ marks: IndexSet) -> Int? {
+            let before = marks.integerLessThanOrEqualTo(target)
+            let after = marks.integerGreaterThanOrEqualTo(target)
+            guard let before, let after else { return before ?? after }
+            return target - before <= after - target ? before : after
+        }
+        // Prefer the clicked lane for adjacent marks, but allow clicking
+        // either half of the strip when the other lane is far away.
+        guard let closest = nearest(diagnostics) else { return }
+        if let row = nearest(lane), CGFloat(abs(row - target)) * bounds.height <= 4 * CGFloat(count) {
+            jump?(row)
+        } else {
+            jump?(closest)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard count > 0, let table, bounds.height > 0 else { return }
+        let track = NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5)
+        track.addClip()
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        track.fill()
+        let scale = bounds.height / CGFloat(count)
+        let visible = table.rows(in: table.visibleRect)
+        if visible.location != NSNotFound {
+            let height = max(5, CGFloat(visible.length) * scale)
+            let y = min(bounds.height - height, CGFloat(visible.location) * scale)
+            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+            NSRect(x: 0, y: y, width: bounds.width, height: height).fill()
+        }
+        func drawLane(_ marks: IndexSet, x: CGFloat, color: NSColor) {
+            color.setFill()
+            var next = marks.first
+            while let row = next {
+                let y = min(bounds.height - 3, max(0, floor((CGFloat(row) + 0.5) * scale) - 1))
+                NSRect(x: x, y: y, width: 9, height: 3).fill()
+                // Skip markers already covered by this stroke. Scrolling
+                // work is bounded by the track height even in huge logs.
+                next = marks.integerGreaterThanOrEqualTo(max(row + 1, Int((y + 3) / scale)))
+            }
+        }
+        drawLane(errors, x: 2, color: .systemRed)
+        drawLane(warnings, x: 13, color: .systemOrange)
+        let selected = table.selectedRow
+        if selected >= 0, table.numberOfSelectedRows == 1, diagnostics.contains(selected) {
+            let y = min(bounds.height - 4, max(4, (CGFloat(selected) + 0.5) * scale))
+            let isError = errors.contains(selected)
+            let x: CGFloat = isError ? 2 : 13
+            let dot = NSBezierPath(ovalIn: NSRect(x: x, y: y - 4, width: 8, height: 8))
+            (isError ? NSColor.systemRed : .systemOrange).setFill()
+            dot.fill()
+            NSColor.labelColor.setStroke()
+            dot.stroke()
+        }
     }
 }

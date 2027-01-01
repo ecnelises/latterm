@@ -287,6 +287,82 @@ final class CommandOutputBrowserTests: XCTestCase {
         XCTAssertFalse(panel.reveal.isEnabled)
     }
 
+    func testDiagnosticOverviewTracksFilterClicksAndKeyboard() throws {
+        var lines = (1...100).map { "[\($0)/100] Compiling App Module\($0).swift" }
+        for i in [5, 6, 27, 48, 49, 70, 93] {
+            lines[i] = "Sources/Model.swift:\(i + 1): warning: unused variable"
+        }
+        for i in [18, 50, 87] {
+            lines[i] = "Sources/View.swift:\(i + 1): error: missing argument label"
+        }
+        let browser = makeBrowser(output: lines.joined(separator: "\n"))
+        let panel = browser.panel
+        let view = try XCTUnwrap(panel.contentView)
+        let overview = panel.overview
+        XCTAssertFalse(overview.isHidden)
+        XCTAssertEqual(overview.diagnostics.count, 10)
+        XCTAssertLessThan(panel.scroll.frame.maxX, overview.frame.minX)
+        let next = try key("", code: kVK_DownArrow, flags: .option)
+        let previous = try key("", code: kVK_UpArrow, flags: .option)
+        panel.makeFirstResponder(panel.filter)
+        XCTAssertFalse(browser.handleKey(next))
+        func click(_ x: CGFloat, _ row: Int) throws {
+            let point = NSPoint(x: x, y: (CGFloat(row) + 0.5) * overview.bounds.height / 100)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+                                                        location: overview.convert(point, to: nil),
+                                                        modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            overview.mouseDown(with: event)
+        }
+        try click(18, 50)
+        XCTAssertEqual(panel.table.selectedRow, 49)
+        try click(5, 50)
+        XCTAssertEqual(panel.table.selectedRow, 50)
+        XCTAssertTrue(panel.table.visibleRect.intersects(panel.table.rect(ofRow: 50)))
+        XCTAssertEqual(browser.outputText, lines[50])
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: view.bounds.size)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "Diagnostic overview"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(browser.handleKey(next))
+        XCTAssertEqual(panel.table.selectedRow, 70)
+        XCTAssertTrue(browser.handleKey(previous))
+        XCTAssertEqual(panel.table.selectedRow, 50)
+        panel.table.deselectAll(nil)
+        XCTAssertTrue(browser.handleKey(next))
+        XCTAssertEqual(panel.table.selectedRow, 48)
+        panel.table.deselectAll(nil)
+        XCTAssertTrue(browser.handleKey(previous))
+        XCTAssertEqual(panel.table.selectedRow, 50)
+        browser.previewContext()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(overview.isHidden)
+        browser.leavePreview()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(overview.isHidden)
+        panel.scope.selectedSegment = 1
+        browser.applyFilter()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(overview.isHidden)
+        XCTAssertEqual(overview.diagnostics, IndexSet(integersIn: 0..<3))
+        panel.makeFirstResponder(panel.table)
+        XCTAssertTrue(browser.handleKey(previous))
+        XCTAssertEqual(browser.outputText, lines[87])
+        XCTAssertTrue(browser.handleKey(next))
+        XCTAssertEqual(browser.outputText, lines[18])
+        panel.scope.selectedSegment = 0
+        panel.filter.stringValue = "Compiling"
+        browser.applyFilter()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(overview.isHidden)
+        XCTAssertTrue(overview.diagnostics.isEmpty)
+        XCTAssertFalse(browser.handleKey(next))
+    }
+
     func testLayoutAtMinimumAndWideSizes() {
         let browser = makeBrowser()
         let panel = browser.panel

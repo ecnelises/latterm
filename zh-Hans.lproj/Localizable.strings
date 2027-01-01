@@ -2936,3 +2936,5 @@
 "Cannot render this selection. Try fewer or shorter lines." = "无法生成图像，请选择更少或更短的行。";
 "Check for sensitive text. Only the preview is copied as PNG (up to 40 lines)." = "请检查敏感信息。仅将预览内容复制为 PNG 图像（最多 40 行）。";
 "Could not copy image." = "无法复制图像。";
+"Click to jump to an error or warning. Use ⌥↑ and ⌥↓ in the list." = "点按可跳至错误或警告，也可以在列表中按 ⌥↑ 或 ⌥↓。";
+"Errors and warnings" = "错误和警告";

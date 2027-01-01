@@ -250,6 +250,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     private func display(_ matches: [Int], loading: Bool) {
         rows = matches
+        panel.overview.update(model: model, rows: matches)
         let titles = [NSLocalizedString("All", comment: ""), NSLocalizedString("Errors", comment: ""),
                       NSLocalizedString("Warnings", comment: "")]
         let totals = (addedOnly ? model?.additions : model?.counts) ?? .init()
@@ -282,6 +283,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        if !panel.overview.isHidden { panel.overview.needsDisplay = true }
         if !panel.isPreviewing { updateSummary() }
     }
 
@@ -482,10 +484,14 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     private func revealMatch(offset: Int) {
         guard let saved = matchesBeforeReveal, !comparing, !panel.isPreviewing else { return }
+        matchIndex = (matchIndex + offset + saved.rows.count) % saved.rows.count
+        jumpToOutputRow(saved.rows[matchIndex])
+    }
+
+    func jumpToOutputRow(_ index: Int) {
+        guard !panel.isPreviewing, rows.indices.contains(index) else { return }
         finishHints()
         let table = panel.table
-        matchIndex = (matchIndex + offset + saved.rows.count) % saved.rows.count
-        let index = saved.rows[matchIndex]
         table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         updateSummary()
         let y = table.rect(ofRow: index).midY - table.visibleRect.height / 2
@@ -668,6 +674,7 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     @objc private func viewportChanged(_ note: Notification) {
+        if !panel.overview.isHidden { panel.overview.needsDisplay = true }
         if !hints.isEmpty { finishHints() }
     }
 
@@ -698,6 +705,24 @@ final class CommandOutputBrowser: NSObject, NSTableViewDataSource, NSTableViewDe
 
     func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags == .option, panel.firstResponder === panel.table, !panel.isPreviewing,
+           event.keyCode == kVK_UpArrow || event.keyCode == kVK_DownArrow {
+            let marks = panel.overview.diagnostics
+            guard let first = marks.first, let last = marks.last else { return false }
+            let table = panel.table
+            let visible = table.rows(in: table.visibleRect)
+            let selected = table.selectedRow
+            let anchored = selected >= 0 && NSLocationInRange(selected, visible)
+            if event.keyCode == kVK_DownArrow {
+                let row = anchored ? marks.integerGreaterThan(selected)
+                                   : marks.integerGreaterThanOrEqualTo(visible.location)
+                jumpToOutputRow(row ?? first)
+            } else {
+                let row = marks.integerLessThan(anchored ? selected : NSMaxRange(visible))
+                jumpToOutputRow(row ?? last)
+            }
+            return true
+        }
         guard flags.isEmpty, (panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         if event.keyCode == kVK_Escape { cancel(); return true }
         guard !panel.isPreviewing else { return false }
