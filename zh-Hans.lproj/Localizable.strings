@@ -2945,3 +2945,10 @@
 "Copy Value" = "复制值";
 "[%ld items]" = "[%ld 项]";
 "{%ld keys}" = "{%ld 个键}";
+"Log Timeline" = "日志时间线";
+"Elapsed %@  ·  Longest gap %@" = "总耗时 %@  ·  最长间隔 %@";
+"%ld events  ·  %@ elapsed" = "%ld 条记录  ·  总耗时 %@";
+"Longest gap  %@" = "最长间隔  %@";
+"Copy Interval" = "复制间隔";
+"Copy Both Lines" = "复制两行原文";
+"Events %ld → %ld" = "第 %ld 条 → 第 %ld 条";

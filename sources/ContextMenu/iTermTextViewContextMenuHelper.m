@@ -467,6 +467,13 @@ const int kMaxSelectedTextLengthForCustomActions = 400;
                                                                               target:self
                                                                               action:@selector(copyString:)];
                 if ([text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) {
+                    if (event) {
+                        NSMenuItem *timeline = [[LattermLogTimeline shared] itemForText:text event:event inView:view];
+                        if (timeline) {
+                            [theMenu addItem:timeline];
+                            needSeparator = YES;
+                        }
+                    }
                     NSMenuItem *table = [LattermSelectionTableMenu itemForText:text
                                                                         inView:view
                                                                         target:self

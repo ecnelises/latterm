@@ -1,5 +1,8 @@
 Unreleased
 
+- Right-click timestamped log lines to see
+  gaps, jump to the longest interval and copy
+  the two entries around it.
 - Right-click selected JSON to search paths
   and values, then copy a value, the original
   JSON fragment or its JSON Pointer.
