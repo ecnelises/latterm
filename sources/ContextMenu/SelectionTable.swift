@@ -42,6 +42,14 @@ struct SelectionTable {
         rows = result
     }
 
+    func statistics(forColumn index: Int) -> SelectionStatistics? {
+        let fields = rows.map { $0[index].trimmingCharacters(in: .whitespaces)[...] }
+        // Include numeric first rows. Never treat a mismatched unit or an
+        // empty first cell as a header just to make the rest parse.
+        let start = fields[0].first?.isLetter == true ? 1 : 0
+        return SelectionStatistics(fields: Array(fields.dropFirst(start)))
+    }
+
     var tsv: String {
         rows.map { $0.joined(separator: "\t") }.joined(separator: "\n")
     }
@@ -98,6 +106,7 @@ final class SelectionTableMenu: NSObject {
         menu.addItem(.separator())
         let heading = NSLocalizedString("Copy Column Without First Row (⌥ Includes It)", comment: "Table menu")
         menu.addItem(.sectionHeader(title: heading))
+        var statistics = [NSMenuItem]()
         for (index, header) in table.rows[0].enumerated() {
             let name = header.count > 32 ? String(header.prefix(32)) + "…" : header
             let column = "\(index + 1)    \(name)"
@@ -106,6 +115,19 @@ final class SelectionTableMenu: NSObject {
             let all = String(format: NSLocalizedString("%@  ·  All %ld rows", comment: "Table menu"),
                              column, table.rows.count)
             add(all, header + "\n" + data, alternate: true)
+            if let stats = table.statistics(forColumn: index) {
+                let label = stats.samples.count == table.rows.count
+                    ? String(format: NSLocalizedString("Column %ld", comment: "Selection table"), index + 1)
+                    : column
+                let title = String(format: NSLocalizedString("%@  ·  %ld samples", comment: "Selection table"),
+                                   label, stats.samples.count)
+                statistics.append(SelectionStatisticsMenu.item(for: stats, title: title, target: target, action: action))
+            }
+        }
+        if !statistics.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.sectionHeader(title: NSLocalizedString("Column Statistics", comment: "Table menu")))
+            statistics.forEach { menu.addItem($0) }
         }
         return root
     }

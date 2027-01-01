@@ -12,7 +12,12 @@ struct SelectionStatistics {
     // Reject the whole selection if even one field is ambiguous.
     init?(_ text: String) {
         guard text.utf8.count <= 32768 else { return nil }
-        let fields = text.split(maxSplits: 2048, whereSeparator: \.isWhitespace)
+        self.init(fields: text.split(maxSplits: 2048, whereSeparator: \.isWhitespace))
+    }
+
+    // A table cell must contain exactly one value. Splitting on whitespace
+    // here would silently drop empty cells or turn one row into two samples.
+    init?(fields: [Substring]) {
         guard (2...2048).contains(fields.count) else { return nil }
         let locale = Locale(identifier: "en_US_POSIX")
         var values = [Decimal]()
@@ -59,6 +64,10 @@ final class SelectionStatisticsMenu: NSObject {
               let stats = SelectionStatistics(text) else { return nil }
         let title = String(format: NSLocalizedString("Statistics for %ld values", comment: "Selection menu"),
                            stats.samples.count)
+        return item(for: stats, title: title, target: target, action: action)
+    }
+
+    static func item(for stats: SelectionStatistics, title: String, target: AnyObject, action: Selector) -> NSMenuItem {
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
         root.submenu = menu

@@ -26,16 +26,35 @@ final class SelectionTableTests: XCTestCase {
         }
     }
 
+    func testColumnStatisticsRespectCellBoundariesAndFirstRow() throws {
+        let table = try XCTUnwrap(SelectionTable("项目\t耗时\tSize\n甲\t12ms\t2KiB\n乙\t45ms\t4KiB\n丙\t15ms\t3KiB"))
+        XCTAssertNil(table.statistics(forColumn: 0))
+        let time = try XCTUnwrap(table.statistics(forColumn: 1))
+        XCTAssertEqual(time.samples, [12, 45, 15])
+        XCTAssertEqual(time.formatted(time.average), "24ms")
+        XCTAssertEqual(table.statistics(forColumn: 2)?.median, 3)
+        let raw = try XCTUnwrap(SelectionTable("a  -2.5ms\nb  3.5ms"))
+        XCTAssertEqual(raw.statistics(forColumn: 1)?.sum, 1)
+        for first in ["1s", "", "1 2", "3ms"] {
+            let mixed = try XCTUnwrap(SelectionTable("a\t" + first + "\nb\t2\nc\t4"))
+            XCTAssertNil(mixed.statistics(forColumn: 1))
+        }
+        for middle in ["", "1 2", "N/A", "4s"] {
+            let missing = try XCTUnwrap(SelectionTable("key\ttime\na\t2ms\nb\t" + middle + "\nc\t4ms"))
+            XCTAssertNil(missing.statistics(forColumn: 1))
+        }
+    }
+
     func testMenuCapturesAlignedOutputAndColumnValues() throws {
         let fixture = TerminalWindowTestFixture(showWindow: false)
         defer { fixture.close() }
         let session = try XCTUnwrap(fixture.terminal.currentSession())
         let view = try XCTUnwrap(session.textview)
         let text = """
-        NAME     STATUS       PORT
-        api      Up 2 hours   8080
-        worker   Up 4 days    9000
-        db       Up 5 days    5432
+        NAME     STATUS       TIME
+        api      Up 2 hours   12ms
+        worker   Up 4 days    45ms
+        db       Up 5 days    15ms
         """
         session.screen.performBlock(joinedThreads: { _, state, _ in state.terminalEnabled = true })
         TerminalTestHarness.feedEscapeSequence(Array(text.replacingOccurrences(of: "\n", with: "\r\n").utf8),
@@ -61,15 +80,30 @@ final class SelectionTableTests: XCTestCase {
         let alternates = items.filter(\.isAlternate)
         XCTAssertTrue(alternates.allSatisfy { $0.keyEquivalentModifierMask == .option })
         XCTAssertEqual(alternates.compactMap { $0.representedObject as? String },
-                       ["NAME\napi\nworker\ndb", "STATUS\nUp 2 hours\nUp 4 days\nUp 5 days", "PORT\n8080\n9000\n5432"])
+                       ["NAME\napi\nworker\ndb", "STATUS\nUp 2 hours\nUp 4 days\nUp 5 days", "TIME\n12ms\n45ms\n15ms"])
         XCTAssertEqual(items.filter { !$0.isAlternate }.compactMap { $0.representedObject as? String },
-                       [table.tsv, table.csv, table.markdown, "api\nworker\ndb", "Up 2 hours\nUp 4 days\nUp 5 days", "8080\n9000\n5432"])
-        let preview = try XCTUnwrap(submenu.items.first?.view)
+                       [table.tsv, table.csv, table.markdown, "api\nworker\ndb", "Up 2 hours\nUp 4 days\nUp 5 days", "12ms\n45ms\n15ms"])
+        let summaries = submenu.items.filter { $0.submenu != nil }
+        XCTAssertEqual(summaries.count, 1)
+        let summary = try XCTUnwrap(summaries.first)
+        XCTAssertTrue(summary.title.contains("TIME"))
+        XCTAssertTrue(summary.subtitle?.contains("24ms") == true)
+        let statsMenu = try XCTUnwrap(summary.submenu)
+        statsMenu.update()
+        let values = statsMenu.items.filter { $0.representedObject is String }
+        XCTAssertEqual(values.compactMap { $0.representedObject as? String },
+                       ["72ms", "24ms", "15ms", "12ms", "45ms", "3"])
+        XCTAssertTrue(values.allSatisfy { $0.isEnabled && $0.action == NSSelectorFromString("copyString:") })
+        try capture(try XCTUnwrap(statsMenu.items.first?.view), name: "Column trend")
+        try capture(try XCTUnwrap(submenu.items.first?.view), name: "Selection table")
+    }
+
+    private func capture(_ preview: NSView, name: String) throws {
         let bitmap = try XCTUnwrap(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
         preview.cacheDisplay(in: preview.bounds, to: bitmap)
         let image = NSImage(cgImage: try XCTUnwrap(bitmap.cgImage), size: preview.bounds.size)
         let attachment = XCTAttachment(image: image)
-        attachment.name = "Selection table"
+        attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
     }

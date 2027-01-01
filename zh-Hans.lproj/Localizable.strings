@@ -2930,3 +2930,6 @@
 "Markdown (first row as header)" = "Markdown（首行作为表头）";
 "Copy Column Without First Row (⌥ Includes It)" = "复制单列，默认跳过首行（按住 ⌥ 包含首行）";
 "%@  ·  All %ld rows" = "%@  ·  全部 %ld 行";
+"Column %ld" = "第 %ld 列";
+"%@  ·  %ld samples" = "%@  ·  %ld 个样本";
+"Column Statistics" = "列统计";

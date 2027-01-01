@@ -3,6 +3,8 @@ Unreleased
 - Right-click a selected table to copy TSV,
   CSV, Markdown or a single column. Hold Option
   to include the first row in a column.
+- View trends and copy statistics for numeric
+  columns in the Copy Table menu.
 - Right-click selected numbers to see their
   trend and copy summary statistics.
 - Press Space on a filtered command output
